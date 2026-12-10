@@ -60,7 +60,10 @@ jobs:
           key: ${{ matrix.os }}
       - name: Lint
         shell: bash
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        # --keep-going: one run lists the lint errors of every target, not only the first that fails.
+        run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
       - name: Test
+        # The tests run when the lint is red too, so one run gives both results.
+        if: ${{ !cancelled() }}
         shell: bash
         run: cargo test --workspace --no-fail-fast
