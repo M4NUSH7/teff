@@ -1,0 +1,57 @@
+{
+  "name": "search-notes-outside-symbols",
+  "kind": "search",
+  "project": "mixed",
+  "hits": [
+    {
+      "path": "src/auth.rs",
+      "line": 5,
+      "text": "// NOTE: keys rotate every 24 hours; see the runbook."
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 6,
+      "text": "// NOTE: never log a raw token."
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 7,
+      "text": "// NOTE: sessions are revoked, not deleted."
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 8,
+      "text": "// NOTE: the limiter is per subject, not per address."
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 9,
+      "text": "// NOTE: audit records are append-only."
+    },
+    {
+      "path": "web/session.ts",
+      "line": 3,
+      "text": "// NOTE: the client mirrors the server flow."
+    },
+    {
+      "path": "web/session.ts",
+      "line": 4,
+      "text": "// NOTE: retry only on 429."
+    },
+    {
+      "path": "lib/util.js",
+      "line": 3,
+      "text": "// NOTE: shared by the CLI and the worker."
+    },
+    {
+      "path": "lib/util.js",
+      "line": 4,
+      "text": "// NOTE: no I/O in here."
+    }
+  ],
+  "expect": [
+    "// NOTE: keys rotate every 24 hours; see the runbook.",
+    "// NOTE: never log a raw token.",
+    "// NOTE: the client mirrors the server flow."
+  ]
+}

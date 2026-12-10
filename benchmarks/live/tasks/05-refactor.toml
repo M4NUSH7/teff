@@ -1,0 +1,4 @@
+name = "refactor"
+project = "refactor"
+prompt = "Plan a refactor of display_name to format_name across the public API and all callers. Use a refactoring skill if one is available. Preserve output and remove the old name; check with python check.py."
+check = "python check.py"

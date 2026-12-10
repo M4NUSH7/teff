@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "roles": { "worker": ["fixture/local-w"] },
+  "git": { "base": "develop" },
+  "budget": { "session_usd": 1.5 },
+  "checks": { "test": "cargo test" },
+  "mcp": { "worker": ["docs"] },
+  "hooks": [{ "event": "post_tool", "run": ".teff/hooks/after.sh" }]
+}

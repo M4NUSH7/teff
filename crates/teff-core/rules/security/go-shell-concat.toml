@@ -1,0 +1,16 @@
+id = "go-shell-concat"
+language = "go"
+severity = "error"
+message = "Concatenating input into a shell command line lets it inject extra commands; call the program directly and pass each argument separately."
+note = "exec.Command(\"ls\", dir) keeps every argument separate and needs no shell."
+[rule]
+pattern = "exec.Command($SH, $FLAG, $Q)"
+
+[constraints.SH]
+regex = '^"(sh|bash|zsh|dash|cmd|cmd\.exe|powershell|pwsh)"$'
+
+[constraints.Q]
+any = [
+  { kind = "binary_expression" },
+  { kind = "call_expression", regex = '^fmt\.Sprintf\(' },
+]

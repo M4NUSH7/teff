@@ -1,0 +1,4 @@
+name = "final-answer"
+project = "answer"
+prompt = "Read rates.py. Answer in at most 40 words: what is the total price for 250 units, and which tier does the last unit fall in? Make no edits."
+check = "python check.py"

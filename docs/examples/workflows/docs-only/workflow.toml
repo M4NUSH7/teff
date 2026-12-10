@@ -1,0 +1,18 @@
+# For a repository containing documentation rather than application code.
+# Changes from docs: clear check commands, disable security scans and permit all configured branch kinds on base.
+# Install: copy to .teff/workflow.toml and approve the project configuration.
+version = 2
+preset = "docs"
+
+[checks]
+typecheck = ""
+test = ""
+lint = ""
+test_at_end = "off"
+
+[checks.security]
+enabled = false
+external = false
+
+[git]
+on_base = ["feature", "fix", "refactor", "docs", "chore"]

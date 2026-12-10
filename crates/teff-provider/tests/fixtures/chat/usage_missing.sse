@@ -1,0 +1,6 @@
+data: {"id":"m-1","object":"chat.completion.chunk","created":1760000000,"model":"qwen3-30b-a3b","choices":[{"index":0,"delta":{"role":"assistant","content":"Hi"},"finish_reason":null}]}
+
+data: {"id":"m-1","object":"chat.completion.chunk","created":1760000000,"model":"qwen3-30b-a3b","choices":[{"index":0,"delta":{},"finish_reason":"length"}]}
+
+data: [DONE]
+

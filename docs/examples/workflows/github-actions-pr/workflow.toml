@@ -1,0 +1,14 @@
+# For a team shipping through pull requests with hosted CI.
+# Changes from standard: choose the repository and CI hosts and ship through a pull request.
+# Install: copy to .teff/workflow.toml and approve the project configuration.
+version = 2
+preset = "standard"
+
+[repo]
+provider = "github"
+
+[git]
+ship = "pr"
+
+[ci]
+provider = "github-actions"

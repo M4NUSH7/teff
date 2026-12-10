@@ -1,0 +1,1 @@
+{"default_path":"/v1/systemone","providers":{"openrouter":"/api/alpha/decisions","vercel":"/typesafe/v1/systemone"},"sources":[{"provider":"openrouter","model":"typesafe/jev-1.14","path":"/api/alpha/decisions"},{"provider":"vercel","model":"typesafe-ai/jev","path":"/typesafe/v1/systemone"},{"provider":"typesafe","model":"jev-latest","path":"/v1/systemone"}]}

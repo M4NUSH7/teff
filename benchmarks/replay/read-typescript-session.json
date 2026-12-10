@@ -1,0 +1,11 @@
+{
+  "name": "read-typescript-session",
+  "kind": "read",
+  "project": "mixed",
+  "path": "web/session.ts",
+  "expect": [
+    "rotateToken",
+    "retryRequest",
+    "[outline of web/session.ts"
+  ]
+}

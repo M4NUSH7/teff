@@ -1,0 +1,3 @@
+{"custom_id":"third","response":{"status_code":200,"body":{"model":"served","choices":[{"message":{"content":"three"}}],"usage":{"prompt_tokens":5,"completion_tokens":1}}},"unknown":"ignored"}
+{"custom_id":"first","response":{"status_code":200,"body":{"model":"served","choices":[{"message":{"content":"one"}}],"usage":{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":40},"completion_tokens":20,"completion_tokens_details":{"reasoning_tokens":7}}}}}
+{"custom_id":"second","error":null,"response":{"status_code":200,"body":{"choices":[{"message":{"content":"two"}}],"usage":{"prompt_tokens":2,"completion_tokens":3}}}}

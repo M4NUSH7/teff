@@ -1,0 +1,103 @@
+[py-shell-injection]
+line = 4
+severity = "error"
+
+[py-eval-exec]
+line = 2
+severity = "error"
+
+[py-unsafe-deserialize]
+line = 5
+severity = "error"
+
+[py-sql-concat]
+line = 2
+severity = "error"
+
+[py-tls-verify-off]
+line = 3
+severity = "error"
+
+[py-weak-crypto]
+line = 3
+severity = "warning"
+
+[js-eval]
+line = 2
+severity = "error"
+
+[js-shell-injection]
+line = 3
+severity = "error"
+
+[js-sql-concat]
+line = 2
+severity = "error"
+
+[js-path-join-input]
+line = 2
+severity = "warning"
+
+[js-tls-verify-off]
+line = 2
+severity = "error"
+
+[js-weak-crypto]
+line = 2
+severity = "warning"
+
+[rs-shell-format]
+line = 5
+severity = "error"
+
+[rs-sql-format]
+line = 2
+severity = "error"
+
+[rs-path-join-input]
+line = 4
+severity = "warning"
+
+[rs-tls-verify-off]
+line = 2
+severity = "error"
+
+[rs-unsafe-block]
+line = 2
+severity = "warning"
+
+[rs-weak-crypto]
+line = 2
+severity = "warning"
+
+[go-shell-concat]
+line = 6
+severity = "error"
+
+[go-tls-skip-verify]
+line = 5
+severity = "error"
+
+[go-weak-crypto]
+line = 6
+severity = "warning"
+
+[secret-known-token]
+line = 3
+severity = "error"
+
+[secret-literal-py]
+line = 2
+severity = "warning"
+
+[secret-literal-js]
+line = 2
+severity = "warning"
+
+[secret-literal-rs]
+line = 2
+severity = "warning"
+
+[secret-literal-go]
+line = 4
+severity = "warning"

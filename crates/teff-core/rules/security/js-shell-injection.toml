@@ -1,0 +1,20 @@
+id = "js-shell-injection"
+language = ["javascript", "typescript", "tsx"]
+severity = "error"
+message = "Passing a concatenated or interpolated string to exec runs it in a shell, so input can inject commands; use execFile with an argument array."
+note = "execFile(\"ls\", [dir]) keeps every argument separate and needs no shell."
+[rule]
+any = [
+  { pattern = "exec($C, $$$R)" },
+  { pattern = "execSync($C, $$$R)" },
+  { pattern = "child_process.exec($C, $$$R)" },
+  { pattern = "child_process.execSync($C, $$$R)" },
+  { pattern = "cp.exec($C, $$$R)" },
+  { pattern = "cp.execSync($C, $$$R)" },
+]
+
+[constraints.C]
+any = [
+  { kind = "binary_expression" },
+  { kind = "template_string", has = { kind = "template_substitution" } },
+]

@@ -1,0 +1,4 @@
+name = "docs"
+project = "docs"
+prompt = "Use documentation-editing guidance if available. Correct README.md: the default port is 8080, and the health endpoint is GET /health. Keep server.py and checks unchanged."
+check = "python check.py"

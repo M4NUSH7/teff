@@ -1,0 +1,513 @@
+{
+  "name": "search-rust-dense",
+  "kind": "search",
+  "project": "mixed",
+  "hits": [
+    {
+      "path": "src/auth.rs",
+      "line": 21,
+      "text": "pub fn rotate_token(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 22,
+      "text": "let key = ctx.keys.get(&input.kid).ok_or(AuthError::UnknownKey)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 23,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 31,
+      "text": "pub fn sign_payload(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 32,
+      "text": "let mut claims = decode(&input.raw, key)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 33,
+      "text": "ctx.audit.record(\"sign_payload\", &claims);"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 34,
+      "text": "let token = ctx.signer.sign(&claims)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 35,
+      "text": "rotate_token(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 39,
+      "text": "pub fn verify_signature(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 40,
+      "text": "if claims.expires_at < ctx.clock.now() {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 43,
+      "text": "let session = ctx.sessions.lookup(&claims.sub)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 44,
+      "text": "if ctx.limits.exceeded(&claims.sub) {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 45,
+      "text": "return retry_later(ctx, &claims.sub);"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 47,
+      "text": "sign_payload(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 51,
+      "text": "pub fn parse_header(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 52,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 56,
+      "text": "let key = ctx.keys.get(&input.kid).ok_or(AuthError::UnknownKey)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 57,
+      "text": "verify_signature(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 61,
+      "text": "pub fn refresh_session(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 62,
+      "text": "ctx.audit.record(\"refresh_session\", &claims);"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 63,
+      "text": "let token = ctx.signer.sign(&claims)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 64,
+      "text": "let mut claims = decode(&input.raw, key)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 65,
+      "text": "parse_header(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 69,
+      "text": "pub fn revoke_grant(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 70,
+      "text": "let session = ctx.sessions.lookup(&claims.sub)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 71,
+      "text": "if ctx.limits.exceeded(&claims.sub) {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 72,
+      "text": "return retry_later(ctx, &claims.sub);"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 74,
+      "text": "if claims.expires_at < ctx.clock.now() {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 77,
+      "text": "refresh_session(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 81,
+      "text": "pub fn load_keys(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 85,
+      "text": "let key = ctx.keys.get(&input.kid).ok_or(AuthError::UnknownKey)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 86,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 87,
+      "text": "revoke_grant(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 91,
+      "text": "pub fn derive_secret(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 92,
+      "text": "let token = ctx.signer.sign(&claims)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 93,
+      "text": "let mut claims = decode(&input.raw, key)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 94,
+      "text": "ctx.audit.record(\"derive_secret\", &claims);"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 95,
+      "text": "load_keys(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 99,
+      "text": "pub fn encode_claims(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 100,
+      "text": "if ctx.limits.exceeded(&claims.sub) {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 101,
+      "text": "return retry_later(ctx, &claims.sub);"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 103,
+      "text": "if claims.expires_at < ctx.clock.now() {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 106,
+      "text": "let session = ctx.sessions.lookup(&claims.sub)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 107,
+      "text": "derive_secret(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 111,
+      "text": "pub fn decode_claims(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 112,
+      "text": "let key = ctx.keys.get(&input.kid).ok_or(AuthError::UnknownKey)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 113,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 117,
+      "text": "encode_claims(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 121,
+      "text": "pub fn check_expiry(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 122,
+      "text": "let mut claims = decode(&input.raw, key)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 123,
+      "text": "ctx.audit.record(\"check_expiry\", &claims);"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 124,
+      "text": "let token = ctx.signer.sign(&claims)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 125,
+      "text": "decode_claims(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 129,
+      "text": "pub fn audit_event(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 130,
+      "text": "if claims.expires_at < ctx.clock.now() {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 133,
+      "text": "let session = ctx.sessions.lookup(&claims.sub)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 134,
+      "text": "if ctx.limits.exceeded(&claims.sub) {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 135,
+      "text": "return retry_later(ctx, &claims.sub);"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 137,
+      "text": "check_expiry(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 141,
+      "text": "pub fn hash_password(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 142,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 146,
+      "text": "let key = ctx.keys.get(&input.kid).ok_or(AuthError::UnknownKey)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 147,
+      "text": "audit_event(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 151,
+      "text": "pub fn verify_password(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 152,
+      "text": "ctx.audit.record(\"verify_password\", &claims);"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 153,
+      "text": "let token = ctx.signer.sign(&claims)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 154,
+      "text": "let mut claims = decode(&input.raw, key)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 155,
+      "text": "hash_password(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 159,
+      "text": "pub fn issue_cookie(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 160,
+      "text": "let session = ctx.sessions.lookup(&claims.sub)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 161,
+      "text": "if ctx.limits.exceeded(&claims.sub) {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 162,
+      "text": "return retry_later(ctx, &claims.sub);"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 164,
+      "text": "if claims.expires_at < ctx.clock.now() {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 167,
+      "text": "verify_password(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 171,
+      "text": "pub fn clear_cookie(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 175,
+      "text": "let key = ctx.keys.get(&input.kid).ok_or(AuthError::UnknownKey)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 176,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 177,
+      "text": "issue_cookie(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 181,
+      "text": "pub fn limit_rate(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 182,
+      "text": "let token = ctx.signer.sign(&claims)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 183,
+      "text": "let mut claims = decode(&input.raw, key)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 184,
+      "text": "ctx.audit.record(\"limit_rate\", &claims);"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 185,
+      "text": "clear_cookie(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 189,
+      "text": "pub fn record_failure(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 190,
+      "text": "if ctx.limits.exceeded(&claims.sub) {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 191,
+      "text": "return retry_later(ctx, &claims.sub);"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 193,
+      "text": "if claims.expires_at < ctx.clock.now() {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 196,
+      "text": "let session = ctx.sessions.lookup(&claims.sub)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 197,
+      "text": "limit_rate(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 201,
+      "text": "pub fn lookup_user(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 202,
+      "text": "let key = ctx.keys.get(&input.kid).ok_or(AuthError::UnknownKey)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 203,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 207,
+      "text": "record_failure(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 211,
+      "text": "pub fn merge_scopes(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 212,
+      "text": "let mut claims = decode(&input.raw, key)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 213,
+      "text": "ctx.audit.record(\"merge_scopes\", &claims);"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 214,
+      "text": "let token = ctx.signer.sign(&claims)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 215,
+      "text": "lookup_user(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 219,
+      "text": "pub fn validate_scope(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 220,
+      "text": "if claims.expires_at < ctx.clock.now() {"
+    }
+  ],
+  "expect": [
+    "src/auth.rs:",
+    "pub fn rotate_token",
+    "pub fn check_expiry",
+    "search again for raw lines"
+  ]
+}

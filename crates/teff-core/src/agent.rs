@@ -1,0 +1,1798 @@
+//! The step loop: model call, tool calls, results, repeat until a response has no tool call.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+use teff_provider::fallback::ModelKey;
+use teff_provider::{
+    Message, ModelEntry, Part, ProviderError, Role as MsgRole, StopReason, StreamEvent, ToolChoice, Usage,
+};
+use teff_store::{new_id, now_ms, rows};
+
+use crate::agents::{self, Access, EffectiveAgent};
+use crate::context::{
+    Context, DynamicSection, Prefix, RequestParams, SessionInfo, TurnInfo, date_utc, rfc3339,
+};
+use crate::engine::{EngineError, Shared, TurnIo, tool_specs, wait_cancel};
+use crate::facts::{Fact, FactKind, codec};
+use crate::hooks::{HookDecision, HookEvent};
+use crate::models::PickError;
+use crate::permission::{Approval, PermissionRequest, Verdict};
+use crate::protocol::{
+    ActivityPhase, ApprovalDecision, CallId, Event, Role, SessionId, TextKind, ToolStatus,
+};
+use crate::session::Approvals;
+use crate::tool::{ActionError, AgentInfo, Method, Tool, ToolCx, ToolOutput, WriteSet};
+
+/// Model calls allowed in one `run`; the next one is an error.
+pub const MAX_MODEL_CALLS: u32 = 60;
+/// Consecutive error results of one tool allowed before the turn stops.
+pub const MAX_REPEAT_FAILURES: u32 = 8;
+/// Share of free text between tool calls above which the next turn gets a reminder.
+pub const NARRATION_LIMIT: f64 = 0.25;
+/// How long a tool may ignore an interrupt before its call is abandoned.
+pub const CANCEL_GRACE: Duration = Duration::from_secs(2);
+
+const REMINDER: &str = "Reminder: last turn had too much text between tool calls. Skip preambles and \
+    restating output; report only findings, errors and caveats.";
+
+pub struct AgentSpec {
+    pub role: Role,
+    pub info: AgentInfo,
+    pub session: SessionId,
+    pub agent: Option<crate::protocol::AgentId>,
+    pub write_set: Option<Arc<WriteSet>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct AgentOutcome {
+    /// The final response text.
+    pub text: String,
+    pub stop: StopReason,
+    pub model_calls: u32,
+    pub tool_calls: u32,
+    pub usage: Usage,
+    pub cancelled: bool,
+}
+
+/// Counters of one turn, written as the `turn` fact.
+#[derive(Clone, Debug, Default)]
+pub struct TurnStats {
+    pub model_calls: u32,
+    pub tool_calls: u32,
+    pub narration_chars: u64,
+    pub stripped_chars: u64,
+    pub continued: u32,
+    pub finding_chars: u64,
+    pub duplicate_reads: u32,
+    pub failed_edits: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct LastCall {
+    pub model: ModelKey,
+    pub window: u64,
+    pub usage: Usage,
+}
+
+/// Texts queued for an agent's next model call; cloned to whoever talks to the agent.
+#[derive(Clone, Default)]
+pub struct InboxSender(Arc<Mutex<Vec<String>>>);
+
+impl InboxSender {
+    pub fn send(&self, text: String) {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).push(text);
+    }
+
+    /// Everything queued, oldest first; the queue is emptied.
+    pub fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+}
+
+pub struct Agent {
+    spec: AgentSpec,
+    shared: Arc<Shared>,
+    context: Context,
+    tools: Vec<Arc<dyn Tool>>,
+    /// The turn the message sequence counter belongs to, and the next sequence number.
+    seq_turn: u32,
+    next_seq: u32,
+    /// Turn-part sections rendered for this turn.
+    rendered_turn: Option<u32>,
+    turn_sections: Vec<(DynamicSection, String)>,
+    refresh_parts: bool,
+    hook_ctx: Vec<String>,
+    reminder_now: bool,
+    remind_next: bool,
+    context_used: f32,
+    last_call: Option<LastCall>,
+    stats: TurnStats,
+    failed_tool: String,
+    repeat_failures: u32,
+    failure_turn: u32,
+    cache_misses: crate::cache::MissTracker,
+    inbox: InboxSender,
+    /// Independent review: a model other than this one answers when the role has another.
+    avoid: Option<ModelKey>,
+    /// The agent entry's access and caps; the defaults keep v0.1.
+    access: Option<Arc<Access>>,
+    limits: Limits,
+    /// A malformed `agents.<role>` entry of this agent: it does not run until the entry is fixed.
+    config_error: Option<String>,
+}
+
+/// What one agent entry caps: model calls per run, and the spend over the agent's life.
+#[derive(Clone, Debug)]
+struct Limits {
+    max_turns: u32,
+    budget_usd: Option<f64>,
+    budget_tokens: Option<u64>,
+    spent_usd: f64,
+    spent_tokens: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits { max_turns: MAX_MODEL_CALLS, budget_usd: None, budget_tokens: None, spent_usd: 0.0, spent_tokens: 0 }
+    }
+}
+
+impl Limits {
+    fn of(entry: &EffectiveAgent) -> Self {
+        Limits { max_turns: entry.max_turns, budget_usd: entry.budget_usd, budget_tokens: entry.budget_tokens, ..Limits::default() }
+    }
+
+    /// Budgets cap one run: the spend starts again with each run and follow-up.
+    fn reset(&mut self) {
+        self.spent_usd = 0.0;
+        self.spent_tokens = 0;
+    }
+
+    /// Which budget is spent, if one is.
+    fn exceeded(&self) -> Option<String> {
+        if let Some(cap) = self.budget_usd.filter(|c| self.spent_usd >= *c) {
+            return Some(format!("budget_usd {cap} reached (spent {:.4})", self.spent_usd));
+        }
+        self.budget_tokens
+            .filter(|c| self.spent_tokens >= *c)
+            .map(|cap| format!("budget_tokens {cap} reached (used {})", self.spent_tokens))
+    }
+}
+
+struct Reply {
+    parts: Vec<Part>,
+    text: String,
+    calls: Vec<(String, String, Value)>,
+    usage: Option<Usage>,
+    stop: StopReason,
+    served: Option<String>,
+    key: ModelKey,
+    entry: ModelEntry,
+    latency_ms: u64,
+    ttft_ms: Option<u64>,
+    retries: u32,
+    cancelled: bool,
+}
+
+enum Next {
+    Reply(Box<Reply>),
+    Cancelled,
+    /// The error is reported; the turn ends.
+    Failed,
+}
+
+struct CallDone {
+    part: Part,
+    hook_ctx: Vec<String>,
+    output: Option<ToolOutput>,
+    mutating: bool,
+}
+
+impl Agent {
+    /// `prefix.tools` is replaced by the specs of `tools`.
+    pub fn new(spec: AgentSpec, mut prefix: Prefix, tools: Vec<Arc<dyn Tool>>, shared: Arc<Shared>) -> Self {
+        // The session's own agent and a workflow task agent run under the entry of their role; a
+        // manager-spawned subagent (it has an id) gets its entry from the manager.
+        let mut config_error = None;
+        let own = spec
+            .agent
+            .is_none()
+            .then(|| {
+                let name = crate::engine::enum_str(&spec.role);
+                let resolved = agents::resolve(&name, &shared.settings).and_then(|entry| agents::def_of(&name, &shared.settings).map(|def| (entry, def)));
+                match resolved {
+                    Ok((entry, Some(def))) => Some((Access::enforced(&entry, Some(&def), spec.info.depth).map(Arc::new), Limits::of(&entry))),
+                    Ok((_, None)) => None,
+                    Err(e) => {
+                        config_error = Some(e.to_string());
+                        None
+                    }
+                }
+            })
+            .flatten();
+        let (access, limits) = own.unwrap_or((None, Limits::default()));
+        let tools = match &access {
+            Some(a) => crate::tools::narrow(tools, a),
+            None => tools,
+        };
+        prefix.tools = tool_specs(&tools);
+        let mut context = Context::new(prefix);
+        context.set_harness(shared.harness.clone());
+        Agent {
+            spec,
+            shared,
+            context,
+            tools,
+            seq_turn: 0,
+            next_seq: 0,
+            rendered_turn: None,
+            turn_sections: Vec::new(),
+            refresh_parts: false,
+            hook_ctx: Vec::new(),
+            reminder_now: false,
+            remind_next: false,
+            context_used: 0.0,
+            last_call: None,
+            stats: TurnStats::default(),
+            failed_tool: String::new(),
+            repeat_failures: 0,
+            failure_turn: 0,
+            cache_misses: crate::cache::MissTracker::new(),
+            inbox: InboxSender::default(),
+            avoid: None,
+            access,
+            limits,
+            config_error,
+        }
+    }
+
+    /// Runs the agent under a spawned entry: its enforced access (tools are already narrowed) and caps.
+    pub(crate) fn set_entry(&mut self, entry: &EffectiveAgent, access: Option<Arc<Access>>) {
+        self.access = access;
+        self.limits = Limits::of(entry);
+    }
+
+    fn spend(&mut self, usage: &Usage, key: &ModelKey) {
+        self.limits.spent_tokens += usage.input + usage.cache_read + usage.cache_write + usage.output;
+        self.limits.spent_usd += usage.cost_usd.or_else(|| self.shared.models.price(key, usage)).unwrap_or(0.0);
+    }
+
+    pub fn inbox(&self) -> InboxSender {
+        self.inbox.clone()
+    }
+
+    pub fn avoid_model(&mut self, key: ModelKey) {
+        self.avoid = Some(key);
+    }
+
+    pub fn role(&self) -> Role {
+        self.spec.role
+    }
+
+    pub fn session(&self) -> &SessionId {
+        &self.spec.session
+    }
+
+    pub fn context(&self) -> &Context {
+        &self.context
+    }
+
+    pub fn context_mut(&mut self) -> &mut Context {
+        &mut self.context
+    }
+
+    /// Fraction of the model's window used by the last call.
+    pub fn context_used(&self) -> f32 {
+        self.context_used
+    }
+
+    pub fn last_call(&self) -> Option<&LastCall> {
+        self.last_call.as_ref()
+    }
+
+    pub fn stats(&self) -> &TurnStats {
+        &self.stats
+    }
+
+    /// Rebuilds blocks 1 to 4 from the current parts and the providers' tool list. One cache
+    /// miss, accepted.
+    pub fn rebuild_prefix(&mut self, s: &SessionInfo) {
+        let (tools, _) = self.shared.tools_for(&self.spec.info);
+        let prefix = self.shared.prefix_for(s, &tools);
+        self.tools = tools;
+        self.context.replace_prefix(prefix);
+    }
+
+    /// Appends a message to the history and the store; returns the stored message id.
+    pub fn push_message(&mut self, turn: u32, mut msg: Message) -> Result<String, EngineError> {
+        for part in &mut msg.parts {
+            if let Part::Image(image) = part {
+                image.sha256 = teff_store::blobs::put(&self.shared.db, &self.shared.folder, &image.data)?;
+            }
+        }
+        if self.seq_turn != turn {
+            self.seq_turn = turn;
+            self.next_seq = 0;
+        }
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        let id = new_id();
+        let (role, content) = match msg.role {
+            MsgRole::User => ("user", join_text(&msg.parts)),
+            MsgRole::Assistant => ("assistant", join_text(&msg.parts)),
+            MsgRole::Tool => ("tool", join_results(&msg.parts)),
+        };
+        let row = rows::Message {
+            id: id.clone(),
+            session_id: self.spec.session.0.clone(),
+            turn: i64::from(turn),
+            seq: i64::from(seq),
+            role: role.into(),
+            content: (!content.is_empty()).then_some(content),
+            blocks: Some(codec::to_blocks(&msg.parts)),
+            tokens: None,
+            created_at: now_ms(),
+        };
+        self.shared.db.submit(move |tx| rows::insert_message(tx, &row));
+        self.context.push(msg);
+        Ok(id)
+    }
+
+    /// Replaces the history with `history` loaded from the store (resume). Nothing is written.
+    pub fn restore_history(&mut self, history: Vec<Message>) {
+        for m in history {
+            self.context.push(m);
+        }
+    }
+
+    /// One model request with no tool use, stored as the session's turn: the check that a new
+    /// orchestrator answers. Returns the reply text; any failure is an error, nothing retries.
+    pub async fn probe(&mut self, prompt: &str, io: &TurnIo) -> Result<String, EngineError> {
+        if let Some(message) = &self.config_error {
+            return Err(EngineError::Build(message.clone()));
+        }
+        let turn = io.turn();
+        self.push_message(turn, Message::user(prompt.to_string()))?;
+        let picked = match self.shared.models.pick(self.spec.role) {
+            Ok(p) => p,
+            Err(PickError::NoModel { hint, .. }) => return Err(EngineError::Build(hint)),
+            Err(PickError::Exhausted { .. }) => {
+                return Err(EngineError::Internal("every model is rate limited".into()));
+            }
+        };
+        for guard in &self.shared.call_guards {
+            guard.before_model_call(&self.spec.session, &picked, &self.shared.settings, io).await.map_err(EngineError::Internal)?;
+        }
+        self.context.set_dynamic(self.dynamic());
+        let mut req = self.context.request(&RequestParams {
+            model: picked.key.model.clone(),
+            max_output: crate::output::role_max_output(
+                &self.shared.settings.workflow.output,
+                self.spec.role,
+                catalogue_max_output(picked.entry.max_output),
+            ),
+            effort: picked.effort,
+            parallel_tools: None,
+            session: Some(self.spec.session.0.clone()),
+        });
+        req.tool_choice = ToolChoice::None;
+        let policy = self.shared.models.cache_policy(self.spec.role);
+        crate::cache::shape(&mut req, &policy, &picked.entry);
+        let mode = self.shared.models.cache_mode(&picked.key, &picked.entry);
+        let min = policy.min_prefix_tokens.unwrap_or_else(|| teff_provider::cache::min_prefix(&picked.entry));
+        self.cache_misses.before(&req, self.context.epoch(), mode, &policy, min);
+        let started = Instant::now();
+        let stream = match picked.provider.stream(&req).await {
+            Ok(s) => s,
+            Err(e) => {
+                let _ = self.provider_failure(io, &picked.key, &e, (0, started)).await;
+                return Err(e.into());
+            }
+        };
+        match self.consume(io, stream, started).await {
+            Consumed::Done(mut reply) => {
+                reply.key = picked.key;
+                reply.entry = picked.entry;
+                self.record_usage(io, &reply).await;
+                if !reply.parts.is_empty() {
+                    let msg = Message { role: MsgRole::Assistant, parts: reply.parts.clone() };
+                    self.push_message(turn, msg)?;
+                }
+                Ok(reply.text)
+            }
+            Consumed::Cancelled(_) => Err(EngineError::Cancelled),
+            Consumed::Error(e) => {
+                let _ = self.provider_failure(io, &picked.key, &e, (0, started)).await;
+                Err(e.into())
+            }
+        }
+    }
+
+    /// Continues the stored message numbering of another agent on the same session.
+    pub(crate) fn continue_seq_from(&mut self, other: &Agent) {
+        self.seq_turn = other.seq_turn;
+        self.next_seq = other.next_seq;
+    }
+
+    pub(crate) fn reset_repeat_failures(&mut self) {
+        self.failed_tool.clear();
+        self.repeat_failures = 0;
+    }
+
+    pub async fn run(&mut self, prompt: String, io: &TurnIo) -> Result<AgentOutcome, EngineError> {
+        if let Some(message) = &self.config_error {
+            return Err(EngineError::Build(message.clone()));
+        }
+        self.limits.reset();
+        let turn = io.turn();
+        if self.failure_turn != turn {
+            self.reset_repeat_failures();
+            self.failure_turn = turn;
+        }
+        self.render_turn_parts(turn, &prompt, io).await;
+        let mut message = Message::user(prompt);
+        if self.spec.info.depth == 0 {
+            message.parts.extend(io.take_images().into_iter().map(Part::Image));
+        }
+        let mut image_message = if message.parts.iter().any(|p| matches!(p, Part::Image(_))) {
+            Some(message)
+        } else {
+            self.push_message(turn, message)?;
+            None
+        };
+
+        let mut outcome = AgentOutcome {
+            text: String::new(),
+            stop: StopReason::EndTurn,
+            model_calls: 0,
+            tool_calls: 0,
+            usage: Usage::default(),
+            cancelled: false,
+        };
+        let mut continue_done = 0;
+        let mut end_next = false;
+        loop {
+            let mut end_after_reply = end_next;
+            if io.cancelled() {
+                outcome.cancelled = true;
+                break;
+            }
+            if outcome.model_calls >= self.limits.max_turns {
+                return Err(EngineError::CapReached(self.limits.max_turns));
+            }
+            if let Some(why) = self.limits.exceeded() {
+                let line = format!("stopped: {why}; the work so far is kept");
+                io.emit(Event::Status {
+                    role: self.spec.role,
+                    task: None,
+                    verb: "stopped:".into(),
+                    target: why.clone(),
+                    reason: None,
+                }).await;
+                let mut fact = Fact::new(FactKind::Hook);
+                fact.tool = Some("turn_stop".into());
+                fact.detail = Some(json!({ "reason": "budget", "detail": why }));
+                self.shared.facts.record(&self.spec.session, turn, fact);
+                outcome.stop = StopReason::Other("budget".into());
+                outcome.text = if outcome.text.is_empty() { line } else { format!("{}
+{line}", outcome.text) };
+                break;
+            }
+            let queued = if image_message.is_none() { self.inbox.take() } else { Vec::new() };
+            if !queued.is_empty() {
+                // The reply answers new user input, so its calls run.
+                end_next = false;
+                end_after_reply = false;
+                continue_done = 0;
+                outcome.text.clear();
+                let lines: Vec<String> = queued.iter().map(|t| format!("message from the user: {t}")).collect();
+                self.push_message(turn, Message::user(lines.join("
+")))?;
+            }
+            let reply = match self.call_model(io, &mut image_message).await {
+                Next::Reply(r) => r,
+                Next::Cancelled => {
+                    outcome.cancelled = true;
+                    break;
+                }
+                Next::Failed => {
+                    outcome.stop = StopReason::Other("error".into());
+                    break;
+                }
+            };
+            outcome.model_calls += 1;
+            self.stats.model_calls += 1;
+            let reply = *reply;
+            let has_calls = !reply.calls.is_empty();
+            let chars = reply.text.chars().count() as u64;
+            if has_calls {
+                self.stats.narration_chars += chars;
+            } else {
+                self.stats.finding_chars += chars;
+            }
+            if let Some(u) = &reply.usage {
+                add_usage(&mut outcome.usage, u);
+                self.spend(u, &reply.key);
+            }
+            self.record_usage(io, &reply).await;
+
+            if has_calls {
+                continue_done = 0;
+                outcome.text.clear();
+            }
+            let (parts, stripped) = crate::output::strip_narration(
+                &reply.parts,
+                has_calls,
+                &self.shared.settings.workflow.output,
+            );
+            self.stats.stripped_chars += stripped;
+            let msg_id = if parts.is_empty() {
+                String::new()
+            } else {
+                self.push_message(
+                    turn,
+                    Message {
+                        role: MsgRole::Assistant,
+                        parts,
+                    },
+                )?
+            };
+            if !has_calls {
+                outcome.text.push_str(&reply.text);
+                outcome.stop = reply.stop;
+                outcome.cancelled = reply.cancelled || io.cancelled();
+                if outcome.stop == StopReason::MaxTokens && !outcome.cancelled {
+                    if crate::output::continue_allowed(
+                        &self.shared.settings.workflow.output,
+                        self.spec.role,
+                        continue_done,
+                    ) {
+                        self.push_message(turn, Message::user(crate::output::CONTINUE_TEXT))?;
+                        continue_done += 1;
+                        self.stats.continued += 1;
+                        continue;
+                    }
+                    io.emit(Event::Status {
+                        role: self.spec.role,
+                        task: None,
+                        verb: "cut".into(),
+                        target: "reply reached the output cap".into(),
+                        reason: None,
+                    }).await;
+                }
+                break;
+            }
+
+            if end_after_reply && !reply.cancelled {
+                let results = reply.calls.into_iter()
+                    .map(|(id, _, _)| Part::ToolResult {
+                        id,
+                        content: "not run: the gate checks the plan now".into(),
+                        is_error: true,
+                    })
+                    .collect();
+                self.push_message(turn, Message { role: MsgRole::Tool, parts: results })?;
+                let mut fact = Fact::new(FactKind::Hook);
+                fact.tool = Some("turn_stop".into());
+                fact.detail = Some(json!({ "reason": "plan_recorded" }));
+                self.shared.facts.record(&self.spec.session, turn, fact);
+                outcome.stop = StopReason::Other("plan_recorded".into());
+                outcome.cancelled = reply.cancelled || io.cancelled();
+                break;
+            }
+
+            let mut results = Vec::with_capacity(reply.calls.len());
+            let mut cancelled = reply.cancelled;
+            let mut plan_end = None;
+            let mut halted: Option<crate::contract::Halt> = None;
+            for (id, name, input) in reply.calls {
+                if halted.is_some() {
+                    results.push(Part::ToolResult {
+                        id,
+                        content: "not run: stopped after unapproved deviations".into(),
+                        is_error: true,
+                    });
+                    continue;
+                }
+                let limit = self.tools.iter()
+                    .find(|t| t.def().name == self.failed_tool)
+                    .and_then(|t| t.repeat_limit())
+                    .unwrap_or(MAX_REPEAT_FAILURES);
+                if self.repeat_failures == limit {
+                    // Pair every pending call so a subsequent turn can reuse this history.
+                    results.push(Part::ToolResult {
+                        id,
+                        content: "not run: repeated tool failures".into(),
+                        is_error: true,
+                    });
+                    continue;
+                }
+                if cancelled || io.cancelled() {
+                    cancelled = true;
+                    results.push(cancelled_result(&id));
+                    continue;
+                }
+                let done = self.exec_call(io, &msg_id, id, name.clone(), input).await;
+                halted = self.halt_verdict();
+                outcome.tool_calls += 1;
+                self.stats.tool_calls += 1;
+                self.hook_ctx.extend(done.hook_ctx);
+                if let Some(out) = &done.output {
+                    if matches!(&out.compression, Some(c) if c.method == Method::Pointer) {
+                        self.stats.duplicate_reads += 1;
+                    }
+                    if name == "edit" && out.status == ToolStatus::Failed {
+                        self.stats.failed_edits += 1;
+                    }
+                    if name == "plan" {
+                        plan_end = Some(out.end_run);
+                    }
+                }
+                if matches!(&done.part, Part::ToolResult { is_error: true, .. }) {
+                    self.repeat_failures = if self.failed_tool == name {
+                        self.repeat_failures + 1
+                    } else {
+                        1
+                    };
+                    self.failed_tool = name;
+                } else if name == self.failed_tool || done.mutating {
+                    self.repeat_failures = 0;
+                    self.failed_tool.clear();
+                }
+                results.push(done.part);
+            }
+            // The last plan result of the batch decides; a later taskless plan reopens the run.
+            if let Some(end) = plan_end {
+                end_next = end;
+            }
+            self.push_message(
+                turn,
+                Message {
+                    role: MsgRole::Tool,
+                    parts: results,
+                },
+            )?;
+            if let Some(halt) = halted {
+                self.apply_halt(io, turn, &halt).await;
+                if self.spec.agent.is_some() {
+                    outcome.cancelled = true;
+                } else {
+                    outcome.stop = StopReason::Other("deviation".into());
+                    outcome.text = halt.summary();
+                }
+                break;
+            }
+            if cancelled {
+                outcome.cancelled = true;
+                break;
+            }
+            let limit = self.tools.iter()
+                .find(|t| t.def().name == self.failed_tool)
+                .and_then(|t| t.repeat_limit())
+                .unwrap_or(MAX_REPEAT_FAILURES);
+            if self.repeat_failures == limit {
+                let target = format!("{} failed {limit} times in a row", self.failed_tool);
+                let line = format!("stopped: {target}");
+                io.emit(Event::Status {
+                    role: self.spec.role,
+                    task: None,
+                    verb: "stopped:".into(),
+                    target,
+                    reason: None,
+                }).await;
+                let mut fact = Fact::new(FactKind::Hook);
+                fact.tool = Some("turn_stop".into());
+                fact.detail = Some(json!({
+                    "reason": "repeated_failure", "tool": self.failed_tool, "count": limit,
+                }));
+                self.shared.facts.record(&self.spec.session, turn, fact);
+                if self.spec.agent.is_some() {
+                    return Err(EngineError::Internal(line));
+                }
+                outcome.stop = StopReason::Other("repeated_failure".into());
+                outcome.text = line;
+                break;
+            }
+        }
+        Ok(outcome)
+    }
+
+    /// Writes the `turn` fact, decides next turn's reminder and resets the counters.
+    pub fn finish_turn(&mut self, turn: u32, aborted: bool) {
+        self.reset_repeat_failures();
+        self.failure_turn = 0;
+        let s = std::mem::take(&mut self.stats);
+        let total = s.narration_chars + s.finding_chars;
+        let ratio = if total == 0 { 0.0 } else { s.narration_chars as f64 / total as f64 };
+        let budget = self.shared.settings.workflow.output.narration_chars;
+        self.remind_next = ratio > NARRATION_LIMIT
+            || (budget > 0 && s.narration_chars > u64::from(budget));
+        let mut fact = Fact::new(FactKind::Turn);
+        fact.detail = Some(json!({
+            "model_calls": s.model_calls,
+            "tool_calls": s.tool_calls,
+            "narration_chars": s.narration_chars,
+            "stripped_chars": s.stripped_chars,
+            "continued": s.continued,
+            "finding_chars": s.finding_chars,
+            "duplicate_reads": s.duplicate_reads,
+            "failed_edits": s.failed_edits,
+            "aborted": aborted,
+        }));
+        self.shared.facts.record(&self.spec.session, turn, fact);
+    }
+
+    // -----------------------------------------------------------------------------------
+    // Dynamic block
+
+    /// The next `run` in this turn renders the turn-part sections again; hook context and reminder stay.
+    pub fn refresh_turn_parts(&mut self) {
+        self.refresh_parts = true;
+    }
+
+    async fn render_turn_parts(&mut self, turn: u32, prompt: &str, io: &TurnIo) {
+        let refresh = std::mem::take(&mut self.refresh_parts);
+        if self.rendered_turn == Some(turn) {
+            if !refresh {
+                return;
+            }
+        } else {
+            self.rendered_turn = Some(turn);
+            self.hook_ctx = io.hook_context();
+            self.reminder_now = std::mem::take(&mut self.remind_next);
+        }
+        let info = TurnInfo {
+            write_set: self.spec.write_set.is_some(),
+            session: self.spec.session.clone(),
+            turn,
+            role: self.spec.role,
+            prompt: prompt.to_string(),
+            context_used: self.context_used,
+        };
+        let mut sections: BTreeMap<DynamicSection, Vec<String>> = BTreeMap::new();
+        for part in &self.shared.turn_parts {
+            if let Some(text) = part.render(&info).await.filter(|t| !t.is_empty()) {
+                sections.entry(part.section()).or_default().push(text);
+            }
+        }
+        self.turn_sections = sections
+            .into_iter()
+            .map(|(s, v)| (s, v.join("\n")))
+            .collect();
+    }
+
+    fn dynamic(&self) -> Vec<(DynamicSection, String)> {
+        let mut sections: BTreeMap<DynamicSection, Vec<String>> = BTreeMap::new();
+        for (s, t) in &self.turn_sections {
+            sections.entry(*s).or_default().push(t.clone());
+        }
+        if !self.hook_ctx.is_empty() {
+            sections
+                .entry(DynamicSection::Hooks)
+                .or_default()
+                .splice(0..0, self.hook_ctx.iter().cloned());
+        }
+        if self.reminder_now {
+            sections.entry(DynamicSection::Reminder).or_default().push(REMINDER.into());
+        }
+        sections.entry(DynamicSection::Clock).or_default().push(format!(
+            "date {} · context {}%",
+            date_utc(SystemTime::now()),
+            (self.context_used * 100.0).round() as u32
+        ));
+        sections.into_iter().map(|(s, v)| (s, v.join("\n"))).collect()
+    }
+
+    // -----------------------------------------------------------------------------------
+    // Model call
+
+    async fn call_model(&mut self, io: &TurnIo, image_message: &mut Option<Message>) -> Next {
+        let mut retries = 0u32;
+        loop {
+            if io.cancelled() {
+                return Next::Cancelled;
+            }
+            let pick = match &self.avoid {
+                Some(key) => self.shared.models.pick_avoiding(self.spec.role, key),
+                None => self.shared.models.pick(self.spec.role),
+            };
+            let picked = match pick {
+                Ok(p) => p,
+                Err(PickError::NoModel { hint, .. }) => {
+                    self.report_error(io, "provider", Some("no_model"), &hint, Value::Null).await;
+                    return Next::Failed;
+                }
+                Err(PickError::Exhausted { until }) => {
+                    io.emit(Event::Paused {
+                        reason: "every model is rate limited".into(),
+                        until: Some(rfc3339(until)),
+                    })
+                    .await;
+                    let wait = until.duration_since(SystemTime::now()).unwrap_or(Duration::ZERO);
+                    let mut cancel = io.cancel_rx();
+                    tokio::select! {
+                        () = tokio::time::sleep(wait) => {}
+                        () = wait_cancel(&mut cancel) => return Next::Cancelled,
+                    }
+                    io.emit(Event::Resumed).await;
+                    continue;
+                }
+            };
+            if image_message.is_some() && !picked.entry.caps.image_input {
+                self.report_error(io, "provider", Some("no_image_input"), &format!(
+                    "{} does not take images; /model shows the models that do (img column)", picked.key
+                ), Value::Null).await;
+                return Next::Failed;
+            }
+            if let Some(message) = image_message.take()
+                && let Err(error) = self.push_message(io.turn(), message)
+            {
+                self.report_error(io, "store", None, &error.to_string(), Value::Null).await;
+                return Next::Failed;
+            }
+            for guard in &self.shared.call_guards {
+                if let Err(reason) = guard.before_model_call(&self.spec.session, &picked, &self.shared.settings, io).await {
+                    self.report_error(io, "guard", None, &reason, Value::Null).await;
+                    return Next::Failed;
+                }
+                if io.cancelled() {
+                    return Next::Cancelled;
+                }
+            }
+            self.context.set_dynamic(self.dynamic());
+            let mut req = self.context.request(&RequestParams {
+                model: picked.key.model.clone(),
+                max_output: crate::output::role_max_output(
+                    &self.shared.settings.workflow.output,
+                    self.spec.role,
+                    catalogue_max_output(picked.entry.max_output),
+                ),
+                effort: picked.effort,
+                parallel_tools: picked.entry.caps.parallel_tools.then_some(true),
+                session: Some(self.spec.session.0.clone()),
+            });
+            let policy = self.shared.models.cache_policy(self.spec.role);
+            if !picked.entry.caps.image_input {
+                for part in req.messages.iter_mut().flat_map(|m| &mut m.parts) {
+                    if let Part::Image(image) = part {
+                        *part = Part::Text(format!(
+                            "[image {} omitted: model has no image input]",
+                            image.sha256.chars().take(8).collect::<String>()
+                        ));
+                    }
+                }
+            }
+            crate::cache::shape(&mut req, &policy, &picked.entry);
+            let mode = self.shared.models.cache_mode(&picked.key, &picked.entry);
+            let min = policy
+                .min_prefix_tokens
+                .unwrap_or_else(|| teff_provider::cache::min_prefix(&picked.entry));
+            self.cache_misses.before(&req, self.context.epoch(), mode, &policy, min);
+            self.phase(io, ActivityPhase::Thinking, None).await;
+            let started = Instant::now();
+            let stream = match picked.provider.stream(&req).await {
+                Ok(s) => s,
+                Err(e) => match self.provider_failure(io, &picked.key, &e, (retries, started)).await {
+                    Failure::Retry => {
+                        retries += 1;
+                        self.phase(io, ActivityPhase::Retrying, None).await;
+                        continue;
+                    }
+                    Failure::End => return Next::Failed,
+                },
+            };
+            match self.consume(io, stream, started).await {
+                Consumed::Done(mut reply) => {
+                    reply.key = picked.key;
+                    reply.entry = picked.entry;
+                    reply.retries = retries;
+                    return Next::Reply(Box::new(reply));
+                }
+                Consumed::Cancelled(mut reply) => {
+                    reply.key = picked.key;
+                    reply.entry = picked.entry;
+                    reply.retries = retries;
+                    reply.cancelled = true;
+                    return if reply.parts.is_empty() {
+                        self.record_usage(io, &reply).await;
+                        Next::Cancelled
+                    } else {
+                        Next::Reply(Box::new(reply))
+                    };
+                }
+                Consumed::Error(e) => match self.provider_failure(io, &picked.key, &e, (retries, started)).await {
+                    Failure::Retry => {
+                        retries += 1;
+                        self.phase(io, ActivityPhase::Retrying, None).await;
+                        continue;
+                    }
+                    Failure::End => return Next::Failed,
+                },
+            }
+        }
+    }
+
+    /// The working indicator's phase. A subagent's work shows as the session `Orchestrating`.
+    async fn phase(&self, io: &TurnIo, phase: ActivityPhase, detail: Option<String>) {
+        if self.spec.agent.is_some() {
+            io.activity(ActivityPhase::Orchestrating, None).await;
+        } else {
+            io.activity(phase, detail).await;
+        }
+    }
+
+    async fn provider_failure(
+        &self,
+        io: &TurnIo,
+        key: &ModelKey,
+        e: &ProviderError,
+        (retries, started): (u32, Instant),
+    ) -> Failure {
+        if matches!(e, ProviderError::RateLimited { .. } | ProviderError::QuotaExhausted { .. }) {
+            self.shared.models.report(key, e);
+            return Failure::Retry;
+        }
+        let code = match e {
+            ProviderError::Auth => "auth",
+            ProviderError::ContextTooLong => "context_too_long",
+            ProviderError::BadRequest { .. } => "bad_request",
+            ProviderError::Server { .. } => "server",
+            ProviderError::Network { .. } => "network",
+            ProviderError::Decode { .. } => "decode",
+            ProviderError::RateLimited { .. } | ProviderError::QuotaExhausted { .. } => "limit",
+        };
+        let row = rows::Usage {
+            id: new_id(),
+            session_id: self.spec.session.0.clone(),
+            turn: i64::from(io.turn()),
+            provider: key.provider.clone(),
+            model_requested: key.model.clone(),
+            latency_ms: Some(started.elapsed().as_millis() as i64),
+            created_at: now_ms(),
+            agent_type: Some(crate::stats::role_name(self.spec.role).into()),
+            outcome: "failed".into(),
+            error_kind: Some(code.into()),
+            retries: i64::from(retries),
+            fallback: self.shared.models.is_fallback(self.spec.role, key),
+            ..rows::Usage::default()
+        };
+        self.shared.db.submit(move |tx| rows::insert_usage(tx, &row));
+        self.report_error(io, "provider", Some(code), &format!("{key}: {e}"), json!({"model": key.to_string()}))
+            .await;
+        Failure::End
+    }
+
+    /// An `errors` row and an `Event::Error`.
+    async fn report_error(&self, io: &TurnIo, kind: &str, code: Option<&str>, message: &str, context: Value) {
+        let row = rows::ErrorRow {
+            id: new_id(),
+            session_id: Some(self.spec.session.0.clone()),
+            kind: kind.into(),
+            code: code.map(str::to_owned),
+            message: message.into(),
+            context: (!context.is_null()).then(|| context.to_string()),
+            created_at: now_ms(),
+        };
+        self.shared.db.submit(move |tx| rows::insert_error(tx, &row));
+        io.emit(Event::Error {
+            message: message.into(),
+        })
+        .await;
+    }
+
+    async fn consume(&self, io: &TurnIo, mut stream: teff_provider::EventStream, started: Instant) -> Consumed {
+        let mut asm = Assembly::default();
+        let mut cancel = io.cancel_rx();
+        let mut ttft = None;
+        let outcome = loop {
+            let item = tokio::select! {
+                biased;
+                () = wait_cancel(&mut cancel) => break Ending::Cancelled,
+                item = stream.next() => item,
+            };
+            let ev = match item {
+                None => {
+                    break Ending::Error(ProviderError::Network {
+                        detail: "stream ended before it finished".into(),
+                    });
+                }
+                Some(Err(e)) => break Ending::Error(e),
+                Some(Ok(ev)) => ev,
+            };
+            if ttft.is_none() {
+                ttft = Some(started.elapsed().as_millis() as u64);
+            }
+            match ev {
+                StreamEvent::TextDelta(t) => {
+                    self.phase(io, ActivityPhase::Writing, None).await;
+                    asm.switch_to(io, TextKind::Finding).await;
+                    asm.text.push_str(&t);
+                    io.emit(Event::Text {
+                        kind: TextKind::Finding,
+                        text: t,
+                        done: false,
+                    })
+                    .await;
+                }
+                StreamEvent::ThinkingDelta(t) => {
+                    self.phase(io, ActivityPhase::Thinking, None).await;
+                    asm.switch_to(io, TextKind::Reasoning).await;
+                    asm.thinking_text.push_str(&t);
+                    io.emit(Event::Text {
+                        kind: TextKind::Reasoning,
+                        text: t,
+                        done: false,
+                    })
+                    .await;
+                }
+                StreamEvent::Thinking(part) => asm.thinking.push(part),
+                StreamEvent::ToolCallStart { index, id, name } => {
+                    asm.calls.insert(index, (id, name, String::new(), false));
+                }
+                StreamEvent::ToolCallArgs { index, fragment } => {
+                    asm.calls.entry(index).or_default().2.push_str(&fragment);
+                }
+                StreamEvent::ToolCallEnd { index } => {
+                    asm.calls.entry(index).or_default().3 = true;
+                }
+                StreamEvent::Usage(u) => asm.usage = Some(u),
+                StreamEvent::Done { stop, model_served } => {
+                    asm.stop = Some(stop);
+                    asm.served = model_served;
+                    break Ending::Done;
+                }
+            }
+        };
+        asm.close(io).await;
+        let latency_ms = started.elapsed().as_millis() as u64;
+        match outcome {
+            Ending::Error(e) => Consumed::Error(e),
+            Ending::Done => Consumed::Done(asm.into_reply(false, latency_ms, ttft)),
+            Ending::Cancelled => Consumed::Cancelled(asm.into_reply(true, latency_ms, ttft)),
+        }
+    }
+
+    async fn record_usage(&mut self, io: &TurnIo, reply: &Reply) {
+        let turn = io.turn();
+        let usage = reply.usage.clone().unwrap_or_default();
+        self.last_call = Some(LastCall {
+            model: reply.key.clone(),
+            window: reply.entry.context,
+            usage: usage.clone(),
+        });
+        let input_side = usage.input + usage.cache_read + usage.cache_write;
+        let cache_miss = reply
+            .usage
+            .as_ref()
+            .and_then(|u| self.cache_misses.after(u, &reply.key, SystemTime::now()))
+            .map(|m| m.as_str());
+        let role = crate::stats::role_name(self.spec.role);
+        let fallback = self.shared.models.is_fallback(self.spec.role, &reply.key);
+        let uncached = |u: &Usage| {
+            let folded = Usage {
+                input: u.input + u.cache_read + u.cache_write,
+                cache_read: 0,
+                cache_write: 0,
+                cost_usd: None,
+                ..u.clone()
+            };
+            self.shared.models.price(&reply.key, &folded)
+        };
+        let mut row = rows::Usage {
+            id: new_id(),
+            session_id: self.spec.session.0.clone(),
+            turn: i64::from(turn),
+            provider: reply.key.provider.clone(),
+            model_requested: reply.key.model.clone(),
+            model_served: reply.served.clone(),
+            latency_ms: Some(reply.latency_ms as i64),
+            created_at: now_ms(),
+            cache_miss: cache_miss.map(str::to_owned),
+            agent_type: Some(role.into()),
+            outcome: if reply.cancelled { "cancelled" } else { "ok" }.into(),
+            retries: i64::from(reply.retries),
+            ttft_ms: reply.ttft_ms.map(|t| t as i64),
+            fallback,
+            ..rows::Usage::default()
+        };
+        if let Some(u) = &reply.usage {
+            let cost = u
+                .cost_usd
+                .or_else(|| self.shared.models.price(&reply.key, u))
+                .unwrap_or(0.0);
+            let window = reply.entry.context;
+            self.context_used = if window > 0 { (input_side as f64 / window as f64) as f32 } else { 0.0 };
+            io.emit(Event::Usage {
+                input: u.input,
+                output: u.output,
+                cache_read: u.cache_read,
+                cache_write: u.cache_write,
+                reasoning: u.reasoning,
+                cost_usd: cost,
+                context_used: self.context_used,
+                model: reply.key.model.clone(),
+            })
+            .await;
+            row.input = u.input as i64;
+            row.output = u.output as i64;
+            row.cache_read = u.cache_read as i64;
+            row.cache_write = u.cache_write as i64;
+            row.reasoning = u.reasoning as i64;
+            row.response_id = u.response_id.clone();
+            row.cache_write_known = u.cache_write_known;
+            row.cost_usd = u.cost_usd.or_else(|| self.shared.models.price(&reply.key, u));
+            row.cost_uncached_usd = uncached(u);
+        }
+        self.shared.db.submit(move |tx| rows::insert_usage(tx, &row));
+        let mut fact = Fact::new(FactKind::Model);
+        fact.tokens_in = Some(input_side);
+        fact.tokens_out = Some(usage.output);
+        fact.detail = Some(json!({
+            "model_served": reply.served,
+            "latency_ms": reply.latency_ms,
+            "ttft_ms": reply.ttft_ms,
+            "retries": reply.retries,
+            "cache_miss": cache_miss,
+        }));
+        self.shared.facts.record(&self.spec.session, turn, fact);
+    }
+
+    // -----------------------------------------------------------------------------------
+    // The call site
+
+    fn tool_cx(&self, io: &TurnIo, call: &CallId) -> ToolCx {
+        ToolCx {
+            session: self.spec.session.clone(),
+            turn: io.turn(),
+            call: call.clone(),
+            role: self.spec.role,
+            agent: self.spec.agent.clone(),
+            root: self.shared.root.clone(),
+            folder: self.shared.folder.clone(),
+            db: self.shared.db.clone(),
+            settings: self.shared.settings.clone(),
+            index: self.shared.index.clone(),
+            write_set: self.spec.write_set.clone(),
+            cancel: io.cancel_rx(),
+            harness: self.shared.harness.clone(),
+            access: self.access.clone(),
+        }
+        .rooted()
+    }
+
+    /// With `main_contract`, the depth-0 agent runs under the contract of the first plan task that has a write set.
+    fn bind_main_contract(&self, turn: u32, cx: &mut ToolCx) -> Option<crate::protocol::AgentId> {
+        #[derive(serde::Deserialize)]
+        struct Task {
+            id: String,
+            #[serde(default)]
+            title: String,
+            #[serde(default)]
+            write_set: Vec<String>,
+            #[serde(default)]
+            verification: Vec<String>,
+            #[serde(default)]
+            commands: Vec<String>,
+        }
+        let settings = &self.shared.settings;
+        // Only the session's own agent: a workflow task agent (depth 1, no id) is not the main agent.
+        if self.spec.agent.is_some() || self.spec.info.depth != 0 || !settings.config.plan.enforce {
+            return None;
+        }
+        let policy = crate::contract::main_policy(settings);
+        if !policy.main_contract {
+            return None;
+        }
+        let book = self.shared.get::<crate::contract::ContractBook>()?;
+        let plan = self.shared.get::<crate::plan_gate::PlanGate>()?.current(&self.spec.session, turn, None)?;
+        // A new plan starts the main agent's deviation counts, refusals and verdict afresh.
+        let id = crate::protocol::AgentId(MAIN_AGENT.into());
+        book.begin_plan(&id, &format!("{}:{turn}:{}:{}", self.spec.session.0, plan.revision, plan.summary));
+        let tasks: Vec<Task> = serde_json::from_value(plan.tasks?).ok()?;
+        let task = tasks.into_iter().find(|t| !t.write_set.is_empty())?;
+        book.replace(crate::contract::Contract {
+            agent: id.clone(),
+            session: self.spec.session.clone(),
+            task: Some(crate::protocol::TaskId(task.id)),
+            intent: task.title.chars().take(400).collect(),
+            write_set: task.write_set,
+            tools: self.tools.iter().map(|t| t.def().name.clone()).collect(),
+            acceptance: task.verification.into_iter().chain(task.commands).collect(),
+            grants: Vec::new(),
+            resolved: None,
+            deviation: Some(policy),
+        });
+        cx.write_set = Some(Arc::new(book.get(&id)?.write_lease()));
+        Some(id)
+    }
+
+    /// The gate's stop or kill verdict for this agent, once.
+    fn halt_verdict(&self) -> Option<crate::contract::Halt> {
+        let id = self.spec.agent.clone().unwrap_or_else(|| crate::protocol::AgentId(MAIN_AGENT.into()));
+        let book = self.shared.get::<crate::contract::ContractBook>()?;
+        let halt = book.halted(&id)?;
+        // A subagent's verdict stays in the book for the run audit; the main agent's ends with its turn.
+        if self.spec.agent.is_none() {
+            book.clear_halt(&id);
+        }
+        Some(halt)
+    }
+
+    /// Hands the verdict to the manager (a subagent) and tells the user; the loop then ends the run.
+    async fn apply_halt(&self, io: &TurnIo, turn: u32, halt: &crate::contract::Halt) {
+        if let Some(id) = &self.spec.agent
+            && let Some(manager) = self.shared.get::<crate::subagents::Manager>()
+        {
+            manager.halt(id, halt.clone());
+        }
+        io.emit(Event::Status {
+            role: self.spec.role,
+            task: None,
+            verb: if halt.kill { "killed:" } else { "stopped:" }.into(),
+            target: halt.why.clone(),
+            reason: None,
+        })
+        .await;
+        let mut fact = Fact::new(FactKind::Hook);
+        fact.tool = Some("turn_stop".into());
+        fact.detail = Some(json!({ "reason": "deviation", "detail": halt.summary() }));
+        self.shared.facts.record(&self.spec.session, turn, fact);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn log_call(
+        &self,
+        turn: u32,
+        msg_id: &str,
+        name: &str,
+        input: &Value,
+        out: Option<&ToolOutput>,
+        status: ToolStatus,
+        approval: Option<&str>,
+        duration: Duration,
+        content: &str,
+    ) {
+        let row = rows::ToolCall {
+            id: new_id(),
+            session_id: self.spec.session.0.clone(),
+            message_id: (!msg_id.is_empty()).then(|| msg_id.to_string()),
+            turn: i64::from(turn),
+            tool: name.to_string(),
+            server: None,
+            input: input.to_string(),
+            output: Some(content.to_string()),
+            blob: out.and_then(|o| o.compression.as_ref()).and_then(|c| c.blob.clone()),
+            status: crate::engine::enum_str(&status),
+            approval: approval.map(str::to_owned),
+            exit_code: out.and_then(|o| o.exit_code).map(i64::from),
+            duration_ms: Some(duration.as_millis() as i64),
+            created_at: now_ms(),
+        };
+        self.shared.db.submit(move |tx| rows::insert_tool_call(tx, &row));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn denied(
+        &self,
+        io: &TurnIo,
+        msg_id: &str,
+        id: &str,
+        name: &str,
+        target: &str,
+        input: &Value,
+        started: Instant,
+        reason: String,
+        ctx: Vec<String>,
+    ) -> CallDone {
+        io.emit(Event::Denied {
+            action: target.to_string(),
+            reason: reason.clone(),
+        })
+        .await;
+        let text = format!("denied: {reason}");
+        self.log_call(io.turn(), msg_id, name, input, None, ToolStatus::Denied, Some("deny"), started.elapsed(), &text);
+        CallDone {
+            part: Part::ToolResult {
+                id: id.to_string(),
+                content: text,
+                is_error: true,
+            },
+            hook_ctx: ctx,
+            output: None,
+            mutating: false,
+        }
+    }
+
+    /// One tool call through the call site: hooks, permission, approval, the call, events,
+    /// the store row and `PostTool` hooks.
+    async fn exec_call(&self, io: &TurnIo, msg_id: &str, id: String, name: String, input: Value) -> CallDone {
+        let turn = io.turn();
+        let call = CallId(id.clone());
+        let started = Instant::now();
+        let fail = |text: String, status: ToolStatus| {
+            self.log_call(turn, msg_id, &name, &input, None, status, None, started.elapsed(), &text);
+            CallDone {
+                part: Part::ToolResult {
+                    id: id.clone(),
+                    content: text,
+                    is_error: true,
+                },
+                hook_ctx: Vec::new(),
+                output: None,
+                mutating: false,
+            }
+        };
+
+        // 1. Unknown tool, or input that is not an object.
+        let Some(tool) = self.tools.iter().find(|t| t.def().name == name).cloned() else {
+            return fail(format!("unknown tool `{name}`"), ToolStatus::Failed);
+        };
+        if !input.is_object() {
+            return fail("tool input must be a JSON object".into(), ToolStatus::Failed);
+        }
+
+        // 2. PreTool hooks.
+        let mut ctx = Vec::new();
+        let pre = self
+            .shared
+            .hooks
+            .fire(&HookEvent::PreTool {
+                session: self.spec.session.clone(),
+                turn,
+                call: call.clone(),
+                role: self.spec.role,
+                tool: name.clone(),
+                input: input.clone(),
+            })
+            .await;
+        ctx.extend(pre.context.clone());
+        let input = pre.input.clone().unwrap_or_else(|| input.clone());
+        let mut cx = self.tool_cx(io, &call);
+        // The deviation gate sees the main agent under its contract id; every other call as itself.
+        let main = self.bind_main_contract(turn, &mut cx);
+        let mut gate_cx = cx.clone();
+        gate_cx.agent = main.clone().or_else(|| cx.agent.clone());
+        let ask = IoAsk { io, call: call.clone() };
+        let said = said_of(&input);
+        let target = tool.target(&input);
+        if pre.decision == Some(HookDecision::Deny) {
+            let reason = pre.reason.unwrap_or_else(|| "denied by a hook".into());
+            return self.denied(io, msg_id, &id, &name, &target, &input, started, reason, ctx).await;
+        }
+        if !input.is_object() {
+            return fail("tool input must be a JSON object".into(), ToolStatus::Failed);
+        }
+
+        // 3. What the call will do.
+        let actions = match tool.actions(&input, &cx) {
+            Ok(a) => a,
+            // A guard refusal is shown like any other denial; bad arguments are a failed result.
+            Err(ActionError::Refused { reason }) => {
+                if reason.starts_with("outside write_set:")
+                    && let Some(dev) = self.shared.get::<crate::contract::DeviationGate>()
+                    && let Some(outcome) = if main.is_some() {
+                        dev.on_write_refused_by_user(&gate_cx, &name, &input, &reason, said, &ask).await
+                    } else {
+                        dev.on_write_refused(&gate_cx, &name, &input, &reason, said).await
+                    }
+                {
+                    if let crate::contract::Outcome::Refuse { reason } = outcome {
+                        return self.denied(io, msg_id, &id, &name, &target, &input, started, reason, ctx).await;
+                    }
+                    dev.widen(&mut gate_cx);
+                    cx.write_set = gate_cx.write_set.clone();
+                    match tool.actions(&input, &cx) {
+                        Ok(a) => a,
+                        Err(ActionError::Refused { reason }) => {
+                            return self.denied(io, msg_id, &id, &name, &target, &input, started, reason, ctx).await;
+                        }
+                        Err(ActionError::Invalid(e)) => return fail(e, ToolStatus::Failed),
+                    }
+                } else {
+                    if reason.starts_with("outside write_set:")
+                        && let Some(gate) = self.shared.get::<crate::gate::GateBridge>()
+                        && let Err(reason) = crate::engine::WriteCheck::check(&*gate, &name, &input, &[], &cx).await
+                    {
+                        return fail(format!("gate: {reason}"), ToolStatus::Failed);
+                    }
+                    return self.denied(io, msg_id, &id, &name, &target, &input, started, reason, ctx).await;
+                }
+            }
+            Err(ActionError::Invalid(e)) => return fail(e, ToolStatus::Failed),
+        };
+
+        // 3a. Agent read globs, then (in the tool guard) write globs and the lease, then the contract.
+        if let Err(ActionError::Refused { reason }) = crate::tools::guard::check_actions(&cx, &actions) {
+            return self.denied(io, msg_id, &id, &name, &target, &input, started, reason, ctx).await;
+        }
+
+        // 3b. Task contract: a tool or shell command outside it, before the permission check.
+        if let Some(dev) = self.shared.get::<crate::contract::DeviationGate>()
+            && let Some(crate::contract::Outcome::Refuse { reason }) = if main.is_some() {
+                dev.on_call_by_user(&gate_cx, &name, &actions, said, &ask).await
+            } else {
+                dev.on_call(&gate_cx, &name, &actions, said).await
+            }
+        {
+            return self.denied(io, msg_id, &id, &name, &target, &input, started, reason, ctx).await;
+        }
+
+        // 4. Permission.
+        let req = PermissionRequest {
+            tool: &name,
+            input: &input,
+            actions: &actions,
+            role: self.spec.role,
+            mode: self.shared.mode(),
+            root: &self.shared.root,
+            write_set: self.spec.write_set.as_deref(),
+            hook: pre.decision,
+        };
+        let verdict = self.shared.permissions.check_in(&self.spec.session.0, &req).await;
+        if let Verdict::Deny { reason } = &verdict {
+            return self
+                .denied(io, msg_id, &id, &name, &target, &input, started, reason.clone(), ctx)
+                .await;
+        }
+
+        // 4b. Write checks (tools that write); refuse before asking for approval.
+        if !tool.def().read_only {
+            for check in &self.shared.write_checks {
+                if let Err(reason) = check.check(&name, &input, &actions, &cx).await {
+                    return fail(format!("gate: {reason}"), ToolStatus::Failed);
+                }
+            }
+        }
+
+        // 5. Ask.
+        let approval = match verdict {
+            Verdict::Allow { by } => by,
+            Verdict::Deny { .. } => unreachable!("deny returned above"),
+            Verdict::Ask { reason } => {
+                if io.approvals() == Approvals::DenyAll {
+                    let reason = "no one to approve (headless)".to_string();
+                    return self.denied(io, msg_id, &id, &name, &target, &input, started, reason, ctx).await;
+                }
+                let action = actions.iter().map(|a| a.display.as_str()).collect::<Vec<_>>().join("; ");
+                let decision = io.ask(Some(call.clone()), action, reason).await;
+                if io.cancelled() {
+                    let text = "cancelled by user".to_string();
+                    self.log_call(turn, msg_id, &name, &input, None, ToolStatus::Cancelled, None, started.elapsed(), &text);
+                    return CallDone {
+                        part: Part::ToolResult {
+                            id: id.clone(),
+                            content: text,
+                            is_error: true,
+                        },
+                        hook_ctx: ctx,
+                        output: None,
+                        mutating: false,
+                    };
+                }
+                self.shared.permissions.observe(&req, decision);
+                match decision {
+                    ApprovalDecision::AllowOnce => Approval::AllowOnce,
+                    ApprovalDecision::AllowAlways => {
+                        self.shared.permissions.remember(&req);
+                        Approval::AllowAlways
+                    }
+                    ApprovalDecision::Deny => {
+                        let reason = "denied by user".to_string();
+                        return self.denied(io, msg_id, &id, &name, &target, &input, started, reason, ctx).await;
+                    }
+                }
+            }
+        };
+
+        // 6. The call.
+        self.phase(io, tool_phase(&name), Some(if name == "plan" { "planning".into() } else { target.clone() })).await;
+        io.emit(Event::ToolStarted {
+            call: call.clone(),
+            role: self.spec.role,
+            task: None,
+            tool: name.clone(),
+            target,
+        })
+        .await;
+        let call_started = Instant::now();
+        let out = call_tool(&tool, input.clone(), &cx, io).await;
+        let mutating = if let Some(gate) = self.shared.get::<crate::plan_gate::PlanGate>() {
+            let mutating = gate.is_mutating(tool.def(), &actions);
+            gate.after_call(tool.def(), &actions, &cx, out.status);
+            mutating
+        } else {
+            !tool.def().read_only
+        };
+        let duration = call_started.elapsed();
+        for d in &out.diffs {
+            io.emit(Event::Diff {
+                path: d.path.clone(),
+                old: d.old.clone(),
+                new: d.new.clone(),
+            })
+            .await;
+        }
+        for event in &out.events {
+            io.emit(event.clone()).await;
+        }
+        io.emit(Event::ToolFinished {
+            call: call.clone(),
+            status: out.status,
+            duration_ms: duration.as_millis() as u64,
+            summary: out.summary.clone(),
+        })
+        .await;
+        self.log_call(turn, msg_id, &name, &input, Some(&out), out.status, Some(approval.as_str()), duration, &out.content);
+
+        // 7. PostTool hooks.
+        let touched: Vec<String> = out.touched.iter().map(|t| t.path.clone()).collect();
+        let mut paths = touched.clone();
+        for a in &actions {
+            for p in &a.paths {
+                if let Some(rel) = cx.rel(p)
+                    && !paths.contains(&rel)
+                {
+                    paths.push(rel);
+                }
+            }
+        }
+        let (before, after) = match &out.compression {
+            Some(c) => (c.bytes_before, c.bytes_after),
+            None => (out.content.len() as u64, out.content.len() as u64),
+        };
+        let post = self
+            .shared
+            .hooks
+            .fire(&HookEvent::PostTool {
+                session: self.spec.session.clone(),
+                turn,
+                call: call.clone(),
+                role: self.spec.role,
+                tool: name.clone(),
+                input: input.clone(),
+                status: out.status,
+                exit_code: out.exit_code,
+                summary: out.summary.clone(),
+                error: out.error.clone(),
+                paths,
+                touched,
+                bytes_before: Some(before),
+                bytes_after: Some(after),
+                compression: out.compression.as_ref().map(|c| c.method.as_str().to_string()),
+            })
+            .await;
+        ctx.extend(post.context);
+        CallDone {
+            part: Part::ToolResult {
+                id,
+                content: out.content.clone(),
+                is_error: out.status != ToolStatus::Ok,
+            },
+            hook_ctx: ctx,
+            output: Some(out),
+            mutating,
+        }
+    }
+}
+
+enum Failure {
+    Retry,
+    End,
+}
+
+enum Ending {
+    Done,
+    Cancelled,
+    Error(ProviderError),
+}
+
+enum Consumed {
+    Done(Reply),
+    Cancelled(Reply),
+    Error(ProviderError),
+}
+
+#[derive(Default)]
+struct Assembly {
+    text: String,
+    thinking_text: String,
+    thinking: Vec<Part>,
+    /// index -> (id, name, argument text, ended)
+    calls: BTreeMap<usize, (String, String, String, bool)>,
+    usage: Option<Usage>,
+    stop: Option<StopReason>,
+    served: Option<String>,
+    open: Option<TextKind>,
+}
+
+impl Assembly {
+    /// Closes the open block when the kind changes.
+    async fn switch_to(&mut self, io: &TurnIo, kind: TextKind) {
+        if self.open.is_some_and(|k| k != kind) {
+            self.close(io).await;
+        }
+        self.open = Some(kind);
+    }
+
+    async fn close(&mut self, io: &TurnIo) {
+        if let Some(kind) = self.open.take() {
+            io.emit(Event::Text {
+                kind,
+                text: String::new(),
+                done: true,
+            })
+            .await;
+        }
+    }
+
+    fn into_reply(self, cancelled: bool, latency_ms: u64, ttft_ms: Option<u64>) -> Reply {
+        let mut parts = self.thinking;
+        if !cancelled && parts.is_empty() && !self.thinking_text.is_empty() {
+            parts.push(Part::Thinking {
+                text: Some(self.thinking_text),
+                opaque: None,
+            });
+        }
+        if !self.text.is_empty() {
+            parts.push(Part::Text(self.text.clone()));
+        }
+        let mut calls = Vec::new();
+        for (id, name, args, ended) in self.calls.into_values() {
+            // A call cut off mid-arguments is dropped.
+            if cancelled && !ended {
+                continue;
+            }
+            let input = if args.trim().is_empty() {
+                Value::Object(Default::default())
+            } else {
+                serde_json::from_str(&args).unwrap_or(Value::String(args))
+            };
+            parts.push(Part::ToolCall {
+                id: id.clone(),
+                name: name.clone(),
+                args: input.clone(),
+            });
+            calls.push((id, name, input));
+        }
+        Reply {
+            parts,
+            text: self.text,
+            calls,
+            usage: self.usage,
+            stop: self.stop.unwrap_or(StopReason::EndTurn),
+            served: self.served,
+            key: ModelKey {
+                provider: String::new(),
+                model: String::new(),
+            },
+            entry: ModelEntry {
+                id: String::new(),
+                format: teff_provider::WireFormat::ChatCompletions,
+                base_url: None,
+                context: 0,
+                max_output: 0,
+                price: None,
+                caps: Default::default(),
+            },
+            latency_ms,
+            ttft_ms,
+            retries: 0,
+            cancelled,
+        }
+    }
+}
+
+/// Read/search/code are `Reading`, edit/write `Editing`, plan `Thinking`, others `Working`.
+fn tool_phase(name: &str) -> ActivityPhase {
+    match name {
+        "read" | "search" | "code" => ActivityPhase::Reading,
+        "edit" | "write" => ActivityPhase::Editing,
+        "plan" => ActivityPhase::Thinking,
+        _ => ActivityPhase::Working,
+    }
+}
+
+fn catalogue_max_output(n: u64) -> Option<u32> {
+    if n == 0 {
+        None
+    } else {
+        Some(n.min(u32::MAX as u64) as u32)
+    }
+}
+
+async fn call_tool(tool: &Arc<dyn Tool>, input: Value, cx: &ToolCx, io: &TurnIo) -> ToolOutput {
+    let fut = tool.call(input, cx);
+    tokio::pin!(fut);
+    let mut cancel = io.cancel_rx();
+    tokio::select! {
+        out = &mut fut => out,
+        () = async {
+            wait_cancel(&mut cancel).await;
+            tokio::time::sleep(CANCEL_GRACE).await;
+        } => ToolOutput {
+            status: ToolStatus::Cancelled,
+            error: Some("cancelled by user".into()),
+            events: Vec::new(),
+            ..ToolOutput::ok("cancelled by user")
+        },
+    }
+}
+
+/// The agent id the main agent's contract is kept under.
+const MAIN_AGENT: &str = "orchestrator-main";
+
+/// The user, asked through the permission prompt, for a deviation of the main agent.
+struct IoAsk<'a> {
+    io: &'a TurnIo,
+    call: CallId,
+}
+
+impl crate::contract::UserAsk for IoAsk<'_> {
+    fn ask<'a>(&'a self, action: String, why: String) -> futures_util::future::BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            if self.io.approvals() == Approvals::DenyAll {
+                return Err("no one to approve (headless)".into());
+            }
+            let decision = self.io.ask(Some(self.call.clone()), action, why).await;
+            if self.io.cancelled() {
+                return Err("cancelled".into());
+            }
+            match decision {
+                ApprovalDecision::AllowOnce | ApprovalDecision::AllowAlways => Ok(()),
+                ApprovalDecision::Deny => Err("denied by the user".into()),
+            }
+        })
+    }
+}
+
+/// The reason a tool call gives for itself: its `reason` argument.
+fn said_of(input: &Value) -> Option<&str> {
+    input.get("reason").and_then(Value::as_str)
+}
+
+fn cancelled_result(id: &str) -> Part {
+    Part::ToolResult {
+        id: id.to_string(),
+        content: "cancelled by user".into(),
+        is_error: true,
+    }
+}
+
+fn add_usage(total: &mut Usage, u: &Usage) {
+    total.input += u.input;
+    total.output += u.output;
+    total.cache_read += u.cache_read;
+    total.cache_write += u.cache_write;
+    total.reasoning += u.reasoning;
+    total.cache_write_known &= u.cache_write_known;
+    if let Some(c) = u.cost_usd {
+        *total.cost_usd.get_or_insert(0.0) += c;
+    }
+}
+
+fn join_text(parts: &[Part]) -> String {
+    parts
+        .iter()
+        .filter_map(|p| match p {
+            Part::Text(t) => Some(t.clone()),
+            Part::Image(image) => Some(format!("[image {}x{}]", image.width, image.height)),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn join_results(parts: &[Part]) -> String {
+    parts
+        .iter()
+        .filter_map(|p| match p {
+            Part::ToolResult { content, .. } => Some(content.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}

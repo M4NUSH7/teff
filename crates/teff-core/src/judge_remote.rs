@@ -1,0 +1,391 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+use futures_util::{StreamExt, stream};
+use teff_gate::judge::{Judge, JudgeError, JudgeReply, JudgeRequest, JudgeUsage, Limits, Tier};
+use teff_gate::labels::{answer_from_probabilities, labels_for, probabilities_from_labels};
+use teff_gate::protocol::{Answer, Kind};
+use teff_provider::catalogue::{self, Catalogue, Price};
+use teff_provider::decisions::{
+    DecisionsClient, DecisionsData, DecisionsRequest, DecisionsResponse, WireAnswer, WireKind,
+    WireQuestion, resolve_url,
+};
+use teff_provider::{ProviderEntry, ProviderError, Registry, Secret};
+use tokio::runtime::Handle;
+
+use crate::config::{Settings, TeffHome};
+
+struct Model {
+    entry: ProviderEntry,
+    rpm: Option<u32>,
+    id: String,
+    url: String,
+    key: Option<Secret>,
+    price: Option<Price>,
+    cooldown: Mutex<Cooldown>,
+}
+
+#[derive(Default)]
+struct Cooldown {
+    until: Option<Instant>,
+    auth: bool,
+}
+
+pub const BAND_WARNING: &str = "judge remote: unsure band is not 0-1 with low at most high; using 0.30-0.90";
+pub const MALFORMED_WARNING: &str = "judge remote: malformed reply";
+
+// [SOT:judge:remote] The remote tier bridges synchronous asks to at most four concurrent cards.
+pub struct RemoteJudge {
+    models: Vec<Model>,
+    client: DecisionsClient,
+    handle: Handle,
+    cooldown: Duration,
+    timeout: Duration,
+    band: (f32, f32),
+    band_fallback: bool,
+    limits: Limits,
+    warned: AtomicBool,
+    band_warned: AtomicBool,
+    warning: Arc<dyn Fn(&str) + Send + Sync>,
+}
+
+impl RemoteJudge {
+    pub fn from_settings(s: &Settings, handle: Handle) -> Option<Self> {
+        if s.workflow.judge_models().is_empty() {
+            return None;
+        }
+        let catalogue = TeffHome::resolve()
+            .ok()
+            .map(|h| teff_provider::probe::effective_catalogue(&h.cache()))
+            .unwrap_or_else(|| catalogue::embedded().clone());
+        Self::from_parts(s, handle, &catalogue, &|e| {
+            teff_provider::keys::lookup(&e.id, &e.key_env).map(|(key, _)| key)
+        })
+    }
+
+    pub fn from_parts(
+        s: &Settings,
+        handle: Handle,
+        catalogue: &Catalogue,
+        key: &dyn Fn(&ProviderEntry) -> Option<Secret>,
+    ) -> Option<Self> {
+        if s.workflow.judge_models().is_empty() {
+            return None;
+        }
+        let registry =
+            Registry::from_catalogue(catalogue, &crate::providers::provider_settings(&s.config))
+                .ok()?;
+        let data = DecisionsData::default();
+        let mut models = Vec::new();
+        for model in s.workflow.judge_models() {
+            let Some(entry) = registry.provider(&model.provider) else {
+                continue;
+            };
+            if models
+                .iter()
+                .any(|m: &Model| m.entry.id == model.provider && m.id == model.model)
+            {
+                continue;
+            }
+            let cat_model = catalogue
+                .provider(&entry.id)
+                .and_then(|p| p.model(&model.model));
+            let path = cat_model
+                .and_then(|m| m.decisions_path.as_deref())
+                .or_else(|| {
+                    s.config
+                        .providers
+                        .get(&entry.id)
+                        .and_then(|s| s.decisions_path.as_deref())
+                });
+            let served = entry.model_or_default(&model.model);
+            models.push(Model {
+                url: resolve_url(entry.base_for(&served), path, &data, &entry.id),
+                key: key(entry),
+                price: served.price,
+                rpm: s.config.providers.get(&entry.id).and_then(|s| s.rpm),
+                entry: entry.clone(),
+                id: model.model.clone(),
+                cooldown: Mutex::new(Cooldown::default()),
+            });
+        }
+        let local = &s.config.local;
+        let (band, band_fallback) = unsure_band(local.judge_unsure_low, local.judge_unsure_high);
+        Some(Self {
+            models,
+            handle,
+            client: DecisionsClient::new(Duration::from_millis(local.judge_timeout_ms)).ok()?,
+            cooldown: Duration::from_secs(local.judge_cooldown_s.min(600)),
+            timeout: Duration::from_millis(local.judge_timeout_ms),
+            band,
+            band_fallback,
+            limits: Limits {
+                max_questions: 12,
+                max_card_tokens: 800 + local.judge_context_tokens as usize,
+            },
+            warned: AtomicBool::new(false),
+            band_warned: AtomicBool::new(false),
+            warning: Arc::new(|message| eprintln!("{message}")),
+        })
+    }
+
+    async fn ask(&self, req: &JudgeRequest<'_>) -> Result<JudgeReply, JudgeError> {
+        if self.band_fallback && !self.band_warned.swap(true, Ordering::Relaxed) {
+            (self.warning)(BAND_WARNING);
+        }
+        let mut last = None;
+        let began = Instant::now();
+        for model in &self.models {
+            {
+                let cooldown = model.cooldown.lock().unwrap_or_else(|p| p.into_inner());
+                if cooldown.auth || cooldown.until.is_some_and(|until| until > Instant::now()) {
+                    continue;
+                }
+            }
+            if model.key.is_none() && !model.entry.local {
+                self.cool(model, JudgeError::Unavailable("no key"), None);
+                last = Some(JudgeError::Unavailable("no key"));
+                continue;
+            }
+            let wire = build_request(&model.id, req);
+            // [SOT:judge:pace-bound] The pace wait lasts at most the rest of the ask's timeout; past it nothing is sent and no slot is taken.
+            let left = self.timeout.saturating_sub(began.elapsed());
+            if tokio::time::timeout(left, teff_provider::pace::wait(&model.entry.id, model.rpm)).await.is_err() {
+                return Err(JudgeError::Timeout);
+            }
+            let start = Instant::now();
+            let (result, reset) = self
+                .client
+                .decide_with_reset(&model.entry, model.key.as_ref(), &model.url, &wire)
+                .await;
+            let reply = match result {
+                Ok(reply) => reply,
+                Err(ProviderError::Decode { .. }) => DecisionsResponse {
+                    model: model.id.clone(),
+                    answers: Default::default(),
+                    usage: None,
+                },
+                Err(error) => {
+                    let error = match error {
+                        ProviderError::Auth => JudgeError::Auth,
+                        ProviderError::RateLimited { .. }
+                        | ProviderError::QuotaExhausted { .. } => JudgeError::RateLimited,
+                        ProviderError::Server { .. } => JudgeError::Server,
+                        ProviderError::Network { detail } if detail == "timeout" => {
+                            JudgeError::Timeout
+                        }
+                        _ => JudgeError::Unavailable("connection"),
+                    };
+                    self.cool(model, error, reset);
+                    last = Some(error);
+                    continue;
+                }
+            };
+            let checkpoint = if reply.model.is_empty() {
+                &model.id
+            } else {
+                &reply.model
+            };
+            let mut malformed = false;
+            let answers = req
+                .questions
+                .iter()
+                .enumerate()
+                .map(|(i, q)| {
+                    let p = match (q.kind, reply.answers.get(&format!("q{i}"))) {
+                        (Kind::Noul, Some(WireAnswer::Noul(p))) if p.is_finite() => {
+                            Some(vec![p.clamp(0.0, 1.0)])
+                        }
+                        (Kind::Choice | Kind::Score, Some(WireAnswer::Labelled(p))) => {
+                            probabilities_from_labels(q, p).ok()
+                        }
+                        _ => None,
+                    };
+                    if p.is_none() {
+                        malformed = true;
+                    }
+                    answer_from_probabilities(q, p.unwrap_or_default(), self.band, checkpoint)
+                })
+                .collect::<Vec<Answer>>();
+            if malformed && !self.warned.swap(true, Ordering::Relaxed) {
+                (self.warning)(MALFORMED_WARNING);
+            }
+            let usage = reply.usage.map(|u| JudgeUsage {
+                input_tokens: u.input_tokens,
+                output_tokens: u.output_tokens,
+                cost_usd: u.cost.or_else(|| {
+                    model
+                        .price
+                        .and_then(|p| teff_provider::provider::cost(&p, &u.usage()))
+                }),
+            });
+            return Ok(JudgeReply {
+                answers,
+                usage,
+                provider: model.entry.id.clone(),
+                model: checkpoint.clone(),
+                latency_ms: start.elapsed().as_millis() as u64,
+            });
+        }
+        Err(last.unwrap_or(JudgeError::Unavailable("cooling")))
+    }
+
+    fn cool(&self, model: &Model, error: JudgeError, reset: Option<SystemTime>) {
+        let retry = reset
+            .and_then(|t| t.duration_since(SystemTime::now()).ok())
+            .unwrap_or_default();
+        let mut state = model.cooldown.lock().unwrap_or_else(|p| p.into_inner());
+        state.auth |= error == JudgeError::Auth;
+        state.until = Some(Instant::now() + self.cooldown.max(retry).min(Duration::from_secs(600)));
+    }
+
+    pub fn set_warning_handler(&mut self, warning: Arc<dyn Fn(&str) + Send + Sync>) {
+        self.warning = warning;
+    }
+
+    /// Sends this tier's warnings through the asker's sink, once each, as the other judge notes go.
+    pub fn route_warnings(&mut self, ask: &Arc<teff_gate::ask::Asker>) {
+        // weak: the asker owns this judge, so a strong handle would be a cycle that never drops
+        let ask = Arc::downgrade(ask);
+        self.warning = Arc::new(move |message| {
+            if let Some(cause) = [BAND_WARNING, MALFORMED_WARNING].into_iter().find(|c| *c == message)
+                && let Some(ask) = ask.upgrade()
+            {
+                ask.warn_once(cause);
+            }
+        });
+    }
+}
+
+/// [SOT:judge:unsure] The yes/no band from `local.judge_unsure_low` and `_high`; reversed or outside 0-1 gives the defaults and `true`.
+pub fn unsure_band(low: f64, high: f64) -> ((f32, f32), bool) {
+    if (0.0..=1.0).contains(&low) && (0.0..=1.0).contains(&high) && low <= high {
+        ((low as f32, high as f32), false)
+    } else {
+        ((0.30, 0.90), true)
+    }
+}
+
+pub fn build_request(model: &str, req: &JudgeRequest<'_>) -> DecisionsRequest {
+    let mut state = vec![("card".into(), req.card.text.clone())];
+    if let Some(context) = req.context {
+        state.push(("context".into(), context.text.clone()));
+    }
+    let questions = req
+        .questions
+        .iter()
+        .enumerate()
+        .map(|(i, q)| {
+            let mut instructions = q.text.clone();
+            if q.kind == Kind::Noul && q.options.len() == 2 {
+                instructions.push_str(&format!(
+                    "\nTrue means: {}\nFalse means: {}",
+                    q.options[1], q.options[0]
+                ));
+            }
+            WireQuestion {
+                name: format!("q{i}"),
+                kind: match q.kind {
+                    Kind::Choice => WireKind::Choice,
+                    Kind::Score => WireKind::Score,
+                    Kind::Noul => WireKind::Noul,
+                },
+                instructions,
+                criteria: labels_for(q),
+            }
+        })
+        .collect();
+    DecisionsRequest {
+        model: model.into(),
+        state,
+        questions,
+    }
+}
+
+impl Judge for RemoteJudge {
+    fn tier(&self) -> Tier {
+        Tier::Remote
+    }
+    fn leaves_machine(&self) -> bool {
+        true
+    }
+    fn limits(&self) -> Limits {
+        self.limits
+    }
+    fn usable(&self) -> bool {
+        let now = Instant::now();
+        self.models.iter().any(|m| {
+            let cooldown = m.cooldown.lock().unwrap_or_else(|p| p.into_inner());
+            !cooldown.auth && !cooldown.until.is_some_and(|until| until > now) && (m.key.is_some() || m.entry.local)
+        })
+    }
+    fn describe(&self) -> Option<(String, String)> {
+        self.models
+            .first()
+            .map(|m| (m.entry.id.clone(), m.id.clone()))
+    }
+    fn ask_batch(&self, reqs: &[JudgeRequest<'_>]) -> Vec<Result<JudgeReply, JudgeError>> {
+        let run = || {
+            self.handle.block_on(async {
+                let mut replies = stream::iter(
+                    reqs.iter()
+                        .enumerate()
+                        .map(|(i, req)| async move { (i, self.ask(req).await) }),
+                )
+                .buffer_unordered(4)
+                .collect::<Vec<_>>()
+                .await;
+                replies.sort_by_key(|(i, _)| *i);
+                replies.into_iter().map(|(_, result)| result).collect()
+            })
+        };
+        // block_on panics on a thread inside a runtime, so run it on a scoped thread there.
+        if Handle::try_current().is_ok() {
+            std::thread::scope(|s| match s.spawn(run).join() {
+                Ok(replies) => replies,
+                Err(panic) => std::panic::resume_unwind(panic),
+            })
+        } else {
+            run()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Config, Instructions, TrustState, Workflow};
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn retry_after_is_capped_and_auth_cools_only_its_model_for_the_session() {
+        let catalogue: Catalogue = serde_json::from_value(json!({"source":"fixture","providers":[{
+            "id":"fixture","name":"Fixture","base_url":"http://127.0.0.1:1/v1","key_env":[],"format":"chat_completions","local":true,"models":[]
+        }]})).unwrap();
+        let settings = Settings {
+            config: Config::default(),
+            workflow: serde_json::from_value::<Workflow>(
+                json!({"roles":{"judge":["fixture/first","fixture/second"]}}),
+            )
+            .unwrap(),
+            instructions: Instructions::default(),
+            trust: TrustState::NotNeeded,
+            warnings: vec![],
+        };
+        let judge =
+            RemoteJudge::from_parts(&settings, Handle::current(), &catalogue, &|_| None).unwrap();
+        judge.cool(
+            &judge.models[0],
+            JudgeError::RateLimited,
+            Some(SystemTime::now() + Duration::from_secs(6000)),
+        );
+        let first = judge.models[0].cooldown.lock().unwrap();
+        let delay = first.until.unwrap().duration_since(Instant::now());
+        assert!(delay > Duration::from_secs(599) && delay <= Duration::from_secs(600));
+        drop(first);
+        judge.cool(&judge.models[0], JudgeError::Auth, None);
+        assert!(judge.models[0].cooldown.lock().unwrap().auth);
+        assert!(judge.models[1].cooldown.lock().unwrap().until.is_none());
+    }
+}

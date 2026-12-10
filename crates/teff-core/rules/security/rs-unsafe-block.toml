@@ -1,0 +1,7 @@
+id = "rs-unsafe-block"
+language = "rust"
+severity = "warning"
+message = "An unsafe block turns off compiler memory-safety checks for its body; keep it minimal and document the invariant, or use a safe API."
+note = "Prefer a safe abstraction, or add a SAFETY comment naming the invariant."
+[rule]
+kind = "unsafe_block"

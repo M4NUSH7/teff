@@ -1,0 +1,26 @@
+# For teams requiring signed commits, reasons and fail-closed guard hooks.
+# Changes from strict: pin critical values, request global locks and add fail-closed guards.
+# Install: copy to ~/.teff/workflow.toml together with this folder's config.toml.
+version = 2
+preset = "strict"
+
+[policy]
+lock = ["deviation.require_reason", "deviation.on_unapproved", "deviation.stop_after", "local.judge", "local.judge_remote_ok", "git.sign_commits", "hooks.fail_closed"]
+
+[git]
+sign_commits = true
+
+[deviation]
+require_reason = "block"
+on_unapproved = "kill"
+stop_after = 1
+
+[[hooks]]
+event = "pre_tool"
+run = "git diff --check"
+fail_closed = true
+
+[[hooks]]
+event = "pre_git"
+run = "git diff --check"
+fail_closed = true

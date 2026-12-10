@@ -1,0 +1,512 @@
+{
+  "name": "search-python-dense",
+  "kind": "search",
+  "project": "mixed",
+  "hits": [
+    {
+      "path": "svc/handlers.py",
+      "line": 8,
+      "text": "def rotate_token(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 10,
+      "text": "key = ctx.keys.get(request.kid)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 13,
+      "text": "claims.attempts += 1"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 19,
+      "text": "def sign_payload(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 21,
+      "text": "claims = decode(request.raw, key)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 22,
+      "text": "ctx.audit.record('sign_payload', claims)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 23,
+      "text": "token = ctx.signer.sign(claims)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 24,
+      "text": "return rotate_token(request, ctx)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 27,
+      "text": "def verify_signature(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 29,
+      "text": "if claims.expires_at < ctx.clock.now():"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 31,
+      "text": "session = ctx.sessions.lookup(claims.sub)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 32,
+      "text": "if ctx.limits.exceeded(claims.sub):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 33,
+      "text": "return retry_later(ctx, claims.sub)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 34,
+      "text": "return sign_payload(request, ctx)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 37,
+      "text": "def parse_header(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 39,
+      "text": "claims.attempts += 1"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 42,
+      "text": "key = ctx.keys.get(request.kid)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 45,
+      "text": "return verify_signature(request, ctx)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 48,
+      "text": "def refresh_session(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 50,
+      "text": "ctx.audit.record('refresh_session', claims)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 51,
+      "text": "token = ctx.signer.sign(claims)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 52,
+      "text": "claims = decode(request.raw, key)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 53,
+      "text": "return parse_header(request, ctx)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 56,
+      "text": "def revoke_grant(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 58,
+      "text": "session = ctx.sessions.lookup(claims.sub)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 59,
+      "text": "if ctx.limits.exceeded(claims.sub):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 60,
+      "text": "return retry_later(ctx, claims.sub)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 61,
+      "text": "if claims.expires_at < ctx.clock.now():"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 63,
+      "text": "return refresh_session(request, ctx)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 66,
+      "text": "def load_keys(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 70,
+      "text": "key = ctx.keys.get(request.kid)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 73,
+      "text": "claims.attempts += 1"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 74,
+      "text": "return revoke_grant(request, ctx)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 77,
+      "text": "def derive_secret(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 79,
+      "text": "token = ctx.signer.sign(claims)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 80,
+      "text": "claims = decode(request.raw, key)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 81,
+      "text": "ctx.audit.record('derive_secret', claims)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 82,
+      "text": "return load_keys(request, ctx)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 85,
+      "text": "def encode_claims(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 87,
+      "text": "if ctx.limits.exceeded(claims.sub):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 88,
+      "text": "return retry_later(ctx, claims.sub)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 89,
+      "text": "if claims.expires_at < ctx.clock.now():"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 91,
+      "text": "session = ctx.sessions.lookup(claims.sub)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 92,
+      "text": "return derive_secret(request, ctx)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 95,
+      "text": "def decode_claims(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 97,
+      "text": "key = ctx.keys.get(request.kid)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 100,
+      "text": "claims.attempts += 1"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 103,
+      "text": "return encode_claims(request, ctx)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 106,
+      "text": "def check_expiry(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 108,
+      "text": "claims = decode(request.raw, key)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 109,
+      "text": "ctx.audit.record('check_expiry', claims)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 110,
+      "text": "token = ctx.signer.sign(claims)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 111,
+      "text": "return decode_claims(request, ctx)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 114,
+      "text": "def audit_event(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 116,
+      "text": "if claims.expires_at < ctx.clock.now():"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 118,
+      "text": "session = ctx.sessions.lookup(claims.sub)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 119,
+      "text": "if ctx.limits.exceeded(claims.sub):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 120,
+      "text": "return retry_later(ctx, claims.sub)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 121,
+      "text": "return check_expiry(request, ctx)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 124,
+      "text": "def hash_password(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 126,
+      "text": "claims.attempts += 1"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 129,
+      "text": "key = ctx.keys.get(request.kid)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 132,
+      "text": "return audit_event(request, ctx)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 135,
+      "text": "def verify_password(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 137,
+      "text": "ctx.audit.record('verify_password', claims)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 138,
+      "text": "token = ctx.signer.sign(claims)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 139,
+      "text": "claims = decode(request.raw, key)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 140,
+      "text": "return hash_password(request, ctx)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 143,
+      "text": "def issue_cookie(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 145,
+      "text": "session = ctx.sessions.lookup(claims.sub)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 146,
+      "text": "if ctx.limits.exceeded(claims.sub):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 147,
+      "text": "return retry_later(ctx, claims.sub)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 148,
+      "text": "if claims.expires_at < ctx.clock.now():"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 150,
+      "text": "return verify_password(request, ctx)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 153,
+      "text": "def clear_cookie(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 157,
+      "text": "key = ctx.keys.get(request.kid)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 160,
+      "text": "claims.attempts += 1"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 161,
+      "text": "return issue_cookie(request, ctx)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 164,
+      "text": "def limit_rate(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 166,
+      "text": "token = ctx.signer.sign(claims)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 167,
+      "text": "claims = decode(request.raw, key)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 168,
+      "text": "ctx.audit.record('limit_rate', claims)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 169,
+      "text": "return clear_cookie(request, ctx)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 172,
+      "text": "def record_failure(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 174,
+      "text": "if ctx.limits.exceeded(claims.sub):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 175,
+      "text": "return retry_later(ctx, claims.sub)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 176,
+      "text": "if claims.expires_at < ctx.clock.now():"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 178,
+      "text": "session = ctx.sessions.lookup(claims.sub)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 179,
+      "text": "return limit_rate(request, ctx)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 182,
+      "text": "def lookup_user(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 184,
+      "text": "key = ctx.keys.get(request.kid)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 187,
+      "text": "claims.attempts += 1"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 190,
+      "text": "return record_failure(request, ctx)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 193,
+      "text": "def merge_scopes(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 195,
+      "text": "claims = decode(request.raw, key)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 196,
+      "text": "ctx.audit.record('merge_scopes', claims)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 197,
+      "text": "token = ctx.signer.sign(claims)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 198,
+      "text": "return lookup_user(request, ctx)"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 201,
+      "text": "def validate_scope(request, ctx):"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 203,
+      "text": "if claims.expires_at < ctx.clock.now():"
+    }
+  ],
+  "expect": [
+    "svc/handlers.py:",
+    "def rotate_token",
+    "search again for raw lines"
+  ]
+}

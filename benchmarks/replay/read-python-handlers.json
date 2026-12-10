@@ -1,0 +1,11 @@
+{
+  "name": "read-python-handlers",
+  "kind": "read",
+  "project": "mixed",
+  "path": "svc/handlers.py",
+  "expect": [
+    "def rotate_token",
+    "def retry_request",
+    "[outline of svc/handlers.py"
+  ]
+}

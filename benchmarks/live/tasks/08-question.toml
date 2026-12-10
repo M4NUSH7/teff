@@ -1,0 +1,4 @@
+name = "question"
+project = "question"
+prompt = "Read settings.py and answer: what is the configured port and the GET health endpoint? Answer exactly: Port 8080; GET /health. Make no edits and do not run a formatter."
+check = "python check.py"

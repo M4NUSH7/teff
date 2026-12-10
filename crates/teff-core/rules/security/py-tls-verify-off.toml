@@ -1,0 +1,10 @@
+id = "py-tls-verify-off"
+language = "python"
+severity = "error"
+message = "Turning certificate verification off lets anyone in the network path impersonate the server; leave verify enabled or pass a CA bundle path."
+note = "requests.get(u, verify=True) or verify=\"/path/ca.pem\" keeps the check."
+[rule]
+any = [
+  { kind = "keyword_argument", regex = '^verify\s*=\s*False$' },
+  { pattern = "ssl._create_unverified_context($$$A)" },
+]

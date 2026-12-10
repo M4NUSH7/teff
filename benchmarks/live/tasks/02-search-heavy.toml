@@ -1,0 +1,4 @@
+name = "search-heavy"
+project = "search-heavy"
+prompt = "Search the project for the active upload limit. Raise only the upload limit used by handle_upload from 64 to 128; leave download limits unchanged."
+check = "python check.py"

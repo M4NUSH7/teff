@@ -1,0 +1,281 @@
+//! `teff projects list|relink <name> <path>|rm <name>|export <name> [--out <dir>]`.
+//!
+//! Thin wrappers over `teff_store::Library`. Manages project registration, path relinking,
+//! deletion, and consistent export with SQLite VACUUM INTO and FTS integrity checks.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::Subcommand;
+use teff_core::config::TeffHome;
+use teff_store::Library;
+
+#[derive(Subcommand)]
+pub enum ProjectsCommand {
+    /// List registered projects
+    List,
+    /// Relink a moved project to a new directory path
+    Relink {
+        /// Project name or id
+        name: String,
+        /// New repository/root path
+        path: PathBuf,
+    },
+    /// Remove a project from library index and delete its storage (never touches repository)
+    Rm {
+        /// Project name or id
+        name: String,
+    },
+    /// Export a project database and handoffs to an output folder
+    Export {
+        /// Project name or id
+        name: String,
+        /// Output directory (defaults to current directory)
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+}
+
+pub fn run(cmd: ProjectsCommand) -> ExitCode {
+    let home = match TeffHome::resolve() {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("teff projects: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let library = match Library::open(&home) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("teff projects: failed to open library: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    match cmd {
+        ProjectsCommand::List => run_list(&library),
+        ProjectsCommand::Relink { name, path } => run_relink(&library, &name, &path),
+        ProjectsCommand::Rm { name } => run_rm(&library, &name),
+        ProjectsCommand::Export { name, out } => run_export(&library, &name, out.as_deref()),
+    }
+}
+
+fn run_list(library: &Library) -> ExitCode {
+    let projects = match library.list() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("teff projects list: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    if projects.is_empty() {
+        println!("No projects registered.");
+        return ExitCode::SUCCESS;
+    }
+
+    println!(
+        "{:<20} {:<10} {:<24} {:<8} PATH",
+        "NAME", "ID", "LAST OPENED", "EXISTS"
+    );
+
+    for p in projects {
+        let exists_str = if p.path.exists() { "yes" } else { "no" };
+        let dt = format_timestamp(p.last_opened);
+        println!(
+            "{:<20} {:<10} {:<24} {:<8} {}",
+            p.name,
+            p.id,
+            dt,
+            exists_str,
+            p.path.display()
+        );
+    }
+
+    ExitCode::SUCCESS
+}
+
+fn run_relink(library: &Library, name_or_id: &str, new_path: &Path) -> ExitCode {
+    match library.relink(name_or_id, new_path) {
+        Ok(new_row) => {
+            println!(
+                "relinked project '{}' to {} (id: {})",
+                new_row.name,
+                new_row.path.display(),
+                new_row.id
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("teff projects relink: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_rm(library: &Library, name_or_id: &str) -> ExitCode {
+    let row = match library.get(name_or_id) {
+        Ok(Some(r)) => r,
+        Ok(None) => {
+            eprintln!("teff projects rm: project '{name_or_id}' not found");
+            return ExitCode::FAILURE;
+        }
+        Err(e) => {
+            eprintln!("teff projects rm: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let folder = library.folder(&row);
+    print!("delete project '{}' ({})? [y/N] ", row.name, row.id);
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    if std::io::stdin().read_line(&mut line).is_err()
+        || (!line.trim().eq_ignore_ascii_case("y")
+            && !line.trim().eq_ignore_ascii_case("yes"))
+    {
+        println!("cancelled");
+        return ExitCode::SUCCESS;
+    }
+
+    match library.remove(&row.id) {
+        Ok(()) => {
+            println!(
+                "deleted project folder {} and removed '{}' from library index (repository at {} was not touched)",
+                folder.display(),
+                row.name,
+                row.path.display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("teff projects rm: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_export(library: &Library, name_or_id: &str, out: Option<&Path>) -> ExitCode {
+    let row = match library.get(name_or_id) {
+        Ok(Some(r)) => r,
+        Ok(None) => {
+            eprintln!("teff projects export: project '{name_or_id}' not found");
+            return ExitCode::FAILURE;
+        }
+        Err(e) => {
+            eprintln!("teff projects export: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let base_out = out.unwrap_or_else(|| Path::new("."));
+    let target_dir = base_out.join(row.folder_name());
+    if let Err(e) = std::fs::create_dir_all(&target_dir) {
+        eprintln!(
+            "teff projects export: failed to create target directory {}: {e}",
+            target_dir.display()
+        );
+        return ExitCode::FAILURE;
+    }
+
+    let src_dir = library.folder(&row);
+
+    // 1. Export teff.db using VACUUM INTO
+    let src_db = src_dir.join("teff.db");
+    let dest_db = target_dir.join("teff.db");
+    if src_db.exists() {
+        if dest_db.exists() {
+            let _ = std::fs::remove_file(&dest_db);
+        }
+        let conn = match rusqlite::Connection::open(&src_db) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("teff projects export: failed opening {}: {e}", src_db.display());
+                return ExitCode::FAILURE;
+            }
+        };
+
+        let dest_str = dest_db.to_string_lossy().into_owned();
+        if let Err(e) = conn.execute("VACUUM INTO ?1", [&dest_str]) {
+            eprintln!("teff projects export: VACUUM INTO failed: {e}");
+            return ExitCode::FAILURE;
+        }
+        drop(conn);
+
+        // Check FTS tables integrity and rebuild if necessary
+        if let Ok(exported_conn) = rusqlite::Connection::open(&dest_db) {
+            // messages_fts
+            let res = exported_conn.execute(
+                "INSERT INTO messages_fts(messages_fts) VALUES('integrity-check')",
+                [],
+            );
+            if res.is_err() {
+                let _ = exported_conn.execute(
+                    "INSERT INTO messages_fts(messages_fts) VALUES('rebuild')",
+                    [],
+                );
+            }
+
+            // decisions_fts
+            let res = exported_conn.execute(
+                "INSERT INTO decisions_fts(decisions_fts) VALUES('integrity-check')",
+                [],
+            );
+            if res.is_err() {
+                let _ = exported_conn.execute(
+                    "INSERT INTO decisions_fts(decisions_fts) VALUES('rebuild')",
+                    [],
+                );
+            }
+        }
+    }
+
+    // 2. Export handoffs/
+    let src_handoffs = src_dir.join("handoffs");
+    let dest_handoffs = target_dir.join("handoffs");
+    if src_handoffs.is_dir() {
+        let _ = std::fs::create_dir_all(&dest_handoffs);
+        if let Ok(entries) = std::fs::read_dir(&src_handoffs) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() {
+                    let dest = dest_handoffs.join(entry.file_name());
+                    let _ = std::fs::copy(&path, &dest);
+                }
+            }
+        }
+    }
+
+    // 3. Export .compile-memory-* file if present
+    if let Ok(entries) = std::fs::read_dir(&src_dir) {
+        for entry in entries.flatten() {
+            let file_name = entry.file_name().to_string_lossy().into_owned();
+            if file_name.starts_with(".compile-memory-") {
+                let path = entry.path();
+                if path.is_file() {
+                    let dest = target_dir.join(&file_name);
+                    let _ = std::fs::copy(&path, &dest);
+                }
+            }
+        }
+    }
+
+    println!(
+        "exported project '{}' ({}) to {}",
+        row.name,
+        row.id,
+        target_dir.display()
+    );
+    ExitCode::SUCCESS
+}
+
+fn format_timestamp(ms: i64) -> String {
+    if ms <= 0 {
+        return "-".to_string();
+    }
+    let secs = ms / 1000;
+    // Format timestamp simply as seconds or ISO
+    format!("{secs}")
+}

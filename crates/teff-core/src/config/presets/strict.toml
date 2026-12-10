@@ -1,0 +1,43 @@
+# strict: review per wave, full tests at the end, blocking checks, no card leaves the machine.
+
+[workflow.policy]
+default_enforce = "block"
+
+[workflow.review]
+when = "per_wave"
+independent_model = true
+diff_check = "block"
+
+[workflow.checks]
+test_at_end = "full"
+
+[workflow.git]
+commit = "per_task"
+push = "ask"
+protect_default = true
+on_base = ["docs", "chore"]
+mode = "waves"
+ship = "merge-no-ff"
+sign_commits = true
+
+[workflow.waves]
+enabled = true
+tests = "full"
+specs = "write"
+
+[workflow.ci]
+provider = "auto"
+when = "per_wave"
+enforce = "block"
+
+[config.local]
+judge = "off"
+judge_remote_ok = false
+
+[config.plan]
+enforce = true
+
+[workflow.deviation]
+require_reason = "block"
+on_unapproved = "kill"
+stop_after = 1

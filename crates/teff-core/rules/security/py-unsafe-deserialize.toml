@@ -1,0 +1,15 @@
+id = "py-unsafe-deserialize"
+language = "python"
+severity = "error"
+message = "pickle, marshal and yaml.load can run code embedded in the data they read; use json.loads or yaml.safe_load for untrusted input."
+note = "yaml.safe_load(f) and json.loads(data) build plain data only."
+[rule]
+any = [
+  { pattern = "pickle.loads($$$A)" },
+  { pattern = "pickle.load($$$A)" },
+  { pattern = "cPickle.loads($$$A)" },
+  { pattern = "marshal.loads($$$A)" },
+  { pattern = "yaml.load($$$A)" },
+  { pattern = "yaml.unsafe_load($$$A)" },
+]
+not = { regex = 'SafeLoader' }

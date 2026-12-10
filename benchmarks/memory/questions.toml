@@ -1,0 +1,1792 @@
+# Recall eval set (06 section 9); gold id forms and the format are in README.md.
+
+[[question]]
+id = "who-01"
+category = "who"
+text = "which change makes a blocking exit from a hook stop the call?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["commit:d718190b"]
+phrased_by = "second"
+
+[[question]]
+id = "who-02"
+category = "who"
+text = "Which kind of builder was stopped by write-set gaps on the first attempt of the cache cost unit?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:74"]
+phrased_by = "author"
+
+[[question]]
+id = "who-03"
+category = "who"
+text = "what change stops untrusted skills in a project folder from loading on their own?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["commit:48a449fd"]
+phrased_by = "second"
+
+[[question]]
+id = "who-04"
+category = "who"
+text = "who said no to Intel Mac builds for 0.1.0?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0027"]
+phrased_by = "second"
+
+[[question]]
+id = "who-05"
+category = "who"
+text = "whose call was it to stop shipping the local model by default in v0.2.0?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0032"]
+phrased_by = "second"
+
+[[question]]
+id = "who-06"
+category = "who"
+text = "Which role wrote the record that adds lineage ids and a commits table?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0034"]
+phrased_by = "author"
+
+[[question]]
+id = "who-07"
+category = "who"
+text = "Under the temporary builder fleet decision, which account reviewed each wave?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0009"]
+phrased_by = "author"
+
+[[question]]
+id = "who-08"
+category = "who"
+text = "who capped concurrent workers at three?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0009"]
+phrased_by = "second"
+
+[[question]]
+id = "who-09"
+category = "who"
+text = "who signed off on the terminal mockup?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0007"]
+phrased_by = "second"
+
+[[question]]
+id = "who-10"
+category = "who"
+text = "Which fix put the base system directories on the PATH of both launchers?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:27"]
+phrased_by = "author"
+
+[[question]]
+id = "who-11"
+category = "who"
+text = "who accepted option A for spawning without an approver in Auto mode?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0022"]
+phrased_by = "second"
+
+[[question]]
+id = "who-12"
+category = "who"
+text = "Who chose option 1 for the macOS per-user temp carve?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0026"]
+phrased_by = "author"
+
+[[question]]
+id = "who-13"
+category = "who"
+text = "which agent account had builders that succeeded on the first or second try in the first overnight run?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/workflow-history.md"]
+phrased_by = "second"
+
+[[question]]
+id = "who-14"
+category = "who"
+text = "Who wrote the decision on shared checks and declared commands, and under what standing instruction?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0021"]
+phrased_by = "author"
+
+[[question]]
+id = "who-15"
+category = "who"
+text = "which change recorded the W15 lesson about builder units stopping at the first write-set gap?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["commit:2739198c", "learn:74"]
+phrased_by = "second"
+
+[[question]]
+id = "who-16"
+category = "who"
+text = "Who reported that the TUI draws over its earlier frames during a resize?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-22"]
+phrased_by = "author"
+
+[[question]]
+id = "who-17"
+category = "who"
+text = "Who authored the move of the repository of record to the H drive and workflow v16?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0010"]
+phrased_by = "author"
+
+[[question]]
+id = "who-18"
+category = "who"
+text = "which orchestrator session wrote down the first overnight failure points and fixes?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0011"]
+phrased_by = "second"
+
+[[question]]
+id = "who-19"
+category = "who"
+text = "Which commit scaffolded the seams for the sixteenth wave?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["commit:c5233bd0"]
+phrased_by = "author"
+
+[[question]]
+id = "who-20"
+category = "who"
+text = "which commit made the terminal redraw once after a resize settles?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["commit:59881eec"]
+phrased_by = "second"
+
+[[question]]
+id = "when-01"
+category = "when"
+text = "When was the move to workflow v16 on the H drive accepted?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0010"]
+phrased_by = "author"
+
+[[question]]
+id = "when-02"
+category = "when"
+text = "When did the plan for the second release land in git together with the proposed memory and lineage ADRs?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["commit:8bca7238"]
+phrased_by = "author"
+
+[[question]]
+id = "when-03"
+category = "when"
+text = "on what date did the third tag run for the first release happen, and at which tag commit?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-21"]
+phrased_by = "second"
+
+[[question]]
+id = "when-04"
+category = "when"
+text = "When did the second tag run for the first release happen and which tag commit did it use?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-18"]
+phrased_by = "author"
+
+[[question]]
+id = "when-05"
+category = "when"
+text = "when was the adoption of the 16th revision of the workflow reported?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["commit:a24bfae2"]
+phrased_by = "second"
+
+[[question]]
+id = "when-06"
+category = "when"
+text = "When was the half-precision proposal for the local model turned down?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0005"]
+phrased_by = "author"
+
+[[question]]
+id = "when-07"
+category = "when"
+text = "When did the first overnight run of the sixteenth workflow revision take place?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/workflow-history.md"]
+phrased_by = "author"
+
+[[question]]
+id = "when-08"
+category = "when"
+text = "what day did the owner pick the option letting subagents run headless in Auto?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0022"]
+phrased_by = "second"
+
+[[question]]
+id = "when-09"
+category = "when"
+text = "when did the macOS user temp folder carve get accepted?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0026"]
+phrased_by = "second"
+
+[[question]]
+id = "when-10"
+category = "when"
+text = "When was the repository cut down from 77G after the e2e home copies piled up?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:71"]
+phrased_by = "author"
+
+[[question]]
+id = "when-11"
+category = "when"
+text = "when did the Git Bash launch problem with timeout and sed show up?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:27"]
+phrased_by = "second"
+
+[[question]]
+id = "when-12"
+category = "when"
+text = "When did the live bench first mark every run unscored with a shutdown timeout?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-4"]
+phrased_by = "author"
+
+[[question]]
+id = "when-13"
+category = "when"
+text = "When did the first user test of the TUI happen?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0006"]
+phrased_by = "author"
+
+[[question]]
+id = "when-14"
+category = "when"
+text = "on which date was the second user test feedback written up?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0008"]
+phrased_by = "second"
+
+[[question]]
+id = "when-15"
+category = "when"
+text = "When did the scaffold seams for the fifteenth wave land?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["commit:1e16c118"]
+phrased_by = "author"
+
+[[question]]
+id = "when-16"
+category = "when"
+text = "when did the reset-time printing mistake in the usage script get caught?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:30"]
+phrased_by = "second"
+
+[[question]]
+id = "when-17"
+category = "when"
+text = "When did Jev become the default typed judge when configured?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0012"]
+phrased_by = "author"
+
+[[question]]
+id = "when-18"
+category = "when"
+text = "when did a help flag rotate a session by mistake?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:72"]
+phrased_by = "second"
+
+[[question]]
+id = "when-19"
+category = "when"
+text = "When was the in-house structural search decision made?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0016"]
+phrased_by = "author"
+
+[[question]]
+id = "when-20"
+category = "when"
+text = "when was the lesson about launching headless sessions through the Git Bash path recorded?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:73"]
+phrased_by = "second"
+
+[[question]]
+id = "why-01"
+category = "why"
+text = "Why does the local model ship at full precision rather than INT8?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0003"]
+phrased_by = "author"
+
+[[question]]
+id = "why-02"
+category = "why"
+text = "Why was the half-precision local model rejected?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0005"]
+phrased_by = "author"
+
+[[question]]
+id = "why-03"
+category = "why"
+text = "why are the role model lists empty out of the box?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0001"]
+phrased_by = "second"
+
+[[question]]
+id = "why-04"
+category = "why"
+text = "why were the provider adapters written by hand instead of on a library?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0002"]
+phrased_by = "second"
+
+[[question]]
+id = "why-05"
+category = "why"
+text = "Why did the first test of the first TUI wave make no model call at all?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0006"]
+phrased_by = "author"
+
+[[question]]
+id = "why-06"
+category = "why"
+text = "why does the launcher end a builder's process tree shortly after its turn completes?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:32"]
+phrased_by = "second"
+
+[[question]]
+id = "why-07"
+category = "why"
+text = "Why does the launcher set a cap on cargo build jobs?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:17"]
+phrased_by = "author"
+
+[[question]]
+id = "why-08"
+category = "why"
+text = "why do some builder briefs say to run commands without the token proxy?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:12", "learn:21"]
+phrased_by = "second"
+
+[[question]]
+id = "why-09"
+category = "why"
+text = "Why did a unit with every file in scope still fail the scope check on a fixtures directory?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:37"]
+phrased_by = "author"
+
+[[question]]
+id = "why-10"
+category = "why"
+text = "why must a brief give one path per bullet?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:33"]
+phrased_by = "second"
+
+[[question]]
+id = "why-11"
+category = "why"
+text = "why can two phases not reuse a unit name?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:34"]
+phrased_by = "second"
+
+[[question]]
+id = "why-12"
+category = "why"
+text = "why do merges of several branches conflict on the generated source index, and what was done about it?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:40"]
+phrased_by = "second"
+
+[[question]]
+id = "why-13"
+category = "why"
+text = "Why did correct-looking plans still escalate at the plan gate?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0018"]
+phrased_by = "author"
+
+[[question]]
+id = "why-14"
+category = "why"
+text = "why does a yes at the review gate pass even below the fill weight?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0020"]
+phrased_by = "second"
+
+[[question]]
+id = "why-15"
+category = "why"
+text = "Why does a verification command that several tasks list run only at the last of them?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0021"]
+phrased_by = "author"
+
+[[question]]
+id = "why-16"
+category = "why"
+text = "why does a reviewer who rejects over minor remarks no longer fail the task?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0023"]
+phrased_by = "second"
+
+[[question]]
+id = "why-17"
+category = "why"
+text = "Why is the request-type answer ignored below a probability floor?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0024"]
+phrased_by = "author"
+
+[[question]]
+id = "why-18"
+category = "why"
+text = "why did the harness gain per-provider request pacing?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0025"]
+phrased_by = "second"
+
+[[question]]
+id = "why-19"
+category = "why"
+text = "Why were Intel Macs dropped from the first release?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0027", "md:.memory/bugs-overnight-2026-11-04.md#bug-18"]
+phrased_by = "author"
+
+[[question]]
+id = "why-20"
+category = "why"
+text = "why did the owner remove the local judge model from the default install?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0032"]
+phrased_by = "second"
+
+[[question]]
+id = "why-21"
+category = "why"
+text = "Why does the harness run declared commands itself instead of trusting the model to retype them?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:68", "adr:0021"]
+phrased_by = "author"
+
+[[question]]
+id = "why-22"
+category = "why"
+text = "Why could the Windows e2e sweep not run the script that installs from a release?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:35"]
+phrased_by = "author"
+
+[[question]]
+id = "why-23"
+category = "why"
+text = "why is an error code like 0xc0000142 in a test log blamed on the machine?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:64"]
+phrased_by = "second"
+
+[[question]]
+id = "why-24"
+category = "why"
+text = "Why is a flaky test treated as a bug until a printed failing run says otherwise?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:55"]
+phrased_by = "author"
+
+[[question]]
+id = "why-25"
+category = "why"
+text = "why must nobody pass a help flag to the workflow verbs?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:58", "learn:72"]
+phrased_by = "second"
+
+[[question]]
+id = "where-01"
+category = "where"
+text = "Where is the hard gate list of carved temp paths defined?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-15", "adr:0026"]
+phrased_by = "author"
+
+[[question]]
+id = "where-02"
+category = "where"
+text = "where does the environment secret redaction treat short values as secrets?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-10"]
+phrased_by = "second"
+
+[[question]]
+id = "where-03"
+category = "where"
+text = "Where does a PreTool hook that times out end up letting the call go ahead?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-17"]
+phrased_by = "author"
+
+[[question]]
+id = "where-04"
+category = "where"
+text = "where is the process-wide compression switch that only the bench sets?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#gap-23", "adr:0030"]
+phrased_by = "second"
+
+[[question]]
+id = "where-05"
+category = "where"
+text = "Where is the deviation check that refuses out-of-contract actions?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#gap-24", "adr:0031"]
+phrased_by = "author"
+
+[[question]]
+id = "where-06"
+category = "where"
+text = "where does the flat 60 second wait for a rate limit without a reset live?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0025"]
+phrased_by = "second"
+
+[[question]]
+id = "where-07"
+category = "where"
+text = "Where does the bench wait for the events channel to close?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-4"]
+phrased_by = "author"
+
+[[question]]
+id = "where-08"
+category = "where"
+text = "where did the first cache cost attempts find exhaustive usage literals they could not touch?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:74"]
+phrased_by = "second"
+
+[[question]]
+id = "where-09"
+category = "where"
+text = "Where does the per-task commit surface git's raw identity error?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-11"]
+phrased_by = "author"
+
+[[question]]
+id = "where-10"
+category = "where"
+text = "where is the default for committing per task set?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-11"]
+phrased_by = "second"
+
+[[question]]
+id = "where-11"
+category = "where"
+text = "Where is the resize event ignored in the TUI?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-22"]
+phrased_by = "author"
+
+[[question]]
+id = "where-12"
+category = "where"
+text = "where is the list of release targets for the dist build?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0027"]
+phrased_by = "second"
+
+[[question]]
+id = "where-13"
+category = "where"
+text = "Where does CI pick the macOS runner label?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-21"]
+phrased_by = "author"
+
+[[question]]
+id = "where-14"
+category = "where"
+text = "where are the superseded workflow rules kept word for word?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/workflow-history.md"]
+phrased_by = "second"
+
+[[question]]
+id = "where-15"
+category = "where"
+text = "where can I open the approved look mockup in a browser?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0007"]
+phrased_by = "second"
+
+[[question]]
+id = "where-16"
+category = "where"
+text = "where is the code from before the local judge change kept for rollback?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0012"]
+phrased_by = "second"
+
+[[question]]
+id = "where-17"
+category = "where"
+text = "Where does the local e2e script that sets up offline live?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:35"]
+phrased_by = "author"
+
+[[question]]
+id = "where-18"
+category = "where"
+text = "where do the salvage refs of lost builder work live?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:29"]
+phrased_by = "second"
+
+[[question]]
+id = "where-19"
+category = "where"
+text = "Where is the dispatch brief for the resize settle unit?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-22"]
+phrased_by = "author"
+
+[[question]]
+id = "where-20"
+category = "where"
+text = "where does the reviewer verdict rule take the approved flag as given?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0023"]
+phrased_by = "second"
+
+[[question]]
+id = "decision-01"
+category = "decision"
+text = "What was decided about model names in the shipped workflow roles?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0001"]
+phrased_by = "author"
+
+[[question]]
+id = "decision-02"
+category = "decision"
+text = "which values does the local model key accept after the adapters decision?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0002"]
+phrased_by = "second"
+
+[[question]]
+id = "decision-03"
+category = "decision"
+text = "What was decided about the fleet size and seats on the twenty-second of October?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0004"]
+phrased_by = "author"
+
+[[question]]
+id = "decision-04"
+category = "decision"
+text = "what rules did the temporary workers get about the network and the remote?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0009"]
+phrased_by = "second"
+
+[[question]]
+id = "decision-05"
+category = "decision"
+text = "What fleet, caps and accounts does the sixteenth workflow revision use for teff?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0010"]
+phrased_by = "author"
+
+[[question]]
+id = "decision-06"
+category = "decision"
+text = "in what order are permission checks made in every mode?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0013"]
+phrased_by = "second"
+
+[[question]]
+id = "decision-07"
+category = "decision"
+text = "did the owner buy or build the code pattern search, and why?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0016"]
+phrased_by = "second"
+
+[[question]]
+id = "decision-08"
+category = "decision"
+text = "what did the plan gate decide about soft versus hard checks?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0018"]
+phrased_by = "second"
+
+[[question]]
+id = "decision-09"
+category = "decision"
+text = "What was decided about a spawn call in Auto mode with no approver?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0022"]
+phrased_by = "author"
+
+[[question]]
+id = "decision-10"
+category = "decision"
+text = "what probability must a request-type answer reach before it picks the planned path?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0024"]
+phrased_by = "second"
+
+[[question]]
+id = "decision-11"
+category = "decision"
+text = "how does teff avoid hitting a requests-per-minute cap?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0025"]
+phrased_by = "second"
+
+[[question]]
+id = "decision-12"
+category = "decision"
+text = "what did the hard gate decide about the folders under /var/folders?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0026"]
+phrased_by = "second"
+
+[[question]]
+id = "decision-13"
+category = "decision"
+text = "which platforms get a 0.1.0 download?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0027"]
+phrased_by = "second"
+
+[[question]]
+id = "decision-14"
+category = "decision"
+text = "what replaces workflow.json in the second release?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0028"]
+phrased_by = "second"
+
+[[question]]
+id = "decision-15"
+category = "decision"
+text = "How are agents defined in the second release?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0029"]
+phrased_by = "author"
+
+[[question]]
+id = "decision-16"
+category = "decision"
+text = "what does the harness table hold?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0030"]
+phrased_by = "second"
+
+[[question]]
+id = "decision-17"
+category = "decision"
+text = "when an agent deviates without saying why, what happens by default?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0031"]
+phrased_by = "second"
+
+[[question]]
+id = "decision-18"
+category = "decision"
+text = "what happens to the local model crate under the removal decision?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0032"]
+phrased_by = "second"
+
+[[question]]
+id = "decision-19"
+category = "decision"
+text = "What is the default number of days before raw memory files are archived?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0033"]
+phrased_by = "author"
+
+[[question]]
+id = "decision-20"
+category = "decision"
+text = "do harness commits carry a lineage trailer by default?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0034"]
+phrased_by = "second"
+
+[[question]]
+id = "decision-21"
+category = "decision"
+text = "what answers the typed judge questions when no hosted judge is set up?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0012"]
+phrased_by = "second"
+
+[[question]]
+id = "decision-22"
+category = "decision"
+text = "what did the owner decide about keeping the local model after asking whether Jev replaced it?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0019"]
+phrased_by = "second"
+
+[[question]]
+id = "decision-23"
+category = "decision"
+text = "How are waves reviewed and fixed under the batched fleet rules?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0004"]
+phrased_by = "author"
+
+[[question]]
+id = "decision-24"
+category = "decision"
+text = "what was decided to fix the setup problem the first user test exposed?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0006"]
+phrased_by = "second"
+
+[[question]]
+id = "decision-25"
+category = "decision"
+text = "What was decided about the colour tokens of the terminal look?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0007"]
+phrased_by = "author"
+
+[[question]]
+id = "tried-01"
+category = "tried"
+text = "What was tried for a provider rate limit before pacing was added?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0025"]
+phrased_by = "author"
+
+[[question]]
+id = "tried-02"
+category = "tried"
+text = "what was tried to stop a builder run that never exits after its last turn?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:32"]
+phrased_by = "second"
+
+[[question]]
+id = "tried-03"
+category = "tried"
+text = "What was tried to launch headless sessions from a terminal tab on Windows?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:73"]
+phrased_by = "author"
+
+[[question]]
+id = "tried-04"
+category = "tried"
+text = "what was tried to shrink gate disk use while C: was tight?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:66"]
+phrased_by = "second"
+
+[[question]]
+id = "tried-05"
+category = "tried"
+text = "What was tried against runaway parallel linking and reaped waits?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:17", "learn:64"]
+phrased_by = "author"
+
+[[question]]
+id = "tried-06"
+category = "tried"
+text = "what happened when a help flag was tried on the rotate verb?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:72"]
+phrased_by = "second"
+
+[[question]]
+id = "tried-07"
+category = "tried"
+text = "What was tried to prove that a planned turn edits something on a live model?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:51"]
+phrased_by = "author"
+
+[[question]]
+id = "tried-08"
+category = "tried"
+text = "what did the orchestrator try with the Jev judge on correct plans?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:53", "adr:0018"]
+phrased_by = "second"
+
+[[question]]
+id = "tried-09"
+category = "tried"
+text = "What happened when a brief listed two paths on one bullet?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:33"]
+phrased_by = "author"
+
+[[question]]
+id = "tried-10"
+category = "tried"
+text = "what happened with a trailing slash on a directory entry in a brief?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:37"]
+phrased_by = "second"
+
+[[question]]
+id = "tried-11"
+category = "tried"
+text = "What was tried to recover work a launcher wiped?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:29"]
+phrased_by = "author"
+
+[[question]]
+id = "tried-12"
+category = "tried"
+text = "what was tried to run the e2e sweep without a published release?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:35"]
+phrased_by = "second"
+
+[[question]]
+id = "tried-13"
+category = "tried"
+text = "What did the INT8 quantisation try cost in decoded answers?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0003"]
+phrased_by = "author"
+
+[[question]]
+id = "tried-14"
+category = "tried"
+text = "what were the compute and weights-only half-precision options measured against?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0005"]
+phrased_by = "second"
+
+[[question]]
+id = "tried-15"
+category = "tried"
+text = "What was tried to make the small local judge cope with plan checks?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0012"]
+phrased_by = "author"
+
+[[question]]
+id = "tried-16"
+category = "tried"
+text = "what was tried to fix hard gate denials of the user temp dir on macOS?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0026", "md:.memory/bugs-overnight-2026-11-04.md#bug-15"]
+phrased_by = "second"
+
+[[question]]
+id = "tried-17"
+category = "tried"
+text = "What was tried to make the Linux archives link in the first release?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-13"]
+phrased_by = "author"
+
+[[question]]
+id = "tried-18"
+category = "tried"
+text = "what was tried to fix the licence file that never matched a fresh generation?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-19"]
+phrased_by = "second"
+
+[[question]]
+id = "tried-19"
+category = "tried"
+text = "What did W11 try for the hook test that failed on Linux?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-17"]
+phrased_by = "author"
+
+[[question]]
+id = "tried-20"
+category = "tried"
+text = "what was tried to keep the live bench process from growing without bound?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-8"]
+phrased_by = "second"
+
+[[question]]
+id = "failed-01"
+category = "failed"
+text = "What failed in the first Linux test run of the first release tag?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-13", "md:.memory/bugs-overnight-2026-11-04.md#bug-14"]
+phrased_by = "author"
+
+[[question]]
+id = "failed-02"
+category = "failed"
+text = "what failed on the second tag run for the first release?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-18"]
+phrased_by = "second"
+
+[[question]]
+id = "failed-03"
+category = "failed"
+text = "What failed on the third tag run for the first release?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-21"]
+phrased_by = "author"
+
+[[question]]
+id = "failed-04"
+category = "failed"
+text = "what failed with cargo-about in the model release prepare job?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-12"]
+phrased_by = "second"
+
+[[question]]
+id = "failed-05"
+category = "failed"
+text = "Why did the licence check fail between the committed file and a fresh generation?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-19"]
+phrased_by = "author"
+
+[[question]]
+id = "failed-06"
+category = "failed"
+text = "what failed in the live bench with every run unscored?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-4"]
+phrased_by = "second"
+
+[[question]]
+id = "failed-07"
+category = "failed"
+text = "What failed with the multi-file task on both judges?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-1", "md:.memory/bugs-overnight-2026-11-04.md#bug-3"]
+phrased_by = "author"
+
+[[question]]
+id = "failed-08"
+category = "failed"
+text = "what failed in the Windows Actions run for the ninth wave?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-7"]
+phrased_by = "second"
+
+[[question]]
+id = "failed-09"
+category = "failed"
+text = "What failed on the first macOS test run?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-15", "md:.memory/bugs-overnight-2026-11-04.md#bug-16"]
+phrased_by = "author"
+
+[[question]]
+id = "failed-10"
+category = "failed"
+text = "what failed in the Linux gate clippy step on the ort build script?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-20"]
+phrased_by = "second"
+
+[[question]]
+id = "failed-11"
+category = "failed"
+text = "What failed in the second-wave fix pass gate by design?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:49"]
+phrased_by = "author"
+
+[[question]]
+id = "failed-12"
+category = "failed"
+text = "what failed when the dispatch retry loop survived its kill?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:63"]
+phrased_by = "second"
+
+[[question]]
+id = "failed-13"
+category = "failed"
+text = "What failed to link in the dist build on Windows?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:36"]
+phrased_by = "author"
+
+[[question]]
+id = "failed-14"
+category = "failed"
+text = "what happened to the full unit that the launcher wiped?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:29"]
+phrased_by = "second"
+
+[[question]]
+id = "failed-15"
+category = "failed"
+text = "What failed on the release ship unit after a service error?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:31"]
+phrased_by = "author"
+
+[[question]]
+id = "failed-16"
+category = "failed"
+text = "what failed the pre-review gate of the second wave at link time?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:48"]
+phrased_by = "second"
+
+[[question]]
+id = "failed-17"
+category = "failed"
+text = "What went wrong with the runs row appended by printf?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:45"]
+phrased_by = "author"
+
+[[question]]
+id = "failed-18"
+category = "failed"
+text = "what failed in the fix pass clippy gate over an untouched test helper?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:47"]
+phrased_by = "second"
+
+[[question]]
+id = "failed-19"
+category = "failed"
+text = "What failed when the dispatch for a unit that followed two siblings aborted?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:41"]
+phrased_by = "author"
+
+[[question]]
+id = "failed-20"
+category = "failed"
+text = "what failed for the strip-reply unit on a stale base?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:42"]
+phrased_by = "second"
+
+[[question]]
+id = "failed-21"
+category = "failed"
+text = "What failed the budget panel unit's scope check?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:44"]
+phrased_by = "author"
+
+[[question]]
+id = "failed-22"
+category = "failed"
+text = "what failed the judge interface unit's scope check?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:39"]
+phrased_by = "second"
+
+[[question]]
+id = "failed-23"
+category = "failed"
+text = "What blocked the cache cost unit on its first attempt?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:74"]
+phrased_by = "author"
+
+[[question]]
+id = "failed-24"
+category = "failed"
+text = "what blocked the MCP caution unit on its first attempt?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:74"]
+phrased_by = "second"
+
+[[question]]
+id = "failed-25"
+category = "failed"
+text = "What failed in the first v16 builder launches that ran in WSL?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:1", "learn:2"]
+phrased_by = "author"
+
+[[question]]
+id = "superseded-01"
+category = "superseded"
+text = "Is it still true that Laya ships at full precision?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0032", "adr:0005"]
+phrased_by = "author"
+
+[[question]]
+id = "superseded-02"
+category = "superseded"
+text = "is the single-vendor temporary fleet still how builders are chosen?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0010"]
+phrased_by = "second"
+
+[[question]]
+id = "superseded-03"
+category = "superseded"
+text = "Does the cap of three workers and the 92 percent usage guard still hold?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0010"]
+phrased_by = "author"
+
+[[question]]
+id = "superseded-04"
+category = "superseded"
+text = "is the decision to keep Laya until the judge bench still in force?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0032"]
+phrased_by = "second"
+
+[[question]]
+id = "superseded-05"
+category = "superseded"
+text = "Does workflow.json still configure workflows in the second release?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0028"]
+phrased_by = "author"
+
+[[question]]
+id = "superseded-06"
+category = "superseded"
+text = "is the fleet of eight mixed-vendor seats still current?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0009", "adr:0010"]
+phrased_by = "second"
+
+[[question]]
+id = "superseded-07"
+category = "superseded"
+text = "Does the plan gate still escalate when soft checks doubt a yes verdict?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0018"]
+phrased_by = "author"
+
+[[question]]
+id = "superseded-08"
+category = "superseded"
+text = "does a reviewer rejection still fail a task regardless of its issues?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0023"]
+phrased_by = "second"
+
+[[question]]
+id = "superseded-09"
+category = "superseded"
+text = "Is an Intel macOS archive still planned for the first release?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0027"]
+phrased_by = "author"
+
+[[question]]
+id = "superseded-10"
+category = "superseded"
+text = "do exact-match allow lists still decide which commands run?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:68"]
+phrased_by = "second"
+
+[[question]]
+id = "superseded-11"
+category = "superseded"
+text = "Are tests still run on every unit branch?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:22", "md:.memory/workflow-history.md"]
+phrased_by = "author"
+
+[[question]]
+id = "superseded-12"
+category = "superseded"
+text = "is deviation enforcement still only a refusal?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0031"]
+phrased_by = "second"
+
+[[question]]
+id = "superseded-13"
+category = "superseded"
+text = "Does init only write TEFF.md and the workflow file?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0017"]
+phrased_by = "author"
+
+[[question]]
+id = "superseded-14"
+category = "superseded"
+text = "is the E drive checkout still the repository of record?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0010"]
+phrased_by = "second"
+
+[[question]]
+id = "superseded-15"
+category = "superseded"
+text = "Is a reviewer on a separate account still used for waves?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0009", "adr:0010"]
+phrased_by = "author"
+
+[[question]]
+id = "multi-hop-01"
+category = "multi-hop"
+text = "Which ADR replaced the keep-until-bench decision, and what evidence did it cite?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0032", "adr:0019"]
+phrased_by = "author"
+
+[[question]]
+id = "multi-hop-02"
+category = "multi-hop"
+text = "which ADR fixes the rule that learning about exact-match allow lists motivates?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0021", "learn:68"]
+phrased_by = "second"
+
+[[question]]
+id = "multi-hop-03"
+category = "multi-hop"
+text = "The headless spawn denial in the overnight bugs led to which ADR and which option?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-6", "adr:0022"]
+phrased_by = "author"
+
+[[question]]
+id = "multi-hop-04"
+category = "multi-hop"
+text = "which ADR came out of the minor-only review failures on the multi-file task?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-1", "adr:0023"]
+phrased_by = "second"
+
+[[question]]
+id = "multi-hop-05"
+category = "multi-hop"
+text = "The macOS temp denials led to which ADR and what carve?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-15", "adr:0026"]
+phrased_by = "author"
+
+[[question]]
+id = "multi-hop-06"
+category = "multi-hop"
+text = "which ADR answered the Intel macOS release build failure?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["md:.memory/bugs-overnight-2026-11-04.md#bug-18", "adr:0027"]
+phrased_by = "second"
+
+[[question]]
+id = "multi-hop-07"
+category = "multi-hop"
+text = "Which ADR amended the review gate rule and which bug prompted it?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0023", "adr:0020", "md:.memory/bugs-overnight-2026-11-04.md#bug-1"]
+phrased_by = "author"
+
+[[question]]
+id = "multi-hop-09"
+category = "multi-hop"
+text = "Which learning explains the launcher change after the release bench attempt hung?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:32"]
+phrased_by = "author"
+
+[[question]]
+id = "multi-hop-10"
+category = "multi-hop"
+text = "which ADR extends the look and feel of the first overhaul, and which later one amends its diff?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0007", "adr:0008"]
+phrased_by = "second"
+
+[[question]]
+id = "multi-hop-11"
+category = "multi-hop"
+text = "Which ADR ended the temporary single-vendor fleet and which learnings fixed its launcher problems?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0010", "learn:1", "learn:2", "learn:3"]
+phrased_by = "author"
+
+[[question]]
+id = "multi-hop-12"
+category = "multi-hop"
+text = "which ADR does deviation enforcement amend and what did that one decide?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0031", "adr:0015"]
+phrased_by = "second"
+
+[[question]]
+id = "multi-hop-13"
+category = "multi-hop"
+text = "Which ADRs cover the judge: who introduced Jev, who kept Laya, who removed it?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["adr:0012", "adr:0019", "adr:0032"]
+phrased_by = "author"
+
+[[question]]
+id = "multi-hop-14"
+category = "multi-hop"
+text = "which commit implemented the owner's resize debounce and where was the bug recorded?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["commit:59881eec", "md:.memory/bugs-overnight-2026-11-04.md#bug-22"]
+phrased_by = "second"
+
+[[question]]
+id = "multi-hop-15"
+category = "multi-hop"
+text = "Which learning came from the W15 attempts and which commit shows the unit that took three tries?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = ["learn:74", "commit:85dd9d26"]
+phrased_by = "author"
+
+[[question]]
+id = "abstention-01"
+category = "abstention"
+text = "Why did teff switch its database from SQLite to a server database?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = []
+phrased_by = "author"
+
+[[question]]
+id = "abstention-02"
+category = "abstention"
+text = "when was a vector store added for memory recall?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = []
+phrased_by = "second"
+
+[[question]]
+id = "abstention-03"
+category = "abstention"
+text = "Who deployed teff to a container cluster?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = []
+phrased_by = "author"
+
+[[question]]
+id = "abstention-04"
+category = "abstention"
+text = "what did the Windows ARM64 build failure in the first release look like?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = []
+phrased_by = "second"
+
+[[question]]
+id = "abstention-05"
+category = "abstention"
+text = "Why was the Python rewrite of the harness abandoned?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = []
+phrased_by = "author"
+
+[[question]]
+id = "abstention-06"
+category = "abstention"
+text = "when did a different vendor's model become the orchestrator?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = []
+phrased_by = "second"
+
+[[question]]
+id = "abstention-07"
+category = "abstention"
+text = "What failed in the fifth tag run of the first release?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = []
+phrased_by = "author"
+
+[[question]]
+id = "abstention-08"
+category = "abstention"
+text = "which ADR introduced a GraphQL API for the agent?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = []
+phrased_by = "second"
+
+[[question]]
+id = "abstention-09"
+category = "abstention"
+text = "What did the owner decide about a mobile app?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = []
+phrased_by = "author"
+
+[[question]]
+id = "abstention-10"
+category = "abstention"
+text = "when did the team move CI to a different host?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = []
+phrased_by = "second"
+
+[[question]]
+id = "abstention-11"
+category = "abstention"
+text = "Who wrote the ADR on billing and invoices?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = []
+phrased_by = "author"
+
+[[question]]
+id = "abstention-12"
+category = "abstention"
+text = "what was tried to port the local judge model to WebAssembly?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = []
+phrased_by = "second"
+
+[[question]]
+id = "abstention-13"
+category = "abstention"
+text = "Why was the thirtieth phase of the plan cancelled?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = []
+phrased_by = "author"
+
+[[question]]
+id = "abstention-14"
+category = "abstention"
+text = "which learning covers a Redis outage?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = []
+phrased_by = "second"
+
+[[question]]
+id = "abstention-15"
+category = "abstention"
+text = "When did teff adopt Bazel as its build system?"
+pinned_commit = "107fee6f"
+pinned_date = "2026-11-07"
+gold = []
+phrased_by = "author"

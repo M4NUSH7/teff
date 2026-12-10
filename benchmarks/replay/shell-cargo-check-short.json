@@ -1,0 +1,9 @@
+{
+  "name": "shell-cargo-check-short",
+  "kind": "shell",
+  "output": "    Checking authsvc v0.4.0 (/work/authsvc)\nwarning: unused variable: `ttl`\n --> src/auth.rs:88:9\n  |\n88 |     let ttl = 3600;\n  |         ^^^ help: if this is intentional, prefix it with an underscore: `_ttl`\n\nwarning: `authsvc` (lib) generated 1 warning\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.92s",
+  "expect": [
+    "warning: unused variable: `ttl`",
+    "Finished `dev` profile"
+  ]
+}

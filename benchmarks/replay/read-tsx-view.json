@@ -1,0 +1,11 @@
+{
+  "name": "read-tsx-view",
+  "kind": "read",
+  "project": "mixed",
+  "path": "web/view.tsx",
+  "expect": [
+    "RotateToken",
+    "RecordFailure",
+    "[outline of web/view.tsx"
+  ]
+}

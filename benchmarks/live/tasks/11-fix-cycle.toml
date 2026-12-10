@@ -1,0 +1,4 @@
+name = "fix-cycle"
+project = "cascade"
+prompt = "Make python check.py pass without editing check.py. It reports one failure at a time: fix the root cause in stages.py, rerun python check.py, and repeat until it passes."
+check = "python check.py"

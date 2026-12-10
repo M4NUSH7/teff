@@ -1,0 +1,2 @@
+data: {"candidates":[{"content":{"parts":[{"text":"Hello, "},{"text":"world!"}],"role":"model"},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"totalTokenCount":15},"modelVersion":"gemini-3.8-flash"}
+

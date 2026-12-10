@@ -1,0 +1,517 @@
+//! Symbol index and call graph, stored in the project's `teff.db`.
+
+mod error;
+mod extract;
+mod full;
+mod guard;
+mod ids;
+mod incr;
+mod lang;
+mod map;
+mod rank;
+mod resolve;
+mod sql;
+mod walk;
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Instant;
+
+use serde::{Deserialize, Serialize};
+
+pub use error::{IndexError, Result};
+pub use guard::{Verdict, check_cheap, check_count, check_root};
+pub use lang::{Lang, SymbolKind};
+pub use walk::{DEFAULT_EXCLUDES, IndexOptions, walker};
+
+use walk::{abs, normalize_rel, path_included};
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SymbolId(pub String);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Symbol {
+    pub id: SymbolId,
+    pub file: String,
+    pub lang: Lang,
+    pub name: String,
+    pub qualified: String,
+    pub kind: SymbolKind,
+    pub signature: String,
+    pub start_line: u32,
+    pub end_line: u32,
+    pub exported: bool,
+    pub rank: f64,
+}
+
+pub struct IndexReport {
+    pub files_seen: usize,
+    pub files_indexed: usize,
+    pub files_removed: usize,
+    pub files_failed: usize,
+    pub symbols: usize,
+    pub edges: usize,
+    pub ms: u64,
+}
+
+pub struct MapRender {
+    pub text: String,
+    pub shown: usize,
+    pub total: usize,
+    pub tokens: usize,
+}
+
+pub struct CodeIndex {
+    db: Arc<teff_store::Db>,
+    root: PathBuf,
+    /// Set by the session at its end; a build stops at the next file boundary.
+    stop: AtomicBool,
+    /// Rows written by this handle since it opened (files, symbols, edges, mentions).
+    writes: AtomicU64,
+    /// The `[index]` exclude globs and languages the walk honours.
+    opts: IndexOptions,
+    /// Files read and parsed by this handle.
+    reads: AtomicU64,
+    /// Files this handle asked the file system about.
+    stats: AtomicU64,
+    /// PageRank runs this handle started.
+    rank_runs: AtomicU64,
+    /// Set when the guard refuses the folder after the handle was opened; nothing is marked or read.
+    off: AtomicBool,
+}
+
+impl CodeIndex {
+    /// Opens against a migrated project database; an older index layout is brought up in place and rebuilt once.
+    pub fn open(db: Arc<teff_store::Db>, root: PathBuf) -> Result<Self> {
+        Self::open_with(db, root, IndexOptions::default())
+    }
+
+    /// [`CodeIndex::open`] with the `[index]` exclude globs and language list.
+    pub fn open_with(db: Arc<teff_store::Db>, root: PathBuf, opts: IndexOptions) -> Result<Self> {
+        if !db.read(sql::schema_ok)? {
+            db.write(sql::migrate)?;
+        }
+        Ok(Self {
+            db,
+            root,
+            stop: AtomicBool::new(false),
+            writes: AtomicU64::new(0),
+            opts,
+            reads: AtomicU64::new(0),
+            stats: AtomicU64::new(0),
+            rank_runs: AtomicU64::new(0),
+            off: AtomicBool::new(false),
+        })
+    }
+
+    /// Turns the handle into a no-op: the guard refused this folder.
+    pub fn disable(&self) {
+        self.off.store(true, Ordering::Relaxed);
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Asks a running or future build to end at the next file boundary, committing what it has.
+    pub fn request_stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// Lets builds run again after [`CodeIndex::request_stop`].
+    pub fn clear_stop(&self) {
+        self.stop.store(false, Ordering::Relaxed);
+    }
+
+    pub fn stop_requested(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Rows this handle has written so far: file rows, symbols, edges and name mentions.
+    pub fn rows_written(&self) -> u64 {
+        self.writes.load(Ordering::Relaxed)
+    }
+
+    /// Files this handle has read and parsed so far (test hook).
+    #[doc(hidden)]
+    pub fn files_read(&self) -> u64 {
+        self.reads.load(Ordering::Relaxed)
+    }
+
+    /// Files this handle has asked the file system about so far (test hook).
+    #[doc(hidden)]
+    pub fn files_stat(&self) -> u64 {
+        self.stats.load(Ordering::Relaxed)
+    }
+
+    /// PageRank runs this handle has started (test hook).
+    #[doc(hidden)]
+    pub fn rank_runs(&self) -> u64 {
+        self.rank_runs.load(Ordering::Relaxed)
+    }
+
+    /// How many files the index holds now (the ones with a language and symbols read).
+    pub fn indexed_files(&self) -> Result<usize> {
+        self.read(|c| {
+            let n: i64 = c.query_row(
+                "SELECT count(*) FROM index_files WHERE lang IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )?;
+            Ok(n as usize)
+        })
+    }
+
+    fn read<T>(&self, f: impl FnOnce(&rusqlite::Connection) -> teff_store::Result<T>) -> Result<T> {
+        Ok(self.db.read(f)?)
+    }
+
+    fn write<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&rusqlite::Transaction) -> teff_store::Result<T> + Send + 'static,
+    ) -> Result<T> {
+        Ok(self.db.write(f)?)
+    }
+
+    // PageRank runs here, on the first read after the graph changed and no build is writing.
+    fn read_ranked<T>(
+        &self,
+        f: impl Fn(&rusqlite::Connection) -> teff_store::Result<T>,
+    ) -> Result<T> {
+        let stale = self.read(|c| Ok(sql::rank_dirty(c)? && !sql::is_building(c)?))?;
+        if stale {
+            self.rank_runs.fetch_add(1, Ordering::Relaxed);
+            self.write(sql::recompute_ranks)?;
+        }
+        self.read(f)
+    }
+
+    /// Replaces the whole index with a fresh read of the tree.
+    pub fn rebuild(&self) -> Result<IndexReport> {
+        if self.off.load(Ordering::Relaxed) {
+            return self.update(incr::Scope::Tree);
+        }
+        self.write(sql::clear_all)?;
+        self.update(incr::Scope::Tree)
+    }
+
+    pub fn mark_dirty(&self, path: &str) -> Result<()> {
+        if self.off.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let rel = normalize_rel(path);
+        self.write(move |tx| sql::mark_dirty_path(tx, &rel))?;
+        Ok(())
+    }
+
+    /// Re-reads the files marked dirty (a turn end); edits made outside the session wait for [`CodeIndex::ensure`].
+    pub fn reconcile(&self) -> Result<IndexReport> {
+        self.update(incr::Scope::Marked)
+    }
+
+    fn update(&self, scope: incr::Scope) -> Result<IndexReport> {
+        let t0 = Instant::now();
+        if self.off.load(Ordering::Relaxed) {
+            return Ok(IndexReport { files_seen: 0, files_indexed: 0, files_removed: 0, files_failed: 0, symbols: 0, edges: 0, ms: 0 });
+        }
+        let run = incr::Run {
+            db: &self.db,
+            root: &self.root,
+            opts: &self.opts,
+            stop: &self.stop,
+            writes: &self.writes,
+            reads: &self.reads,
+            stats: &self.stats,
+        };
+        let outcome = incr::reconcile(&run, scope)?;
+        let (files_seen, files_failed, symbols, edges) = self.read(|c| {
+            let count = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0));
+            Ok((
+                count("SELECT count(*) FROM index_files WHERE lang IS NOT NULL")? as usize,
+                count("SELECT count(*) FROM index_files WHERE lang IS NOT NULL AND error IS NOT NULL")?
+                    as usize,
+                count("SELECT count(*) FROM symbols")? as usize,
+                count("SELECT count(*) FROM edges")? as usize,
+            ))
+        })?;
+        Ok(IndexReport {
+            files_seen,
+            files_indexed: files_seen - files_failed,
+            files_removed: outcome.removed,
+            files_failed,
+            symbols,
+            edges,
+            ms: t0.elapsed().as_millis() as u64,
+        })
+    }
+
+    /// Walks the whole tree: files added, removed or changed (time, size) or marked dirty are re-read.
+    pub fn ensure(&self) -> Result<IndexReport> {
+        self.update(incr::Scope::Tree)
+    }
+
+    pub fn is_indexed(&self, path: &str) -> Result<bool> {
+        let rel = normalize_rel(path);
+        if !path_included(&self.root, &rel, &self.opts) {
+            return Ok(false);
+        }
+        self.read(move |c| sql::is_indexed_row(c, &rel))
+    }
+
+    pub fn included(&self, path: &str) -> bool {
+        !self.off.load(Ordering::Relaxed) && path_included(&self.root, path, &self.opts)
+    }
+
+    pub fn symbol(&self, id: &SymbolId) -> Result<Option<Symbol>> {
+        let id = id.0.clone();
+        self.read_ranked(move |c| {
+            sql::symbols_with_lang(c, "WHERE s.id = ?1", Some(&id)).map(|mut v| v.pop())
+        })
+    }
+
+    pub fn source(&self, id: &SymbolId) -> Result<Option<String>> {
+        let Some(sym) = self.symbol(id)? else {
+            return Ok(None);
+        };
+        let path = abs(&self.root, &sym.file);
+        let text = std::fs::read_to_string(&path).map_err(error::io("read", &path))?;
+        let lines: Vec<&str> = text.lines().collect();
+        let start = (sym.start_line as usize).saturating_sub(1);
+        let end = (sym.end_line as usize).min(lines.len());
+        if start >= lines.len() || start >= end {
+            return Ok(Some(String::new()));
+        }
+        Ok(Some(lines[start..end].join("\n")))
+    }
+
+    pub fn file_symbols(&self, path: &str) -> Result<Vec<Symbol>> {
+        let rel = normalize_rel(path);
+        self.read_ranked(move |c| {
+            sql::symbols_with_lang(
+                c,
+                "WHERE s.file = ?1 ORDER BY s.start_line, s.id",
+                Some(&rel),
+            )
+        })
+    }
+
+    pub fn symbol_at(&self, path: &str, line: u32) -> Result<Option<Symbol>> {
+        let mut syms = self.file_symbols(path)?;
+        syms.retain(|s| s.start_line <= line && line <= s.end_line);
+        syms.sort_by_key(|s| (s.end_line - s.start_line, s.id.0.clone()));
+        Ok(syms.into_iter().next())
+    }
+
+    pub fn overlapping(&self, path: &str, start: u32, end: u32) -> Result<Vec<Symbol>> {
+        let mut syms = self.file_symbols(path)?;
+        syms.retain(|s| s.start_line <= end && s.end_line >= start);
+        Ok(syms)
+    }
+
+    /// Symbols matching `query`: exact name, qualified suffix, name prefix, signature; by rank then id, top `limit`.
+    pub fn find(&self, query: &str, limit: usize) -> Result<Vec<Symbol>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let q = query.to_ascii_lowercase();
+        self.read_ranked(|c| {
+            let mut out: Vec<Symbol> = Vec::new();
+            let mut seen = HashSet::new();
+            for tier in 1..=4u8 {
+                if out.len() >= limit {
+                    break;
+                }
+                for s in sql::find_tier(c, tier, &q, query, limit)? {
+                    if seen.insert(s.id.0.clone()) {
+                        out.push(s);
+                        if out.len() >= limit {
+                            break;
+                        }
+                    }
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    /// The query plan of every `find` tier, one line per plan step.
+    pub fn explain_find(&self, query: &str, limit: usize) -> Result<Vec<String>> {
+        let q = query.to_ascii_lowercase();
+        self.read(|c| sql::find_plans(c, &q, query, limit))
+    }
+
+    /// `find` as it was before the SQL tiers (every symbol in memory); the tests compare `find` to it.
+    #[doc(hidden)]
+    pub fn find_reference(&self, query: &str, limit: usize) -> Result<Vec<Symbol>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let q = query.to_ascii_lowercase();
+        let all = self.read_ranked(sql::find_rows)?;
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut push_tier =
+            |pred: &dyn Fn(&Symbol) -> bool, bag: &mut Vec<Symbol>, exact_case_first: bool| {
+                let mut tier: Vec<Symbol> = all
+                    .iter()
+                    .filter(|s| pred(s) && !seen.contains(&s.id.0))
+                    .cloned()
+                    .collect();
+                tier.sort_by(|a, b| {
+                    let case = if exact_case_first {
+                        (b.name == query).cmp(&(a.name == query))
+                    } else {
+                        std::cmp::Ordering::Equal
+                    };
+                    case.then(
+                        b.rank
+                            .partial_cmp(&a.rank)
+                            .unwrap_or(std::cmp::Ordering::Equal),
+                    )
+                    .then(a.id.0.cmp(&b.id.0))
+                });
+                for s in tier {
+                    seen.insert(s.id.0.clone());
+                    bag.push(s);
+                    if bag.len() >= limit {
+                        break;
+                    }
+                }
+            };
+        push_tier(&|s| s.name.eq_ignore_ascii_case(&q), &mut out, true);
+        if out.len() < limit {
+            push_tier(
+                &|s| {
+                    let ql = s.qualified.to_ascii_lowercase();
+                    ql == q || ql.ends_with(&format!("::{q}")) || ql.ends_with(&format!(".{q}"))
+                },
+                &mut out,
+                false,
+            );
+        }
+        if out.len() < limit {
+            push_tier(
+                &|s| s.name.to_ascii_lowercase().starts_with(&q),
+                &mut out,
+                false,
+            );
+        }
+        if out.len() < limit {
+            push_tier(
+                &|s| s.signature.to_ascii_lowercase().contains(&q),
+                &mut out,
+                false,
+            );
+        }
+        Ok(out)
+    }
+
+    pub fn resolve_name(&self, name: &str) -> Result<Vec<Symbol>> {
+        let name = name.to_string();
+        let rev = sql::qual_rev(&name);
+        self.read_ranked(move |c| {
+            sql::symbols_where(
+                c,
+                "WHERE s.name = ?1 OR (s.qual_rev = ?2 AND s.qualified = ?1)
+                 ORDER BY s.file, s.start_line, s.id",
+                vec![
+                    rusqlite::types::Value::Text(name.clone()),
+                    rusqlite::types::Value::Text(rev.clone()),
+                ],
+            )
+        })
+    }
+
+    pub fn callers(&self, id: &SymbolId) -> Result<Vec<Symbol>> {
+        let id = id.0.clone();
+        self.read_ranked(move |c| {
+            sql::symbols_with_lang(
+                c,
+                "JOIN edges e ON e.caller = s.id WHERE e.callee = ?1 ORDER BY s.file, s.start_line, s.id",
+                Some(&id),
+            )
+        })
+    }
+
+    pub fn callees(&self, id: &SymbolId) -> Result<Vec<Symbol>> {
+        let id = id.0.clone();
+        self.read_ranked(move |c| {
+            sql::symbols_with_lang(
+                c,
+                "JOIN edges e ON e.callee = s.id WHERE e.caller = ?1 ORDER BY s.file, s.start_line, s.id",
+                Some(&id),
+            )
+        })
+    }
+
+    pub fn caller_count(&self, id: &SymbolId) -> Result<usize> {
+        let id = id.0.clone();
+        self.read(move |c| sql::caller_count_of(c, &id))
+    }
+
+    pub fn top_symbols(&self, path: &str, n: usize) -> Result<Vec<Symbol>> {
+        let mut v = self.file_symbols(path)?;
+        v.sort_by(|a, b| {
+            b.rank
+                .partial_cmp(&a.rank)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.id.0.cmp(&b.id.0))
+        });
+        v.truncate(n);
+        Ok(v)
+    }
+
+    pub fn map(&self, scope: Option<&str>, budget_tokens: usize) -> Result<MapRender> {
+        // Every shown symbol costs at least one token, so no more than the budget can be shown.
+        let take = budget_tokens.saturating_add(1);
+        let scope = scope.map(str::to_string);
+        let (top, total) = self.read_ranked(|c| sql::ranked_in_scope(c, scope.as_deref(), take))?;
+        Ok(map::render(&top, total, budget_tokens))
+    }
+
+    pub fn dump(&self) -> Result<String> {
+        self.read_ranked(sql::dump_tables)
+    }
+
+    /// The dump of the full algorithm over the tree on disk; the incremental engine must match it.
+    #[doc(hidden)]
+    pub fn reference_dump(&self) -> Result<String> {
+        full::reference_dump(&self.root, &self.opts)
+    }
+}
+
+/// One definition read from source text (not from the index).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceSymbol {
+    pub name: String,
+    pub kind: SymbolKind,
+    pub start_line: u32,
+    pub exported: bool,
+}
+
+/// The definitions the index would store for `source` at `path`; none for an unknown language or a file that does not parse.
+pub fn symbols_in_source(source: &str, path: &str) -> Vec<SourceSymbol> {
+    let Some(lang) = Lang::from_path(path) else {
+        return Vec::new();
+    };
+    extract::extract(source, lang)
+        .facts
+        .symbols
+        .into_iter()
+        .map(|s| SourceSymbol { name: s.name, kind: s.kind, start_line: s.start_line, exported: s.exported })
+        .collect()
+}
+
+/// The one line `/context` shows for the index: state, files, symbols, last build.
+pub fn status_line(db: &teff_store::Db) -> String {
+    db.read(sql::status_line)
+        .unwrap_or_else(|_| "index: not built".into())
+}
+
+/// Records on the project database why no index is built here (`off` or `skipped`).
+pub fn record_state(db: &teff_store::Db, state: &'static str, reason: String) {
+    db.submit(move |tx| sql::set_state(tx, state, &reason));
+}

@@ -1,0 +1,39 @@
+# For an air-gapped project using an already configured local model provider.
+# Changes from solo: disable repository and CI integrations and every agent's network access.
+# Install: copy to .teff/workflow.toml with config.toml and approve the project configuration.
+version = 2
+preset = "solo"
+
+[repo]
+provider = "none"
+
+[ci]
+provider = "none"
+when = "off"
+
+[git]
+push = "never"
+
+[agents.orchestrator]
+network = "off"
+
+[agents.implementor]
+network = "off"
+
+[agents.worker]
+network = "off"
+
+[agents.explore]
+network = "off"
+
+[agents.reviewer]
+network = "off"
+
+[agents.utility]
+network = "off"
+
+[agents.judge]
+network = "off"
+
+[agents.default]
+network = "off"

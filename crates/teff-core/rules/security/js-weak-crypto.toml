@@ -1,0 +1,10 @@
+id = "js-weak-crypto"
+language = ["javascript", "typescript", "tsx"]
+severity = "warning"
+message = "MD5, SHA-1, DES, RC4 and RC2 are broken or weak for security use; use SHA-256 or better, or AES-GCM."
+note = "crypto.createHash with sha256 is the safe replacement for a digest."
+[rule]
+any = [
+  { kind = "call_expression", regex = '^([A-Za-z_$][A-Za-z0-9_$]*\.)?create(Hash|Hmac)\(\s*[\x22\x27\x60](md5|sha1)[\x22\x27\x60]' },
+  { kind = "call_expression", regex = '^([A-Za-z_$][A-Za-z0-9_$]*\.)?createCipher(iv)?\(\s*[\x22\x27\x60](des|rc4|rc2|bf)' },
+]

@@ -1,0 +1,2 @@
+judge: ok judge (p=0.900, 123 ms)
+judge: failed judge: expected labelled probabilities summing to 1 and true noul above 0.5

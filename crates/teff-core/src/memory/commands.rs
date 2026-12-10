@@ -1,0 +1,495 @@
+//! `/compile-memory` and `/memory`.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use futures_util::future::BoxFuture;
+
+use super::compile::Compiler;
+use super::snapshot::{ImportContext, export_jsonl, export_markdown, import_jsonl};
+use super::store::{Filter, Hit, HitKind, Memory, MemoryStore, MemoryType, Staleness, Trust, short_id};
+use super::{MemoryError, ModelsCell};
+use crate::commands::{Command, CommandSpec, complain, menu_key, menu_row, open_menu, say, say_lines};
+use crate::engine::CommandCx;
+use crate::protocol::{Menu, MenuAct, Role};
+use crate::sot::SotState;
+
+pub const COMPILE_COMMAND: &str = "compile-memory";
+pub const MEMORY_COMMAND: &str = "memory";
+pub const MEMORY_MENU: &str = "memory";
+
+/// Rows of `/memory search`.
+const SEARCH_LIMIT: usize = 20;
+/// Characters of a prompt in a one-line view.
+const LINE_CHARS: usize = 100;
+const USAGE: &str = "/memory [list [--type T] [--tag K] [--stale] | search QUERY | show ID | merge KEEP DROP | \
+rename ID TEXT | accept ID | delete ID [--purge] | export [PATH] [--md] | import PATH | agent ROLE [clear]]";
+
+pub struct CompileCommand {
+    spec: CommandSpec,
+    compiler: Compiler,
+    models: Arc<ModelsCell>,
+}
+
+impl CompileCommand {
+    pub fn new(compiler: Compiler, models: Arc<ModelsCell>) -> Self {
+        CompileCommand {
+            spec: CommandSpec::new(
+                COMPILE_COMMAND,
+                "Compile decisions and failed turns into memories",
+                "/compile-memory",
+            ),
+            compiler,
+            models,
+        }
+    }
+}
+
+impl Command for CompileCommand {
+    fn spec(&self) -> &CommandSpec {
+        &self.spec
+    }
+
+    fn run<'a>(&'a self, _args: &'a str, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let models = cx.models().clone();
+            self.models.set(models.clone());
+            let project = cx.project().name.clone();
+            let result = self
+                .compiler
+                .run(models.as_ref(), Some(cx.session()), &project, cx.folder())
+                .await;
+            match result {
+                Ok(report) => {
+                    say(cx, &report.line());
+                    if report.agent > 0 {
+                        say(cx, &format!("{} failed subagent turns stored as agent memory", report.agent));
+                    }
+                    if report.skipped > 0 {
+                        complain(cx, &format!("{} groups skipped: the model's answer never validated", report.skipped));
+                    }
+                    for w in &report.warnings {
+                        complain(cx, w);
+                    }
+                }
+                Err(e) => complain(cx, &e.to_string()),
+            }
+        })
+    }
+}
+
+/// The type filter and stale toggle of the menu.
+#[derive(Default)]
+struct View {
+    kind: Option<MemoryType>,
+    stale: bool,
+}
+
+pub struct MemoryCommand {
+    spec: CommandSpec,
+    store: Arc<MemoryStore>,
+    sot: Option<Arc<SotState>>,
+    models: Arc<ModelsCell>,
+    view: Mutex<View>,
+}
+
+fn cut(text: &str, n: usize) -> String {
+    let one: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() <= n {
+        one
+    } else {
+        format!("{}…", one.chars().take(n - 1).collect::<String>())
+    }
+}
+
+fn tags_cell(m: &Memory) -> String {
+    if m.sot_tags.is_empty() { "-".into() } else { m.sot_tags.join(",") }
+}
+
+fn line(m: &Memory) -> String {
+    let stale = if m.staleness == Staleness::Fresh { String::new() } else { format!(" ({})", m.staleness.as_str()) };
+    format!(
+        "[{}] {} {} {}/{}{stale}  {}",
+        m.short_id(),
+        m.kind.as_str(),
+        tags_cell(m),
+        m.trust.as_str(),
+        m.verify.as_str(),
+        m.content
+    )
+}
+
+fn hit_line(h: &Hit) -> String {
+    let label = match h.kind {
+        HitKind::Memory => "memory",
+        HitKind::Decision => "decision",
+    };
+    format!("{label} [{}]  {}", short_id(&h.id), cut(&h.text, LINE_CHARS))
+}
+
+/// The next type in the menu's cycle: none, each type, none.
+fn next_kind(now: Option<MemoryType>) -> Option<MemoryType> {
+    match now {
+        None => Some(MemoryType::ALL[0]),
+        Some(k) => MemoryType::ALL.iter().position(|t| *t == k).and_then(|i| MemoryType::ALL.get(i + 1)).copied(),
+    }
+}
+
+impl MemoryCommand {
+    pub fn new(store: Arc<MemoryStore>, sot: Option<Arc<SotState>>, models: Arc<ModelsCell>) -> Self {
+        MemoryCommand {
+            spec: CommandSpec::new(
+                MEMORY_COMMAND,
+                "Browse and edit the project's compiled memories",
+                USAGE,
+            )
+            .with_args(&["list", "search", "show", "merge", "rename", "accept", "delete", "export", "import", "agent"]),
+            store,
+            sot,
+            models,
+            view: Mutex::new(View::default()),
+        }
+    }
+
+    fn view(&self) -> std::sync::MutexGuard<'_, View> {
+        self.view.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    // -----------------------------------------------------------------------------------
+    // The menu
+
+    fn open(&self, cx: &CommandCx<'_>, selected: Option<String>, note: Option<String>) {
+        let (kind, stale) = {
+            let v = self.view();
+            (v.kind, v.stale)
+        };
+        let filter = Filter {
+            kind,
+            staleness: Some(if stale { Staleness::Stale } else { Staleness::Fresh }),
+            ..Default::default()
+        };
+        let memories = match self.store.list(&filter) {
+            Ok(m) => m,
+            Err(e) => return complain(cx, &e.to_string()),
+        };
+        let rows: Vec<_> = memories
+            .iter()
+            .map(|m| {
+                let mut row = menu_row(
+                    &m.id,
+                    vec![
+                        m.short_id().into(),
+                        m.kind.as_str().into(),
+                        tags_cell(m),
+                        m.trust.as_str().into(),
+                        m.verify.as_str().into(),
+                        m.staleness.as_str().into(),
+                        m.content.clone(),
+                    ],
+                );
+                row.dim = m.staleness != Staleness::Fresh || m.trust == Trust::Imported;
+                row
+            })
+            .collect();
+        let selected = selected
+            .filter(|s| memories.iter().any(|m| &m.id == s))
+            .or_else(|| memories.first().map(|m| m.id.clone()));
+        let title = format!(
+            "Memories: {}, {}",
+            kind.map_or("all types", MemoryType::as_str),
+            if stale { "stale" } else { "fresh" }
+        );
+        let footer = note.unwrap_or_else(|| {
+            if memories.is_empty() {
+                "no memories here: /compile-memory writes them from your decisions and failed turns".into()
+            } else {
+                format!("{} memories", memories.len())
+            }
+        });
+        open_menu(
+            cx,
+            MEMORY_COMMAND,
+            Menu {
+                menu: MEMORY_MENU.into(),
+                title,
+                columns: ["ID", "TYPE", "TAGS", "TRUST", "VERIFY", "STALENESS", "CONTENT"].map(String::from).to_vec(),
+                rows,
+                keys: vec![
+                    menu_key("t", "type filter"),
+                    menu_key("s", "stale"),
+                    menu_key("enter", "show"),
+                    menu_key("a", "accept imported"),
+                    menu_key("d", "delete"),
+                    menu_key("esc", "close"),
+                ],
+                footer: Some(footer),
+                selected,
+                ..Menu::default()
+            },
+        );
+    }
+
+    async fn on_menu(&self, act: &MenuAct, cx: &mut CommandCx<'_>) {
+        let row = act.row.clone();
+        match act.key.as_str() {
+            "t" => {
+                let next = next_kind(self.view().kind);
+                self.view().kind = next;
+                self.open(cx, row, None);
+            }
+            "s" => {
+                let stale = !self.view().stale;
+                self.view().stale = stale;
+                self.open(cx, row, None);
+            }
+            "enter" => {
+                let Some(id) = row.clone() else { return };
+                match self.show_lines(&id) {
+                    Ok(lines) => say_lines(cx, &lines).await,
+                    Err(e) => complain(cx, &e.to_string()),
+                }
+                self.open(cx, row, None);
+            }
+            "a" => {
+                let Some(id) = row.clone() else { return };
+                match self.store.accept(&id) {
+                    Ok(true) => say(cx, &format!("accepted {}", short_id(&id))),
+                    Ok(false) => complain(cx, &format!("{} is not an imported memory", short_id(&id))),
+                    Err(e) => complain(cx, &e.to_string()),
+                }
+                self.open(cx, row, None);
+            }
+            "d" => {
+                let Some(id) = row else { return };
+                match self.store.delete(&id, false) {
+                    Ok(()) => say(cx, &format!("deleted {}", short_id(&id))),
+                    Err(e) => complain(cx, &e.to_string()),
+                }
+                self.open(cx, None, None);
+            }
+            _ => {}
+        }
+    }
+
+    // -----------------------------------------------------------------------------------
+    // The text forms
+
+    fn show_lines(&self, key: &str) -> Result<Vec<String>, MemoryError> {
+        let m = self.store.resolve(key)?;
+        let mut lines = vec![
+            format!("[{}] {}", m.id, m.content),
+            format!(
+                "type {}, confidence {:.2}, {}, trust {}, verify {}{}",
+                m.kind.as_str(),
+                m.confidence,
+                m.staleness.as_str(),
+                m.trust.as_str(),
+                m.verify.as_str(),
+                m.origin.as_ref().map_or(String::new(), |o| format!(", imported from {o}"))
+            ),
+            format!("tags: {}", if m.sot_tags.is_empty() { "none".to_string() } else { m.sot_tags.join(", ") }),
+            format!("symbols: {}", if m.symbols.is_empty() { "none".to_string() } else { m.symbols.join(", ") }),
+        ];
+        if m.sources.is_empty() {
+            lines.push("provenance: none".into());
+        } else {
+            lines.push("provenance:".into());
+            for source in &m.sources {
+                lines.push(format!("  {}", self.provenance(source)));
+            }
+        }
+        let links = self.store.links(&m.id)?;
+        if !links.is_empty() {
+            lines.push("links:".into());
+            for l in links {
+                let (arrow, other) = if l.source == m.id { ("->", &l.target) } else { ("<-", &l.source) };
+                let text = self.store.get(other)?.map_or_else(String::new, |o| cut(&o.content, LINE_CHARS));
+                lines.push(format!("  {} {arrow} [{}] {text}", l.kind.as_str(), short_id(other)));
+            }
+        }
+        Ok(lines)
+    }
+
+    /// A decision id shows its prompt; `session:turn` shows the turn's summary.
+    fn provenance(&self, source: &str) -> String {
+        if let Some((session, turn)) = source.split_once(':')
+            && let Ok(turn) = turn.parse::<u32>()
+        {
+            return match self.store.summary(session, turn) {
+                Ok(Some((status, text))) => format!("turn {turn} {status}: {}", cut(&text, LINE_CHARS)),
+                _ => format!("turn {turn} (summary gone)"),
+            };
+        }
+        match self.store.decision(source) {
+            Ok(Some((input, _))) => format!("request {}: {}", short_id(source), cut(&input, LINE_CHARS)),
+            _ => format!("request {} (gone)", short_id(source)),
+        }
+    }
+
+    fn parse_list(rest: &str) -> Result<Filter, String> {
+        let mut f = Filter {
+            staleness: Some(Staleness::Fresh),
+            ..Default::default()
+        };
+        let mut words = rest.split_whitespace();
+        while let Some(w) = words.next() {
+            match w {
+                "--type" => {
+                    let t = words.next().ok_or("--type needs a type")?;
+                    f.kind = Some(MemoryType::parse(t).ok_or_else(|| {
+                        format!("unknown type `{t}`; one of {}", MemoryType::ALL.map(MemoryType::as_str).join(", "))
+                    })?);
+                }
+                "--tag" => f.tag = Some(words.next().ok_or("--tag needs a keyword")?.to_string()),
+                "--stale" => f.staleness = Some(Staleness::Stale),
+                other => return Err(format!("unknown option `{other}`")),
+            }
+        }
+        Ok(f)
+    }
+
+    fn resolve_path(cx: &CommandCx<'_>, raw: &str) -> PathBuf {
+        let p = PathBuf::from(raw);
+        if p.is_absolute() { p } else { cx.root().join(p) }
+    }
+
+    async fn text(&self, args: &str, cx: &mut CommandCx<'_>) {
+        let args = args.trim();
+        let (sub, rest) = args.split_once(char::is_whitespace).map_or((args, ""), |(a, b)| (a, b.trim()));
+        let outcome: Result<Vec<String>, String> = match sub {
+            "list" => Self::parse_list(rest).and_then(|f| {
+                let found = self.store.list(&f).map_err(|e| e.to_string())?;
+                Ok(if found.is_empty() { vec!["no memories".to_string()] } else { found.iter().map(line).collect() })
+            }),
+            "search" if !rest.is_empty() => self
+                .store
+                .search(rest, SEARCH_LIMIT)
+                .map(|hits| if hits.is_empty() { vec!["nothing found".to_string()] } else { hits.iter().map(hit_line).collect() })
+                .map_err(|e| e.to_string()),
+            "show" if !rest.is_empty() => self.show_lines(rest).map_err(|e| e.to_string()),
+            "merge" => self.merge(rest),
+            "rename" => self.rename(rest),
+            "accept" => self.accept(rest),
+            "delete" => self.delete(rest),
+            "export" => self.export(cx, rest),
+            "import" if !rest.is_empty() => self.import(cx, rest),
+            "agent" => self.agent(rest),
+            _ => Err(format!("usage: {USAGE}")),
+        };
+        match outcome {
+            Ok(lines) => say_lines(cx, &lines).await,
+            Err(e) => complain(cx, &e),
+        }
+    }
+
+    fn merge(&self, rest: &str) -> Result<Vec<String>, String> {
+        let [keep, drop] = rest.split_whitespace().collect::<Vec<_>>()[..] else {
+            return Err("usage: /memory merge KEEP DROP".into());
+        };
+        let (keep, drop) = (self.store.resolve(keep).map_err(|e| e.to_string())?, self.store.resolve(drop).map_err(|e| e.to_string())?);
+        self.store.merge(&keep.id, &drop.id).map_err(|e| e.to_string())?;
+        Ok(vec![format!("merged {} into {}", drop.short_id(), keep.short_id())])
+    }
+
+    fn rename(&self, rest: &str) -> Result<Vec<String>, String> {
+        let (key, text) = rest.split_once(char::is_whitespace).ok_or("usage: /memory rename ID TEXT")?;
+        let m = self.store.resolve(key).map_err(|e| e.to_string())?;
+        self.store.rename(&m.id, text.trim()).map_err(|e| e.to_string())?;
+        Ok(vec![format!("renamed {}", m.short_id())])
+    }
+
+    fn accept(&self, rest: &str) -> Result<Vec<String>, String> {
+        let key = rest.split_whitespace().next().filter(|_| rest.split_whitespace().count() == 1);
+        let m = self.store.resolve(key.ok_or("usage: /memory accept ID")?).map_err(|e| e.to_string())?;
+        if self.store.accept(&m.id).map_err(|e| e.to_string())? {
+            Ok(vec![format!("accepted {}", m.short_id())])
+        } else {
+            Err(format!("{} is not an imported memory", m.short_id()))
+        }
+    }
+
+    fn delete(&self, rest: &str) -> Result<Vec<String>, String> {
+        let mut purge = false;
+        let mut key = None;
+        for w in rest.split_whitespace() {
+            if w == "--purge" {
+                purge = true;
+            } else if key.replace(w).is_some() {
+                return Err("usage: /memory delete ID [--purge]".into());
+            }
+        }
+        let m = self.store.resolve(key.ok_or("usage: /memory delete ID [--purge]")?).map_err(|e| e.to_string())?;
+        self.store.delete(&m.id, purge).map_err(|e| e.to_string())?;
+        Ok(vec![format!("{} {}", if purge { "purged" } else { "deleted" }, m.short_id())])
+    }
+
+    fn export(&self, cx: &CommandCx<'_>, rest: &str) -> Result<Vec<String>, String> {
+        let markdown = rest.split_whitespace().any(|w| w == "--md");
+        let path = rest.split_whitespace().filter(|w| *w != "--md").collect::<Vec<_>>().join(" ");
+        let path = if path.is_empty() {
+            cx.folder().join(if markdown { "memory-export.md" } else { "memory-export.jsonl" })
+        } else {
+            Self::resolve_path(cx, &path)
+        };
+        let text = if markdown {
+            export_markdown(&self.store)
+        } else {
+            export_jsonl(&self.store, &cx.project().name)
+        }
+        .map_err(|e| e.to_string())?;
+        crate::tools::write_atomically(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(vec![format!("exported to {}", path.display())])
+    }
+
+    fn import(&self, cx: &CommandCx<'_>, rest: &str) -> Result<Vec<String>, String> {
+        let path = Self::resolve_path(cx, rest);
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let report = import_jsonl(&self.store, &text, &ImportContext::for_project(&self.store, self.sot.clone()))
+            .map_err(|e| e.to_string())?;
+        Ok(vec![report.line()])
+    }
+
+    fn agent(&self, rest: &str) -> Result<Vec<String>, String> {
+        let mut words = rest.split_whitespace();
+        let name = words.next().ok_or("usage: /memory agent ROLE [clear]")?;
+        let role = serde_json::from_value::<Role>(serde_json::Value::String(name.to_lowercase()))
+            .map_err(|_| format!("unknown role `{name}`; one of orchestrator, implementor, worker, reviewer, utility"))?;
+        match words.next() {
+            Some("clear") => Ok(vec![format!("cleared {} memories of {name}", self.store.clear_agent(role).map_err(|e| e.to_string())?)]),
+            Some(other) => Err(format!("unknown option `{other}`")),
+            None => {
+                let all = self.store.agent_memories(role).map_err(|e| e.to_string())?;
+                Ok(if all.is_empty() {
+                    vec![format!("no memories for {name}")]
+                } else {
+                    all.iter().map(|a| format!("[{}] {}  {}", short_id(&a.id), a.kind, a.content)).collect()
+                })
+            }
+        }
+    }
+}
+
+impl Command for MemoryCommand {
+    fn spec(&self) -> &CommandSpec {
+        &self.spec
+    }
+
+    fn run<'a>(&'a self, args: &'a str, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            self.models.set(cx.models().clone());
+            if args.trim().is_empty() {
+                self.open(cx, None, None);
+            } else {
+                self.text(args, cx).await;
+            }
+        })
+    }
+
+    fn menu<'a>(&'a self, act: &'a MenuAct, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if act.menu == MEMORY_MENU {
+                self.on_menu(act, cx).await;
+            }
+        })
+    }
+}

@@ -1,0 +1,5 @@
+[local]
+laya = "typed-decisions"
+
+[plan]
+laya_wait_ms = 250

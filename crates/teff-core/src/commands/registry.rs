@@ -1,0 +1,506 @@
+//! The slash-command registry: every feature registers its commands here, the engine looks
+//! them up by name or alias.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, RwLock};
+
+use futures_util::future::BoxFuture;
+
+use super::primaries::{self, Child, Primary, Route};
+use crate::engine::{CommandCx, Commands};
+use crate::protocol::{CommandInfo, CommandKind, Event, MenuAct, Role};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandSpec {
+    pub name: String,
+    pub aliases: Vec<String>,
+    /// At most 60 characters.
+    pub summary: String,
+    pub usage: String,
+    /// Refused in subagent contexts.
+    pub orchestrator_only: bool,
+    /// The first-argument options the command takes, offered by `/` completion.
+    pub args: Vec<String>,
+    /// `/name-rest args` runs this command with `rest args` when no command is named so.
+    pub dash_args: bool,
+    /// What the `/` list shows the row as; `Command` unless a feature says otherwise.
+    pub kind: CommandKind,
+}
+
+impl CommandSpec {
+    pub fn new(name: &str, summary: &str, usage: &str) -> Self {
+        CommandSpec {
+            name: name.into(),
+            aliases: Vec::new(),
+            summary: summary.into(),
+            usage: usage.into(),
+            orchestrator_only: true,
+            args: Vec::new(),
+            dash_args: false,
+            kind: CommandKind::Command,
+        }
+    }
+
+    /// The same spec marked as a skill row.
+    pub fn skill(mut self) -> Self {
+        self.kind = CommandKind::Skill;
+        self
+    }
+
+    /// The same spec with `args` as its first-argument options.
+    pub fn with_args(mut self, args: &[&str]) -> Self {
+        self.args = args.iter().map(|a| (*a).to_string()).collect();
+        self
+    }
+
+    /// The same spec taking a dash suffix of its name as leading arguments.
+    pub fn with_dash_args(mut self) -> Self {
+        self.dash_args = true;
+        self
+    }
+}
+
+pub trait Command: Send + Sync {
+    fn spec(&self) -> &CommandSpec;
+    fn run<'a>(&'a self, args: &'a str, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()>;
+    /// A key pressed in a menu this command opened.
+    fn menu<'a>(&'a self, _act: &'a MenuAct, _cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+}
+
+/// A spec with no handler of its own, for commands the engine intercepts.
+struct Listed(CommandSpec);
+
+impl Command for Listed {
+    fn spec(&self) -> &CommandSpec {
+        &self.0
+    }
+
+    fn run<'a>(&'a self, _args: &'a str, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let message = format!("/{} is handled by the engine and cannot run here", self.0.name);
+            let _ = cx.events().send(Event::Error { message }).await;
+        })
+    }
+}
+
+#[derive(Default)]
+struct Table {
+    by_name: BTreeMap<String, Arc<dyn Command>>,
+    /// Alias to command name.
+    aliases: HashMap<String, String>,
+}
+
+impl Table {
+    fn has(&self, name: &str) -> bool {
+        self.by_name.contains_key(name) || self.aliases.contains_key(name)
+    }
+
+    fn get(&self, name: &str) -> Option<Arc<dyn Command>> {
+        let name = self.aliases.get(name).map_or(name, String::as_str);
+        self.by_name.get(name).cloned()
+    }
+
+    /// A primary shows when the command it runs is registered.
+    fn shows(&self, p: &Primary) -> bool {
+        self.has(p.runs())
+    }
+
+    /// A child shows when its target is registered (a joined target: when one of its
+    /// `target-...` commands is).
+    fn lists(&self, c: &Child) -> bool {
+        match c.route {
+            Route::To { target, join: true, .. } => {
+                let prefix = format!("{target}-");
+                self.by_name.keys().any(|k| k.starts_with(&prefix))
+            }
+            Route::To { target, .. } => self.has(target),
+            Route::Bare | Route::Open | Route::Pass => true,
+        }
+    }
+
+    /// Typed names that stand for a visible command, each with the name the list shows: the
+    /// visible primaries (their aliases show as the primary) and the skill commands.
+    fn visible(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for p in primaries::table().iter().filter(|p| self.shows(p)) {
+            for typed in std::iter::once(p.name).chain(p.aliases.iter().copied()) {
+                out.push((typed.to_string(), p.name.to_string()));
+            }
+        }
+        for (name, c) in &self.by_name {
+            if c.spec().kind == CommandKind::Skill {
+                out.push((name.clone(), name.clone()));
+                out.extend(c.spec().aliases.iter().map(|a| (a.clone(), name.clone())));
+            }
+        }
+        out
+    }
+}
+
+#[derive(Default)]
+pub struct Registry {
+    table: RwLock<Table>,
+    /// Open menus: menu id to the name of the command that owns it.
+    open: Mutex<HashMap<String, String>>,
+}
+
+impl Registry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A duplicate name or alias is a wiring bug and panics.
+    pub fn register(&self, c: Arc<dyn Command>) {
+        let spec = c.spec().clone();
+        assert!(
+            spec.summary.chars().count() <= 60,
+            "the summary of /{} is longer than 60 characters",
+            spec.name
+        );
+        let mut table = self.table.write().unwrap_or_else(|p| p.into_inner());
+        for taken in std::iter::once(&spec.name).chain(&spec.aliases) {
+            assert!(
+                !table.by_name.contains_key(taken) && !table.aliases.contains_key(taken),
+                "two commands are named /{taken}"
+            );
+        }
+        for alias in &spec.aliases {
+            table.aliases.insert(alias.clone(), spec.name.clone());
+        }
+        table.by_name.insert(spec.name, c);
+    }
+
+    /// Lists a command the engine routes itself: it shows in `/help` and `/` completion, and
+    /// its own handler never runs.
+    pub fn register_spec(&self, spec: CommandSpec) {
+        self.register(Arc::new(Listed(spec)));
+    }
+
+    /// Sorted by name.
+    pub fn specs(&self) -> Vec<CommandSpec> {
+        self.read().by_name.values().map(|c| c.spec().clone()).collect()
+    }
+
+    /// By name or alias.
+    pub fn find(&self, name: &str) -> Option<Arc<dyn Command>> {
+        let table = self.read();
+        let name = table.aliases.get(name).map_or(name, String::as_str);
+        table.by_name.get(name).cloned()
+    }
+
+    /// The command `name` names: itself or an alias, else the one visible name that starts
+    /// with it (`/mod` is `/model`), else the one command of any name that does. `Err` holds
+    /// the candidates when the prefix fits several (empty: none).
+    pub fn resolve(&self, name: &str) -> Result<Arc<dyn Command>, Vec<String>> {
+        if let Some(found) = self.find(name) {
+            return Ok(found);
+        }
+        let table = self.read();
+        if name.is_empty() {
+            return Err(Vec::new());
+        }
+        // A primary typed in full that no command is named after (`/settings`, `/login`).
+        if let Some(command) = primaries::find(name).and_then(|p| table.get(p.runs())) {
+            return Ok(command);
+        }
+        let mut shown: Vec<String> =
+            table.visible().into_iter().filter(|(typed, _)| typed.starts_with(name)).map(|(_, shown)| shown).collect();
+        shown.sort();
+        shown.dedup();
+        if shown.len() > 1 {
+            return Err(shown);
+        }
+        if let Some(one) = shown.first() {
+            let runs = primaries::find(one).map_or_else(|| one.clone(), |p| p.runs().to_string());
+            let command = table.get(&runs);
+            return command.ok_or_else(Vec::new);
+        }
+        let mut fits: Vec<String> = table
+            .by_name
+            .keys()
+            .filter(|k| !name.is_empty() && k.starts_with(name))
+            .cloned()
+            .collect();
+        // An alias that fits stands for its command.
+        for (alias, target) in &table.aliases {
+            if !name.is_empty() && alias.starts_with(name) && !fits.contains(target) {
+                fits.push(target.clone());
+            }
+        }
+        fits.sort();
+        match fits.as_slice() {
+            [one] => table.by_name.get(one).cloned().ok_or_else(Vec::new),
+            _ => Err(fits),
+        }
+    }
+
+    /// The `dash_args` command whose name plus `-` starts `name` (the longest one), with the
+    /// rest of `name` after that dash.
+    fn dash(&self, name: &str) -> Option<(Arc<dyn Command>, String)> {
+        let table = self.read();
+        table
+            .by_name
+            .values()
+            .filter(|c| c.spec().dash_args)
+            .filter_map(|c| {
+                let rest = name.strip_prefix(c.spec().name.as_str())?.strip_prefix('-')?;
+                (!rest.is_empty()).then(|| (c.clone(), rest.to_string()))
+            })
+            .max_by_key(|(c, _)| c.spec().name.len())
+    }
+
+    /// Up to three registered names, visible or hidden, close to `name`.
+    pub fn nearest(&self, name: &str) -> Vec<String> {
+        let table = self.read();
+        let primaries = table.visible().into_iter().map(|(typed, _)| typed);
+        let mut names: Vec<String> =
+            table.by_name.keys().chain(table.aliases.keys()).cloned().chain(primaries).collect();
+        names.sort();
+        names.dedup();
+        let mut ranked: Vec<(usize, String)> = names
+            .into_iter()
+            .map(|k| (distance(name, &k), k))
+            .filter(|(d, k)| *d <= 1 || k.starts_with(name) || name.starts_with(k.as_str()))
+            .collect();
+        ranked.sort();
+        ranked.into_iter().take(3).map(|(_, k)| k).collect()
+    }
+
+    /// The visible primaries with the children that show, in table order.
+    pub(crate) fn primaries(&self) -> Vec<(&'static Primary, Vec<&'static Child>)> {
+        let table = self.read();
+        primaries::table()
+            .iter()
+            .filter(|p| table.shows(p))
+            .map(|p| (p, p.children.iter().filter(|c| table.lists(c)).collect()))
+            .collect()
+    }
+
+    // [SOT:cmd:hidden] a primary, a child, a hidden command or a skill per row; every non-primary command stays runnable.
+    fn rows(&self) -> Vec<CommandInfo> {
+        let table = self.read();
+        let shown: Vec<&'static Primary> = primaries::table().iter().filter(|p| table.shows(p)).collect();
+        let mut rows: Vec<CommandInfo> = shown
+            .iter()
+            .map(|p| CommandInfo {
+                args: p.children.iter().filter(|c| table.lists(c)).map(|c| c.name.to_string()).collect(),
+                kind: CommandKind::Command,
+                keywords: p.keywords.iter().map(|k| (*k).to_string()).collect(),
+                ..CommandInfo::new(p.name, p.summary)
+            })
+            .collect();
+        for p in &shown {
+            rows.extend(p.children.iter().filter(|c| table.lists(c)).map(|c| CommandInfo {
+                kind: CommandKind::Child,
+                parent: Some(p.name.to_string()),
+                keywords: c.keywords.iter().map(|k| (*k).to_string()).collect(),
+                ..CommandInfo::new(c.name, c.summary)
+            }));
+        }
+        let (skills, others): (Vec<_>, Vec<_>) =
+            table.by_name.values().map(|c| c.spec()).partition(|s| s.kind == CommandKind::Skill);
+        rows.extend(others.into_iter().filter(|s| !shown.iter().any(|p| p.name == s.name)).map(|s| CommandInfo {
+            args: s.args.clone(),
+            hidden: true,
+            canonical: primaries::place_of(&s.name).map(|(p, c)| primaries::typed(p, c)),
+            ..CommandInfo::new(&s.name, &s.summary)
+        }));
+        rows.extend(skills.into_iter().map(|s| CommandInfo {
+            args: s.args.clone(),
+            kind: CommandKind::Skill,
+            ..CommandInfo::new(&s.name, &s.summary)
+        }));
+        rows.extend(super::settings_index::command_rows());
+        rows
+    }
+
+    /// What `/help` says a child does: its target's own summary when that is registered.
+    pub(crate) fn child_summary(&self, c: &Child) -> String {
+        let target = match c.route {
+            Route::To { target, join: false, .. } => self.find(target),
+            _ => None,
+        };
+        target.map_or_else(|| c.summary.to_string(), |t| t.spec().summary.clone())
+    }
+
+    /// The name and arguments `/name args` runs as: a primary maps to the command that
+    /// implements it and its first word to the child, and `primary-child` or `primary:child`
+    /// is `primary child`. A registered name always wins.
+    fn routed(&self, name: &str, args: &str) -> (String, String) {
+        if let Some(p) = primaries::find(name) {
+            return Self::enter(p, args);
+        }
+        if let (None, Some((p, c))) = (self.find(name), primaries::split(name)) {
+            let rest = args.trim_start();
+            let words = if rest.is_empty() { c.name.to_string() } else { format!("{} {rest}", c.name) };
+            return Self::enter(p, &words);
+        }
+        (name.into(), args.into())
+    }
+
+    /// `/primary args`: the command it runs and what its first word makes of the arguments.
+    fn enter(p: &Primary, args: &str) -> (String, String) {
+        let runs = p.runs().to_string();
+        let rest = args.trim_start();
+        let (word, tail) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(w, t)| (w, t.trim_start()));
+        let Some(c) = p.child(word) else {
+            return (runs, args.into());
+        };
+        match c.route {
+            Route::Bare => (runs, tail.into()),
+            Route::Open if tail.is_empty() => (runs, String::new()),
+            Route::Open => (runs, rest.into()),
+            Route::Pass => (runs, rest.into()),
+            Route::To { target, args: fixed, join } => {
+                let (target, tail) = match (join, tail.split_once(char::is_whitespace)) {
+                    (false, _) => (target.to_string(), tail),
+                    (true, Some((next, more))) => (format!("{target}-{next}"), more.trim_start()),
+                    (true, None) if tail.is_empty() => (target.to_string(), tail),
+                    (true, None) => (format!("{target}-{tail}"), ""),
+                };
+                let args: Vec<&str> = [fixed, tail].into_iter().filter(|a| !a.is_empty()).collect();
+                (target, args.join(" "))
+            }
+        }
+    }
+
+    pub(crate) fn set_owner(&self, menu: &str, owner: &str) {
+        self.owners().insert(menu.into(), owner.into());
+    }
+
+    pub(crate) fn forget_owner(&self, menu: &str) {
+        self.owners().remove(menu);
+    }
+
+    fn owner(&self, menu: &str) -> Option<String> {
+        self.owners().get(menu).cloned()
+    }
+
+    fn owners(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
+        self.open.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, Table> {
+        self.table.read().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+impl Commands for Registry {
+    fn canonical(&self, name: &str) -> Option<String> {
+        let (name, _) = self.routed(name, "");
+        let command = self.resolve(&name).ok().or_else(|| self.dash(&name).map(|(c, _)| c))?;
+        Some(command.spec().name.clone())
+    }
+
+    // [SOT:cmd:route] one function maps a typed name, child and separator to the command that runs.
+    fn route(&self, name: &str, args: &str) -> (String, String) {
+        self.routed(name, args)
+    }
+
+    fn run<'a>(&'a self, name: &'a str, args: &'a str, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            // The pair is already routed (`Runtime::route_op`, `route`): routing it again would
+            // read the word after a Bare child as a second child.
+            let (name, mut args) = (name, args.to_string());
+            let command = match self.resolve(name) {
+                Ok(command) => command,
+                Err(fits) if !fits.is_empty() => {
+                    let listed: Vec<String> = fits.iter().map(|n| format!("/{n}")).collect();
+                    let _ = cx
+                        .events()
+                        .send(Event::Error {
+                            message: format!("/{name} fits several commands: {}", listed.join(", ")),
+                        })
+                        .await;
+                    return;
+                }
+                Err(_) if self.dash(name).is_some() => {
+                    let (command, rest) = self.dash(name).expect("checked above");
+                    args = format!("{rest} {}", args.trim()).trim_end().to_string();
+                    command
+                }
+                Err(_) => {
+                    let near = self.nearest(name);
+                    let hint = if near.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            "; did you mean {}?",
+                            near.iter().map(|n| format!("/{n}")).collect::<Vec<_>>().join(", ")
+                        )
+                    };
+                    let _ = cx
+                        .events()
+                        .send(Event::Error {
+                            message: format!("unknown command /{name}{hint}"),
+                        })
+                        .await;
+                    return;
+                }
+            };
+            if command.spec().orchestrator_only && cx.agent().role() != Role::Orchestrator {
+                let _ = cx
+                    .events()
+                    .send(Event::Error {
+                        message: format!("/{name} runs only in the orchestrator's session"),
+                    })
+                    .await;
+                return;
+            }
+            command.run(&args, cx).await;
+        })
+    }
+
+    fn started<'a>(&'a self, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let commands = self.rows();
+            let _ = cx.events().send(Event::CommandList { commands }).await;
+        })
+    }
+
+    fn menu<'a>(&'a self, act: &'a MenuAct, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let command = self.owner(&act.menu).and_then(|owner| self.find(&owner));
+            if act.key == "esc" {
+                self.forget_owner(&act.menu);
+            }
+            match command {
+                Some(command) => command.menu(act, cx).await,
+                None if act.key != "esc" => {
+                    // A menu nobody owns any more: close it on the front end.
+                    let _ = cx
+                        .events()
+                        .send(Event::MenuClosed {
+                            menu: act.menu.clone(),
+                        })
+                        .await;
+                }
+                None => {}
+            }
+        })
+    }
+}
+
+/// Edit distance over characters where swapping two neighbours counts once (`hlep`, `help`).
+fn distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            d[i][j] = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                d[i][j] = d[i][j].min(d[i - 2][j - 2] + 1);
+            }
+        }
+    }
+    d[a.len()][b.len()]
+}

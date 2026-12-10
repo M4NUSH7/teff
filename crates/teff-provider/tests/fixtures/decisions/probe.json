@@ -1,0 +1,1 @@
+{"model":"judge","answers":{"q0":{"type":"choice","probabilities":{"0_blue":0.9,"1_green":0.1}},"q1":{"type":"noul","noul":0.9}},"usage":{"input_tokens":10,"output_tokens":1,"cost":0.00001}}

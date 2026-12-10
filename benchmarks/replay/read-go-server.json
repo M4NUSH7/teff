@@ -1,0 +1,11 @@
+{
+  "name": "read-go-server",
+  "kind": "read",
+  "project": "mixed",
+  "path": "pkg/server.go",
+  "expect": [
+    "RotateToken",
+    "retryRequest",
+    "[outline of pkg/server.go"
+  ]
+}

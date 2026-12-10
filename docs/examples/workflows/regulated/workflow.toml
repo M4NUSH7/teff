@@ -1,0 +1,4 @@
+# For a regulated project governed by the accompanying global files.
+# Changes from strict: none here; the global layer supplies the preset and locks.
+# Install: copy to .teff/workflow.toml after installing global/workflow.toml and global/config.toml.
+version = 2

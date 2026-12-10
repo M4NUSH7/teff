@@ -1,0 +1,15 @@
+# For a team shipping through pull requests on a protected default branch.
+# Changes from standard: choose repository and CI hosts and protect the default branch.
+# Install: copy to .teff/workflow.toml and approve the project configuration.
+version = 2
+preset = "standard"
+
+[repo]
+provider = "gitlab"
+
+[git]
+ship = "pr"
+protect_default = true
+
+[ci]
+provider = "gitlab-ci"

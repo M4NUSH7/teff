@@ -1,0 +1,16 @@
+[[rules]]
+id = "unsafe-eval"
+language = "python"
+severity = "warning"
+message = "Review $X"
+fix = "safe($X)"
+[rules.rule]
+pattern = "eval($X)"
+
+[[rules]]
+id = "unsafe-exec"
+language = "python"
+severity = "info"
+message = "Review execution"
+[rules.rule]
+pattern = "exec($X)"

@@ -1,0 +1,10 @@
+id = "go-weak-crypto"
+language = "go"
+severity = "warning"
+message = "MD5, SHA-1, DES and RC4 are broken or weak for security use; use SHA-256 or better, or AES-GCM."
+note = "sha256.New() is the safe replacement for a digest."
+[rule]
+any = [
+  { kind = "call_expression", regex = '^(md5|sha1)\.(New|Sum)\(' },
+  { kind = "call_expression", regex = '^(des|rc4)\.(NewCipher|NewTripleDESCipher)\(' },
+]

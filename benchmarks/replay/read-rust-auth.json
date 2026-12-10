@@ -1,0 +1,12 @@
+{
+  "name": "read-rust-auth",
+  "kind": "read",
+  "project": "mixed",
+  "path": "src/auth.rs",
+  "expect": [
+    "rotate_token",
+    "retry_request",
+    "pub struct Ctx",
+    "[outline of src/auth.rs"
+  ]
+}

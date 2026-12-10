@@ -1,0 +1,26 @@
+# none: v0.1.0 behaviour. Every value is the built-in default, so this preset changes nothing.
+# [workflow] holds workflow.toml keys and [config] holds config.toml keys, both without the file prefix.
+
+[workflow.policy]
+default_enforce = "warn"
+
+[workflow.review]
+when = "per_task"
+independent_model = true
+diff_check = "warn"
+
+[workflow.checks]
+test_at_end = "affected"
+
+[workflow.git]
+commit = "per_task"
+push = "ask"
+protect_default = false
+on_base = ["docs", "chore"]
+
+[config.local]
+judge = "auto"
+judge_remote_ok = false
+
+[config.plan]
+enforce = true

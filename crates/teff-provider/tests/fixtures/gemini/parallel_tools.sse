@@ -1,0 +1,2 @@
+data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"read_file","args":{"path":"file1.txt"}}},{"functionCall":{"name":"read_file","args":{"path":"file2.txt"}}}],"role":"model"},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":30,"candidatesTokenCount":25,"totalTokenCount":55},"modelVersion":"gemini-3.8-flash"}
+

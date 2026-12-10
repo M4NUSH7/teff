@@ -1,0 +1,16 @@
+data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_one","name":"read_file","arguments":""}}
+
+data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"path\":\"a.rs\"}"}
+
+data: {"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_one","name":"read_file","arguments":"{\"path\":\"a.rs\"}"}}
+
+data: {"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","id":"fc_2","call_id":"call_two","name":"search","arguments":""}}
+
+data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"query\":\"fn main\"}"}
+
+data: {"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","id":"fc_2","call_id":"call_two","name":"search","arguments":"{\"query\":\"fn main\"}"}}
+
+data: {"type":"response.completed","response":{"model":"gpt-5","status":"completed","usage":{"input_tokens":80,"output_tokens":35}}}
+
+data: [DONE]
+

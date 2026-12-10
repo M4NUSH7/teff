@@ -1,0 +1,5 @@
+{
+  "chat": { "id": "openai", "model": "gpt-5-nano", "live_base": "https://api.openai.com/v1", "key_env": "OPENAI_API_KEY" },
+  "messages": { "id": "anthropic", "model": "small-model" },
+  "unsupported": "other-provider"
+}

@@ -1,0 +1,10 @@
+id = "py-shell-injection"
+language = "python"
+severity = "error"
+message = "shell=True runs the command through a shell, so interpolated input can inject extra commands; pass an argument list without shell=True."
+note = "subprocess.run([\"ls\", d]) keeps every argument separate and needs no shell."
+[rule]
+all = [
+  { pattern = "subprocess.$F($$$A)" },
+  { regex = '\bshell\s*=\s*True\b' },
+]

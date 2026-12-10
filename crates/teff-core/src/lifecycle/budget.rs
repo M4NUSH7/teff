@@ -1,0 +1,237 @@
+use super::LifecycleError;
+use crate::config::Settings;
+use crate::engine::{CallGuard, TurnIo};
+use crate::protocol::{ApprovalDecision, Event, SessionId};
+use futures_util::future::BoxFuture;
+use rusqlite::OptionalExtension;
+use std::sync::Arc;
+use teff_store::{Db, new_id, now_ms};
+
+pub enum SpendScope<'a> {
+    Session(&'a SessionId),
+    Since { since_ms: i64 },
+    All,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Spend {
+    pub usd: f64,
+    pub unpriced_calls: i64,
+}
+
+// [SOT:budget:family] Sum priced calls and count unpriced calls (ok, with usage, no cost) across parent and handoff links.
+pub fn family_spend(db: &Db, session: &SessionId) -> Result<Spend, LifecycleError> {
+    db.flush()?;
+    Ok(db.read(|c| {
+        Ok(c.query_row(
+            "WITH RECURSIVE family(id,parent_id,handoff_from) AS (
+               SELECT id,parent_id,handoff_from FROM sessions WHERE id=?1
+               UNION SELECT s.id,s.parent_id,s.handoff_from FROM sessions s JOIN family f
+                 ON s.parent_id=f.id OR s.handoff_from=f.id OR s.id=f.parent_id OR s.id=f.handoff_from)
+             SELECT COALESCE(SUM(cost_usd),0),
+               COALESCE(SUM(outcome='ok' AND cost_usd IS NULL AND input+output+cache_read+cache_write+reasoning>0),0)
+             FROM usage_log WHERE session_id IN (SELECT id FROM family)",
+            [&session.0],
+            |r| {
+                Ok(Spend {
+                    usd: r.get(0)?,
+                    unpriced_calls: r.get(1)?,
+                })
+            },
+        )?)
+    })?)
+}
+
+/// Priced spend of a session and its descendants (subagents and handoff successors), not its parent or siblings.
+pub fn descendants_usd(db: &Db, session: &SessionId) -> Result<f64, LifecycleError> {
+    db.flush()?;
+    Ok(db.read(|c| {
+        Ok(c.query_row(
+            "WITH RECURSIVE family(id) AS (
+               SELECT id FROM sessions WHERE id=?1
+               UNION SELECT s.id FROM sessions s JOIN family f ON s.parent_id=f.id OR s.handoff_from=f.id)
+             SELECT COALESCE(SUM(cost_usd),0) FROM usage_log WHERE session_id IN (SELECT id FROM family)",
+            [&session.0],
+            |r| r.get(0),
+        )?)
+    })?)
+}
+
+// [SOT:budget:root] Limit, extensions and pause state live on the top of the parent/handoff chain.
+pub fn family_root(db: &Db, session: &SessionId) -> Result<SessionId, LifecycleError> {
+    db.flush()?;
+    Ok(db.read(|c| {
+        let mut seen = std::collections::HashSet::new();
+        let mut at = session.0.clone();
+        while seen.insert(at.clone()) {
+            let up: Option<(Option<String>, Option<String>)> = c
+                .query_row("SELECT parent_id,handoff_from FROM sessions WHERE id=?1", [&at], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
+            match up {
+                Some((parent, from)) => match parent.or(from) {
+                    Some(next) => at = next,
+                    None => break,
+                },
+                None => break,
+            }
+        }
+        Ok(SessionId(at))
+    })?)
+}
+
+pub fn spent_usd(db: &Db, spend: SpendScope<'_>) -> Result<f64, LifecycleError> {
+    if let SpendScope::Session(session) = spend {
+        return Ok(family_spend(db, session)?.usd);
+    }
+    db.flush()?;
+    Ok(db.read(|c| {
+        Ok(match spend {
+            SpendScope::Session(_) => unreachable!("session spend handled above"),
+            SpendScope::Since { since_ms } => c.query_row("SELECT COALESCE(SUM(cost_usd),0) FROM usage_log WHERE created_at>=?1", [since_ms], |r| r.get(0))?,
+            SpendScope::All => c.query_row("SELECT COALESCE(SUM(cost_usd),0) FROM usage_log", [], |r| r.get(0))?,
+        })
+    })?)
+}
+
+#[derive(Debug)]
+pub struct BudgetState {
+    pub limit_usd: Option<f64>,
+    pub spent_usd: f64,
+    pub unpriced_calls: i64,
+    pub paused: bool,
+}
+
+pub fn state(
+    db: &Db,
+    session: &SessionId,
+    settings: &Settings,
+) -> Result<BudgetState, LifecycleError> {
+    snapshot(db, session, settings.workflow.budget.session_usd)
+}
+
+fn snapshot(db: &Db, session: &SessionId, initial: f64) -> Result<BudgetState, LifecycleError> {
+    let spent = family_spend(db, session)?;
+    let root = family_root(db, session)?;
+    let (limit, paused) = db.read(|c| {
+        let limit: Option<f64> = c.query_row("SELECT amount_usd FROM budget_ledger WHERE session_id=?1 AND kind IN ('limit','extend') ORDER BY created_at DESC,rowid DESC LIMIT 1", [&root.0], |r| r.get(0)).optional()?;
+        let latest: Option<String> = c.query_row("SELECT kind FROM budget_ledger WHERE session_id=?1 ORDER BY created_at DESC,rowid DESC LIMIT 1", [&root.0], |r| r.get(0)).optional()?;
+        Ok((limit, latest.as_deref() == Some("pause")))
+    })?;
+    Ok(BudgetState {
+        limit_usd: (initial > 0.0).then_some(limit.unwrap_or(initial)),
+        spent_usd: spent.usd,
+        unpriced_calls: spent.unpriced_calls,
+        paused,
+    })
+}
+
+pub struct BudgetGuard {
+    db: Arc<Db>,
+    initial: f64,
+}
+
+impl BudgetGuard {
+    pub fn new(db: Arc<Db>, session_usd: f64) -> Self {
+        Self {
+            db,
+            initial: session_usd,
+        }
+    }
+
+    fn record(
+        &self,
+        session: &SessionId,
+        kind: &str,
+        limit: f64,
+        spent: f64,
+    ) -> Result<(), LifecycleError> {
+        let (session, kind, id) = (session.0.clone(), kind.to_string(), new_id());
+        self.db.write(move |tx| {
+            tx.execute("INSERT INTO budget_ledger (id,session_id,kind,amount_usd,spent_usd,created_at) VALUES (?1,?2,?3,?4,?5,?6)", (id, session, kind, limit, spent, now_ms()))?;
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    async fn check(&self, session: &SessionId, io: &TurnIo) -> Result<(), LifecycleError> {
+        if self.initial <= 0.0 {
+            return Ok(());
+        }
+        let budget = snapshot(&self.db, session, self.initial)?;
+        let session = &family_root(&self.db, session)?;
+        let mut limit = budget.limit_usd.expect("positive budget");
+        let recorded: bool = self.db.read(|c| Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM budget_ledger WHERE session_id=?1 AND kind IN ('limit','extend'))", [&session.0], |r| r.get(0))?))?;
+        if !recorded {
+            self.record(session, "limit", limit, budget.spent_usd)?;
+        }
+        if budget.spent_usd < limit {
+            return Ok(());
+        }
+        if !budget.paused {
+            self.record(session, "pause", limit, budget.spent_usd)?;
+        }
+        io.emit(Event::Paused {
+            reason: format!(
+                "budget ${limit:.2} reached (${:.2} spent)",
+                budget.spent_usd
+            ),
+            until: None,
+        })
+        .await;
+        let decision = io
+            .approve(
+                format!("continue for another ${:.2}", self.initial),
+                "budget reached".into(),
+            )
+            .await;
+        if decision == ApprovalDecision::Deny || io.cancelled() {
+            return Err(LifecycleError::Invalid("budget reached".into()));
+        }
+        limit += self.initial;
+        self.record(session, "extend", limit, budget.spent_usd)?;
+        self.record(session, "resume", limit, budget.spent_usd)?;
+        io.emit(Event::Resumed).await;
+        Ok(())
+    }
+}
+
+impl CallGuard for BudgetGuard {
+    fn before_model_call<'a>(
+        &'a self,
+        session: &'a SessionId,
+        model: &'a crate::models::Picked,
+        settings: &'a Settings,
+        io: &'a TurnIo,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            if settings.workflow.budget.unpriced == "block" && model.entry.price.is_none() {
+                self.db.flush().map_err(|e| e.to_string())?;
+                let provider = &model.key.provider;
+                let requested = &model.key.model;
+                let reported: bool = self
+                    .db
+                    .read(|c| {
+                        Ok(c.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM usage_log WHERE provider=?1
+                         AND model_requested=?2 AND cost_usd IS NOT NULL)",
+                            (provider, requested),
+                            |r| r.get(0),
+                        )?)
+                    })
+                    .map_err(|e| e.to_string())?;
+                if !reported {
+                    return Err(format!("unpriced model {} blocked by budget.unpriced", model.key));
+                }
+            }
+            self.before_call(session, io).await
+        })
+    }
+
+    fn before_call<'a>(
+        &'a self,
+        session: &'a SessionId,
+        io: &'a TurnIo,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move { self.check(session, io).await.map_err(|e| e.to_string()) })
+    }
+}

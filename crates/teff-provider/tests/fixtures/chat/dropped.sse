@@ -1,0 +1,8 @@
+data: {"id":"d-1","object":"chat.completion.chunk","created":1760000000,"model":"gpt-x-2026","choices":[{"index":0,"delta":{"role":"assistant","content":"This answer is cut"},"finish_reason":null}]}
+
+data: {"id":"d-1","object":"chat.completion.chunk","created":1760000000,"model":"gpt-x-2026","choices":[{"index":0,"delta":{"content":" off here"},"finish_reason":null}]}
+
+data: {"id":"d-1","object":"chat.completion.chunk","created":1760000000,"model":"gpt-x-2026","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+

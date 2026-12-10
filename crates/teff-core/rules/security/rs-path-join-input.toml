@@ -1,0 +1,11 @@
+id = "rs-path-join-input"
+language = "rust"
+severity = "warning"
+message = "Joining an externally supplied name onto a base path can escape the directory with .. segments; canonicalize the result and check it stays under the base."
+note = "Reject names with separators or .. components, or compare the canonical path with the base."
+[rule]
+pattern = "$O.join($A)"
+
+[constraints.A]
+regex = '(?i)(user|input|req|param|query|name|path)'
+not = { kind = "string_literal" }

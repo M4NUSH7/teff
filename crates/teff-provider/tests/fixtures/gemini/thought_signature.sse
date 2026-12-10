@@ -1,0 +1,2 @@
+data: {"candidates":[{"content":{"parts":[{"thought":true,"text":"Thinking step 1...","thoughtSignature":"sig_turn1_step1"},{"thought":true,"text":"Thinking step 2...","thoughtSignature":"sig_turn1_step2"},{"text":"Final Answer: 42"}],"role":"model"},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":10,"thoughtsTokenCount":20,"totalTokenCount":80},"modelVersion":"gemini-3.8-flash"}
+

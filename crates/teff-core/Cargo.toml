@@ -1,0 +1,50 @@
+[package]
+name = "teff-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+teff-provider.workspace = true
+teff-gate.workspace = true
+teff-store.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+toml_edit.workspace = true
+thiserror.workspace = true
+sha2.workspace = true
+base64.workspace = true
+regex.workspace = true
+tree-sitter.workspace = true
+tree-sitter-highlight.workspace = true
+tree-sitter-rust.workspace = true
+tree-sitter-typescript.workspace = true
+tree-sitter-javascript.workspace = true
+tree-sitter-python.workspace = true
+tree-sitter-go.workspace = true
+rmcp.workspace = true
+tiktoken-rs.workspace = true
+ignore.workspace = true
+globset.workspace = true
+rusqlite.workspace = true
+chrono.workspace = true
+zip.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+
+[features]
+# Test support: scripted provider, static models, echo tool, engine harness.
+testing = []
+
+[dev-dependencies]
+teff-core = { path = ".", features = ["testing"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

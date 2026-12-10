@@ -1,0 +1,11 @@
+id = "js-eval"
+language = ["javascript", "typescript", "tsx"]
+severity = "error"
+message = "eval and the Function constructor run text as code, so attacker-controlled input becomes code execution; parse data with JSON.parse instead."
+note = "JSON.parse(input) reads data without running it."
+[rule]
+any = [
+  { pattern = "eval($$$A)" },
+  { pattern = "new Function($$$A)" },
+  { pattern = "Function($$$A)" },
+]

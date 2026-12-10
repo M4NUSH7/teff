@@ -1,0 +1,32 @@
+{
+  "name": "search-few-hits-raw",
+  "kind": "search",
+  "project": "mixed",
+  "hits": [
+    {
+      "path": "src/auth.rs",
+      "line": 249,
+      "text": "pub fn retry_request(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 243,
+      "text": "export async function retryRequest(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 243,
+      "text": "export function retryRequest(input, ctx) {"
+    },
+    {
+      "path": "svc/handlers.py",
+      "line": 230,
+      "text": "def retry_request(request, ctx):"
+    }
+  ],
+  "expect": [
+    "src/auth.rs:",
+    "web/session.ts:",
+    "lib/util.js:"
+  ]
+}

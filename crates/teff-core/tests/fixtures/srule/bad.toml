@@ -1,0 +1,6 @@
+id = "bad-rule"
+language = "python"
+severity = "error"
+message = "Bad regex"
+[rule]
+regex = "["

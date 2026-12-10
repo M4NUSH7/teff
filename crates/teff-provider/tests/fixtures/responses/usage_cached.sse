@@ -1,0 +1,6 @@
+data: {"type":"response.output_text.delta","delta":"Cached response."}
+
+data: {"type":"response.completed","response":{"model":"gpt-5","status":"completed","usage":{"input_tokens":2000,"output_tokens":10,"input_tokens_details":{"cached_tokens":1500},"output_tokens_details":{"reasoning_tokens":5},"cost":0.0035}}}
+
+data: [DONE]
+

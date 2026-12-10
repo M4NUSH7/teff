@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "roles": {
+    "orchestrator": ["acme/planner-large"],
+    "implementor": ["acme/coder-medium", "acme/coder-small"],
+    "worker": ["acme/coder-small"],
+    "reviewer": ["acme/planner-large"],
+    "utility": [],
+    "judge": ["acme/judge-small"],
+    "default": ["acme/coder-medium"]
+  },
+  "effort": { "orchestrator": "high", "implementor": "medium", "worker": "low", "reviewer": "high", "utility": "low" },
+  "output_style": "descriptive",
+  "budget": { "session_usd": 12.5, "on_limit": "pause", "unpriced": "block" },
+  "git": {
+    "base": "trunk",
+    "push": "ask",
+    "protect": ["trunk", "release/*"],
+    "branch": { "feature": "feat/{slug}", "fix": "fix/{slug}", "refactor": "refactor/{slug}" }
+  },
+  "checks": { "test": "cargo test --workspace", "lint": "cargo clippy -- -D warnings", "test_at_end": "affected" },
+  "mcp": { "worker": ["docs"], "reviewer": ["docs", "tracker"] },
+  "hooks": [{ "event": "turn_end", "run": "~/.teff/hooks/after.sh" }]
+}

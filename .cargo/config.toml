@@ -1,0 +1,3 @@
+# `cargo accept -p <crate> --test <file>` runs the named acceptance tests of one change and reports every failure.
+[alias]
+accept = "test --no-fail-fast"

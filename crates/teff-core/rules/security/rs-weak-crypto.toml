@@ -1,0 +1,8 @@
+id = "rs-weak-crypto"
+language = "rust"
+severity = "warning"
+message = "MD5 and SHA-1 are broken for security use; use SHA-256 or better."
+note = "Sha256::new() is the safe replacement for a digest."
+[rule]
+kind = "call_expression"
+regex = '^([A-Za-z_][A-Za-z0-9_]*::)*((Md5|Md4|Sha1)::(new|default|digest|new_with_prefix)|md5::compute)\('

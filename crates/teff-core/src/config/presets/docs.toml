@@ -1,0 +1,25 @@
+# docs: a documentation repository. Review per plan, no tests, docs and chore commits on the base branch.
+
+[workflow.policy]
+default_enforce = "warn"
+
+[workflow.review]
+when = "per_plan"
+independent_model = true
+diff_check = "off"
+
+[workflow.checks]
+test_at_end = "off"
+
+[workflow.git]
+commit = "per_task"
+push = "ask"
+protect_default = false
+on_base = ["docs", "chore"]
+
+[config.local]
+judge = "auto"
+judge_remote_ok = false
+
+[config.plan]
+enforce = true

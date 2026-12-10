@@ -1,0 +1,7 @@
+id = "go-tls-skip-verify"
+language = "go"
+severity = "error"
+message = "InsecureSkipVerify disables certificate verification, so anyone in the network path can impersonate the server; leave it false."
+note = "tls.Config with InsecureSkipVerify false, or the default, keeps the check."
+[rule]
+regex = '^InsecureSkipVerify\s*:\s*true$'

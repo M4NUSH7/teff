@@ -1,0 +1,13 @@
+id = "rs-sql-format"
+language = "rust"
+severity = "error"
+message = "Formatting values into an SQL string allows SQL injection; pass the values as bound parameters."
+note = "conn.execute with a ?1 placeholder string and a values array binds the value."
+[rule]
+pattern = "$O.$M($Q, $$$R)"
+
+[constraints.M]
+regex = '^(execute|execute_batch|query|query_row|query_map|query_one|prepare|fetch|fetch_one|fetch_all|fetch_optional|sql_query)$'
+
+[constraints.Q]
+regex = '(?i)^&?\s*format!\s*\(\s*"[^"]*\b(select|insert|update|delete|drop|create|alter|where)\b'

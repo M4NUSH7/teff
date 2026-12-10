@@ -1,0 +1,10 @@
+id = "js-path-join-input"
+language = ["javascript", "typescript", "tsx"]
+severity = "warning"
+message = "Joining request input into a file path can escape the intended directory with .. segments; resolve the result and check it stays under the base directory."
+note = "Compare path.resolve(root, name) against root before opening the file."
+[rule]
+all = [
+  { any = [ { pattern = "path.join($$$A)" }, { pattern = "path.resolve($$$A)" } ] },
+  { regex = '\b(req|request|ctx)\.(params|query|body|headers)\b|\b(userInput|user_input|userPath|fileName|filename)\b' },
+]

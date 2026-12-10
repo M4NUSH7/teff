@@ -1,0 +1,10 @@
+id = "js-tls-verify-off"
+language = ["javascript", "typescript", "tsx"]
+severity = "error"
+message = "Turning certificate verification off lets anyone in the network path impersonate the server; keep rejectUnauthorized true."
+note = "Setting rejectUnauthorized to true keeps the check."
+[rule]
+any = [
+  { kind = "pair", regex = '^[\x22\x27]?rejectUnauthorized[\x22\x27]?\s*:\s*false$' },
+  { kind = "assignment_expression", regex = 'NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*[\x22\x27]?0[\x22\x27]?$' },
+]

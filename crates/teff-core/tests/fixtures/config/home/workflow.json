@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "roles": {
+    "implementor": ["fixture/impl-a", "fixture/impl-b"],
+    "worker": ["fixture/vendor/model-w"]
+  },
+  "subagents": { "max": 6 },
+  "git": { "base": "trunk" },
+  "hooks": [{ "event": "turn_end", "run": "~/.teff/hooks/after.sh" }]
+}

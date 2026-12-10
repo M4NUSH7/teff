@@ -1,0 +1,10 @@
+{
+  "name": "read-rust-small-whole",
+  "kind": "read",
+  "project": "mixed",
+  "path": "src/small.rs",
+  "expect": [
+    "pub fn rotate_token",
+    "pub fn revoke_grant"
+  ]
+}

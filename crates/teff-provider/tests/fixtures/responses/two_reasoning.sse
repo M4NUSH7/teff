@@ -1,0 +1,14 @@
+data: {"type":"response.reasoning_summary_text.delta","delta":"First idea."}
+
+data: {"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_1","encrypted_content":"enc_one","summary":[]}}
+
+data: {"type":"response.reasoning_summary_text.delta","delta":"Second idea."}
+
+data: {"type":"response.output_item.done","output_index":1,"item":{"type":"reasoning","id":"rs_2","encrypted_content":"enc_two","summary":[]}}
+
+data: {"type":"response.output_text.delta","delta":"Done."}
+
+data: {"type":"response.completed","response":{"model":"gpt-5","status":"completed","usage":{"input_tokens":10,"output_tokens":5}}}
+
+data: [DONE]
+

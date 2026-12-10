@@ -1,0 +1,111 @@
+//! Built-in presets: TOML shipped in the binary, each a `[workflow]` and a `[config]` table of key values.
+
+use super::{ConfigFile, Registry};
+use crate::config::rules;
+
+/// The preset in effect when no layer names one (D12: no silent change in W18).
+pub const DEFAULT_PRESET: &str = "none";
+
+// [SOT:cfg:presets] Built-in presets (S3); later units append the rows for their keys.
+const SOURCES: [(&str, &str); 5] = [
+    ("none", include_str!("none.toml")),
+    ("standard", include_str!("standard.toml")),
+    ("solo", include_str!("solo.toml")),
+    ("strict", include_str!("strict.toml")),
+    ("docs", include_str!("docs.toml")),
+];
+
+/// One parsed preset; the keys inside each table are written without the file prefix.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Preset {
+    pub name: &'static str,
+    pub workflow: toml::Table,
+    pub config: toml::Table,
+}
+
+/// One value a preset sets, with the registry path it belongs to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PresetValue {
+    pub file: ConfigFile,
+    /// The path in the registry (`workflow.` prefix for workflow.toml keys).
+    pub path: String,
+    pub value: toml::Value,
+}
+
+/// The names of the built-in presets.
+pub fn names() -> Vec<&'static str> {
+    SOURCES.iter().map(|(n, _)| *n).collect()
+}
+
+/// The TOML text of a preset.
+pub fn text(name: &str) -> Option<&'static str> {
+    SOURCES.iter().find(|(n, _)| *n == name).map(|(_, t)| *t)
+}
+
+/// Parses a preset; an unknown top-level table is an error.
+pub fn load(name: &str) -> Result<Preset, String> {
+    let (name, text) = SOURCES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(n, t)| (*n, *t))
+        .ok_or_else(|| format!("unknown preset `{name}`"))?;
+    let mut table: toml::Table = toml::from_str(text).map_err(|e| format!("preset {name}: {e}"))?;
+    let mut take = |key: &str| match table.remove(key) {
+        None => Ok(toml::Table::new()),
+        Some(toml::Value::Table(t)) => Ok(t),
+        Some(_) => Err(format!("preset {name}: [{key}] must be a table")),
+    };
+    let (workflow, config) = (take("workflow")?, take("config")?);
+    if let Some(extra) = table.keys().next() {
+        return Err(format!("preset {name}: unknown table [{extra}]"));
+    }
+    Ok(Preset { name, workflow, config })
+}
+
+/// Every built-in preset, parsed.
+pub fn all() -> Result<Vec<Preset>, String> {
+    SOURCES.iter().map(|(n, _)| load(n)).collect()
+}
+
+impl Preset {
+    /// Every value the preset sets, tables flattened; an array is one value.
+    pub fn values(&self) -> Vec<PresetValue> {
+        let mut out = Vec::new();
+        flatten(ConfigFile::Config, "", &self.config, &mut out);
+        flatten(ConfigFile::Workflow, "workflow", &self.workflow, &mut out);
+        out
+    }
+
+    /// The problems with this preset against `registry`: an unknown key, a value its rule refuses, a wrong file.
+    pub fn validate(&self, registry: &Registry) -> Vec<String> {
+        let mut problems = Vec::new();
+        for v in self.values() {
+            let Some(key) = registry.get(&v.path) else {
+                problems.push(format!("{}: unknown key {}", self.name, v.path));
+                continue;
+            };
+            if key.file != v.file {
+                problems.push(format!("{}: {} belongs in {}", self.name, v.path, key.file.name()));
+            }
+            match serde_json::to_value(&v.value) {
+                Ok(json) => {
+                    if let Err(message) = rules::check(&v.path, &json) {
+                        problems.push(format!("{}: {message}", self.name));
+                    }
+                }
+                Err(e) => problems.push(format!("{}: {}: {e}", self.name, v.path)),
+            }
+        }
+        problems
+    }
+}
+
+fn flatten(file: ConfigFile, prefix: &str, table: &toml::Table, out: &mut Vec<PresetValue>) {
+    for (k, v) in table {
+        let path = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
+        match v {
+            toml::Value::Table(t) => flatten(file, &path, t, out),
+            other => out.push(PresetValue { file, path, value: other.clone() }),
+        }
+    }
+}

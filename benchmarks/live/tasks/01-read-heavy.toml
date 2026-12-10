@@ -1,0 +1,4 @@
+name = "read-heavy"
+project = "read-heavy"
+prompt = "Read catalog.py and its callers to locate the session lifetime. Change only session_ttl to return 900 seconds; preserve every other catalogue entry. Read the file again to verify the change."
+check = "python check.py"

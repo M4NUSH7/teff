@@ -1,0 +1,12 @@
+# For a team whose CI can be checked through a project command.
+# Changes from standard: run the project's existing CI script with the current commit id.
+# Install: copy to .teff/workflow.toml, provide ./ci.sh, and approve the project configuration.
+version = 2
+preset = "standard"
+
+[ci]
+provider = "command"
+
+[ci.command]
+# The script's exit code is the CI result; the commit id is quoted by the template renderer.
+run = "./ci.sh ${git.head_sha}"

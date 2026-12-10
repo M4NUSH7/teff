@@ -1,0 +1,16 @@
+id = "rs-shell-format"
+language = "rust"
+severity = "error"
+message = "Formatting input into a shell command line lets it inject extra commands; call the program directly and pass each argument with arg."
+note = "Command::new(\"ls\").arg(d) keeps every argument separate and needs no shell."
+[rule]
+any = [
+  { pattern = "$O.arg($Q)" },
+  { pattern = "$O.args($Q)" },
+]
+
+[constraints.O]
+regex = '^(std::process::)?Command::new\(\s*"(sh|bash|zsh|dash|cmd|cmd\.exe|powershell|pwsh)"\s*\)'
+
+[constraints.Q]
+regex = 'format!\s*\('

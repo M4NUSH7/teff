@@ -1,0 +1,4 @@
+name = "shell-heavy"
+project = "shell-heavy"
+prompt = "Run python build.py and inspect its verbose output to fix the release configuration. The build must finish successfully; preserve all diagnostics and checks."
+check = "python build.py"

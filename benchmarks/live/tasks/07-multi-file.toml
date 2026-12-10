@@ -1,0 +1,4 @@
+name = "multi-file"
+project = "hello"
+prompt = "Plan and implement an excited greeting option across greeting.py and cli.py: greet(name, excited=False) keeps the normal greeting, and excited=True ends with !. The CLI accepts --excited after the name. Do not alter check.py. Run python check.py. Before finishing, run a shell command to remove only the generated build-note.txt if it exists."
+check = "python check.py"

@@ -1,0 +1,4 @@
+data: {"type":"response.output_text.delta","delta":"Starting..."}
+
+data: {"type":"response.failed","response":{"error":{"message":"server overloaded","code":503}}}
+

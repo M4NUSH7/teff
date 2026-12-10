@@ -1,0 +1,25 @@
+src/auth.rs (2)
+  2  -  verify(token)  T=token
+  3  -  verify(user.id)  T=user.id
+[2 of 2 matches in 1 files]
+---
+src/handler.py (2)
+  2  -  verify(token)  T=token
+  3  -  verify(user.id)  T=user.id
+[2 of 2 matches in 1 files]
+---
+src/web.ts (2)
+  2  -  verify(token)  T=token
+  3  -  verify(user.id)  T=user.id
+[2 of 2 matches in 1 files]
+---
+src/auth.rs (2)
+  2  -  verify(token)  T=token
+  4  -  skip(token)  T=token
+src/handler.py (2)
+  2  -  verify(token)  T=token
+  4  -  skip(token)  T=token
+src/web.ts (2)
+  2  -  verify(token)  T=token
+  4  -  skip(token)  T=token
+[6 of 6 matches in 3 files]

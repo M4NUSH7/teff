@@ -1,0 +1,4 @@
+name = "many-steps"
+project = "edits"
+prompt = "Apply every change listed in CHANGES.md, one file at a time, with a separate edit for each change. Do not edit CHANGES.md or check.py. Then run python check.py and fix what it reports."
+check = "python check.py"

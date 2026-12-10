@@ -1,0 +1,512 @@
+{
+  "name": "search-typescript-dense",
+  "kind": "search",
+  "project": "mixed",
+  "hits": [
+    {
+      "path": "web/session.ts",
+      "line": 7,
+      "text": "export async function rotateToken(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 8,
+      "text": "const key = ctx.keys.get(input.kid);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 10,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 18,
+      "text": "export async function signPayload(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 19,
+      "text": "const claims = decode(input.raw, key);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 20,
+      "text": "ctx.audit.record('sign_payload', claims);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 21,
+      "text": "const token = await ctx.signer.sign(claims);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 22,
+      "text": "return rotateToken(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 26,
+      "text": "export async function verifySignature(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 27,
+      "text": "if (claims.expiresAt < ctx.clock.now()) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 30,
+      "text": "const session = await ctx.sessions.lookup(claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 31,
+      "text": "if (ctx.limits.exceeded(claims.sub)) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 32,
+      "text": "return retryLater(ctx, claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 34,
+      "text": "return signPayload(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 38,
+      "text": "export async function parseHeader(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 39,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 43,
+      "text": "const key = ctx.keys.get(input.kid);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 45,
+      "text": "return verifySignature(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 49,
+      "text": "export async function refreshSession(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 50,
+      "text": "ctx.audit.record('refresh_session', claims);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 51,
+      "text": "const token = await ctx.signer.sign(claims);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 52,
+      "text": "const claims = decode(input.raw, key);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 53,
+      "text": "return parseHeader(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 57,
+      "text": "export async function revokeGrant(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 58,
+      "text": "const session = await ctx.sessions.lookup(claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 59,
+      "text": "if (ctx.limits.exceeded(claims.sub)) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 60,
+      "text": "return retryLater(ctx, claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 62,
+      "text": "if (claims.expiresAt < ctx.clock.now()) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 65,
+      "text": "return refreshSession(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 69,
+      "text": "export async function loadKeys(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 73,
+      "text": "const key = ctx.keys.get(input.kid);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 75,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 76,
+      "text": "return revokeGrant(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 80,
+      "text": "export async function deriveSecret(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 81,
+      "text": "const token = await ctx.signer.sign(claims);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 82,
+      "text": "const claims = decode(input.raw, key);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 83,
+      "text": "ctx.audit.record('derive_secret', claims);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 84,
+      "text": "return loadKeys(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 88,
+      "text": "export async function encodeClaims(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 89,
+      "text": "if (ctx.limits.exceeded(claims.sub)) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 90,
+      "text": "return retryLater(ctx, claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 92,
+      "text": "if (claims.expiresAt < ctx.clock.now()) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 95,
+      "text": "const session = await ctx.sessions.lookup(claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 96,
+      "text": "return deriveSecret(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 100,
+      "text": "export async function decodeClaims(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 101,
+      "text": "const key = ctx.keys.get(input.kid);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 103,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 107,
+      "text": "return encodeClaims(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 111,
+      "text": "export async function checkExpiry(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 112,
+      "text": "const claims = decode(input.raw, key);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 113,
+      "text": "ctx.audit.record('check_expiry', claims);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 114,
+      "text": "const token = await ctx.signer.sign(claims);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 115,
+      "text": "return decodeClaims(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 119,
+      "text": "export async function auditEvent(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 120,
+      "text": "if (claims.expiresAt < ctx.clock.now()) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 123,
+      "text": "const session = await ctx.sessions.lookup(claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 124,
+      "text": "if (ctx.limits.exceeded(claims.sub)) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 125,
+      "text": "return retryLater(ctx, claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 127,
+      "text": "return checkExpiry(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 131,
+      "text": "export async function hashPassword(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 132,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 136,
+      "text": "const key = ctx.keys.get(input.kid);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 138,
+      "text": "return auditEvent(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 142,
+      "text": "export async function verifyPassword(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 143,
+      "text": "ctx.audit.record('verify_password', claims);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 144,
+      "text": "const token = await ctx.signer.sign(claims);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 145,
+      "text": "const claims = decode(input.raw, key);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 146,
+      "text": "return hashPassword(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 150,
+      "text": "export async function issueCookie(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 151,
+      "text": "const session = await ctx.sessions.lookup(claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 152,
+      "text": "if (ctx.limits.exceeded(claims.sub)) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 153,
+      "text": "return retryLater(ctx, claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 155,
+      "text": "if (claims.expiresAt < ctx.clock.now()) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 158,
+      "text": "return verifyPassword(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 162,
+      "text": "export async function clearCookie(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 166,
+      "text": "const key = ctx.keys.get(input.kid);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 168,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 169,
+      "text": "return issueCookie(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 173,
+      "text": "export async function limitRate(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 174,
+      "text": "const token = await ctx.signer.sign(claims);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 175,
+      "text": "const claims = decode(input.raw, key);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 176,
+      "text": "ctx.audit.record('limit_rate', claims);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 177,
+      "text": "return clearCookie(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 181,
+      "text": "export async function recordFailure(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 182,
+      "text": "if (ctx.limits.exceeded(claims.sub)) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 183,
+      "text": "return retryLater(ctx, claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 185,
+      "text": "if (claims.expiresAt < ctx.clock.now()) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 188,
+      "text": "const session = await ctx.sessions.lookup(claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 189,
+      "text": "return limitRate(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 193,
+      "text": "export async function lookupUser(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 194,
+      "text": "const key = ctx.keys.get(input.kid);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 196,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 200,
+      "text": "return recordFailure(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 204,
+      "text": "export async function mergeScopes(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 205,
+      "text": "const claims = decode(input.raw, key);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 206,
+      "text": "ctx.audit.record('merge_scopes', claims);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 207,
+      "text": "const token = await ctx.signer.sign(claims);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 208,
+      "text": "return lookupUser(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 212,
+      "text": "export async function validateScope(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 213,
+      "text": "if (claims.expiresAt < ctx.clock.now()) {"
+    }
+  ],
+  "expect": [
+    "web/session.ts:",
+    "async function rotateToken",
+    "search again for raw lines"
+  ]
+}

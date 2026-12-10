@@ -1,0 +1,11 @@
+id = "py-weak-crypto"
+language = "python"
+severity = "warning"
+message = "MD5, SHA-1, DES, RC4 and Blowfish are broken or weak for security use; use SHA-256 or better, or AES-GCM."
+note = "hashlib.sha256(data) is the safe replacement for a digest."
+[rule]
+any = [
+  { kind = "call", regex = '^hashlib\.(md5|sha1)\(' },
+  { kind = "call", regex = '^hashlib\.new\(\s*[\x22\x27](md5|sha1)[\x22\x27]' },
+  { kind = "call", regex = '^([A-Za-z_][A-Za-z0-9_]*\.)*(DES|DES3|ARC2|ARC4|Blowfish)\.new\(' },
+]

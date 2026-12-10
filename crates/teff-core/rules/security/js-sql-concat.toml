@@ -1,0 +1,17 @@
+id = "js-sql-concat"
+language = ["javascript", "typescript", "tsx"]
+severity = "error"
+message = "Building an SQL string by concatenation or interpolation allows SQL injection; pass the values as bound parameters."
+note = "db.query with a placeholder string and a values array binds the value."
+[rule]
+pattern = "$O.$M($Q, $$$R)"
+
+[constraints.M]
+regex = '^(query|execute|raw|prepare|any|many|one|none|oneOrNone|manyOrNone|queryRaw|executeRaw)$'
+
+[constraints.Q]
+regex = '(?i)\b(select|insert|update|delete|drop|create|alter|where|values)\b'
+any = [
+  { kind = "binary_expression" },
+  { kind = "template_string", has = { kind = "template_substitution" } },
+]

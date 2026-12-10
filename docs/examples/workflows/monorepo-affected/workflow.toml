@@ -1,0 +1,12 @@
+# For a workspace whose changed packages can be tested independently.
+# Changes from standard: provide the affected-package test command explicitly.
+# Install: copy to .teff/workflow.toml and approve the project configuration.
+version = 2
+preset = "standard"
+
+[checks]
+test_at_end = "affected"
+test = "cargo test ${affected.packages|cargo-p} --no-fail-fast"
+
+[waves]
+tests = "affected"

@@ -1,0 +1,30 @@
+# project settings used by the merge and trust tests
+
+[general]
+output_style = "efficient"
+
+[subagents]
+max = 2
+
+[local]
+judge_timeout_ms = 6000
+judge_cooldown_s = 90
+
+[routing.difficulty]
+files = 0.5
+risk_patterns = ["**/project/**"]
+
+[permissions]
+deny = ["shell(curl *)"]
+allow = ["shell(npm *)"]
+
+[mcp.servers.docs]
+enabled = true
+command = "docs-server"
+default = "ask"
+allow = ["search", "get_page"]
+
+[[hooks]]
+event = "pre_tool"
+match = "shell"
+run = ".teff/hooks/guard.sh"

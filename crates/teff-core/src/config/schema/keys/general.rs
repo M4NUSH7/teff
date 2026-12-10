@@ -1,0 +1,18 @@
+//! `general`, `subagents` and `orchestrators` keys of `config.toml`.
+
+use super::super::{Key, Strict};
+use crate::config::rules::{ORCHESTRATOR_TTL, STYLES, SUBAGENTS, ValueKind};
+
+pub fn rows() -> Vec<Key> {
+    vec![
+        Key::config("general.output_style", STYLES, "How terse the replies are").d_text("efficient"),
+        Key::config("general.update_check", ValueKind::Bool, "Check for a newer release at start").d_bool(true),
+        Key::config("general.clear_on_start", ValueKind::Bool, "Clear the screen before the welcome box").d_bool(true),
+        Key::config("general.clear_scrollback", ValueKind::Bool, "Also erase the scrollback at launch; false keeps the earlier history").d_bool(true),
+        Key::config("general.resize_settle_ms", ValueKind::Int { min: 0, max: 2000 }, "Milliseconds the size must be still before one redraw; 0 redraws at once").d_int(400),
+        Key::config("index.enabled", ValueKind::Bool, "Build the code index (symbols and call graph) for the project").d_bool(true),
+        Key::config("index.max_files", ValueKind::Int { min: 0, max: 1_000_000 }, "A folder without git above this many files is not indexed; 0 = no limit").d_int(20_000),
+        Key::config("subagents.max", SUBAGENTS, "Most subagents running at once").d_int(3).locked(Strict::Lower),
+        Key::config("orchestrators.ttl", ORCHESTRATOR_TTL, "How long a stopped orchestrator session stays reachable").d_text("30m").locked(Strict::Lower),
+    ]
+}

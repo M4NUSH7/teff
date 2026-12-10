@@ -1,0 +1,66 @@
+# One Linux job after each push to main: lint, then the tests. Nothing waits for it.
+# Windows and macOS run only on request (workflow_dispatch) and on release tags (release.yml).
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      os:
+        description: linux | windows | macos | all
+        type: choice
+        options: [linux, windows, macos, all]
+        default: linux
+permissions:
+  contents: read
+concurrency:
+  # A pull request cancels its own older run; each push keeps its own run, so two pushes close together both finish.
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_TERM_COLOR: always
+jobs:
+  test:
+    # Public repository only: a private mirror of this tree starts no job.
+    if: ${{ !github.event.repository.private }}
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os == 'linux' && 'ubuntu-24.04' || matrix.os == 'windows' && 'windows-latest' || 'macos-latest' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name != 'workflow_dispatch' && '["linux"]' || inputs.os == 'all' && '["linux","windows","macos"]' || format('["{0}"]', inputs.os)) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The hosted Linux disk filled and the linker died: drop toolchains this job never uses.
+      - name: Free disk space
+        if: runner.os == 'Linux'
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+      # The Windows runner's TEMP is an 8.3 short path; tests compare canonical long paths.
+      - name: Long temp path
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      # rustup reads rust-toolchain.toml and installs the pinned channel and components.
+      - name: Toolchain
+        shell: bash
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.os }}
+      - name: Lint
+        shell: bash
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        shell: bash
+        run: cargo test --workspace --no-fail-fast

@@ -1,0 +1,22 @@
+version = "0.51.0"
+source = "https://github.com/rtk-ai/rtk"
+
+[targets.x86_64-pc-windows-msvc]
+asset = "rtk-x86_64-pc-windows-msvc.zip"
+sha256 = "1623e9b45d28b15122d69e7314776e1123a804224885ce07e7182fb40080f05c"
+
+[targets.x86_64-apple-darwin]
+asset = "rtk-x86_64-apple-darwin.tar.gz"
+sha256 = "bd39c8153f4147358360c7dc51665a8131cc9ee16f81f69a9402ffa500be3cc2"
+
+[targets.aarch64-apple-darwin]
+asset = "rtk-aarch64-apple-darwin.tar.gz"
+sha256 = "8817d8b71afc02ac8bf06eb24bcc41c306592ab735b68e8fee9db1ba0de7cb59"
+
+[targets.x86_64-unknown-linux-gnu]
+asset = "rtk-x86_64-unknown-linux-musl.tar.gz"
+sha256 = "5028d3b19a8f0990d30fec9fbb07e32782bc5698e618fb1861aad8a9ccba4eb5"
+
+[targets.aarch64-unknown-linux-gnu]
+asset = "rtk-aarch64-unknown-linux-gnu.tar.gz"
+sha256 = "8d6d1aad9e69b42481eda7039507d1f7ee93698f87713cecd873d287c1931632"

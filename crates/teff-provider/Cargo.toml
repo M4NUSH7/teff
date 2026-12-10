@@ -1,0 +1,26 @@
+[package]
+name = "teff-provider"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+eventsource-stream.workspace = true
+keyring.workspace = true
+serde.workspace = true
+# `raw_value` keeps opaque reasoning payloads byte for byte.
+serde_json = { workspace = true, features = ["raw_value"] }
+thiserror.workspace = true
+httpdate.workspace = true
+base64.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["net", "test-util"] }
+
+[lints]
+workspace = true

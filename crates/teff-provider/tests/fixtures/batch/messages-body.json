@@ -1,0 +1,5 @@
+{
+  "model": "small-model",
+  "messages": [{"role":"user","content":[{"type":"text","text":"first"}]}],
+  "max_tokens": 64
+}

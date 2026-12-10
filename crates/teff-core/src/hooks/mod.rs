@@ -1,0 +1,312 @@
+//! Hook events, replies and the bus that merges them (plan section 13). The external runner
+//! is `03-permissions-hooks`; the built-ins of this deliverable are in [`builtin`].
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use teff_store::{Db, new_id, now_ms, rows};
+
+use crate::protocol::{AgentId, CallId, GateVerdict, Role, SessionId, ToolStatus};
+
+pub mod builtin;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum HookEvent {
+    SessionStart {
+        session: SessionId,
+        project: String,
+        root: String,
+        resumed: bool,
+    },
+    UserPrompt {
+        session: SessionId,
+        turn: u32,
+        prompt: String,
+    },
+    PreTool {
+        session: SessionId,
+        turn: u32,
+        call: CallId,
+        role: Role,
+        tool: String,
+        input: Value,
+    },
+    /// `paths` are the project-relative paths the call touched or acted on; `touched` is the
+    /// subset it changed. The byte counts and `compression` are the call's output sizes and
+    /// compression method, for the fact writer; they are additive and may be absent.
+    PostTool {
+        session: SessionId,
+        turn: u32,
+        call: CallId,
+        role: Role,
+        tool: String,
+        input: Value,
+        status: ToolStatus,
+        exit_code: Option<i32>,
+        summary: Option<String>,
+        error: Option<String>,
+        paths: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        touched: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bytes_before: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bytes_after: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compression: Option<String>,
+    },
+    GateResult {
+        session: SessionId,
+        turn: u32,
+        /// `plan`, `action` or `review`.
+        stage: String,
+        verdict: GateVerdict,
+        weight: f32,
+        missing: Vec<String>,
+        conflicts: Vec<String>,
+    },
+    SubagentStart {
+        session: SessionId,
+        agent: AgentId,
+        role: Role,
+        brief: String,
+    },
+    SubagentStop {
+        session: SessionId,
+        agent: AgentId,
+        ok: bool,
+        summary: String,
+    },
+    PreGit {
+        session: SessionId,
+        /// `branch`, `commit`, `push` or `stash`.
+        action: String,
+        args: Vec<String>,
+        message: Option<String>,
+    },
+    PreCompact {
+        session: SessionId,
+        context_used: f32,
+    },
+    TurnEnd {
+        session: SessionId,
+        turn: u32,
+    },
+    SessionEnd {
+        session: SessionId,
+    },
+}
+
+/// The event names of `config.toml`'s `event` key, in snake case.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HookKind {
+    SessionStart,
+    UserPrompt,
+    PreTool,
+    PostTool,
+    GateResult,
+    SubagentStart,
+    SubagentStop,
+    PreGit,
+    PreCompact,
+    TurnEnd,
+    SessionEnd,
+}
+
+impl HookKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HookKind::SessionStart => "session_start",
+            HookKind::UserPrompt => "user_prompt",
+            HookKind::PreTool => "pre_tool",
+            HookKind::PostTool => "post_tool",
+            HookKind::GateResult => "gate_result",
+            HookKind::SubagentStart => "subagent_start",
+            HookKind::SubagentStop => "subagent_stop",
+            HookKind::PreGit => "pre_git",
+            HookKind::PreCompact => "pre_compact",
+            HookKind::TurnEnd => "turn_end",
+            HookKind::SessionEnd => "session_end",
+        }
+    }
+}
+
+impl HookEvent {
+    pub fn kind(&self) -> HookKind {
+        match self {
+            HookEvent::SessionStart { .. } => HookKind::SessionStart,
+            HookEvent::UserPrompt { .. } => HookKind::UserPrompt,
+            HookEvent::PreTool { .. } => HookKind::PreTool,
+            HookEvent::PostTool { .. } => HookKind::PostTool,
+            HookEvent::GateResult { .. } => HookKind::GateResult,
+            HookEvent::SubagentStart { .. } => HookKind::SubagentStart,
+            HookEvent::SubagentStop { .. } => HookKind::SubagentStop,
+            HookEvent::PreGit { .. } => HookKind::PreGit,
+            HookEvent::PreCompact { .. } => HookKind::PreCompact,
+            HookEvent::TurnEnd { .. } => HookKind::TurnEnd,
+            HookEvent::SessionEnd { .. } => HookKind::SessionEnd,
+        }
+    }
+
+    /// The tool name, for `PreTool` and `PostTool`.
+    pub fn tool(&self) -> Option<&str> {
+        match self {
+            HookEvent::PreTool { tool, .. } | HookEvent::PostTool { tool, .. } => Some(tool),
+            _ => None,
+        }
+    }
+
+    pub fn session(&self) -> &SessionId {
+        match self {
+            HookEvent::SessionStart { session, .. }
+            | HookEvent::UserPrompt { session, .. }
+            | HookEvent::PreTool { session, .. }
+            | HookEvent::PostTool { session, .. }
+            | HookEvent::GateResult { session, .. }
+            | HookEvent::SubagentStart { session, .. }
+            | HookEvent::SubagentStop { session, .. }
+            | HookEvent::PreGit { session, .. }
+            | HookEvent::PreCompact { session, .. }
+            | HookEvent::TurnEnd { session, .. }
+            | HookEvent::SessionEnd { session } => session,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct HookReply {
+    pub decision: Option<HookDecision>,
+    pub reason: Option<String>,
+    pub input: Option<Value>,
+    pub context: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HookDecision {
+    Allow,
+    Ask,
+    Deny,
+}
+
+impl HookDecision {
+    fn strength(self) -> u8 {
+        match self {
+            HookDecision::Allow => 0,
+            HookDecision::Ask => 1,
+            HookDecision::Deny => 2,
+        }
+    }
+}
+
+pub trait Hook: Send + Sync {
+    fn name(&self) -> &str;
+    fn wants(&self, kind: HookKind, tool: Option<&str>) -> bool;
+    fn run<'a>(&'a self, ev: &'a HookEvent) -> BoxFuture<'a, HookReply>;
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct HookOutcome {
+    pub decision: Option<HookDecision>,
+    pub reason: Option<String>,
+    /// The input after every rewrite (`PreTool` only).
+    pub input: Option<Value>,
+    pub context: Vec<String>,
+}
+
+/// Hooks in registration order: built-ins first, then the external runner.
+pub struct HookBus {
+    hooks: Vec<Arc<dyn Hook>>,
+    db: Option<Arc<Db>>,
+}
+
+impl HookBus {
+    /// `db` receives an `errors` row (`kind = 'hook'`) for a hook that panics.
+    pub fn new(hooks: Vec<Arc<dyn Hook>>, db: Option<Arc<Db>>) -> Self {
+        HookBus { hooks, db }
+    }
+
+    /// Runs every interested hook. Each `PreTool` hook sees the input as rewritten by the
+    /// ones before it; the strongest decision wins (`Deny` over `Ask` over `Allow`), its
+    /// reason kept; contexts are collected in order. `decision` counts only for `UserPrompt`,
+    /// `PreTool` and `PreGit`, `input` for `PreTool` and `PreGit`.
+    pub async fn fire(&self, ev: &HookEvent) -> HookOutcome {
+        let kind = ev.kind();
+        let honours_decision = matches!(
+            kind,
+            HookKind::UserPrompt | HookKind::PreTool | HookKind::PreGit
+        );
+        let mut out = HookOutcome::default();
+        let mut current = ev.clone();
+        for hook in &self.hooks {
+            let wanted = catch_unwind(AssertUnwindSafe(|| hook.wants(kind, current.tool())));
+            if !wanted.unwrap_or(false) {
+                continue;
+            }
+            let reply = self.run_one(hook, &current).await;
+            if let Some(ctx) = reply.context.filter(|c| !c.is_empty()) {
+                out.context.push(ctx);
+            }
+            if honours_decision
+                && let Some(d) = reply.decision
+                && out.decision.is_none_or(|have| d.strength() > have.strength())
+            {
+                out.decision = Some(d);
+                out.reason = reply.reason;
+            }
+            if let Some(input) = reply.input {
+                match &mut current {
+                    HookEvent::PreTool { input: slot, .. } => {
+                        slot.clone_from(&input);
+                        out.input = Some(input);
+                    }
+                    HookEvent::PreGit { message, .. } => {
+                        if let Some(renamed) = input.get("message").and_then(Value::as_str) {
+                            *message = Some(renamed.to_string());
+                        }
+                        if let Some(keys) = input.as_object() {
+                            let merged = out.input.get_or_insert_with(|| Value::Object(Default::default()));
+                            if let Some(merged) = merged.as_object_mut() {
+                                merged.extend(keys.clone());
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+
+    async fn run_one(&self, hook: &Arc<dyn Hook>, ev: &HookEvent) -> HookReply {
+        let fut = catch_unwind(AssertUnwindSafe(|| hook.run(ev)));
+        let reply = match fut {
+            Ok(fut) => AssertUnwindSafe(fut).catch_unwind().await.ok(),
+            Err(_) => None,
+        };
+        reply.unwrap_or_else(|| {
+            self.log_panic(hook.name(), ev);
+            HookReply::default()
+        })
+    }
+
+    fn log_panic(&self, name: &str, ev: &HookEvent) {
+        let Some(db) = &self.db else { return };
+        let row = rows::ErrorRow {
+            id: new_id(),
+            session_id: Some(ev.session().0.clone()),
+            kind: "hook".into(),
+            code: Some(ev.kind().as_str().into()),
+            message: format!("hook `{name}` panicked"),
+            context: None,
+            created_at: now_ms(),
+        };
+        db.submit(move |tx| rows::insert_error(tx, &row));
+    }
+}

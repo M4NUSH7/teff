@@ -1,0 +1,17 @@
+# For a team using an external build server with its repository host.
+# Changes from standard: choose hosts and supply the build job and credential environment names.
+# Install: copy to .teff/workflow.toml, replace the URL and job, and approve the project configuration.
+version = 2
+preset = "standard"
+
+[repo]
+provider = "bitbucket"
+
+[ci]
+provider = "jenkins"
+
+[ci.jenkins]
+url = "https://ci.example.com"
+job = "team/project"
+user_env = "JENKINS_USER"
+token_env = "JENKINS_TOKEN"

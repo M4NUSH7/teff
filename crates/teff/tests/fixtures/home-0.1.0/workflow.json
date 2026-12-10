@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "roles": {
+    "orchestrator": ["acme/planner-large"],
+    "implementor": ["acme/coder-medium"],
+    "worker": ["acme/coder-small"],
+    "reviewer": ["other/reviewer-medium"]
+  },
+  "gate": { "pass": 0.9, "fill": 0.8, "max_fill_rounds": 3, "max_replans": 1, "on_missing_plan": "direct" },
+  "git": { "enabled": true, "base": "develop", "commit": "per_task", "push": "ask", "protect": ["develop"] },
+  "checks": { "test": "make test PKG=${PKG}", "typecheck": "make typecheck", "test_at_end": "full" }
+}

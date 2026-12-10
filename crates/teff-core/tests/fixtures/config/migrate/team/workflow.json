@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "roles": {
+    "orchestrator": ["acme/planner-large"],
+    "implementor": ["acme/coder-medium"],
+    "worker": ["acme/coder-small"],
+    "reviewer": ["other/reviewer-medium"]
+  },
+  "routing": { "worker_min_confidence": 0.9, "worker_max_difficulty": 0.4 },
+  "gate": { "pass": 0.9, "fill": 0.8, "max_fill_rounds": 3, "max_replans": 1, "on_missing_plan": "direct" },
+  "review": {
+    "when": "per_task",
+    "independent_model": true,
+    "diff_check": "block",
+    "diff_ignore": ["**/*.lock", "**/dist/**"]
+  },
+  "agents": { "message_timeout_s": 300, "max_messages_per_agent": 20, "audit": false },
+  "cache": { "worker": { "enabled": false }, "orchestrator": { "ttl": "1h" } },
+  "checks": {
+    "test": "make test PKG=${PKG}",
+    "typecheck": "make typecheck",
+    "test_at_end": "full"
+  },
+  "mcp": { "orchestrator": ["tracker"] },
+  "hooks": [
+    { "event": "pre_tool", "match": "shell", "run": ".teff/hooks/guard.sh", "timeout_ms": 3000 },
+    { "event": "turn_end", "run": ".teff/hooks/after.sh" }
+  ]
+}

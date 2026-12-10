@@ -1,0 +1,32 @@
+# For a rate-limited provider serving one inexpensive model.
+# Changes from standard: use one model for every agent and allow only two subagents.
+# Install: copy to .teff/workflow.toml with config.toml; replace local/compact with your provider/model id.
+version = 2
+preset = "standard"
+
+[subagents]
+max = 2
+
+[agents.default]
+models = ["local/compact"]
+
+[agents.orchestrator]
+models = ["local/compact"]
+
+[agents.implementor]
+models = ["local/compact"]
+
+[agents.worker]
+models = ["local/compact"]
+
+[agents.explore]
+models = ["local/compact"]
+
+[agents.reviewer]
+models = ["local/compact"]
+
+[agents.utility]
+models = ["local/compact"]
+
+[agents.judge]
+models = ["local/compact"]

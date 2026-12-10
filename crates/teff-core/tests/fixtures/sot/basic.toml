@@ -1,0 +1,20 @@
+# Project vocabulary. Edit with /sot.
+
+[[keyword]]
+name = "LEGACY"
+description = "Old importer" # legacy code, kept for reference
+state = "inactive"
+
+[[keyword]]
+# who may sign in
+name = "AUTH"
+description = "Login, sessions, tokens, password handling"
+state = "active"
+paths = ["src/auth/**"]
+
+[[keyword]]
+name = "BILLING"
+description = "Invoices and payments"
+
+[settings]
+new_file_tag = true

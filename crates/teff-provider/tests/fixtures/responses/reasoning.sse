@@ -1,0 +1,12 @@
+data: {"type":"response.reasoning_summary_text.delta","delta":"Thinking about"}
+
+data: {"type":"response.reasoning_summary_text.delta","delta":" the problem"}
+
+data: {"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_456","encrypted_content":"gAAAAABencrypted_payload_12345","summary":[{"type":"text","text":"Thinking about the problem"}]}}
+
+data: {"type":"response.output_text.delta","delta":"Solution 42"}
+
+data: {"type":"response.completed","response":{"model":"gpt-5","status":"completed","usage":{"input_tokens":100,"output_tokens":50,"output_tokens_details":{"reasoning_tokens":30}}}}
+
+data: [DONE]
+

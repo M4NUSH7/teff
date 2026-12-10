@@ -1,0 +1,5 @@
+# For a solo developer working without CI.
+# Changes from solo: none; keep per-task review and never push.
+# Install: copy to .teff/workflow.toml.
+version = 2
+preset = "solo"

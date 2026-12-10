@@ -1,0 +1,10 @@
+id = "py-eval-exec"
+language = "python"
+severity = "error"
+message = "eval and exec run text as code, so attacker-controlled input becomes code execution; parse data with ast.literal_eval or json.loads instead."
+note = "ast.literal_eval(text) accepts literals only."
+[rule]
+any = [
+  { pattern = "eval($$$A)" },
+  { pattern = "exec($$$A)" },
+]

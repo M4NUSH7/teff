@@ -1,0 +1,18 @@
+id = "py-sql-concat"
+language = "python"
+severity = "error"
+message = "Building an SQL string by concatenation or formatting allows SQL injection; pass the values as bound parameters."
+note = "cur.execute(\"SELECT * FROM t WHERE id=%s\", (uid,)) binds the value."
+[rule]
+pattern = "$O.$M($Q, $$$R)"
+
+[constraints.M]
+regex = '^(execute|executemany|executescript|raw|read_sql|read_sql_query)$'
+
+[constraints.Q]
+regex = '(?i)\b(select|insert|update|delete|drop|create|alter|where|values)\b'
+any = [
+  { kind = "binary_operator" },
+  { kind = "string", has = { kind = "interpolation" } },
+  { kind = "call", regex = '\.format\(' },
+]

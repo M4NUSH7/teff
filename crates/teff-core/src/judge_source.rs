@@ -1,0 +1,717 @@
+//! Which provider serves typed decisions: probe the sources in order, cache the answer, wire the judge.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use futures_util::future::BoxFuture;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use teff_gate::ask::{AnswerSink, Asker};
+use teff_gate::judge::JudgeMode;
+use teff_provider::catalogue::Catalogue;
+use teff_provider::decisions::{
+    DecisionSource, DecisionsClient, DecisionsData, cached_model_ids, capable_models, probe,
+    resolve_url, source_candidates,
+};
+use teff_provider::probe::{CAPABILITIES_FILE, CapabilityFile};
+use teff_provider::{ProviderEntry, Registry, Secret};
+use tokio::runtime::Handle;
+
+use crate::config::{self, ModelRef, ProjectRef, Settings, TeffHome};
+use crate::engine::EngineBuilder;
+use crate::gate::DecisionSink;
+use crate::hooks::{Hook, HookEvent, HookKind, HookReply};
+use crate::judge_remote::RemoteJudge;
+use crate::session::Prepared;
+
+pub const CACHE_FILE: &str = "decision-source.json";
+/// A cached success is used without a probe for this long.
+pub const OK_TTL_S: u64 = 24 * 60 * 60;
+/// A cached failure is used without a probe for this long.
+pub const FAIL_TTL_S: u64 = 10 * 60;
+pub const NO_SOURCE_WARNING: &str = "no decision source works: run /providers-decisions";
+
+/// How one source fared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Ok,
+    Failed(String),
+    NoKey,
+    Skipped,
+}
+
+impl std::fmt::Display for Outcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Outcome::Ok => f.write_str("ok"),
+            Outcome::Failed(reason) => write!(f, "failed: {reason}"),
+            Outcome::NoKey => f.write_str("no key"),
+            Outcome::Skipped => f.write_str("skipped"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tried {
+    pub provider: String,
+    pub model: Option<String>,
+    pub outcome: Outcome,
+    /// Unix seconds of the probe this outcome comes from.
+    pub at: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chosen {
+    pub provider: String,
+    pub model: String,
+    pub path: Option<String>,
+}
+
+impl Chosen {
+    pub fn label(&self) -> String {
+        format!("{}/{}", self.provider, self.model)
+    }
+}
+
+/// Why the result is what it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// A non-empty `workflow.roles.judge` list wins: nothing is probed.
+    Explicit,
+    /// `local.judge_source` names one source: no fall through.
+    Pinned,
+    Auto,
+}
+
+#[derive(Debug, Clone)]
+pub struct Resolution {
+    pub chosen: Option<Chosen>,
+    pub tried: Vec<Tried>,
+    pub why: Why,
+    /// The answer came from `cache/decision-source.json`, not a probe.
+    pub cached: bool,
+}
+
+/// `cache/decision-source.json`; it holds a hash tag of the key, never the key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheFile {
+    pub provider: String,
+    pub model: String,
+    pub path: Option<String>,
+    pub ok: bool,
+    pub probed_at: u64,
+    pub key_tag: String,
+    pub pinned: bool,
+}
+
+pub type KeyFn = Arc<dyn Fn(&ProviderEntry) -> Option<Secret> + Send + Sync>;
+
+/// Everything a resolution reads besides the settings; tests supply fakes.
+#[derive(Clone)]
+pub struct Deps {
+    pub catalogue: Catalogue,
+    pub caps: CapabilityFile,
+    pub data: DecisionsData,
+    pub cache_dir: PathBuf,
+    pub key: KeyFn,
+    pub now: Arc<dyn Fn() -> u64 + Send + Sync>,
+}
+
+impl Deps {
+    pub fn real(home: &TeffHome) -> Self {
+        let cache_dir = home.cache();
+        Deps {
+            catalogue: teff_provider::probe::effective_catalogue(&cache_dir),
+            caps: CapabilityFile::load(&cache_dir.join(CAPABILITIES_FILE)),
+            data: DecisionsData::default(),
+            cache_dir,
+            key: Arc::new(|e| teff_provider::keys::lookup(&e.id, &e.key_env).map(|(key, _)| key)),
+            now: Arc::new(unix_now),
+        }
+    }
+
+    pub fn inputs<'a>(
+        &'a self,
+        settings: &'a Settings,
+        pin: Option<String>,
+        force: bool,
+    ) -> Inputs<'a> {
+        Inputs {
+            settings,
+            catalogue: &self.catalogue,
+            data: &self.data,
+            caps: &self.caps,
+            cache_dir: &self.cache_dir,
+            key: &*self.key,
+            now: (self.now)(),
+            force,
+            write_cache: true,
+            pin,
+        }
+    }
+}
+
+pub struct Inputs<'a> {
+    pub settings: &'a Settings,
+    pub catalogue: &'a Catalogue,
+    pub data: &'a DecisionsData,
+    pub caps: &'a CapabilityFile,
+    pub cache_dir: &'a Path,
+    pub key: &'a (dyn Fn(&ProviderEntry) -> Option<Secret> + Send + Sync),
+    /// Unix seconds.
+    pub now: u64,
+    /// Ignore the cache and probe.
+    pub force: bool,
+    /// Record the result in `cache/decision-source.json`; off for a probe of a source the settings do not use.
+    pub write_cache: bool,
+    /// The one source to probe, with no fall through; `None` is the table order.
+    pub pin: Option<String>,
+}
+
+pub fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// The first 8 hex characters of the SHA-256 of the keys (joined by a NUL): a changed key is noticed without storing it.
+pub fn key_tag(keys: &[&str]) -> String {
+    let mut hash = Sha256::new();
+    for (n, key) in keys.iter().enumerate() {
+        if n > 0 {
+            hash.update([0u8]);
+        }
+        hash.update(key.as_bytes());
+    }
+    hash.finalize()
+        .iter()
+        .take(4)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The table source `local.judge_source` pins; `auto` or an id the table lacks is no pin.
+pub fn pin_from(settings: &Settings, data: &DecisionsData) -> Option<String> {
+    data.source(settings.config.local.judge_source.trim())
+        .map(|s| s.provider.clone())
+}
+
+pub fn read_cache(cache_dir: &Path) -> Option<CacheFile> {
+    serde_json::from_slice(&std::fs::read(cache_dir.join(CACHE_FILE)).ok()?).ok()
+}
+
+fn write_cache(cache_dir: &Path, file: &CacheFile) {
+    let Ok(text) = serde_json::to_string(file) else {
+        return;
+    };
+    let path = cache_dir.join(CACHE_FILE);
+    let tmp = path.with_extension("tmp");
+    let written = std::fs::create_dir_all(cache_dir)
+        .and_then(|()| std::fs::write(&tmp, text))
+        .and_then(|()| std::fs::rename(&tmp, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+/// A source the table lists, its provider entry when the registry has it, and its key.
+struct Scoped<'a> {
+    source: &'a DecisionSource,
+    entry: Option<ProviderEntry>,
+    key: Option<Secret>,
+}
+
+impl Scoped<'_> {
+    fn usable(&self) -> bool {
+        self.entry
+            .as_ref()
+            .is_some_and(|e| e.local || self.key.is_some())
+    }
+
+    fn tag(&self) -> String {
+        key_tag(&[self.key.as_ref().map_or("", |k| k.expose())])
+    }
+}
+
+fn scope<'a>(i: &'a Inputs<'_>) -> Vec<Scoped<'a>> {
+    let registry = Registry::from_catalogue(
+        i.catalogue,
+        &crate::providers::provider_settings(&i.settings.config),
+    )
+    .ok();
+    let sources: Vec<&DecisionSource> = match &i.pin {
+        Some(id) => i.data.source(id).into_iter().collect(),
+        None => i.data.sources.iter().collect(),
+    };
+    sources
+        .into_iter()
+        .map(|source| {
+            let entry = registry
+                .as_ref()
+                .and_then(|r| r.provider(&source.provider))
+                .cloned();
+            let key = entry.as_ref().and_then(|e| (i.key)(e));
+            Scoped { source, entry, key }
+        })
+        .collect()
+}
+
+fn all_tag(scoped: &[Scoped<'_>]) -> String {
+    let keys: Vec<&str> = scoped
+        .iter()
+        .filter_map(|s| s.key.as_ref().map(Secret::expose))
+        .collect();
+    key_tag(&keys)
+}
+
+/// What a source that was not probed reports: no key, or skipped (not in the registry, or a winner came first).
+fn idle(s: &Scoped<'_>) -> Outcome {
+    match (&s.entry, s.usable()) {
+        (Some(_), false) => Outcome::NoKey,
+        _ => Outcome::Skipped,
+    }
+}
+
+fn untouched(scoped: &[Scoped<'_>]) -> Vec<Tried> {
+    scoped
+        .iter()
+        .map(|s| Tried {
+            provider: s.source.provider.clone(),
+            model: s.source.model.clone(),
+            outcome: idle(s),
+            at: None,
+        })
+        .collect()
+}
+
+/// The cached answer when it is still good: no probe is made.
+fn cached(i: &Inputs<'_>, scoped: &[Scoped<'_>]) -> Option<Resolution> {
+    if i.force {
+        return None;
+    }
+    let file = read_cache(i.cache_dir)?;
+    let why = if i.pin.is_some() { Why::Pinned } else { Why::Auto };
+    if file.pinned != i.pin.is_some() || i.pin.as_ref().is_some_and(|pin| *pin != file.provider) {
+        return None;
+    }
+    let age = i.now.saturating_sub(file.probed_at);
+    if file.ok {
+        let scoped_one = scoped.iter().find(|s| s.source.provider == file.provider)?;
+        let model_fits = scoped_one
+            .source
+            .model
+            .as_ref()
+            .is_none_or(|m| *m == file.model);
+        if age >= OK_TTL_S || !scoped_one.usable() || !model_fits || scoped_one.tag() != file.key_tag
+        {
+            return None;
+        }
+        let mut tried = untouched(scoped);
+        for t in &mut tried {
+            if t.provider == file.provider {
+                t.outcome = Outcome::Ok;
+                t.model = Some(file.model.clone());
+                t.at = Some(file.probed_at);
+            }
+        }
+        Some(Resolution {
+            chosen: Some(Chosen {
+                provider: file.provider,
+                model: file.model,
+                path: file.path,
+            }),
+            tried,
+            why,
+            cached: true,
+        })
+    } else {
+        if age >= FAIL_TTL_S || file.key_tag != all_tag(scoped) {
+            return None;
+        }
+        let mut tried = untouched(scoped);
+        for t in tried.iter_mut().filter(|t| t.outcome == Outcome::Skipped) {
+            t.outcome = Outcome::Failed("failed a moment ago".into());
+            t.at = Some(file.probed_at);
+        }
+        Some(Resolution {
+            chosen: None,
+            tried,
+            why,
+            cached: true,
+        })
+    }
+}
+
+/// Probe URL: the catalogue model's path, the provider's own `decisions_path`, the table's path, then the data file's.
+fn source_url(i: &Inputs<'_>, entry: &ProviderEntry, source: &DecisionSource, model: &str) -> String {
+    let path = i
+        .catalogue
+        .provider(&entry.id)
+        .and_then(|p| p.model(model))
+        .and_then(|m| m.decisions_path.as_deref())
+        .or_else(|| {
+            i.settings
+                .config
+                .providers
+                .get(&entry.id)
+                .and_then(|s| s.decisions_path.as_deref())
+        })
+        .or(source.path.as_deref());
+    let served = entry.model_or_default(model);
+    resolve_url(entry.base_for(&served), path, i.data, &entry.id)
+}
+
+fn short(reason: &str, key: Option<&Secret>) -> String {
+    let reason = key.map_or_else(|| reason.to_string(), |k| k.redact(reason));
+    let line = reason.lines().next().unwrap_or("").trim();
+    let mut out: String = line.chars().take(80).collect();
+    if out.is_empty() {
+        out = "no valid reply".into();
+    }
+    out
+}
+
+// [SOT:judge:source] A non-empty roles.judge wins with no probe, else the pin, else the first table source whose probe is valid.
+pub async fn resolve(i: &Inputs<'_>) -> Resolution {
+    if !i.settings.workflow.judge_models().is_empty() {
+        return Resolution {
+            chosen: None,
+            tried: Vec::new(),
+            why: Why::Explicit,
+            cached: false,
+        };
+    }
+    probe_sources(i).await
+}
+
+/// [`resolve`] without the `roles.judge` rule: the commands probe whatever the user picked.
+pub async fn probe_sources(i: &Inputs<'_>) -> Resolution {
+    let scoped = scope(i);
+    if let Some(hit) = cached(i, &scoped) {
+        return hit;
+    }
+    let why = if i.pin.is_some() { Why::Pinned } else { Why::Auto };
+    let timeout = Duration::from_millis(i.settings.config.local.judge_timeout_ms);
+    let client = DecisionsClient::new(timeout).ok();
+    let mut tried: Vec<Tried> = Vec::new();
+    let mut chosen: Option<(Chosen, String)> = None;
+    let mut attempted = false;
+    for s in &scoped {
+        let mut record = Tried {
+            provider: s.source.provider.clone(),
+            model: s.source.model.clone(),
+            outcome: Outcome::Skipped,
+            at: None,
+        };
+        let (true, Some(entry)) = (chosen.is_none() && s.usable(), &s.entry) else {
+            record.outcome = idle(s);
+            tried.push(record);
+            continue;
+        };
+        attempted = true;
+        record.at = Some(i.now);
+        let capable = if s.source.model.is_none() {
+            capable_models(
+                entry,
+                i.catalogue,
+                i.caps,
+                i.settings.config.providers.get(&entry.id),
+            )
+        } else {
+            Vec::new()
+        };
+        let cached_ids = if s.source.model.is_none() {
+            cached_model_ids(i.cache_dir, &entry.id)
+        } else {
+            Vec::new()
+        };
+        let candidates = source_candidates(s.source, &capable, &cached_ids);
+        let mut reason = "no model to probe".to_string();
+        for model in candidates {
+            let Some(client) = &client else {
+                reason = "no http client".into();
+                break;
+            };
+            let url = source_url(i, entry, s.source, &model);
+            let report = probe(client, entry, s.key.as_ref(), &model, &url).await;
+            if report.ok {
+                record.outcome = Outcome::Ok;
+                record.model = Some(model.clone());
+                chosen = Some((
+                    Chosen {
+                        provider: entry.id.clone(),
+                        model,
+                        path: s.source.path.clone(),
+                    },
+                    s.tag(),
+                ));
+                break;
+            }
+            reason = report.error.unwrap_or_default();
+        }
+        if record.outcome != Outcome::Ok {
+            record.outcome = Outcome::Failed(short(&reason, s.key.as_ref()));
+        }
+        tried.push(record);
+    }
+    let pinned = i.pin.is_some();
+    match (&chosen, i.write_cache) {
+        (Some((choice, tag)), true) => write_cache(
+            i.cache_dir,
+            &CacheFile {
+                provider: choice.provider.clone(),
+                model: choice.model.clone(),
+                path: choice.path.clone(),
+                ok: true,
+                probed_at: i.now,
+                key_tag: tag.clone(),
+                pinned,
+            },
+        ),
+        (None, true) if attempted => write_cache(
+            i.cache_dir,
+            &CacheFile {
+                provider: i.pin.clone().unwrap_or_default(),
+                model: String::new(),
+                path: None,
+                ok: false,
+                probed_at: i.now,
+                key_tag: all_tag(&scoped),
+                pinned,
+            },
+        ),
+        _ => {}
+    }
+    Resolution {
+        chosen: chosen.map(|(c, _)| c),
+        tried,
+        why,
+        cached: false,
+    }
+}
+
+/// Builds the remote judge for `chosen` and puts it on `ask`; `false` when it cannot be built.
+pub fn activate(
+    ask: &Arc<Asker>,
+    settings: &Settings,
+    chosen: &Chosen,
+    handle: Handle,
+    catalogue: &Catalogue,
+    key: &dyn Fn(&ProviderEntry) -> Option<Secret>,
+) -> bool {
+    let mut copy = settings.clone();
+    copy.workflow.roles.judge = vec![ModelRef {
+        provider: chosen.provider.clone(),
+        model: chosen.model.clone(),
+    }];
+    if let Some(path) = &chosen.path {
+        let section = copy.config.providers.entry(chosen.provider.clone()).or_default();
+        section.decisions_path.get_or_insert_with(|| path.clone());
+    }
+    let Some(mut remote) = RemoteJudge::from_parts(&copy, handle, catalogue, key) else {
+        return false;
+    };
+    remote.route_warnings(ask);
+    ask.set_remote(Arc::new(remote));
+    true
+}
+
+/// Records `resolution` for the menu and, unless `roles.judge` is set, puts its choice on the session's asker.
+pub fn use_resolution(
+    cx: &crate::engine::CommandCx<'_>,
+    settings: &Settings,
+    resolution: &Resolution,
+    deps: &Deps,
+) {
+    let state = cx.get::<SourceState>();
+    if let Some(state) = &state {
+        state.record(resolution);
+    }
+    let (Some(chosen), Some(ask)) = (&resolution.chosen, cx.get::<Asker>()) else {
+        return;
+    };
+    if !settings.workflow.judge_models().is_empty() {
+        return;
+    }
+    let handle = Handle::current();
+    if activate(&ask, settings, chosen, handle, &deps.catalogue, &*deps.key)
+        && let Some(state) = state
+    {
+        state.set_in_use(Some(chosen.clone()));
+    }
+}
+
+/// `local.judge`, `local.judge_remote_ok` and the judge role of the files on disk now.
+pub fn load_settings(home: &TeffHome, project: &ProjectRef, launch: &Path) -> Option<Settings> {
+    let library = config::Library::open(home).ok()?;
+    config::load_with_sources(home, project, &library, launch)
+        .ok()
+        .map(|(settings, _)| settings)
+}
+
+/// A background resolution may run: no explicit judge list, the judge not off, and consent given.
+pub fn eligible(settings: &Settings) -> bool {
+    let local = &settings.config.local;
+    settings.workflow.judge_models().is_empty()
+        && local.judge != JudgeMode::Off
+        && local.judge_remote_ok
+}
+
+/// What the session knows about the decision source; the command reads it.
+#[derive(Default)]
+pub struct SourceState {
+    started: AtomicBool,
+    inner: Mutex<Inner>,
+}
+
+#[derive(Default)]
+struct Inner {
+    in_use: Option<Chosen>,
+    last: Option<Resolution>,
+}
+
+impl SourceState {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn in_use(&self) -> Option<Chosen> {
+        self.lock().in_use.clone()
+    }
+
+    pub fn set_in_use(&self, chosen: Option<Chosen>) {
+        self.lock().in_use = chosen;
+    }
+
+    pub fn last(&self) -> Option<Resolution> {
+        self.lock().last.clone()
+    }
+
+    pub fn record(&self, resolution: &Resolution) {
+        self.lock().last = Some(resolution.clone());
+    }
+
+    /// True once a background resolution was started or finished from the cache.
+    pub fn started(&self) -> bool {
+        self.started.load(Ordering::SeqCst)
+    }
+
+    /// `true` for the one caller that gets to start the resolution.
+    fn claim(&self) -> bool {
+        !self.started.swap(true, Ordering::SeqCst)
+    }
+}
+
+pub type DepsFn = Arc<dyn Fn() -> Deps + Send + Sync>;
+
+/// Starts the resolution once and re-reads consent at each prompt; shared by `install` and its hook.
+struct Starter {
+    home: TeffHome,
+    project: ProjectRef,
+    launch: PathBuf,
+    ask: Arc<Asker>,
+    sink: Arc<DecisionSink>,
+    state: Arc<SourceState>,
+    handle: Handle,
+    deps: DepsFn,
+}
+
+impl Starter {
+    /// With a good cached answer the judge is set here, with no wait; else one detached task resolves.
+    fn start(self: &Arc<Self>, settings: Settings) {
+        if !eligible(&settings) || !self.state.claim() {
+            return;
+        }
+        let deps = (self.deps)();
+        let pin = pin_from(&settings, &deps.data);
+        let hit = {
+            let inputs = deps.inputs(&settings, pin.clone(), false);
+            cached(&inputs, &scope(&inputs))
+        };
+        if let Some(hit) = hit {
+            self.finish(&settings, &deps, hit);
+            return;
+        }
+        let this = self.clone();
+        self.handle.spawn(async move {
+            let resolution = resolve(&deps.inputs(&settings, pin, false)).await;
+            this.finish(&settings, &deps, resolution);
+        });
+    }
+
+    fn finish(&self, settings: &Settings, deps: &Deps, resolution: Resolution) {
+        self.state.record(&resolution);
+        match &resolution.chosen {
+            Some(chosen) => {
+                let handle = self.handle.clone();
+                if activate(&self.ask, settings, chosen, handle, &deps.catalogue, &*deps.key) {
+                    self.state.set_in_use(Some(chosen.clone()));
+                }
+            }
+            None => self.sink.warning(NO_SOURCE_WARNING),
+        }
+    }
+}
+
+/// Re-reads consent at each prompt, the way `ConsentGate::refresh` does, until the resolution has started.
+pub struct PromptStart(Arc<Starter>);
+
+impl PromptStart {
+    pub fn refresh(&self) {
+        let s = &self.0;
+        if let Some(settings) = load_settings(&s.home, &s.project, &s.launch) {
+            s.start(settings);
+        }
+    }
+}
+
+impl Hook for PromptStart {
+    fn name(&self) -> &str {
+        "judge source"
+    }
+    fn wants(&self, kind: HookKind, _: Option<&str>) -> bool {
+        kind == HookKind::UserPrompt && !self.0.state.started()
+    }
+    fn run<'a>(&'a self, _: &'a HookEvent) -> BoxFuture<'a, HookReply> {
+        Box::pin(async move {
+            self.refresh();
+            HookReply::default()
+        })
+    }
+}
+
+pub fn install(b: &mut EngineBuilder, p: &Prepared, ask: &Arc<Asker>, sink: &Arc<DecisionSink>) {
+    let home = p.home.clone();
+    install_with(b, p, ask, sink, Arc::new(move || Deps::real(&home)));
+}
+
+/// [`install`] with the catalogue, keys and clock supplied by the caller (tests). It makes no network call and returns at once.
+pub fn install_with(
+    b: &mut EngineBuilder,
+    p: &Prepared,
+    ask: &Arc<Asker>,
+    sink: &Arc<DecisionSink>,
+    deps: DepsFn,
+) {
+    let state = Arc::new(SourceState::default());
+    b.put(state.clone());
+    let Ok(handle) = Handle::try_current() else {
+        return;
+    };
+    let starter = Arc::new(Starter {
+        home: p.home.clone(),
+        project: p.project.clone(),
+        launch: p.launch.clone(),
+        ask: ask.clone(),
+        sink: sink.clone(),
+        state,
+        handle,
+        deps,
+    });
+    starter.start(p.settings.clone());
+    let prompt = Arc::new(PromptStart(starter));
+    b.hook(prompt.clone());
+    b.put(prompt);
+}

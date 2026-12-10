@@ -1,0 +1,8 @@
+id = "rs-tls-verify-off"
+language = "rust"
+severity = "error"
+message = "Accepting invalid certificates or hostnames lets anyone in the network path impersonate the server; keep verification on."
+note = "danger_accept_invalid_certs(false), or the builder default, keeps the check."
+[rule]
+kind = "call_expression"
+regex = '\.danger_accept_invalid_(certs|hostnames)\(\s*true\s*\)$'

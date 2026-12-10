@@ -1,0 +1,4 @@
+name = "failing-test"
+project = "failing-test"
+prompt = "Run python check.py, diagnose the failing total calculation, and fix the implementation without changing checks. Preserve rounding to two decimals."
+check = "python check.py"

@@ -1,0 +1,7 @@
+Authorization: Bearer header-private-value
+API_KEY=abc123
+{"password": "private password with spaces"}
+sk-private-key-value
+eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJl
+0123456789abcdef0123456789abcdef01234567
+ordinary words abc1234 deadbee

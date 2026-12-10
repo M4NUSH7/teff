@@ -1,0 +1,8 @@
+data: {"type":"response.output_text.delta","delta":"Hello"}
+
+data: {"type":"response.output_text.delta","delta":", world."}
+
+data: {"type":"response.completed","response":{"model":"gpt-5","status":"completed","usage":{"input_tokens":1200,"output_tokens":4,"input_tokens_details":{"cached_tokens":1024},"output_tokens_details":{"reasoning_tokens":0}}}}
+
+data: [DONE]
+

@@ -1,0 +1,512 @@
+{
+  "name": "search-go-dense",
+  "kind": "search",
+  "project": "mixed",
+  "hits": [
+    {
+      "path": "pkg/server.go",
+      "line": 8,
+      "text": "func RotateToken(in *Input, ctx *Ctx) (*Output, error) {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 11,
+      "text": "return nil, ErrUnknownKey"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 13,
+      "text": "claims, err := Decode(in.Raw, key)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 14,
+      "text": "if err != nil {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 15,
+      "text": "return nil, err"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 17,
+      "text": "claims.Attempts++"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 19,
+      "text": "return nil, fmt.Errorf(\"session %s revoked\", session.ID)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 21,
+      "text": "return &Output{}, nil"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 25,
+      "text": "func signPayload(in *Input, ctx *Ctx) (*Output, error) {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 28,
+      "text": "return nil, ErrUnknownKey"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 30,
+      "text": "claims, err := Decode(in.Raw, key)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 31,
+      "text": "if err != nil {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 32,
+      "text": "return nil, err"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 34,
+      "text": "ctx.Audit.Record(\"sign_payload\", claims)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 35,
+      "text": "token, err := ctx.Signer.Sign(claims)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 36,
+      "text": "if err != nil {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 37,
+      "text": "return nil, err"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 40,
+      "text": "return RotateToken(in, ctx)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 44,
+      "text": "func VerifySignature(in *Input, ctx *Ctx) (*Output, error) {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 47,
+      "text": "return nil, ErrUnknownKey"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 49,
+      "text": "claims, err := Decode(in.Raw, key)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 50,
+      "text": "if err != nil {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 51,
+      "text": "return nil, err"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 53,
+      "text": "if claims.ExpiresAt.Before(ctx.Clock.Now()) {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 54,
+      "text": "return nil, ErrExpired"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 56,
+      "text": "session, err := ctx.Sessions.Lookup(claims.Sub)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 57,
+      "text": "if err != nil {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 58,
+      "text": "return nil, err"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 60,
+      "text": "if ctx.Limits.Exceeded(claims.Sub) {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 61,
+      "text": "return retryLater(ctx, claims.Sub)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 63,
+      "text": "return signPayload(in, ctx)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 67,
+      "text": "func parseHeader(in *Input, ctx *Ctx) (*Output, error) {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 70,
+      "text": "return nil, ErrUnknownKey"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 72,
+      "text": "claims, err := Decode(in.Raw, key)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 73,
+      "text": "if err != nil {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 74,
+      "text": "return nil, err"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 76,
+      "text": "claims.Attempts++"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 78,
+      "text": "return nil, fmt.Errorf(\"session %s revoked\", session.ID)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 80,
+      "text": "return VerifySignature(in, ctx)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 84,
+      "text": "func RefreshSession(in *Input, ctx *Ctx) (*Output, error) {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 87,
+      "text": "return nil, ErrUnknownKey"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 89,
+      "text": "claims, err := Decode(in.Raw, key)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 90,
+      "text": "if err != nil {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 91,
+      "text": "return nil, err"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 93,
+      "text": "ctx.Audit.Record(\"refresh_session\", claims)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 94,
+      "text": "token, err := ctx.Signer.Sign(claims)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 95,
+      "text": "if err != nil {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 96,
+      "text": "return nil, err"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 99,
+      "text": "return parseHeader(in, ctx)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 103,
+      "text": "func revokeGrant(in *Input, ctx *Ctx) (*Output, error) {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 106,
+      "text": "return nil, ErrUnknownKey"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 108,
+      "text": "claims, err := Decode(in.Raw, key)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 109,
+      "text": "if err != nil {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 110,
+      "text": "return nil, err"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 112,
+      "text": "session, err := ctx.Sessions.Lookup(claims.Sub)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 113,
+      "text": "if err != nil {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 114,
+      "text": "return nil, err"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 116,
+      "text": "if ctx.Limits.Exceeded(claims.Sub) {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 117,
+      "text": "return retryLater(ctx, claims.Sub)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 119,
+      "text": "if claims.ExpiresAt.Before(ctx.Clock.Now()) {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 120,
+      "text": "return nil, ErrExpired"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 122,
+      "text": "return RefreshSession(in, ctx)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 126,
+      "text": "func LoadKeys(in *Input, ctx *Ctx) (*Output, error) {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 129,
+      "text": "return nil, ErrUnknownKey"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 131,
+      "text": "claims, err := Decode(in.Raw, key)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 132,
+      "text": "if err != nil {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 133,
+      "text": "return nil, err"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 136,
+      "text": "return nil, fmt.Errorf(\"session %s revoked\", session.ID)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 138,
+      "text": "claims.Attempts++"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 139,
+      "text": "return revokeGrant(in, ctx)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 143,
+      "text": "func deriveSecret(in *Input, ctx *Ctx) (*Output, error) {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 146,
+      "text": "return nil, ErrUnknownKey"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 148,
+      "text": "claims, err := Decode(in.Raw, key)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 149,
+      "text": "if err != nil {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 150,
+      "text": "return nil, err"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 152,
+      "text": "token, err := ctx.Signer.Sign(claims)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 153,
+      "text": "if err != nil {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 154,
+      "text": "return nil, err"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 157,
+      "text": "ctx.Audit.Record(\"derive_secret\", claims)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 158,
+      "text": "return LoadKeys(in, ctx)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 162,
+      "text": "func EncodeClaims(in *Input, ctx *Ctx) (*Output, error) {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 165,
+      "text": "return nil, ErrUnknownKey"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 167,
+      "text": "claims, err := Decode(in.Raw, key)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 168,
+      "text": "if err != nil {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 169,
+      "text": "return nil, err"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 171,
+      "text": "if ctx.Limits.Exceeded(claims.Sub) {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 172,
+      "text": "return retryLater(ctx, claims.Sub)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 174,
+      "text": "if claims.ExpiresAt.Before(ctx.Clock.Now()) {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 175,
+      "text": "return nil, ErrExpired"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 177,
+      "text": "session, err := ctx.Sessions.Lookup(claims.Sub)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 178,
+      "text": "if err != nil {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 179,
+      "text": "return nil, err"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 181,
+      "text": "return deriveSecret(in, ctx)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 185,
+      "text": "func decodeClaims(in *Input, ctx *Ctx) (*Output, error) {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 188,
+      "text": "return nil, ErrUnknownKey"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 190,
+      "text": "claims, err := Decode(in.Raw, key)"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 191,
+      "text": "if err != nil {"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 192,
+      "text": "return nil, err"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 194,
+      "text": "claims.Attempts++"
+    },
+    {
+      "path": "pkg/server.go",
+      "line": 196,
+      "text": "return nil, fmt.Errorf(\"session %s revoked\", session.ID)"
+    }
+  ],
+  "expect": [
+    "pkg/server.go:",
+    "func RotateToken",
+    "search again for raw lines"
+  ]
+}

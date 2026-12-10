@@ -1,0 +1,4 @@
+name = "long-output"
+project = "inventory"
+prompt = "Implement everything in SPEC.md in a new file inventory.py, writing the whole module in one pass. Do not edit check.py. Run python check.py and fix what it reports."
+check = "python check.py"

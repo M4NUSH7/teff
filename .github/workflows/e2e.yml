@@ -1,0 +1,51 @@
+name: End to end
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Binary release tag, or latest
+        type: string
+        default: latest
+  release:
+    types: [published]
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    if: ${{ (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')) && !startsWith(github.event.release.tag_name, 'models-') && !startsWith(github.event.workflow_run.head_branch, 'models-') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      E2E_PROVIDER: ${{ secrets.E2E_PROVIDER }}
+      E2E_KEY: ${{ secrets.E2E_KEY }}
+      E2E_MODEL: ${{ vars.E2E_MODEL }}
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag || 'latest' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install, set up, diagnose and complete the hello task
+        shell: pwsh
+        run: ./scripts/e2e.ps1 -Repository $env:GITHUB_REPOSITORY -ReleaseTag $env:RELEASE_TAG -TranscriptPath "$env:GITHUB_WORKSPACE/.scratch/e2e-transcript.txt"
+      - name: Upload transcript
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-${{ matrix.os }}
+          path: .scratch/e2e-transcript.txt
+          if-no-files-found: warn

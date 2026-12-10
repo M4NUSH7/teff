@@ -1,0 +1,1 @@
+{"model":"checkpoint","answers":{"q0":{"type":"choice","probabilities":{"0_red":0.1,"1_green":0.1,"2_blue":0.8},"confidence":0,"choice":"0_red"},"q1":{"type":"score","probabilities":{"0_low":0.05,"1_medium":0.85,"2_high":0.1}},"q2":{"type":"noul","noul":0.83}},"usage":{"input_tokens":10,"output_tokens":1,"cost":0.00001},"id":"fixture","provider":"fixture","extra":true}

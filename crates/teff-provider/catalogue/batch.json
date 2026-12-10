@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "providers": {
+    "openai": { "shape": "chat_completions_file", "discount": 0.5, "window_hours": 24, "max_requests": 50000 },
+    "anthropic": { "shape": "messages_batch", "discount": 0.5, "window_hours": 24, "max_requests": 100000 }
+  }
+}

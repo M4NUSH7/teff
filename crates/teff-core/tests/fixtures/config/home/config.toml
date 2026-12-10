@@ -1,0 +1,31 @@
+# global settings used by the merge tests
+
+[general]
+output_style = "descriptive"
+update_check = false
+
+[subagents]
+max = 4
+
+[providers.custom]
+base_url = "https://example.com/v1"
+format = "chat_completions"
+key_env = "EXAMPLE_API_KEY"
+window = "5h"
+
+[local]
+judge = "remote"
+judge_timeout_ms = 3000
+
+[permissions]
+deny = ["shell(rm -rf *)"]
+allow = ["read(*)"]
+
+[routing.difficulty]
+risk_patterns = ["**/global/**"]
+
+[[hooks]]
+event = "pre_tool"
+match = "shell"
+run = "~/.teff/hooks/guard.sh"
+timeout_ms = 3000

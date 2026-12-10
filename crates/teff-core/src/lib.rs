@@ -1,0 +1,73 @@
+//! The engine: the Op/Event protocol, agent loop, context assembly, tools, process
+//! ownership, hooks, skills, subagent manager, git policy, MCP client, code index,
+//! vocabulary and permission modes. Front ends talk to the engine only through
+//! [`protocol`].
+
+pub mod agent;
+pub mod agents;
+pub mod batch;
+pub mod bench;
+pub mod bench_live;
+pub mod bench_record;
+pub mod bench_resume;
+pub mod bench_arms;
+pub mod cache;
+pub mod ci;
+pub mod code_tool;
+pub mod commands;
+pub mod config;
+pub mod context;
+pub mod contract;
+pub mod engine;
+pub mod exec;
+pub mod facts;
+pub mod gate;
+pub mod git;
+pub mod repo;
+pub mod hard_gate;
+pub mod hookrun;
+pub mod hooks;
+pub mod index;
+pub mod init_model;
+pub mod judge_cascade;
+pub mod judge_context;
+pub mod judge_privacy;
+pub mod judge_remote;
+pub mod judge_source;
+pub mod learned;
+pub mod lifecycle;
+pub mod mailbox;
+pub mod mcp;
+pub mod memory;
+pub mod message_tool;
+pub mod modellist;
+pub mod models;
+pub mod orchestrators;
+pub mod overrides;
+pub mod output;
+pub mod perm_cmd;
+pub mod permission;
+pub mod policy;
+pub mod plan_gate;
+pub mod project_init;
+pub mod protocol;
+pub mod providers;
+pub mod quality;
+pub mod run_audit;
+pub mod security;
+pub mod session;
+pub mod skills;
+pub mod sot;
+pub mod srule;
+pub mod stats;
+pub mod structural;
+pub mod subagents;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
+pub mod tokens;
+pub mod tool;
+pub mod tools;
+pub mod trace;
+pub mod user_shell;
+pub mod utility;
+pub mod workflow;

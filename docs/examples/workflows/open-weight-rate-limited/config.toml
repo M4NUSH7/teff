@@ -1,0 +1,9 @@
+# For a rate-limited provider where background model calls consume scarce capacity.
+# Changes from standard: disable judging and automatic memory compilation by turn count.
+# Install: copy to .teff/config.toml together with this folder's workflow.toml.
+[local]
+judge = "off"
+
+# Memory compilation is a machine setting in the current registry.
+[memory.compile]
+every_turns = 0

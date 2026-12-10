@@ -1,0 +1,4 @@
+# note
+if true; then
+  echo "hello"
+fi

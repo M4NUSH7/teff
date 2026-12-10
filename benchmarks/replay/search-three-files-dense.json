@@ -1,0 +1,513 @@
+{
+  "name": "search-three-files-dense",
+  "kind": "search",
+  "project": "mixed",
+  "hits": [
+    {
+      "path": "lib/util.js",
+      "line": 7,
+      "text": "export function rotateToken(input, ctx) {"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 8,
+      "text": "const key = ctx.keys.get(input.kid);"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 10,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 18,
+      "text": "export function signPayload(input, ctx) {"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 19,
+      "text": "const claims = decode(input.raw, key);"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 20,
+      "text": "ctx.audit.record('sign_payload', claims);"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 21,
+      "text": "const token = ctx.signer.sign(claims);"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 22,
+      "text": "return rotateToken(input, ctx);"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 26,
+      "text": "export function verifySignature(input, ctx) {"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 27,
+      "text": "if (claims.expiresAt < ctx.clock.now()) {"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 30,
+      "text": "const session = ctx.sessions.lookup(claims.sub);"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 31,
+      "text": "if (ctx.limits.exceeded(claims.sub)) {"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 32,
+      "text": "return retryLater(ctx, claims.sub);"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 34,
+      "text": "return signPayload(input, ctx);"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 38,
+      "text": "export function parseHeader(input, ctx) {"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 39,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 43,
+      "text": "const key = ctx.keys.get(input.kid);"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 45,
+      "text": "return verifySignature(input, ctx);"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 49,
+      "text": "export function refreshSession(input, ctx) {"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 50,
+      "text": "ctx.audit.record('refresh_session', claims);"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 51,
+      "text": "const token = ctx.signer.sign(claims);"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 52,
+      "text": "const claims = decode(input.raw, key);"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 53,
+      "text": "return parseHeader(input, ctx);"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 57,
+      "text": "export function revokeGrant(input, ctx) {"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 58,
+      "text": "const session = ctx.sessions.lookup(claims.sub);"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 59,
+      "text": "if (ctx.limits.exceeded(claims.sub)) {"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 60,
+      "text": "return retryLater(ctx, claims.sub);"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 62,
+      "text": "if (claims.expiresAt < ctx.clock.now()) {"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 65,
+      "text": "return refreshSession(input, ctx);"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 69,
+      "text": "export function loadKeys(input, ctx) {"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 73,
+      "text": "const key = ctx.keys.get(input.kid);"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 75,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 76,
+      "text": "return revokeGrant(input, ctx);"
+    },
+    {
+      "path": "lib/util.js",
+      "line": 80,
+      "text": "export function deriveSecret(input, ctx) {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 21,
+      "text": "pub fn rotate_token(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 22,
+      "text": "let key = ctx.keys.get(&input.kid).ok_or(AuthError::UnknownKey)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 23,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 31,
+      "text": "pub fn sign_payload(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 32,
+      "text": "let mut claims = decode(&input.raw, key)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 33,
+      "text": "ctx.audit.record(\"sign_payload\", &claims);"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 34,
+      "text": "let token = ctx.signer.sign(&claims)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 35,
+      "text": "rotate_token(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 39,
+      "text": "pub fn verify_signature(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 40,
+      "text": "if claims.expires_at < ctx.clock.now() {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 43,
+      "text": "let session = ctx.sessions.lookup(&claims.sub)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 44,
+      "text": "if ctx.limits.exceeded(&claims.sub) {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 45,
+      "text": "return retry_later(ctx, &claims.sub);"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 47,
+      "text": "sign_payload(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 51,
+      "text": "pub fn parse_header(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 52,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 56,
+      "text": "let key = ctx.keys.get(&input.kid).ok_or(AuthError::UnknownKey)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 57,
+      "text": "verify_signature(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 61,
+      "text": "pub fn refresh_session(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 62,
+      "text": "ctx.audit.record(\"refresh_session\", &claims);"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 63,
+      "text": "let token = ctx.signer.sign(&claims)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 64,
+      "text": "let mut claims = decode(&input.raw, key)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 65,
+      "text": "parse_header(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 69,
+      "text": "pub fn revoke_grant(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 70,
+      "text": "let session = ctx.sessions.lookup(&claims.sub)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 71,
+      "text": "if ctx.limits.exceeded(&claims.sub) {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 72,
+      "text": "return retry_later(ctx, &claims.sub);"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 74,
+      "text": "if claims.expires_at < ctx.clock.now() {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 77,
+      "text": "refresh_session(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 81,
+      "text": "pub fn load_keys(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 85,
+      "text": "let key = ctx.keys.get(&input.kid).ok_or(AuthError::UnknownKey)?;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 86,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 87,
+      "text": "revoke_grant(input, ctx)"
+    },
+    {
+      "path": "src/auth.rs",
+      "line": 91,
+      "text": "pub fn derive_secret(input: &Input, ctx: &Ctx) -> Result<Output, AuthError> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 7,
+      "text": "export async function rotateToken(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 8,
+      "text": "const key = ctx.keys.get(input.kid);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 10,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 18,
+      "text": "export async function signPayload(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 19,
+      "text": "const claims = decode(input.raw, key);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 20,
+      "text": "ctx.audit.record('sign_payload', claims);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 21,
+      "text": "const token = await ctx.signer.sign(claims);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 22,
+      "text": "return rotateToken(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 26,
+      "text": "export async function verifySignature(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 27,
+      "text": "if (claims.expiresAt < ctx.clock.now()) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 30,
+      "text": "const session = await ctx.sessions.lookup(claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 31,
+      "text": "if (ctx.limits.exceeded(claims.sub)) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 32,
+      "text": "return retryLater(ctx, claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 34,
+      "text": "return signPayload(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 38,
+      "text": "export async function parseHeader(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 39,
+      "text": "claims.attempts += 1;"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 43,
+      "text": "const key = ctx.keys.get(input.kid);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 45,
+      "text": "return verifySignature(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 49,
+      "text": "export async function refreshSession(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 50,
+      "text": "ctx.audit.record('refresh_session', claims);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 51,
+      "text": "const token = await ctx.signer.sign(claims);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 52,
+      "text": "const claims = decode(input.raw, key);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 53,
+      "text": "return parseHeader(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 57,
+      "text": "export async function revokeGrant(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 58,
+      "text": "const session = await ctx.sessions.lookup(claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 59,
+      "text": "if (ctx.limits.exceeded(claims.sub)) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 60,
+      "text": "return retryLater(ctx, claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 62,
+      "text": "if (claims.expiresAt < ctx.clock.now()) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 65,
+      "text": "return refreshSession(input, ctx);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 69,
+      "text": "export async function loadKeys(input: Input, ctx: Ctx): Promise<Output> {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 73,
+      "text": "const key = ctx.keys.get(input.kid);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 75,
+      "text": "claims.attempts += 1;"
+    }
+  ],
+  "expect": [
+    "lib/util.js:",
+    "src/auth.rs:",
+    "web/session.ts:",
+    "search again for raw lines"
+  ]
+}

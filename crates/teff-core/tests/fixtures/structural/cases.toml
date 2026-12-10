@@ -1,0 +1,167 @@
+[[case]]
+lang = "rust"
+file = "rust/sample.rs"
+pattern = "foo($A, $B)"
+lines = [2]
+captures = { A = "alpha", B = "beta" }
+
+[[case]]
+lang = "rust"
+file = "rust/sample.rs"
+pattern = "$O.$M($$$ARGS)"
+lines = [3]
+captures = { O = "object", M = "method" }
+multi = { ARGS = ["first", "second"] }
+
+[[case]]
+lang = "rust"
+file = "rust/sample.rs"
+pattern = "let $N = $V;"
+lines = [4]
+captures = { N = "value", V = "7" }
+
+[[case]]
+lang = "rust"
+file = "rust/sample.rs"
+pattern = "7"
+lines = [4]
+
+[[case]]
+lang = "type_script"
+file = "typescript/sample.ts"
+pattern = "foo($A, $B)"
+lines = [1]
+captures = { A = "alpha", B = "beta" }
+
+[[case]]
+lang = "type_script"
+file = "typescript/sample.ts"
+pattern = "$O.$M($$$ARGS)"
+lines = [2]
+captures = { O = "object", M = "method" }
+multi = { ARGS = ["first", "second"] }
+
+[[case]]
+lang = "type_script"
+file = "typescript/sample.ts"
+pattern = "const $N = $V;"
+lines = [3]
+captures = { N = "value", V = "7" }
+
+[[case]]
+lang = "type_script"
+file = "typescript/sample.ts"
+pattern = "7"
+lines = [3]
+
+[[case]]
+lang = "tsx"
+file = "tsx/sample.tsx"
+pattern = "foo($A, $B)"
+lines = [1]
+captures = { A = "alpha", B = "beta" }
+
+[[case]]
+lang = "tsx"
+file = "tsx/sample.tsx"
+pattern = "$O.$M($$$ARGS)"
+lines = [2]
+captures = { O = "object", M = "method" }
+multi = { ARGS = ["first", "second"] }
+
+[[case]]
+lang = "tsx"
+file = "tsx/sample.tsx"
+pattern = "const $N = $V;"
+lines = [3]
+captures = { N = "value", V = "7" }
+
+[[case]]
+lang = "tsx"
+file = "tsx/sample.tsx"
+pattern = "7"
+lines = [3]
+
+[[case]]
+lang = "java_script"
+file = "javascript/sample.js"
+pattern = "foo($A, $B)"
+lines = [1]
+captures = { A = "alpha", B = "beta" }
+
+[[case]]
+lang = "java_script"
+file = "javascript/sample.js"
+pattern = "$O.$M($$$ARGS)"
+lines = [2]
+captures = { O = "object", M = "method" }
+multi = { ARGS = ["first", "second"] }
+
+[[case]]
+lang = "java_script"
+file = "javascript/sample.js"
+pattern = "const $N = $V;"
+lines = [3]
+captures = { N = "value", V = "7" }
+
+[[case]]
+lang = "java_script"
+file = "javascript/sample.js"
+pattern = "7"
+lines = [3]
+
+[[case]]
+lang = "python"
+file = "python/sample.py"
+pattern = "foo($A, $B)"
+lines = [1]
+captures = { A = "alpha", B = "beta" }
+
+[[case]]
+lang = "python"
+file = "python/sample.py"
+pattern = "$O.$M($$$ARGS)"
+lines = [2]
+captures = { O = "object", M = "method" }
+multi = { ARGS = ["first", "second"] }
+
+[[case]]
+lang = "python"
+file = "python/sample.py"
+pattern = "$N = $V"
+lines = [3]
+captures = { N = "value", V = "7" }
+
+[[case]]
+lang = "python"
+file = "python/sample.py"
+pattern = "7"
+lines = [3]
+
+[[case]]
+lang = "go"
+file = "go/sample.go"
+pattern = "foo($A, $B)"
+lines = [4]
+captures = { A = "alpha", B = "beta" }
+
+[[case]]
+lang = "go"
+file = "go/sample.go"
+pattern = "$O.$M($$$ARGS)"
+lines = [5]
+captures = { O = "object", M = "method" }
+multi = { ARGS = ["first", "second"] }
+
+[[case]]
+lang = "go"
+file = "go/sample.go"
+pattern = "var $N = $V"
+lines = [6]
+captures = { N = "value", V = "7" }
+
+[[case]]
+lang = "go"
+file = "go/sample.go"
+pattern = "7"
+lines = [6]

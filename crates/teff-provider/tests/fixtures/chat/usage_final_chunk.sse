@@ -1,0 +1,6 @@
+data: {"id":"u-1","object":"chat.completion.chunk","created":1760000000,"model":"glm-5.3","choices":[{"index":0,"delta":{"role":"assistant","content":"Done."},"finish_reason":null}]}
+
+data: {"id":"u-1","object":"chat.completion.chunk","created":1760000000,"model":"glm-5.3","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":900,"completion_tokens":3,"total_tokens":903,"prompt_tokens_details":{"cached_tokens":512}}}
+
+data: [DONE]
+

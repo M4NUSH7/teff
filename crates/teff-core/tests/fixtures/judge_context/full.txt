@@ -1,0 +1,13 @@
+[project]
+branch: feat/judge  worktree: linked  dirty: 3
+phase: 12  wave: W2
+[settings]
+permission: auto  plan.enforce: true  git: enabled base=main push=main-only
+write_set: src/a.rs, src/b.rs
+[recent]
+tool shell ok exit=0 | approval deny shell | gate task t3 yes 0.82 proceed
+[decisions]
+0012 Typed judge through any provider, local fallback
+0009 Scope checks
+[memory]
+m-9f01aa fact, m-ab12cd decision

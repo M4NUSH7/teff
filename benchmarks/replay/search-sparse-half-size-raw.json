@@ -1,0 +1,135 @@
+{
+  "name": "search-sparse-half-size-raw",
+  "kind": "search",
+  "project": "mixed",
+  "hits": [
+    {
+      "path": "web/session.ts",
+      "line": 11,
+      "text": "if (session.revoked) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 12,
+      "text": "throw new AuthError(`session ${session.id} revoked`);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 30,
+      "text": "const session = await ctx.sessions.lookup(claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 40,
+      "text": "if (session.revoked) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 41,
+      "text": "throw new AuthError(`session ${session.id} revoked`);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 50,
+      "text": "ctx.audit.record('refresh_session', claims);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 58,
+      "text": "const session = await ctx.sessions.lookup(claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 70,
+      "text": "if (session.revoked) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 71,
+      "text": "throw new AuthError(`session ${session.id} revoked`);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 95,
+      "text": "const session = await ctx.sessions.lookup(claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 104,
+      "text": "if (session.revoked) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 105,
+      "text": "throw new AuthError(`session ${session.id} revoked`);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 123,
+      "text": "const session = await ctx.sessions.lookup(claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 133,
+      "text": "if (session.revoked) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 134,
+      "text": "throw new AuthError(`session ${session.id} revoked`);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 151,
+      "text": "const session = await ctx.sessions.lookup(claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 163,
+      "text": "if (session.revoked) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 164,
+      "text": "throw new AuthError(`session ${session.id} revoked`);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 188,
+      "text": "const session = await ctx.sessions.lookup(claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 197,
+      "text": "if (session.revoked) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 198,
+      "text": "throw new AuthError(`session ${session.id} revoked`);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 216,
+      "text": "const session = await ctx.sessions.lookup(claims.sub);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 226,
+      "text": "if (session.revoked) {"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 227,
+      "text": "throw new AuthError(`session ${session.id} revoked`);"
+    },
+    {
+      "path": "web/session.ts",
+      "line": 244,
+      "text": "const session = await ctx.sessions.lookup(claims.sub);"
+    }
+  ],
+  "expect": [
+    "ctx.sessions.lookup(claims.sub)"
+  ]
+}

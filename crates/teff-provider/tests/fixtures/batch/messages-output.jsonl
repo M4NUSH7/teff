@@ -1,0 +1,4 @@
+{"custom_id":"third","result":{"type":"expired"}}
+{"custom_id":"first","result":{"type":"succeeded","message":{"model":"served","content":[{"type":"text","text":"one"},{"type":"thinking","thinking":"private"},{"type":"text","text":" two"}],"usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":20,"cache_creation_input_tokens":30}}}}
+{"custom_id":"second","result":{"type":"errored","error":{"type":"invalid_request","message":"invalid test-key-secret"}}}
+{"custom_id":"fourth","result":{"type":"canceled"}}
