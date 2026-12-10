@@ -53,7 +53,7 @@ fn seed(db: &Db, groups: &[(f64, usize, usize)]) {
 fn project(home: &Path, groups: &[(f64, usize, usize)]) -> (TeffHome, PathBuf) {
     let home = TeffHome::at(home);
     home.ensure().expect("ensure home");
-    let repo = tempfile::tempdir().expect("repo").keep();
+    let repo = home.root().join("user").join("repo");
     fs::create_dir_all(repo.join(".git")).expect("mkdir .git");
     let library = Library::open(&home).expect("library");
     let folder = library

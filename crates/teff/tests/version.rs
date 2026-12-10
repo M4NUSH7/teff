@@ -1,8 +1,12 @@
+mod common;
+
 use std::process::Command;
 
 #[test]
 fn version_prints_name_and_manifest_version() {
-    let output = Command::new(env!("CARGO_BIN_EXE_teff"))
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_teff"));
+    common::scrub_keys(&mut cmd);
+    let output = cmd
         .arg("--version")
         .output()
         .expect("failed to run teff");

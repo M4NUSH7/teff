@@ -1,4 +1,4 @@
-//! `teff mcp list | add | rm` (plan section 4): MCP server definitions in `config.toml`.
+//! `teff mcp list | add | rm`: MCP server definitions in `config.toml`.
 
 use std::io::Write;
 use std::process::ExitCode;

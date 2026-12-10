@@ -1,11 +1,15 @@
 //! `teff mcp list | add | rm` against a temporary home and project.
 
+mod common;
+
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 fn teff(home: &Path, dir: &Path, args: &[&str], stdin: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_teff"))
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_teff"));
+    common::scrub_keys(&mut cmd);
+    let mut child = cmd
         .args(["mcp"])
         .args(args)
         .env("TEFF_HOME", home)

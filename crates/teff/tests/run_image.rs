@@ -1,11 +1,14 @@
 //! `teff run --image`: a bad image stops the run before any model call.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 fn teff(args: &[&str], home: &Path, project: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_teff"))
-        .args(args)
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_teff"));
+    common::scrub_keys(&mut cmd);
+    cmd.args(args)
         .env("TEFF_HOME", home)
         .env("HOME", home.join("user"))
         .env("USERPROFILE", home.join("user"))

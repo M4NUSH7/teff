@@ -1,3 +1,5 @@
+mod common;
+
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use teff_store::{Db, Library, TeffHome};
@@ -34,7 +36,9 @@ fn fixture() -> Fixture {
 }
 
 fn command(f: &Fixture, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_teff")).arg("trace").args(args)
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_teff"));
+    common::scrub_keys(&mut cmd);
+    cmd.arg("trace").args(args)
         .current_dir(&f.root).env("TEFF_HOME", f.home.root()).output().unwrap()
 }
 

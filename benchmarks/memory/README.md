@@ -5,8 +5,8 @@
 ## Run
 
 ```
-teff memory eval                      # table, default set: benchmarks/memory/questions.toml
-teff memory eval --set FILE --json    # one JSON object
+teff memory eval                      # table, default set: the one built into the binary
+teff memory eval --questions FILE --json    # one JSON object
 ```
 
 - Each question gets at most two searches, with keywords taken mechanically from its text (the memory keyword extractor): all keywords, then the three longest when that differs.

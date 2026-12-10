@@ -10,8 +10,9 @@ use teff_core::memory::{Filter, MemoryStore};
 use teff_store::{Db, Library, TeffHome};
 
 fn init(root: &Path, home: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_teff"))
-        .arg("init")
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_teff"));
+    common::scrub_keys(&mut cmd);
+    cmd.arg("init")
         .env("TEFF_HOME", home)
         .env("HOME", home.join("user"))
         .env("USERPROFILE", home.join("user"))

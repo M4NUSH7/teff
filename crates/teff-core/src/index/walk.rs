@@ -6,7 +6,6 @@ use std::time::UNIX_EPOCH;
 
 use ignore::WalkBuilder;
 use ignore::overrides::OverrideBuilder;
-use sha2::{Digest, Sha256};
 
 use super::error::{Result, io};
 use super::lang::Lang;
@@ -193,20 +192,6 @@ pub(crate) fn normalize_rel(path: &str) -> String {
         .to_string()
 }
 
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    hex(&Sha256::digest(bytes))
-}
-
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    const H: &[u8; 16] = b"0123456789abcdef";
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        s.push(H[(b >> 4) as usize] as char);
-        s.push(H[(b & 0xf) as usize] as char);
-    }
-    s
-}
-
 /// Ignore-configured walk of `root`. Any language; no size or minified skip.
 pub fn walker(root: &Path) -> WalkBuilder {
     walker_with(root, &[])
@@ -326,7 +311,7 @@ fn read_if_accepted(path: &Path, rel: String, lang: Lang) -> Result<Option<Walke
     Ok(Some(WalkedFile {
         rel,
         lang,
-        hash: sha256_hex(&bytes),
+        hash: crate::sha::sha256_hex(&bytes),
         bytes,
         lines,
     }))

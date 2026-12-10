@@ -221,7 +221,7 @@ pub fn render(rows: &[Row], base: &str, now: i64) -> String {
 
 /// Advisory: the first 8 characters of the session id, stored as `branch.<name>.teffOwner`.
 pub async fn record_owner(git: &Git, branch: &str, session: &str) -> Result<(), GitError> {
-    let owner: String = session.chars().take(8).collect();
+    let owner = crate::hexid::short(session).to_string();
     git.run_admin(&["config", "--local", &format!("branch.{branch}.teffOwner"), &owner])
         .await
         .map(|_| ())

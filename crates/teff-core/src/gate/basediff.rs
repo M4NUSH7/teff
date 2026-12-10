@@ -88,11 +88,9 @@ fn listed(text: &str) -> impl Iterator<Item = String> + '_ {
 
 /// A hash of a file's content; `None` when it cannot be read.
 fn content(root: &Path, file: &str) -> Option<u64> {
-    use std::hash::{Hash, Hasher};
     let bytes = std::fs::read(root.join(file)).ok()?;
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut hasher);
-    Some(hasher.finish())
+    let hex = crate::sha::sha256_hex(&bytes);
+    u64::from_str_radix(&hex[..16], 16).ok()
 }
 
 fn ignored(patterns: &[String]) -> GlobSet {

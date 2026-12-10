@@ -1,11 +1,14 @@
 //! The `teff` binary's front-end arms: `run`, bare `teff`, `projects open`, `--yolo`.
 
+mod common;
+
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 fn teff(args: &[&str], home: &Path, project: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_teff"))
-        .args(args)
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_teff"));
+    common::scrub_keys(&mut cmd);
+    cmd.args(args)
         .env("TEFF_HOME", home)
         .env("HOME", home.join("user"))
         .env("USERPROFILE", home.join("user"))

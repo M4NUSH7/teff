@@ -158,9 +158,11 @@ fn lock(path: &Path) -> std::fs::File {
 }
 
 #[cfg(unix)]
-fn lock(path: &Path) {
+fn lock(path: &Path) -> std::fs::Permissions {
     use std::os::unix::fs::PermissionsExt;
+    let permissions = std::fs::metadata(path).unwrap().permissions();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    permissions
 }
 
 #[tokio::test]

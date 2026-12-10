@@ -4,10 +4,11 @@ use std::io::Write;
 use std::path::Path;
 
 use chrono::NaiveDate;
-use sha2::{Digest, Sha256};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value};
 
 use super::store::{EntryState, LearnError};
+
+pub(crate) use crate::sha::sha256_hex;
 
 pub(crate) const MAX_BYTES: u64 = 256 * 1024;
 pub(crate) const MAX_ENTRIES: usize = 2000;
@@ -50,11 +51,6 @@ pub(crate) enum ParseFail {
 /// First eight hex characters of the SHA-256 of the signature.
 pub fn entry_id(sig: &str) -> String {
     sha256_hex(sig.as_bytes())[..8].to_string()
-}
-
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 pub(crate) fn today() -> NaiveDate {

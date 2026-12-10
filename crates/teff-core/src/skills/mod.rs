@@ -449,7 +449,7 @@ fn folder_hash(dir: &Path, skill_md: &[u8]) -> String {
     let mut others = Vec::new();
     walk(dir, "", &mut others);
     if others.is_empty() {
-        return sha256_hex(skill_md);
+        return crate::sha::sha256_hex(skill_md);
     }
     others.sort();
     let mut h = Sha256::new();
@@ -534,10 +534,6 @@ fn file_stats(dir: &Path) -> Option<Vec<FileStat>> {
     walk(dir, "", &mut out)?;
     out.sort();
     Some(out)
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The wiring line: the index, the matcher, the `skill` tool for every agent, the outcome hook,

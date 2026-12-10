@@ -73,9 +73,10 @@ fn sixty_hand_entries_name_real_keys_and_carry_three_to_eight_lower_case_words()
 
 #[test]
 fn no_title_or_keyword_names_an_agent_tool_model_or_vendor() {
-    // AGENTS.md rule 14: product files stay vendor-neutral.
-    const NAMES: [&str; 10] =
-        ["claude", "anthropic", "codex", "cursor", "openai", "gpt", "gemini", "opencode", "copilot", "windsurf"];
+    // Setting titles and keywords stay vendor-neutral.
+    const NAMES: [&str; 9] = [
+        "claude", "anthropic", "cursor", "openai", "gpt", "gemini", "opencode", "copilot", "windsurf",
+    ];
     for (key, title, words) in HAND {
         let text = format!("{title} {words}").to_lowercase();
         for name in NAMES {

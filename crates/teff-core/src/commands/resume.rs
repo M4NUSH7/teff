@@ -115,7 +115,7 @@ pub fn session_groups(sessions: &[SessionSummary]) -> Vec<(String, Vec<String>)>
     for s in sessions {
         let started = format_time(s.started);
         let (day, time) = started.split_once(' ').unwrap_or((started.as_str(), ""));
-        let id: String = s.id.chars().take(8).collect();
+        let id = crate::hexid::short(&s.id);
         let line = format!("{time}  {id}  {}  {} turns  ${:.2}", s.title, s.turns, s.cost_usd);
         match groups.last_mut() {
             Some((title, lines)) if title == day => lines.push(line),

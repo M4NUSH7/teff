@@ -198,10 +198,6 @@ fn is_failure(entry: &str, head: &str) -> bool {
     is_class(entry, &["fail", "blocked", "error"]) || head.lines().any(|l| l.trim_start().starts_with("BLOCKED"))
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// The rows of `table` older than `cutoff` as JSONL in `path`; `None` when there are none.
 fn dump(c: &rusqlite::Connection, table: &'static str, cutoff: i64, path: &Path) -> std::result::Result<Option<Export>, String> {
     let sql = format!("SELECT * FROM {table} WHERE {} ORDER BY created_at, id", where_old(table));
@@ -218,7 +214,7 @@ fn dump(c: &rusqlite::Connection, table: &'static str, cutoff: i64, path: &Path)
                 ValueRef::Integer(n) => Value::from(n),
                 ValueRef::Real(f) => serde_json::Number::from_f64(f).map_or(Value::Null, Value::Number),
                 ValueRef::Text(t) => Value::String(String::from_utf8_lossy(t).into_owned()),
-                ValueRef::Blob(b) => Value::String(hex(b)),
+                ValueRef::Blob(b) => Value::String(crate::hexid::hex(b)),
             };
             map.insert(name.clone(), value);
         }

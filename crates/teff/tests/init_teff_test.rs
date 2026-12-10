@@ -8,8 +8,9 @@ use std::process::Output;
 use common::{Sandbox, stderr, stdout};
 
 fn init_teff(sb: &Sandbox, dir: &Path, args: &[&str]) -> Output {
-    std::process::Command::new(env!("CARGO_BIN_EXE_teff"))
-        .arg("init-teff")
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_teff"));
+    common::scrub_keys(&mut cmd);
+    cmd.arg("init-teff")
         .args(args)
         .env("TEFF_HOME", sb.home.path())
         .env("HOME", sb.home.path().join("user"))
@@ -20,7 +21,9 @@ fn init_teff(sb: &Sandbox, dir: &Path, args: &[&str]) -> Output {
 }
 
 fn doctor(sb: &Sandbox, dir: &Path) -> String {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_teff"))
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_teff"));
+    common::scrub_keys(&mut cmd);
+    let out = cmd
         .arg("doctor")
         .env("TEFF_HOME", sb.home.path())
         .env("HOME", sb.home.path().join("user"))

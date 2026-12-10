@@ -3,7 +3,6 @@
 //! have read the cache did not.
 
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::{Duration, SystemTime};
 
 use teff_provider::cache::{CacheMode, min_prefix};
@@ -238,7 +237,6 @@ impl MissTracker {
 }
 
 fn digest(v: &impl std::fmt::Debug) -> u64 {
-    let mut h = DefaultHasher::new();
-    format!("{v:?}").hash(&mut h);
-    h.finish()
+    let hex = crate::sha::sha256_hex(format!("{v:?}").as_bytes());
+    u64::from_str_radix(&hex[..16], 16).unwrap_or(0)
 }

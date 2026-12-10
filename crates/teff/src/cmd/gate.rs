@@ -1,4 +1,4 @@
-//! `teff gate export` (answers with known outcomes as fine-tuning data, plan 8.3 rule 8) and
+//! `teff gate export` (answers with known outcomes as fine-tuning data) and
 //! `teff gate calibrate` (the unsure band from the user's own settled answers).
 
 use std::collections::{BTreeMap, BTreeSet};

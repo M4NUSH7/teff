@@ -12,7 +12,9 @@ const TYPED: &str = "laya-typed-decisions-fp32";
 
 /// Runs `teff models <args>` with the sandbox home, writing `answer` to stdin.
 fn models(sb: &Sandbox, args: &[&str], answer: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_teff"))
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_teff"));
+    common::scrub_keys(&mut cmd);
+    let mut child = cmd
         .arg("models")
         .args(args)
         .env("TEFF_HOME", sb.home.path())

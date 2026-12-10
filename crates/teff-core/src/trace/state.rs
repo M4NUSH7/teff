@@ -57,10 +57,6 @@ fn put(hasher: &mut Sha256, text: &str) {
     hasher.update(text.as_bytes());
 }
 
-fn hex(hasher: Sha256) -> String {
-    hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
-}
-
 pub fn prefix_fingerprint(prefix: &Prefix) -> Fingerprint {
     let mut blocks = Sha256::new();
     for text in [&prefix.system, &prefix.session, &prefix.project] {
@@ -74,8 +70,8 @@ pub fn prefix_fingerprint(prefix: &Prefix) -> Fingerprint {
     }
     let tokens = prefix.pieces.iter().map(|p| p.tokens).sum::<u64>();
     Fingerprint {
-        prefix_sha: hex(blocks),
-        tools_sha: hex(tools),
+        prefix_sha: crate::hexid::hex(&blocks.finalize()),
+        tools_sha: crate::hexid::hex(&tools.finalize()),
         tokens: u32::try_from(tokens).unwrap_or(u32::MAX),
     }
 }
@@ -103,7 +99,7 @@ pub(crate) fn record_turn_state(shared: &Shared, st: &SessionState, turn: u32) {
         prefix_sha: fingerprint.prefix_sha,
         tools_sha: fingerprint.tools_sha,
         prefix_tokens: fingerprint.tokens,
-        settings_sha: hex(settings_hash),
+        settings_sha: crate::hexid::hex(&settings_hash.finalize()),
         harness: shared.harness.get().overrides(),
     };
     shared.db.submit(move |tx| {

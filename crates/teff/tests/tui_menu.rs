@@ -56,8 +56,9 @@ impl Fixture {
     }
 
     fn run(&self, dir: &Path, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_teff"))
-            .args(args)
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_teff"));
+        common::scrub_keys(&mut cmd);
+        cmd.args(args)
             .current_dir(dir)
             .env("TEFF_HOME", self.home())
             .env("HOME", self.home().join("user"))

@@ -31,8 +31,8 @@ pub enum MemoryCommand {
     },
     /// Score the pinned recall question set with the tier 1 scorer (no model)
     Eval {
-        /// The question set (default: benchmarks/memory/questions.toml in the project)
-        #[arg(long)]
+        /// The question set (default: the set built into teff)
+        #[arg(long = "questions", id = "questions", value_name = "FILE")]
         set: Option<PathBuf>,
         /// One JSON object instead of the table
         #[arg(long)]
@@ -109,6 +109,20 @@ enum EvalStop {
     Other(String),
 }
 
+// [SOT:eval:embedded-set] The question set compiled into the binary.
+pub(crate) const EMBEDDED_SET: &str = include_str!("../../../../benchmarks/memory/questions.toml");
+
+/// The eval set text and the label used in its parse errors.
+pub(crate) fn load_set(set: Option<PathBuf>) -> Result<(String, String), String> {
+    match set {
+        Some(path) => {
+            let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok((text, path.display().to_string()))
+        }
+        None => Ok((EMBEDDED_SET.to_string(), "embedded questions.toml".to_string())),
+    }
+}
+
 pub fn run(cmd: MemoryCommand) -> ExitCode {
     if let MemoryCommand::Eval { set, json, agentic, sample, tune } = cmd {
         return if tune {
@@ -181,9 +195,8 @@ fn run_eval(set: Option<PathBuf>, json: bool) -> ExitCode {
 fn eval_in(set: Option<PathBuf>, json: bool, home: &TeffHome, launch: &Path) -> Result<String, EvalStop> {
     let other = |e: String| EvalStop::Other(e);
     let prepared = session::prepare_in(home.clone(), launch).map_err(|e| other(e.to_string()))?;
-    let file = set.unwrap_or_else(|| prepared.project.root.join("benchmarks/memory/questions.toml"));
-    let text = std::fs::read_to_string(&file).map_err(|e| EvalStop::Set(format!("{}: {e}", file.display())))?;
-    let questions = EvalSet::parse(&text).map_err(|e| EvalStop::Set(e.at(&file.display().to_string())))?;
+    let (text, label) = load_set(set).map_err(EvalStop::Set)?;
+    let questions = EvalSet::parse(&text).map_err(|e| EvalStop::Set(e.at(&label)))?;
     let db = Arc::new(Db::open(&prepared.folder.join("teff.db")).map_err(|e| other(e.to_string()))?);
     // scored on the recall index (spec 24/02 item 7); a failed search is the error, never scored
     let index = RecallIndex::new(db, prepared.settings.config.memory.recall.weights);

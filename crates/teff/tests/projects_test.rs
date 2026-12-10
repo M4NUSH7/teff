@@ -191,7 +191,9 @@ fn projects_list_relink_export_and_rm() {
     }
 
     // 4. teff projects rm
-    let mut child = Command::new(env!("CARGO_BIN_EXE_teff"))
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_teff"));
+    common::scrub_keys(&mut cmd);
+    let mut child = cmd
         .args(["projects", "rm", "relinked-repo"])
         .env("TEFF_HOME", temp_home.path())
         .env("HOME", temp_home.path().join("user"))

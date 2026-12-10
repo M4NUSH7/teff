@@ -124,6 +124,7 @@ impl Upgrade {
     /// Runs `teff` in the project with no input (a non-interactive run).
     fn teff(&self, args: &[&str]) -> Output {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_teff"));
+        common::scrub_keys(&mut cmd);
         cmd.args(args).current_dir(&self.project).stdin(Stdio::null());
         cmd.env("TEFF_HOME", &self.home);
         cmd.env("HOME", self.home.join("user")).env("USERPROFILE", self.home.join("user"));

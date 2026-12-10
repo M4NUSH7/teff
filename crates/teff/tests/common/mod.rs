@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -171,6 +172,7 @@ impl Drop for MockServer {
 #[allow(dead_code)]
 pub fn run_teff(args: &[&str], teff_home: &Path, extra_env: &[(&str, &str)]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_teff"));
+    scrub_keys(&mut cmd);
     cmd.args(args);
     cmd.env("TEFF_HOME", teff_home);
     cmd.env("HOME", teff_home.join("user")).env("USERPROFILE", teff_home.join("user"));
@@ -338,4 +340,25 @@ pub fn stdout(out: &Output) -> String {
 #[allow(dead_code)]
 pub fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// True when an environment variable name looks like it holds a provider key.
+#[allow(dead_code)]
+pub fn is_key_name(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    name.contains("API_KEY")
+        || name.contains("CREDENTIALS")
+        || ["_KEY", "_TOKEN", "_SECRET", "_ACCESS_KEY_ID"].iter().any(|end| name.ends_with(end))
+}
+
+// [SOT:test:scrub-keys] removes every key-named variable from what `cmd` would inherit or set
+#[allow(dead_code)]
+pub fn scrub_keys(cmd: &mut Command) {
+    let mut names: Vec<OsString> = std::env::vars_os().map(|(name, _)| name).collect();
+    names.extend(cmd.get_envs().map(|(name, _)| name.to_os_string()));
+    for name in names {
+        if name.to_str().is_some_and(is_key_name) {
+            cmd.env_remove(&name);
+        }
+    }
 }

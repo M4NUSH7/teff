@@ -9,7 +9,7 @@ fn date(ms: i64, format: &str) -> String {
     DateTime::<Utc>::from_timestamp_millis(ms).map(|t| t.format(format).to_string()).unwrap_or_else(|| ms.to_string())
 }
 
-fn short(id: &str) -> String { id.chars().take(8).collect() }
+fn short(id: &str) -> String { crate::hexid::short(id).to_string() }
 
 /// `root-ses`, then the agent's label and display id when the session is an agent's.
 fn who(e: &Entry) -> String {

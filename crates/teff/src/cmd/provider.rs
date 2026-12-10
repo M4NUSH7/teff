@@ -1,7 +1,7 @@
 //! `teff provider add|check|list|rm`, the setup step that offers `add`, and the doctor check
 //! per configured provider.
 //!
-//! Keys live in the environment or the OS keychain; nothing here writes one to a file.
+//! Keys live in the environment, the OS keychain or, when the keychain refuses, the credentials file that `OsVault` writes (mode 0600 on Unix) and announces.
 
 use std::future::Future;
 use std::io::{BufRead, IsTerminal, Write};
@@ -22,7 +22,7 @@ use crate::cmd::setup::{SetupContext, SetupStep};
 /// A check older than this is reported by `doctor` as stale.
 const STALE_AFTER: Duration = Duration::from_secs(7 * 24 * 3600);
 
-/// Providers of the plan's section 5.2 table, offered first by `teff setup`.
+/// Providers offered first by `teff setup`.
 const SETUP_FIRST: [&str; 20] = [
     "openrouter",
     "vercel",

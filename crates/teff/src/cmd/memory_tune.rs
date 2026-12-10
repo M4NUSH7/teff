@@ -11,9 +11,8 @@ use teff_store::{Db, TeffHome};
 /// The chosen weights and both halves' scores, as a table or JSON.
 pub fn tune(set: Option<PathBuf>, json: bool, home: &TeffHome, launch: &Path) -> Result<String, String> {
     let prepared = session::prepare_in(home.clone(), launch).map_err(|e| e.to_string())?;
-    let file = set.unwrap_or_else(|| prepared.project.root.join("benchmarks/memory/questions.toml"));
-    let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let questions = EvalSet::parse(&text).map_err(|e| e.at(&file.display().to_string()))?;
+    let (text, label) = super::memory::load_set(set)?;
+    let questions = EvalSet::parse(&text).map_err(|e| e.at(&label))?;
     let db = Arc::new(Db::open(&prepared.folder.join("teff.db")).map_err(|e| e.to_string())?);
     let defaults = prepared.settings.config.memory.recall.weights;
     let index = RecallIndex::new(db, defaults);
