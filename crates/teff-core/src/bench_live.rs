@@ -808,6 +808,9 @@ fn write_results_for_runs(out: &Path, metadata: &str, rows: &[LiveRow], runs: u3
         let rate = if scored.is_empty() { "n/a".into() } else { format!("{:.1}%", successes as f64 * 100.0 / scored.len() as f64) };
         let _ = writeln!(text, "| {} | {} | {} | {} | {} | {rate} | {} | {:.6} | {:.6} | {} | {:.3} | {} | {} | {} |", arm.name(), group.len(), scored.len(), group.len() - scored.len(), successes, scored.iter().map(|r| r.tokens()).sum::<u64>(), group.iter().map(|r| r.cost_usd).sum::<f64>(), scored.iter().fold(0.0, |sum, r| sum + r.cost_usd), scored.iter().map(|r| r.tool_bytes).sum::<u64>(), scored.iter().fold(0.0, |sum, r| sum + r.seconds), scored.iter().map(|r| r.laya_questions).sum::<u64>(), scored.iter().map(|r| r.laya_unknown).sum::<u64>(), scored.iter().map(|r| r.unpriced_calls).sum::<u64>());
     }
+    let samples: Vec<crate::bench_summary::Sample> = rows.iter().map(crate::bench_summary::Sample::from).collect();
+    let block = crate::bench_summary::render(&samples);
+    if !block.is_empty() { text.push('\n'); text.push_str(&block); }
     // [SOT:bench:efficiency] Sum output-efficiency counters over scored runs only.
     text.push_str("\nOutput efficiency (scored runs)\n\n| Arm | Output | Reasoning | Narration chars | Stripped chars | Continued | Cut replies | Model calls | Tool calls | Cache misses | Prefix changes | Duplicate reads | Failed edits |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n");
     for arm in Arm::EVERY {

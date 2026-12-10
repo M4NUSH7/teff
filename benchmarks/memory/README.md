@@ -40,4 +40,4 @@ Counts are fixed at who 20, when 20, why 25, where 20, decision 25, tried 20, fa
 2. For each, add a `[[question]]` with the next `<category>-<nn>` id, `pinned_commit` and `pinned_date` of the wave's integration commit, and every evidence id that answers it in `gold`.
 3. Write the question without quoting any gold id; have a second author rephrase half of them.
 4. Check that each gold id resolves (the ADR file, the numbered learning line, the commit, the run record path) and that `teff memory eval` still parses the set.
-5. Update the count test in `crates/teff-core/tests/memory_eval.rs` when the totals change.
+5. Update the count test in `crates/teff-core/tests/suite/memory_eval.rs` when the totals change.

@@ -1,3 +1,4 @@
+#[path = "suite/tools_common/mod.rs"]
 mod tools_common;
 
 use std::sync::Arc;

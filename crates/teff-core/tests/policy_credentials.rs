@@ -2,6 +2,7 @@
 //! vault's location.
 #![allow(unsafe_code)]
 
+#[path = "suite/policy_common/mod.rs"]
 mod policy_common;
 
 use std::path::PathBuf;

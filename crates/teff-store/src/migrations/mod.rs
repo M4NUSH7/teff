@@ -30,6 +30,7 @@ const PROJECT: &[M<'static>] = &[
     M::up(include_str!("0022_recall_index.sql")),
     M::up(include_str!("0023_memory_provenance.sql")),
     M::up(include_str!("0024_judge_cascade.sql")),
+    M::up(include_str!("0025_evidence.sql")),
 ];
 
 /// `library/index.db`.

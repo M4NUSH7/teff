@@ -8,6 +8,7 @@
 pub mod blobs;
 pub mod db;
 pub mod error;
+pub mod evidence;
 pub mod home;
 pub mod library;
 mod migrations;

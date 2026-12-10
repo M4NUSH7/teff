@@ -1,6 +1,7 @@
 //! The 12 primary commands: the table (through the rows the client gets), `Registry::route`,
 //! the prefix rule, `/session`, and `/help`.
 
+#[path = "suite/commands_common/mod.rs"]
 mod commands_common;
 
 use std::sync::Arc;

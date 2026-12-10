@@ -2,11 +2,14 @@
 
 pub mod keys;
 mod table;
+mod tiers;
 // config/mod.rs belongs to 20/01, so the presets module hangs off the registry it validates against.
 #[path = "../presets/mod.rs"]
 pub mod presets;
 
 use std::sync::LazyLock;
+
+pub use tiers::apply_tiers;
 
 use super::rules::ValueKind;
 
@@ -116,6 +119,45 @@ pub struct Key {
     /// Left out of `/config` and bare `teff config`; `teff config schema` still lists it.
     pub hidden: bool,
     pub doc: &'static str,
+    /// Who sees the key first; `None` until the data file or the row sets it.
+    pub tier: Option<Tier>,
+    pub help: String,
+    pub why: String,
+    pub example: String,
+}
+
+/// How prominent a key is in the settings views.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tier {
+    Everyday,
+    Advanced,
+    File,
+}
+
+impl Tier {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Everyday => "everyday",
+            Self::Advanced => "advanced",
+            Self::File => "file",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<Tier> {
+        match word {
+            "everyday" => Some(Self::Everyday),
+            "advanced" => Some(Self::Advanced),
+            "file" => Some(Self::File),
+            _ => None,
+        }
+    }
+}
+
+/// One absent field of one key, as `Registry::missing` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Missing {
+    pub path: String,
+    pub field: &'static str,
 }
 
 impl Key {
@@ -133,7 +175,20 @@ impl Key {
             trust: false,
             hidden: false,
             doc,
+            tier: None,
+            help: String::new(),
+            why: String::new(),
+            example: String::new(),
         }
+    }
+
+    /// Sets the tier, help, why and example of the row.
+    pub fn about(mut self, tier: Tier, help: &str, why: &str, example: &str) -> Key {
+        self.tier = Some(tier);
+        self.help = help.to_string();
+        self.why = why.to_string();
+        self.example = example.to_string();
+        self
     }
 
     /// A `config.toml` key.
@@ -243,7 +298,7 @@ pub fn path_matches(pattern: &str, key: &str) -> bool {
     }
 }
 
-static BUILTIN: LazyLock<Registry> = LazyLock::new(|| Registry::from_keys(keys::all_rows()));
+static BUILTIN: LazyLock<Registry> = LazyLock::new(|| Registry::from_keys(apply_tiers(keys::all_rows(), include_str!("tiers.toml")).expect("tiers.toml is valid")));
 
 /// Every key teff knows.
 #[derive(Debug, Clone, Default)]
@@ -284,6 +339,22 @@ impl Registry {
 
     pub fn all(&self) -> &[Key] {
         &self.keys
+    }
+
+    /// Every absent tier, help, why or example, in registry order.
+    pub fn missing(&self) -> Vec<Missing> {
+        let mut missing = Vec::new();
+        for key in &self.keys {
+            if key.tier.is_none() {
+                missing.push(Missing { path: key.path.to_string(), field: "tier" });
+            }
+            for (field, text) in [("help", &key.help), ("why", &key.why), ("example", &key.example)] {
+                if text.trim().is_empty() {
+                    missing.push(Missing { path: key.path.to_string(), field });
+                }
+            }
+        }
+        missing
     }
 
     /// The rows of one file.

@@ -1,6 +1,6 @@
 # Replay fixtures
 
-`teff bench` (and `cargo test -p teff-core --test bench`) runs every `*.json` file in this folder
+`teff bench` (and `cargo test -p teff-core --test suite -- bench::`) runs every `*.json` file in this folder
 through the code teff uses to shorten what the model sees, and fails if a string the model needs
 is gone. No model is called.
 

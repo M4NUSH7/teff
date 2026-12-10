@@ -1,6 +1,16 @@
 //! The vendor-neutrality check in `settings_index.rs` names exactly nine words.
 
-const SOURCE: &str = include_str!("settings_index.rs");
+use std::sync::LazyLock;
+
+// The file sits in tests/ or, once the tests build as one binary, in tests/suite/.
+static SOURCE: LazyLock<String> = LazyLock::new(|| {
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let path = [tests.join("settings_index.rs"), tests.join("suite").join("settings_index.rs")]
+        .into_iter()
+        .find(|p| p.is_file())
+        .expect("settings_index.rs is in tests/ or tests/suite/");
+    std::fs::read_to_string(path).expect("read settings_index.rs")
+});
 const TEST_FN: &str = "fn no_title_or_keyword_names_an_agent_tool_model_or_vendor()";
 const KEPT: [&str; 9] = ["claude", "anthropic", "cursor", "openai", "gpt", "gemini", "opencode", "copilot", "windsurf"];
 

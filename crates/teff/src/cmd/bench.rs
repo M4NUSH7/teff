@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use teff_core::bench;
 use teff_core::bench_arms::{parse_arms, render_arm_table, render_checklist};
 use teff_core::bench_live::{Arm, LiveOptions};
+use teff_core::bench_summary::{self, Sample};
 
 pub struct LiveArgs {
     pub fixtures: Option<PathBuf>,
@@ -79,6 +80,9 @@ fn run_live(args: &LiveArgs) -> Result<bool, String> {
     let rows = runtime.block_on(bench_live::live_options(&tasks, &opts, |root| Ok((teff_core::session::prepare(root)?, None))))
         .map_err(|e| e.to_string())?;
     if !args.dry_run { println!("Measured on this task set: {} runs; results: {}", rows.len(), opts.out.display()); }
+    let samples: Vec<Sample> = rows.iter().map(Sample::from).collect();
+    let table = bench_summary::render(&samples);
+    if !table.is_empty() { println!("{table}"); }
     Ok(rows.iter().all(|row| row.success))
 }
 

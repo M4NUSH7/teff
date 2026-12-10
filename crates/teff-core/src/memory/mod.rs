@@ -15,6 +15,7 @@ use crate::session::Prepared;
 use crate::sot::SotState;
 
 pub mod archive;
+pub mod c2;
 pub mod check;
 pub mod dig;
 mod commands;
@@ -27,6 +28,7 @@ pub mod recall;
 mod retrieve;
 mod snapshot;
 mod store;
+pub mod tiers;
 pub mod tools;
 pub mod verify;
 

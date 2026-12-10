@@ -1,7 +1,8 @@
 //! The orchestrator side of the `message` tool: redirect and stop, `wait`, and the digest (phase 15 unit 03, acceptance 7, 9, 10).
 
+#[path = "suite/loop_common/mod.rs"]
 mod loop_common;
-#[path = "subagents_kit.rs"]
+#[path = "suite/subagents_kit.rs"]
 mod kit;
 
 use std::path::{Path, PathBuf};
