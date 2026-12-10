@@ -1,6 +1,6 @@
 //! `teff doctor`.
 //!
-//! Checks binary path, PATH, layout, config, trust, RTK, leftover model files, role
+//! Checks binary path, PATH, layout, config, trust, RTK, role
 //! models, and git. Prints one line per check:
 //! `ok | warn | fail  <name>  <detail>`, exiting 1 if any check fails.
 
@@ -268,70 +268,6 @@ impl DoctorCheck for RtkCheck {
     }
 }
 
-/// Local model files from before 0.2.0: reported with their size, never deleted here.
-pub struct ModelLeftoversCheck;
-impl DoctorCheck for ModelLeftoversCheck {
-    fn name(&self) -> &'static str {
-        "models"
-    }
-
-    fn check(&self, ctx: &DoctorContext) -> Vec<CheckResult> {
-        let dir = ctx.home.models();
-        let bytes: u64 = model_leftovers(&dir).iter().map(|(_, size)| size).sum();
-        if bytes == 0 {
-            return vec![CheckResult::ok(self.name(), "no local model files")];
-        }
-        vec![CheckResult::warn(
-            self.name(),
-            format!(
-                "{} of unused local model files in {}; remove them with teff models prune",
-                format_bytes(bytes),
-                dir.display()
-            ),
-        )]
-    }
-}
-
-/// The old local model entries (`laya*`) directly under `models/`, with their sizes.
-pub(crate) fn model_leftovers(models_dir: &std::path::Path) -> Vec<(std::path::PathBuf, u64)> {
-    let mut found: Vec<_> = std::fs::read_dir(models_dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with("laya"))
-        .map(|e| (e.path(), tree_size(&e.path())))
-        .collect();
-    found.sort();
-    found
-}
-
-fn tree_size(path: &std::path::Path) -> u64 {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return 0;
-    };
-    if meta.is_dir() {
-        std::fs::read_dir(path).into_iter().flatten().flatten().map(|e| tree_size(&e.path())).sum()
-    } else {
-        meta.len()
-    }
-}
-
-pub(crate) fn format_bytes(bytes: u64) -> String {
-    const KB: u64 = 1024;
-    const MB: u64 = KB * 1024;
-    const GB: u64 = MB * 1024;
-
-    if bytes >= GB {
-        format!("{:.2} GB", bytes as f64 / GB as f64)
-    } else if bytes >= MB {
-        format!("{:.1} MB", bytes as f64 / MB as f64)
-    } else if bytes >= KB {
-        format!("{:.1} KB", bytes as f64 / KB as f64)
-    } else {
-        format!("{bytes} B")
-    }
-}
-
 pub struct RoleModelsCheck;
 impl DoctorCheck for RoleModelsCheck {
     fn name(&self) -> &'static str {
@@ -439,7 +375,6 @@ pub fn default_checks() -> Vec<Box<dyn DoctorCheck>> {
         Box::new(ConfigAndWorkflowCheck),
         Box::new(ProjectTrustCheck),
         Box::new(RtkCheck),
-        Box::new(ModelLeftoversCheck),
         Box::new(RoleModelsCheck),
         Box::new(GitCheck),
         Box::new(crate::provider_cmd::ProviderCheck),
@@ -543,28 +478,6 @@ mod role_models_tests {
     }
 }
 
-#[cfg(test)]
-mod leftovers_tests {
-    use super::*;
-
-    #[test]
-    fn leftover_laya_files_warn_with_their_size_and_name_the_prune_command() {
-        let temp = tempfile::tempdir().unwrap();
-        let home = TeffHome::at(temp.path());
-        let ctx = DoctorContext { home, launch: temp.path().to_path_buf(), deep: false };
-        let results = ModelLeftoversCheck.check(&ctx);
-        assert_eq!((results.len(), results[0].status), (1, CheckStatus::Ok));
-        let dir = ctx.home.models().join("laya-typed-decisions-fp32");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("model.onnx"), vec![0u8; 2048]).unwrap();
-        std::fs::write(ctx.home.models().join("other.txt"), vec![0u8; 4096]).unwrap();
-        let results = ModelLeftoversCheck.check(&ctx);
-        assert_eq!((results.len(), results[0].status), (1, CheckStatus::Warn));
-        assert!(results[0].detail.contains("2.0 KB"), "{}", results[0].detail);
-        assert!(results[0].detail.contains("teff models prune"), "{}", results[0].detail);
-    }
-}
-
 pub struct JudgeCheck;
 
 impl DoctorCheck for JudgeCheck {
@@ -635,10 +548,10 @@ impl JudgeCheck {
         if let Some((model, is_local)) = active {
             results.push(CheckResult::ok(self.name(), format!("{} (remote {}/{})", local.judge.as_str(), model.provider, model.model)));
             results.push(CheckResult::ok(self.name(), if is_local {
-                "local only, nothing leaves this machine".into()
+                "served from a local endpoint on this machine".into()
             } else { format!("cards leave this machine for {}/{}", model.provider, model.model) }));
         } else {
-            results.push(CheckResult::ok(self.name(), format!("{}; local only, nothing leaves this machine", local.judge.as_str())));
+            results.push(CheckResult::ok(self.name(), format!("{}; no decision source is active, rules and fallbacks answer", local.judge.as_str())));
         }
         let history = || -> Result<Option<Vec<teff_core::gate::view::judge::StoredTier>>, String> {
             if !ctx.home.library().join("index.db").is_file() { return Ok(None); }

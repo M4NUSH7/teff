@@ -191,10 +191,11 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | subagents.max | int | 3 | 1-16 | config.toml | yes (lower) | no | Most subagents running at once |
 | orchestrators.ttl | duration | "30m" | 60000-86400000 ms | config.toml | yes (lower) | no | How long a stopped orchestrator session stays reachable |
 | providers.*.base_url | string |  |  | config.toml | no | no | Endpoint of a custom provider |
-| providers.*.format | enum |  | chat_completions\|responses\|messages\|gemini | config.toml | no | no | Wire format of a custom provider |
+| providers.*.format | enum |  | chat_completions\|responses\|messages\|gemini\|decisions | config.toml | no | no | Wire format of a custom provider |
 | providers.*.key_env | string |  |  | config.toml | no | no | Name of the environment variable that holds the key |
 | providers.*.window | string |  |  | config.toml | no | no | Plan window used when no reset header arrives |
 | providers.*.rpm | int |  | 1-10000 | config.toml | no | no | Requests per minute; unset disables pacing |
+| providers.*.key_failover | bool | false | true\|false | config.toml | no | no | Switch to the next stored key of this provider when the active one is rate limited |
 | providers.*.decisions_path | string |  |  | config.toml | no | no | Path of the decisions endpoint for the typed judge |
 | providers.*.headers.* | string |  |  | config.toml | no | no | Extra request header; a credential header is masked when shown |
 | providers.*.models.*.price_input | float |  | 0-10000 | config.toml | no | no | Price per million input tokens |
@@ -213,6 +214,24 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | local.judge_unsure_high | float | 0.9 | 0-1 | config.toml | no | no | A yes/no answer with P(true) at or above this is yes |
 | local.judge_cascade | bool | true | true\|false | config.toml | no | no | An unsure judge answer goes to the reviewer model for that question |
 | local.judge_source | enum | "auto" | auto\|openrouter\|vercel\|typesafe | config.toml | no | no | Which provider serves typed decisions; auto probes in that order |
+| judge.mode | enum | "auto" | auto\|remote\|off | config.toml | yes (remote<auto<off) | no | Decision layer: auto or remote (both need consent for a source), off |
+| judge.source | enum | "auto" | auto\|google\|jev | config.toml | no | no | Which source answers: auto picks per use, or google, or jev |
+| judge.jev_gateway | enum | "auto" | auto\|openrouter\|vercel\|typesafe | config.toml | no | no | Which gateway serves Jev; auto probes in that order |
+| judge.consent.google | bool | false | true\|false | config.toml | yes (false) | no | True lets cards leave this machine for Gemini Decision |
+| judge.consent.jev | bool | false | true\|false | config.toml | yes (false) | no | True lets cards leave this machine for Jev |
+| judge.redact | string[] | [] |  | config.toml | no | no | Regular expressions removed from cards before they leave |
+| judge.timeout_ms | int | 2000 | 500-30000 | config.toml | no | no | Milliseconds one decision request may take |
+| judge.batch_timeout_ms | int | 10000 | 1000-120000 | config.toml | no | no | Milliseconds one batch request may take |
+| judge.cooldown_s | int | 60 | 0-3600 | config.toml | no | no | Seconds of pause after a source fails |
+| judge.concurrency | int | 8 | 1-32 | config.toml | no | no | Requests of one call sent at once |
+| judge.context_tokens | int | 1500 | 200-4000 | config.toml | no | no | Size of the harness context block |
+| judge.unsure_low | float | 0.3 | 0-1 | config.toml | no | no | A yes/no answer with P(true) at or below this is no |
+| judge.unsure_high | float | 0.9 | 0-1 | config.toml | no | no | A yes/no answer with P(true) at or above this is yes |
+| judge.google.unsure_low | float |  | 0-1 | config.toml | no | no | The no bound for Gemini Decision answers; unset uses judge.unsure_low |
+| judge.google.unsure_high | float |  | 0-1 | config.toml | no | no | The yes bound for Gemini Decision answers; unset uses judge.unsure_high |
+| judge.jev.unsure_low | float |  | 0-1 | config.toml | no | no | The no bound for Jev answers; unset uses judge.unsure_low |
+| judge.jev.unsure_high | float |  | 0-1 | config.toml | no | no | The yes bound for Jev answers; unset uses judge.unsure_high |
+| judge.cascade | bool | true | true\|false | config.toml | no | no | An unsure judge answer goes to the reviewer model for that question |
 | context.compact_at | float | 0.6 | 0-1 | config.toml | no | no | Share of the context window at which history is compacted |
 | context.memory_budget | int | 1500 | 0-100000 | config.toml | no | no | Tokens of memory injected per turn |
 | context.shell_output_max | int | 4000 | 200-1000000 | config.toml | no | no | Characters of shell output kept; the rest goes to blobs |

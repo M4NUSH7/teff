@@ -61,13 +61,13 @@ enum Command {
         #[command(subcommand)]
         sub: Option<cmd::config::Sub>,
     },
-    /// First-run install of models, RTK, and configuration
+    /// First-run setup of RTK and configuration
     Setup {
         /// Install from an offline folder of pre-downloaded files
         #[arg(long)]
         offline: Option<PathBuf>,
     },
-    /// Check binary, layout, config, trust, RTK, models, and git
+    /// Check binary, layout, config, trust, RTK, and git
     Doctor {
         /// Accepted, no effect (kept so existing scripts still run)
         #[arg(long)]
@@ -81,9 +81,6 @@ enum Command {
     },
     /// Remove teff installation and RTK
     Uninstall,
-    /// Prune old local model files
-    #[command(subcommand)]
-    Models(cmd::models::ModelsCommand),
     /// Manage project library registry and exports
     #[command(subcommand)]
     Projects(ProjectsCmd),
@@ -293,7 +290,6 @@ fn main() -> ExitCode {
         Some(Command::Doctor { deep }) => cmd::doctor::run(deep),
         Some(Command::Update { check }) => cmd::update::run(check),
         Some(Command::Uninstall) => cmd::uninstall::run(),
-        Some(Command::Models(cmd)) => cmd::models::run(cmd),
         Some(Command::Projects(ProjectsCmd::Open { name })) => open_project(&name, yolo),
         Some(Command::Projects(ProjectsCmd::Other(cmd))) => cmd::projects::run(cmd),
         Some(Command::Provider(cmd)) => provider_cmd::run(cmd),

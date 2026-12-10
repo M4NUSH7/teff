@@ -501,8 +501,8 @@ mod tests {
         }
 
         fn untouched(&self) -> bool {
-            self.keychain.get("openrouter").is_some()
-                && self.keychain.get("anthropic").is_some()
+            self.keychain.get("openrouter:default").is_some()
+                && self.keychain.get("anthropic:default").is_some()
                 && self.home().credentials_json().exists()
         }
 
@@ -584,8 +584,8 @@ mod tests {
         let mut events = s.command("").await;
         events.extend(s.key("y", None).await);
 
-        assert_eq!(s.keychain.get("openrouter"), None);
-        assert_eq!(s.keychain.get("anthropic"), None);
+        assert_eq!(s.keychain.get("openrouter:default"), None);
+        assert_eq!(s.keychain.get("anthropic:default"), None);
         assert!(!s.home().credentials_json().exists());
         let user = std::fs::read_to_string(s.user_config()).unwrap();
         assert!(user.contains("[providers.openrouter]") && user.contains("# my providers"), "{user}");
@@ -619,7 +619,7 @@ mod tests {
         std::fs::write(s.user_config(), "[providers.mine\n").unwrap();
         s.command("").await;
         let out = lines(&s.key("y", None).await);
-        assert_eq!(s.keychain.get("openrouter"), None);
+        assert_eq!(s.keychain.get("openrouter:default"), None);
         assert!(!std::fs::read_to_string(s.project_config()).unwrap().contains("theirs"));
         assert_eq!(out.last().unwrap(), "other projects' config files are not touched");
         s.finish().await;

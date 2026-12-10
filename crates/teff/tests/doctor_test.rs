@@ -14,36 +14,25 @@ fn doctor_on_a_healthy_installation_finds_no_model_files() {
     let setup_out = sb.setup_offline();
     assert!(setup_out.status.success(), "setup failed: {}", stderr(&setup_out));
 
-    let path_with_bin = sb.path_with_bin();
-    let out = sb.teff(&["doctor"], &[("PATH", &path_with_bin)]);
+    // Run from the sandbox home so a `.teff/` in the checkout is not discovered as the project.
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_teff"));
+    common::scrub_keys(&mut cmd);
+    let user = sb.home.path().join("user");
+    cmd.arg("doctor")
+        .current_dir(sb.home.path())
+        .env("TEFF_HOME", sb.home.path())
+        .env("HOME", &user)
+        .env("USERPROFILE", &user)
+        .env("TEFF_RTK_PINS", &sb.rtk.pins_file)
+        .env("PATH", sb.path_with_bin());
+    let out = cmd.output().expect("execute teff");
     let text = stdout(&out);
     assert!(out.status.success(), "doctor should pass on a healthy installation: {text}");
-    for name in ["binary", "layout", "config.toml", "workflow.json", "trust", "rtk", "models", "git"] {
+    for name in ["binary", "layout", "config.toml", "workflow.json", "trust", "rtk", "git"] {
         assert!(has(&text, "ok", name), "no `ok {name}` line in:\n{text}");
     }
     assert!(has(&text, "warn", "roles"), "{text}");
     assert!(!text.lines().any(|l| l.split_whitespace().nth(1) == Some("laya")), "{text}");
-}
-
-#[test]
-fn doctor_warns_with_the_size_of_leftover_model_files_and_names_the_prune_command() {
-    let sb = Sandbox::new(&[TYPED]);
-    assert!(sb.setup_offline().status.success());
-    sb.install_fixture_models(&[TYPED]);
-    let path_with_bin = sb.path_with_bin();
-    let env = [("PATH", path_with_bin.as_str())];
-
-    for args in [&["doctor"][..], &["doctor", "--deep"][..]] {
-        let out = sb.teff(args, &env);
-        let text = stdout(&out);
-        assert!(out.status.success(), "leftover files must warn, not fail: {text}");
-        let line = text
-            .lines()
-            .find(|l| l.split_whitespace().take(2).collect::<Vec<_>>() == ["warn", "models"])
-            .unwrap_or_else(|| panic!("no `warn models` line in:\n{text}"));
-        assert!(line.contains("teff models prune"), "{line}");
-        assert!(line.contains(" B ") || line.contains("KB") || line.contains("MB") || line.contains("GB"), "{line}");
-    }
 }
 
 #[test]

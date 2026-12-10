@@ -7,6 +7,7 @@ pub mod catalogue;
 pub mod decisions;
 pub mod error;
 pub mod fallback;
+pub mod gemini_decision;
 pub mod http;
 pub mod keys;
 pub mod model_list;

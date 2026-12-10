@@ -159,6 +159,7 @@ fn exactly_the_core_tables_exist() {
         "recall_meta",
         "recall_rows",
         "recall_fts",
+        "evidence",
     ]
     .into_iter()
     .map(String::from)

@@ -62,7 +62,7 @@ const DOCTOR_GROUPS: [&str; 5] = ["installation", "configuration", "providers", 
 
 fn doctor_group(check: &str) -> usize {
     match check {
-        "binary" | "layout" | "rtk" | "models" => 0,
+        "binary" | "layout" | "rtk" => 0,
         "config" | "trust" | "roles" => 1,
         c if c.starts_with("provider") => 2,
         "git" => 3,

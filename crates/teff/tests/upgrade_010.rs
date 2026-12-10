@@ -1,5 +1,5 @@
 //! Upgrade from a v0.1.0 home and project to the current binary, end to end.
-// [SOT:rel:upgrade] v0.1.0 home upgrade test: config warnings, database migration, config migrate, model leftovers
+// [SOT:rel:upgrade] v0.1.0 home upgrade test: config warnings, database migration, config migrate
 
 mod common;
 
@@ -135,24 +135,12 @@ impl Upgrade {
         Connection::open(&self.database).expect("open teff.db")
     }
 
-    fn models(&self) -> PathBuf {
-        self.home.join("models")
-    }
-
     /// `teff config` lines as `key = value`, without the source comment.
     fn effective(&self) -> Vec<String> {
         let out = self.teff(&["config"]);
         assert!(out.status.success(), "{}", stderr(&out));
         stdout(&out).lines().map(|l| l.split("  # ").next().unwrap_or(l).to_string()).collect()
     }
-}
-
-fn tree_bytes(path: &Path) -> u64 {
-    std::fs::read_dir(path)
-        .expect("read dir")
-        .flatten()
-        .map(|e| if e.file_type().expect("type").is_dir() { tree_bytes(&e.path()) } else { e.metadata().expect("meta").len() })
-        .sum()
 }
 
 #[test]
@@ -254,34 +242,4 @@ fn config_migrate_round_trips_and_keeps_the_settings() {
     assert!(!up.home.join("workflow.json").exists(), "the JSON is renamed");
     assert_eq!(std::fs::read_to_string(up.home.join("workflow.json.bak")).expect("backup"), original);
     assert_eq!(up.effective(), before, "the settings do not change");
-}
-
-#[test]
-fn doctor_reports_the_model_leftovers_and_prune_deletes_only_after_a_yes() {
-    let up = Upgrade::new(true);
-    let laya = up.models().join("laya");
-    let bytes = tree_bytes(&laya);
-    assert!(bytes > 0 && bytes < 1024, "the stubs are a few bytes: {bytes}");
-
-    let doctor = stdout(&up.teff(&["doctor"]));
-    let line = doctor
-        .lines()
-        .find(|l| l.split_whitespace().take(2).collect::<Vec<_>>() == ["warn", "models"])
-        .unwrap_or_else(|| panic!("no `warn models` line in:\n{doctor}"));
-    assert!(line.contains(&format!("{bytes} B")) && line.contains("teff models prune"), "{line}");
-
-    let declined = up.teff(&["models", "prune"]);
-    assert!(declined.status.success(), "{}", stderr(&declined));
-    assert!(stdout(&declined).contains("cancelled"), "{}", stdout(&declined));
-    assert_eq!(tree_bytes(&laya), bytes, "nothing is deleted without a yes");
-
-    let yes = up.teff(&["models", "prune", "--yes"]);
-    assert!(yes.status.success(), "{}", stderr(&yes));
-    assert!(!laya.exists(), "{}", stdout(&yes));
-    assert!(up.home.join("config.toml").exists() && up.home.join("workflow.json").exists(), "prune touches only the models");
-    let after = stdout(&up.teff(&["doctor"]));
-    assert!(
-        after.lines().any(|l| l.split_whitespace().take(2).collect::<Vec<_>>() == ["ok", "models"]),
-        "{after}"
-    );
 }

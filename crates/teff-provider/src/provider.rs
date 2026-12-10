@@ -103,7 +103,14 @@ pub struct ProviderSettings {
     pub window: Option<String>,
     /// Requests per minute; absent or zero disables request pacing.
     pub rpm: Option<u32>,
+    /// Switch to the next stored key of this provider when the active one is rate limited.
+    pub key_failover: bool,
     pub models: BTreeMap<String, ModelSettings>,
+}
+
+/// Whether the provider serves typed decisions only (format `decisions`).
+pub fn is_decisions(entry: &ProviderEntry) -> bool {
+    entry.format == WireFormat::Decisions
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]

@@ -1,0 +1,1 @@
+{"answers":{"r0q0":{"type":"noul","noul":0.83},"r0q1":{"type":"choice","probabilities":{"o000":0.1,"o001":0.1,"o002":0.8}},"r0q2":{"type":"score","probabilities":[0.05,0.85,0.1]}},"usage":{"input_tokens":1234}}

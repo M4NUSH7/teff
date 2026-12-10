@@ -42,6 +42,7 @@ pub fn format_name(format: WireFormat) -> &'static str {
         WireFormat::Responses => "responses",
         WireFormat::Messages => "messages",
         WireFormat::Gemini => "gemini",
+        WireFormat::Decisions => "decisions",
     }
 }
 

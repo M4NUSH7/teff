@@ -1,12 +1,15 @@
 //! Key lookup: the environment, then the OS keychain, then the credentials file; a refused keychain falls back to the file, announced.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Keychain service name; the account is the provider id.
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+/// Keychain service name; the account is `<provider>:<name>`.
 pub const KEYCHAIN_SERVICE: &str = "teff";
 
 /// An API key. `Debug` and `Display` never print it.
@@ -60,6 +63,26 @@ pub fn mask(s: &str) -> String {
     format!("{prefix}…{tail}")
 }
 
+/// The name of the first key stored for a provider.
+pub const DEFAULT_KEY: &str = "default";
+
+// [SOT:creds:named] A key name is 1 to 32 characters of letters, digits, `_` and `-`.
+pub fn valid_name(name: &str) -> bool {
+    (1..=32).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// The keychain account and credentials-file key of one named key: `<provider>:<name>`.
+pub fn account(provider: &str, name: &str) -> String {
+    format!("{provider}:{name}")
+}
+
+/// The 8 hex characters of the SHA-256 of a key: the only form of a key a screen may show.
+pub fn tag(key: &Secret) -> String {
+    let mut hash = Sha256::new();
+    hash.update(key.expose().as_bytes());
+    hash.finalize().iter().take(4).map(|b| format!("{b:02x}")).collect()
+}
+
 /// Where a key was found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeySource {
@@ -69,10 +92,16 @@ pub enum KeySource {
 
 /// A credential store keyed by provider id.
 pub trait KeyStore {
+    /// The active key of `provider`.
     fn get(&self, provider: &str) -> Option<String>;
+
+    /// The key of `provider` stored under `name`; a store without names has only the default one.
+    fn get_named(&self, provider: &str, name: &str) -> Option<String> {
+        if name == DEFAULT_KEY { self.get(provider) } else { None }
+    }
 }
 
-/// The OS keychain through `keyring` (service `teff`, account `<provider id>`).
+/// The OS keychain through `keyring` (service `teff`); `get` takes the account as it is.
 pub struct OsKeychain;
 
 impl KeyStore for OsKeychain {
@@ -108,36 +137,63 @@ impl Stored {
     }
 }
 
+/// What a store without named keys answers for any other name.
+const NO_NAMES: &str = "named keys are not supported by this store";
+
 /// A credential store teff can write: keychain first, then a file.
 pub trait KeyVault: KeyStore {
+    /// Writes the active key of `provider`.
     fn set(&self, provider: &str, key: &Secret) -> Result<Stored, String>;
-    /// Removes the key of `provider`; `false` when there was none.
+    /// Removes every key of `provider`; `false` when there was none.
     fn delete(&self, provider: &str) -> Result<bool, String>;
     /// The ids that hold a key in the credentials file (a keychain cannot be listed).
     fn stored_ids(&self) -> Vec<String>;
+
+    fn set_named(&self, provider: &str, name: &str, key: &Secret) -> Result<Stored, String> {
+        if name == DEFAULT_KEY { self.set(provider, key) } else { Err(NO_NAMES.to_string()) }
+    }
+
+    /// Removes one named key; `false` when there was none.
+    fn delete_named(&self, provider: &str, name: &str) -> Result<bool, String> {
+        if name == DEFAULT_KEY { self.delete(provider) } else { Err(NO_NAMES.to_string()) }
+    }
+
+    /// The key names of `provider` in insertion order.
+    fn names(&self, provider: &str) -> Vec<String> {
+        self.get(provider).map(|_| DEFAULT_KEY.to_string()).into_iter().collect()
+    }
+
+    /// The name of the active key of `provider`.
+    fn active(&self, _provider: &str) -> String {
+        DEFAULT_KEY.to_string()
+    }
+
+    fn set_active(&self, _provider: &str, name: &str) -> Result<(), String> {
+        if name == DEFAULT_KEY { Ok(()) } else { Err(NO_NAMES.to_string()) }
+    }
 }
 
 /// The keychain half of [`OsVault`]: the OS one in production, a fake in tests.
 pub trait KeychainBackend: Send + Sync {
-    fn get(&self, provider: &str) -> Option<String>;
-    fn set(&self, provider: &str, key: &str) -> Result<(), String>;
+    fn get(&self, account: &str) -> Option<String>;
+    fn set(&self, account: &str, key: &str) -> Result<(), String>;
     /// `false` when there was no entry.
-    fn delete(&self, provider: &str) -> Result<bool, String>;
+    fn delete(&self, account: &str) -> Result<bool, String>;
 }
 
 impl KeychainBackend for OsKeychain {
-    fn get(&self, provider: &str) -> Option<String> {
-        KeyStore::get(self, provider)
+    fn get(&self, account: &str) -> Option<String> {
+        KeyStore::get(self, account)
     }
 
-    fn set(&self, provider: &str, key: &str) -> Result<(), String> {
-        keyring::Entry::new(KEYCHAIN_SERVICE, provider)
+    fn set(&self, account: &str, key: &str) -> Result<(), String> {
+        keyring::Entry::new(KEYCHAIN_SERVICE, account)
             .and_then(|entry| entry.set_password(key))
             .map_err(|e| format!("keychain: {e}"))
     }
 
-    fn delete(&self, provider: &str) -> Result<bool, String> {
-        match keyring::Entry::new(KEYCHAIN_SERVICE, provider)
+    fn delete(&self, account: &str) -> Result<bool, String> {
+        match keyring::Entry::new(KEYCHAIN_SERVICE, account)
             .and_then(|entry| entry.delete_credential())
         {
             Ok(()) => Ok(true),
@@ -148,7 +204,7 @@ impl KeychainBackend for OsKeychain {
 }
 
 /// The OS keychain with a credentials file beside it.
-// [SOT:creds:vault] keychain first, announced file fallback, one key per provider id.
+// [SOT:creds:vault] keychain first, announced file fallback, named keys per provider id.
 pub struct OsVault {
     file: PathBuf,
     keychain: Box<dyn KeychainBackend>,
@@ -159,6 +215,19 @@ const TEFF_HOME: &str = "TEFF_HOME";
 
 /// Distinguishes the temp files of two writes in one process.
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// The most names one provider holds.
+const MAX_KEYS: usize = 16;
+
+/// One provider in `key-names.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct ProviderNames {
+    active: String,
+    names: Vec<String>,
+}
+
+/// `key-names.json`: provider id to its key names.
+type Index = BTreeMap<String, ProviderNames>;
 
 impl OsVault {
     pub fn new(file: PathBuf) -> Self {
@@ -184,6 +253,112 @@ impl OsVault {
     /// The credentials file.
     pub fn file(&self) -> &Path {
         &self.file
+    }
+
+    // [SOT:creds:index] `key-names.json` beside the credentials file: names and the active name, no key.
+    pub fn names_file(&self) -> PathBuf {
+        self.file.with_file_name("key-names.json")
+    }
+
+    /// The index; missing is empty, unreadable or malformed is an error and never overwritten.
+    fn read_index(&self) -> Result<Index, String> {
+        let path = self.names_file();
+        match std::fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str(&text)
+                .map_err(|_| format!("{} is not a list of key names; fix or remove it", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Index::new()),
+            Err(e) => Err(format!("reading {}: {}", path.display(), e.kind())),
+        }
+    }
+
+    /// Writes the index through a temp file and a rename; removes the file when it is empty.
+    fn write_index(&self, index: &Index) -> Result<(), String> {
+        let path = self.names_file();
+        let fail = |e: std::io::Error| format!("writing {}: {}", path.display(), e.kind());
+        if index.is_empty() {
+            return match std::fs::remove_file(&path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(fail(e)),
+            };
+        }
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir).map_err(fail)?;
+        }
+        let body = serde_json::to_string_pretty(index).map_err(|e| format!("encoding the key names: {e}"))?;
+        let temp = path.with_extension(format!("tmp-{}-{}", std::process::id(), TEMP_SEQ.fetch_add(1, Ordering::Relaxed)));
+        let written = std::fs::write(&temp, format!("{body}\n")).and_then(|()| std::fs::rename(&temp, &path));
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&temp);
+            return Err(fail(e));
+        }
+        Ok(())
+    }
+
+    /// Drops the names of `provider` that are `gone` from the index; `true` when one was listed.
+    fn unlist(&self, mut index: Index, provider: &str, gone: impl Fn(&str) -> bool) -> Result<bool, String> {
+        let Some(mut listed) = index.remove(provider) else {
+            return Ok(false);
+        };
+        let before = listed.names.len();
+        listed.names.retain(|n| !gone(n));
+        if listed.names.len() == before {
+            return Ok(false);
+        }
+        if let Some(first) = listed.names.first() {
+            if !listed.names.contains(&listed.active) {
+                listed.active = first.clone();
+            }
+            index.insert(provider.to_string(), listed);
+        }
+        self.write_index(&index).map(|()| true)
+    }
+
+    // [SOT:creds:legacy] Reads the pre-named account `<provider>` in the keychain and the file.
+    pub fn legacy_get(&self, provider: &str) -> Option<String> {
+        self.read_account(provider)
+    }
+
+    /// Removes the pre-named account `<provider>`; `false` when there was none.
+    pub fn legacy_delete(&self, provider: &str) -> Result<bool, String> {
+        self.remove_account(provider)
+    }
+
+    /// The key of one account: the keychain, then the file.
+    fn read_account(&self, account: &str) -> Option<String> {
+        self.keychain.get(account).or_else(|| self.read_file().ok()?.remove(account))
+    }
+
+    /// Stores `key` under one account: the keychain, else the file.
+    fn write_account(&self, account: &str, key: &str) -> Result<Stored, String> {
+        let refused = match self.keychain.set(account, key) {
+            Ok(()) => return Ok(Stored::Keychain),
+            Err(e) => e,
+        };
+        let mut keys = self.read_file().map_err(|e| format!("{refused}; {e}"))?;
+        keys.insert(account.to_string(), key.to_string());
+        self.write_file(&keys).map_err(|e| format!("{refused}; {e}"))?;
+        Ok(Stored::File(self.file.clone()))
+    }
+
+    /// Removes one account from the keychain and the file; `false` when neither had it.
+    fn remove_account(&self, account: &str) -> Result<bool, String> {
+        let keychain = self.keychain.delete(account);
+        let file = self.read_file().and_then(|mut keys| {
+            if keys.remove(account).is_none() {
+                return Ok(false);
+            }
+            self.write_file(&keys).map(|()| true)
+        });
+        match (keychain, file) {
+            (Ok(a), Ok(b)) => Ok(a || b),
+            // A file that cannot be read matters only when the keychain had nothing to remove.
+            (Ok(true), Err(_)) => Ok(true),
+            (Ok(false), Err(e)) | (Err(_), Err(e)) => Err(e),
+            // A keychain error is an error only while the key is still in the keychain.
+            (Err(e), Ok(_)) if self.keychain.get(account).is_some() => Err(e),
+            (Err(_), Ok(removed)) => Ok(removed),
+        }
     }
 
     /// The keys in the file; missing is empty, unreadable or malformed is an error and never overwritten.
@@ -249,49 +424,122 @@ impl fmt::Debug for OsVault {
 
 impl KeyStore for OsVault {
     fn get(&self, provider: &str) -> Option<String> {
-        self.keychain
-            .get(provider)
-            .or_else(|| self.read_file().ok()?.remove(provider))
+        // A damaged index gives no key: falling back to `default` could use another account's key.
+        let listed = self.read_index().ok()?.remove(provider);
+        self.get_named(provider, &listed.map_or_else(|| DEFAULT_KEY.to_string(), |l| l.active))
+    }
+
+    fn get_named(&self, provider: &str, name: &str) -> Option<String> {
+        self.read_account(&account(provider, name))
     }
 }
 
 impl KeyVault for OsVault {
     fn set(&self, provider: &str, key: &Secret) -> Result<Stored, String> {
-        let key = key.expose().trim();
-        if key.is_empty() {
-            return Err("the key is empty".to_string());
-        }
-        let refused = match self.keychain.set(provider, key) {
-            Ok(()) => return Ok(Stored::Keychain),
-            Err(e) => e,
-        };
-        let mut keys = self.read_file().map_err(|e| format!("{refused}; {e}"))?;
-        keys.insert(provider.to_string(), key.to_string());
-        self.write_file(&keys).map_err(|e| format!("{refused}; {e}"))?;
-        Ok(Stored::File(self.file.clone()))
+        self.set_named(provider, &self.active(provider), key)
     }
 
     fn delete(&self, provider: &str) -> Result<bool, String> {
-        let keychain = self.keychain.delete(provider);
-        let file = self.read_file().and_then(|mut keys| {
-            if keys.remove(provider).is_none() {
-                return Ok(false);
+        let index = self.read_index();
+        let mut names = BTreeSet::from([DEFAULT_KEY.to_string()]);
+        if let Some(listed) = index.as_ref().ok().and_then(|i| i.get(provider)) {
+            names.extend(listed.names.iter().cloned());
+        }
+        if let Ok(keys) = self.read_file() {
+            let prefix = account(provider, "");
+            names.extend(keys.keys().filter_map(|k| k.strip_prefix(&prefix)).map(str::to_string));
+        }
+        let (mut removed, mut failed, mut kept) = (false, None, BTreeSet::new());
+        for name in names {
+            match self.remove_account(&account(provider, &name)) {
+                Ok(gone) => removed |= gone,
+                Err(e) => {
+                    failed = Some(e);
+                    kept.insert(name);
+                }
             }
-            self.write_file(&keys).map(|()| true)
-        });
-        match (keychain, file) {
-            (Ok(a), Ok(b)) => Ok(a || b),
-            // A file that cannot be read matters only when the keychain had nothing to remove.
-            (Ok(true), Err(_)) => Ok(true),
-            (Ok(false), Err(e)) | (Err(_), Err(e)) => Err(e),
-            // A keychain error is an error only while the key is still in the keychain.
-            (Err(e), Ok(_)) if self.keychain.get(provider).is_some() => Err(e),
-            (Err(_), Ok(removed)) => Ok(removed),
+        }
+        // The pre-named key goes too, or a later migration would bring it back.
+        match self.legacy_delete(provider) {
+            Ok(gone) => removed |= gone,
+            Err(e) => failed = Some(e),
+        }
+        // A name whose key could not be removed stays listed, so it can be removed later.
+        let unlisted = index.and_then(|i| self.unlist(i, provider, |n| !kept.contains(n)));
+        match failed {
+            Some(e) => Err(e),
+            None => Ok(unlisted? || removed),
         }
     }
 
     fn stored_ids(&self) -> Vec<String> {
-        self.read_file().map(|keys| keys.into_keys().collect()).unwrap_or_default()
+        let Ok(keys) = self.read_file() else {
+            return Vec::new();
+        };
+        let ids: BTreeSet<String> = keys
+            .into_keys()
+            .map(|k| k.split_once(':').map(|(id, _)| id.to_string()).unwrap_or(k))
+            .collect();
+        ids.into_iter().collect()
+    }
+
+    fn set_named(&self, provider: &str, name: &str, key: &Secret) -> Result<Stored, String> {
+        if !valid_name(name) {
+            return Err("invalid key name".to_string());
+        }
+        let key = key.expose().trim();
+        if key.is_empty() {
+            return Err("the key is empty".to_string());
+        }
+        let mut index = self.read_index()?;
+        let listed = index
+            .entry(provider.to_string())
+            .or_insert_with(|| ProviderNames { active: DEFAULT_KEY.to_string(), names: Vec::new() });
+        // The first key of a provider is the default one, whatever name was asked for.
+        let name = if listed.names.is_empty() { DEFAULT_KEY } else { name };
+        let new = !listed.names.iter().any(|n| n == name);
+        if new && listed.names.len() >= MAX_KEYS {
+            return Err(format!("at most {MAX_KEYS} keys per provider"));
+        }
+        let stored = self.write_account(&account(provider, name), key)?;
+        if new {
+            if listed.names.is_empty() {
+                listed.active = name.to_string();
+            }
+            listed.names.push(name.to_string());
+            if let Err(e) = self.write_index(&index) {
+                let _ = self.remove_account(&account(provider, name));
+                return Err(e);
+            }
+        }
+        Ok(stored)
+    }
+
+    fn delete_named(&self, provider: &str, name: &str) -> Result<bool, String> {
+        let index = self.read_index()?;
+        let removed = self.remove_account(&account(provider, name))?;
+        let listed = self.unlist(index, provider, |n| n == name)?;
+        Ok(removed || listed)
+    }
+
+    fn names(&self, provider: &str) -> Vec<String> {
+        let listed = self.read_index().ok().and_then(|mut i| i.remove(provider));
+        listed.map(|l| l.names).unwrap_or_default()
+    }
+
+    fn active(&self, provider: &str) -> String {
+        let listed = self.read_index().ok().and_then(|mut i| i.remove(provider));
+        listed.map_or_else(|| DEFAULT_KEY.to_string(), |l| l.active)
+    }
+
+    fn set_active(&self, provider: &str, name: &str) -> Result<(), String> {
+        let mut index = self.read_index()?;
+        let listed = index
+            .get_mut(provider)
+            .filter(|l| l.names.iter().any(|n| n == name))
+            .ok_or_else(|| format!("no key named {name}"))?;
+        listed.active = name.to_string();
+        self.write_index(&index)
     }
 }
 
@@ -312,6 +560,26 @@ pub fn lookup_with(
     env: &dyn Fn(&str) -> Option<String>,
     store: &dyn KeyStore,
 ) -> Option<(Secret, KeySource)> {
+    env_or_stored(env_vars, env, || store.get(provider))
+}
+
+/// [`lookup_with`] for the key stored under `name`.
+pub fn lookup_named_with(
+    provider: &str,
+    name: &str,
+    env_vars: &[String],
+    env: &dyn Fn(&str) -> Option<String>,
+    store: &dyn KeyStore,
+) -> Option<(Secret, KeySource)> {
+    env_or_stored(env_vars, env, || store.get_named(provider, name))
+}
+
+/// The first variable of `env_vars` with a value, else what the store holds.
+fn env_or_stored(
+    env_vars: &[String],
+    env: &dyn Fn(&str) -> Option<String>,
+    stored: impl FnOnce() -> Option<String>,
+) -> Option<(Secret, KeySource)> {
     for name in env_vars {
         if let Some(value) = env(name).filter(|v| !v.trim().is_empty()) {
             return Some((
@@ -320,8 +588,7 @@ pub fn lookup_with(
             ));
         }
     }
-    store
-        .get(provider)
+    stored()
         .filter(|v| !v.trim().is_empty())
         .map(|v| (Secret(v.trim().to_string()), KeySource::Keychain))
 }
@@ -391,13 +658,15 @@ mod tests {
     #[test]
     #[ignore = "writes to the OS keychain"]
     fn keychain_round_trip() {
-        let vault = OsVault::new(std::env::temp_dir().join("teff-vault-unused.json"));
-        let account = format!("teff-probe-test-{}", std::process::id());
-        assert_eq!(vault.set(&account, &Secret::new("value-1")), Ok(Stored::Keychain));
-        assert_eq!(KeyStore::get(&OsKeychain, &account).as_deref(), Some("value-1"));
-        assert_eq!(vault.delete(&account), Ok(true));
-        assert_eq!(KeyStore::get(&OsKeychain, &account), None);
-        assert_eq!(vault.delete(&account), Ok(false));
+        let scratch = Scratch::new();
+        let vault = OsVault::new(scratch.file());
+        let id = format!("teff-probe-test-{}", std::process::id());
+        let entry = account(&id, DEFAULT_KEY);
+        assert_eq!(vault.set(&id, &Secret::new("value-1")), Ok(Stored::Keychain));
+        assert_eq!(KeyStore::get(&OsKeychain, &entry).as_deref(), Some("value-1"));
+        assert_eq!(vault.delete(&id), Ok(true));
+        assert_eq!(KeyStore::get(&OsKeychain, &entry), None);
+        assert_eq!(vault.delete(&id), Ok(false));
     }
 
     #[test]
@@ -481,7 +750,7 @@ mod tests {
         let (vault, keychain) = vault(&scratch, false);
         assert_eq!(vault.set("openrouter", &Secret::new(KEY)), Ok(Stored::Keychain));
         assert!(!scratch.file().exists());
-        assert_eq!(keychain.get("openrouter").as_deref(), Some(KEY));
+        assert_eq!(keychain.get("openrouter:default").as_deref(), Some(KEY));
         assert_eq!(KeyStore::get(&vault, "openrouter").as_deref(), Some(KEY));
     }
 
@@ -492,14 +761,14 @@ mod tests {
         let stored = vault.set("openrouter", &Secret::new(format!("  {KEY}\n"))).unwrap();
         assert_eq!(stored, Stored::File(scratch.file()));
         assert!(stored.describe().contains(&scratch.file().display().to_string()));
-        assert_eq!(keychain.get("openrouter"), None);
+        assert_eq!(keychain.get("openrouter:default"), None);
         let on_disk: BTreeMap<String, String> =
             serde_json::from_str(&std::fs::read_to_string(scratch.file()).unwrap()).unwrap();
-        assert_eq!(on_disk, BTreeMap::from([("openrouter".to_string(), KEY.to_string())]));
+        assert_eq!(on_disk, BTreeMap::from([("openrouter:default".to_string(), KEY.to_string())]));
         assert_eq!(KeyStore::get(&vault, "openrouter").as_deref(), Some(KEY));
         assert_eq!(vault.stored_ids(), ["openrouter"]);
         let leftovers: Vec<_> = std::fs::read_dir(scratch.file().parent().unwrap()).unwrap().collect();
-        assert_eq!(leftovers.len(), 1, "no temp file stays behind");
+        assert_eq!(leftovers.len(), 2, "the keys and their names, no temp file");
     }
 
     #[cfg(unix)]
@@ -523,7 +792,7 @@ mod tests {
         file_vault.set("p", &Secret::new("from-file-0123456789")).unwrap();
         let (vault, keychain) = vault(&scratch, false);
         assert_eq!(KeyStore::get(&vault, "p").as_deref(), Some("from-file-0123456789"));
-        keychain.set("p", "from-keychain-0123456789").unwrap();
+        keychain.set("p:default", "from-keychain-0123456789").unwrap();
         assert_eq!(KeyStore::get(&vault, "p").as_deref(), Some("from-keychain-0123456789"));
     }
 
@@ -534,9 +803,9 @@ mod tests {
         file_vault.set("a", &Secret::new(KEY)).unwrap();
         file_vault.set("b", &Secret::new(KEY)).unwrap();
         let (vault, keychain) = vault(&scratch, false);
-        keychain.set("a", KEY).unwrap();
+        keychain.set("a:default", KEY).unwrap();
         assert_eq!(vault.delete("a"), Ok(true));
-        assert_eq!(keychain.get("a"), None);
+        assert_eq!(keychain.get("a:default"), None);
         assert_eq!(vault.stored_ids(), ["b"], "the file copy of a went too");
         assert_eq!(vault.delete("a"), Ok(false));
         assert_eq!(vault.delete("b"), Ok(true));
@@ -555,7 +824,7 @@ mod tests {
         assert!(vault.stored_ids().is_empty());
         assert_eq!(vault.delete("a"), Ok(false), "no keychain service and no file entry: nothing to remove");
         // A key that is still in the keychain after a failed delete is an error.
-        keychain.keys.lock().unwrap().insert("k".into(), KEY.into());
+        keychain.keys.lock().unwrap().insert("k:default".into(), KEY.into());
         assert!(vault.delete("k").is_err());
     }
 
@@ -580,7 +849,7 @@ mod tests {
         let scratch = Scratch::new();
         let (vault, keychain) = vault(&scratch, false);
         assert!(vault.set("a", &Secret::new("  \n")).is_err());
-        assert_eq!(keychain.get("a"), None);
+        assert_eq!(keychain.get("a:default"), None);
         assert!(!scratch.file().exists());
     }
 
@@ -614,6 +883,29 @@ mod tests {
         assert_eq!((secret.expose(), source), (KEY, KeySource::Keychain));
         let env = |_: &str| Some("from-env".to_string());
         assert_eq!(lookup_with("p", &vars(&["P_API_KEY"]), &env, &vault).unwrap().0.expose(), "from-env");
+    }
+
+    #[test]
+    fn delete_takes_the_pre_named_key_and_every_file_name() {
+        let scratch = Scratch::new();
+        std::fs::create_dir_all(scratch.file().parent().unwrap()).unwrap();
+        std::fs::write(scratch.file(), r#"{"p": "old", "p:lost": "unlisted", "q": "old", "q:default": "new"}"#).unwrap();
+        let (vault, keychain) = vault(&scratch, false);
+        keychain.set("p", KEY).unwrap();
+        assert_eq!(vault.stored_ids(), ["p", "q"], "each id once");
+        assert_eq!(vault.delete("p"), Ok(true));
+        assert_eq!(keychain.get("p"), None);
+        assert_eq!(vault.stored_ids(), ["q"]);
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_removed_stays_listed() {
+        let scratch = Scratch::new();
+        let keychain = FakeKeychain { fail_delete: true, ..Default::default() };
+        let vault = OsVault::with_keychain(scratch.file(), Box::new(keychain.clone()));
+        vault.set("p", &Secret::new(KEY)).unwrap();
+        assert!(vault.delete("p").is_err());
+        assert_eq!(vault.names("p"), ["default"]);
     }
 
     #[test]

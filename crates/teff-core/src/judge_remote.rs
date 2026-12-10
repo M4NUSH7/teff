@@ -3,26 +3,22 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use futures_util::{StreamExt, stream};
-use teff_gate::judge::{Judge, JudgeError, JudgeReply, JudgeRequest, JudgeUsage, Limits, Tier};
-use teff_gate::labels::{answer_from_probabilities, labels_for, probabilities_from_labels};
+use teff_gate::judge::{Judge, JudgeError, JudgeReply, JudgeRequest, Limits, Tier};
+use teff_gate::labels::{answer_from_probabilities, labels_for};
 use teff_gate::protocol::{Answer, Kind};
-use teff_provider::catalogue::{self, Catalogue, Price};
-use teff_provider::decisions::{
-    DecisionsClient, DecisionsData, DecisionsRequest, DecisionsResponse, WireAnswer, WireKind,
-    WireQuestion, resolve_url,
-};
-use teff_provider::{ProviderEntry, ProviderError, Registry, Secret};
+use teff_provider::catalogue::{self, Catalogue};
+use teff_provider::decisions::{DecisionsData, DecisionsRequest, WireKind, WireQuestion, resolve_url};
+use teff_provider::{ProviderEntry, Registry, Secret};
 use tokio::runtime::Handle;
 
 use crate::config::{Settings, TeffHome};
+use crate::judge_transport::{DecisionTransport, JevTransport, TransportError};
 
 struct Model {
-    entry: ProviderEntry,
-    rpm: Option<u32>,
+    entry: Option<ProviderEntry>,
+    transport: Arc<dyn DecisionTransport>,
     id: String,
-    url: String,
-    key: Option<Secret>,
-    price: Option<Price>,
+    has_key: bool,
     cooldown: Mutex<Cooldown>,
 }
 
@@ -38,7 +34,6 @@ pub const MALFORMED_WARNING: &str = "judge remote: malformed reply";
 // [SOT:judge:remote] The remote tier bridges synchronous asks to at most four concurrent cards.
 pub struct RemoteJudge {
     models: Vec<Model>,
-    client: DecisionsClient,
     handle: Handle,
     cooldown: Duration,
     timeout: Duration,
@@ -82,10 +77,10 @@ impl RemoteJudge {
             let Some(entry) = registry.provider(&model.provider) else {
                 continue;
             };
-            if models
-                .iter()
-                .any(|m: &Model| m.entry.id == model.provider && m.id == model.model)
-            {
+            if models.iter().any(|m: &Model| {
+                m.id == model.model
+                    && m.entry.as_ref().is_some_and(|e| e.id == model.provider)
+            }) {
                 continue;
             }
             let cat_model = catalogue
@@ -100,22 +95,52 @@ impl RemoteJudge {
                         .and_then(|s| s.decisions_path.as_deref())
                 });
             let served = entry.model_or_default(&model.model);
+            let secret = key(entry);
+            let has_key = secret.is_some();
+            let url = resolve_url(entry.base_for(&served), path, &data, &entry.id);
+            let rpm = s.config.providers.get(&entry.id).and_then(|s| s.rpm);
+            let transport =
+                JevTransport::new(entry.clone(), secret, url, model.model.clone(), served.price, rpm)
+                    .ok()?;
             models.push(Model {
-                url: resolve_url(entry.base_for(&served), path, &data, &entry.id),
-                key: key(entry),
-                price: served.price,
-                rpm: s.config.providers.get(&entry.id).and_then(|s| s.rpm),
-                entry: entry.clone(),
+                entry: Some(entry.clone()),
+                transport: Arc::new(transport),
                 id: model.model.clone(),
+                has_key,
                 cooldown: Mutex::new(Cooldown::default()),
             });
         }
+        Some(Self::with_models(s, handle, models))
+    }
+
+    /// A judge over the given transports, tried in order; `None` when there are none.
+    pub fn from_transports(
+        s: &Settings,
+        handle: Handle,
+        transports: Vec<Arc<dyn DecisionTransport>>,
+    ) -> Option<Self> {
+        if transports.is_empty() {
+            return None;
+        }
+        let models = transports
+            .into_iter()
+            .map(|transport| Model {
+                id: transport.model().to_string(),
+                entry: None,
+                transport,
+                has_key: true,
+                cooldown: Mutex::new(Cooldown::default()),
+            })
+            .collect();
+        Some(Self::with_models(s, handle, models))
+    }
+
+    fn with_models(s: &Settings, handle: Handle, models: Vec<Model>) -> Self {
         let local = &s.config.local;
         let (band, band_fallback) = unsure_band(local.judge_unsure_low, local.judge_unsure_high);
-        Some(Self {
+        Self {
             models,
             handle,
-            client: DecisionsClient::new(Duration::from_millis(local.judge_timeout_ms)).ok()?,
             cooldown: Duration::from_secs(local.judge_cooldown_s.min(600)),
             timeout: Duration::from_millis(local.judge_timeout_ms),
             band,
@@ -127,7 +152,7 @@ impl RemoteJudge {
             warned: AtomicBool::new(false),
             band_warned: AtomicBool::new(false),
             warning: Arc::new(|message| eprintln!("{message}")),
-        })
+        }
     }
 
     async fn ask(&self, req: &JudgeRequest<'_>) -> Result<JudgeReply, JudgeError> {
@@ -143,88 +168,76 @@ impl RemoteJudge {
                     continue;
                 }
             }
-            if model.key.is_none() && !model.entry.local {
+            if !model.has_key && model.entry.as_ref().is_some_and(|entry| !entry.local) {
                 self.cool(model, JudgeError::Unavailable("no key"), None);
                 last = Some(JudgeError::Unavailable("no key"));
                 continue;
             }
-            let wire = build_request(&model.id, req);
-            // [SOT:judge:pace-bound] The pace wait lasts at most the rest of the ask's timeout; past it nothing is sent and no slot is taken.
+            let start = Instant::now();
             let left = self.timeout.saturating_sub(began.elapsed());
-            if tokio::time::timeout(left, teff_provider::pace::wait(&model.entry.id, model.rpm)).await.is_err() {
+            if left.is_zero() {
                 return Err(JudgeError::Timeout);
             }
-            let start = Instant::now();
-            let (result, reset) = self
-                .client
-                .decide_with_reset(&model.entry, model.key.as_ref(), &model.url, &wire)
-                .await;
-            let reply = match result {
+            // [SOT:judge:pace-bound] The transport bounds its pace wait by the rest of the ask's timeout; past it nothing is sent and no slot is taken.
+            let reply = match model.transport.send(std::slice::from_ref(req), left).await {
                 Ok(reply) => reply,
-                Err(ProviderError::Decode { .. }) => DecisionsResponse {
-                    model: model.id.clone(),
-                    answers: Default::default(),
-                    usage: None,
-                },
                 Err(error) => {
-                    let error = match error {
-                        ProviderError::Auth => JudgeError::Auth,
-                        ProviderError::RateLimited { .. }
-                        | ProviderError::QuotaExhausted { .. } => JudgeError::RateLimited,
-                        ProviderError::Server { .. } => JudgeError::Server,
-                        ProviderError::Network { detail } if detail == "timeout" => {
-                            JudgeError::Timeout
+                    let (error, retry_after) = match error {
+                        TransportError::Auth => (JudgeError::Auth, None),
+                        TransportError::RateLimited { retry_after } => {
+                            (JudgeError::RateLimited, retry_after)
                         }
-                        _ => JudgeError::Unavailable("connection"),
+                        TransportError::Server { .. } => (JudgeError::Server, None),
+                        TransportError::Timeout => (JudgeError::Timeout, None),
+                        TransportError::LimitExceeded { .. }
+                        | TransportError::Blocked { .. }
+                        | TransportError::Malformed
+                        | TransportError::Unavailable(_) => {
+                            (JudgeError::Unavailable("connection"), None)
+                        }
                     };
-                    self.cool(model, error, reset);
+                    self.cool(model, error, retry_after.map(|d| SystemTime::now() + d));
                     last = Some(error);
                     continue;
                 }
             };
             let checkpoint = if reply.model.is_empty() {
-                &model.id
+                model.transport.model()
             } else {
                 &reply.model
             };
+            let checkpoint = checkpoint.to_string();
             let mut malformed = false;
             let answers = req
                 .questions
                 .iter()
                 .enumerate()
                 .map(|(i, q)| {
-                    let p = match (q.kind, reply.answers.get(&format!("q{i}"))) {
-                        (Kind::Noul, Some(WireAnswer::Noul(p))) if p.is_finite() => {
-                            Some(vec![p.clamp(0.0, 1.0)])
-                        }
-                        (Kind::Choice | Kind::Score, Some(WireAnswer::Labelled(p))) => {
-                            probabilities_from_labels(q, p).ok()
-                        }
-                        _ => None,
-                    };
+                    let p = reply
+                        .answers
+                        .first()
+                        .and_then(|answers| answers.get(i))
+                        .cloned()
+                        .flatten();
                     if p.is_none() {
                         malformed = true;
                     }
-                    answer_from_probabilities(q, p.unwrap_or_default(), self.band, checkpoint)
+                    answer_from_probabilities(q, p.unwrap_or_default(), self.band, &checkpoint)
                 })
                 .collect::<Vec<Answer>>();
             if malformed && !self.warned.swap(true, Ordering::Relaxed) {
                 (self.warning)(MALFORMED_WARNING);
             }
-            let usage = reply.usage.map(|u| JudgeUsage {
-                input_tokens: u.input_tokens,
-                output_tokens: u.output_tokens,
-                cost_usd: u.cost.or_else(|| {
-                    model
-                        .price
-                        .and_then(|p| teff_provider::provider::cost(&p, &u.usage()))
-                }),
-            });
+            let provider = model
+                .entry
+                .as_ref()
+                .map(|entry| entry.id.clone())
+                .unwrap_or_else(|| model.transport.source().as_str().to_string());
             return Ok(JudgeReply {
                 answers,
-                usage,
-                provider: model.entry.id.clone(),
-                model: checkpoint.clone(),
+                usage: reply.usage,
+                provider,
+                model: checkpoint,
                 latency_ms: start.elapsed().as_millis() as u64,
             });
         }
@@ -317,13 +330,20 @@ impl Judge for RemoteJudge {
         let now = Instant::now();
         self.models.iter().any(|m| {
             let cooldown = m.cooldown.lock().unwrap_or_else(|p| p.into_inner());
-            !cooldown.auth && !cooldown.until.is_some_and(|until| until > now) && (m.key.is_some() || m.entry.local)
+            !cooldown.auth
+                && !cooldown.until.is_some_and(|until| until > now)
+                && (m.has_key || m.entry.as_ref().is_some_and(|entry| entry.local))
         })
     }
     fn describe(&self) -> Option<(String, String)> {
-        self.models
-            .first()
-            .map(|m| (m.entry.id.clone(), m.id.clone()))
+        self.models.first().map(|m| {
+            let provider = m
+                .entry
+                .as_ref()
+                .map(|entry| entry.id.clone())
+                .unwrap_or_else(|| m.transport.source().as_str().to_string());
+            (provider, m.id.clone())
+        })
     }
     fn ask_batch(&self, reqs: &[JudgeRequest<'_>]) -> Vec<Result<JudgeReply, JudgeError>> {
         let run = || {

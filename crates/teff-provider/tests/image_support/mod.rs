@@ -68,6 +68,7 @@ pub fn content(format: WireFormat) -> Value {
         }
         WireFormat::Responses => json!({"type": "input_image", "image_url": url(kind)}),
         WireFormat::Gemini => json!({"inlineData": {"mimeType": kind.mime(), "data": b64(kind)}}),
+        WireFormat::Decisions => unreachable!("a decisions provider has no image content"),
     };
     let text = |text| match format {
         WireFormat::Responses => json!({"type": "input_text", "text": text}),

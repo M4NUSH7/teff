@@ -24,6 +24,8 @@ pub struct Config {
     #[serde(with = "providers_serde")]
     pub providers: BTreeMap<String, Provider>,
     pub local: Local,
+    /// `[judge]`: the decision layer; replaces `[local]` when that section is removed.
+    pub judge: JudgeConfig,
     pub context: Context,
     pub memory: MemoryConfig,
     pub plan: PlanConfig,
@@ -282,6 +284,72 @@ impl Default for Local {
             judge_source: "auto".to_string(),
         }
     }
+}
+
+// [SOT:judge:config] The decision layer: which sources may answer, what may leave the machine, and the limits.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct JudgeConfig {
+    pub mode: JudgeMode,
+    /// `auto`, `google` or `jev`.
+    pub source: String,
+    /// Which gateway serves Jev: `auto`, `openrouter`, `vercel` or `typesafe`.
+    pub jev_gateway: String,
+    pub consent: JudgeConsent,
+    /// Regular expressions removed from cards before they leave the machine.
+    pub redact: Vec<String>,
+    pub timeout_ms: u64,
+    pub batch_timeout_ms: u64,
+    pub cooldown_s: u64,
+    pub concurrency: u32,
+    pub context_tokens: u32,
+    pub unsure_low: f64,
+    pub unsure_high: f64,
+    pub cascade: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub google: Option<SourceBand>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jev: Option<SourceBand>,
+}
+
+impl Default for JudgeConfig {
+    fn default() -> Self {
+        Self {
+            mode: JudgeMode::Auto,
+            source: "auto".to_string(),
+            jev_gateway: "auto".to_string(),
+            consent: JudgeConsent::default(),
+            redact: Vec::new(),
+            timeout_ms: 2000,
+            batch_timeout_ms: 10_000,
+            cooldown_s: 60,
+            concurrency: 8,
+            context_tokens: 1500,
+            unsure_low: 0.30,
+            unsure_high: 0.90,
+            cascade: true,
+            google: None,
+            jev: None,
+        }
+    }
+}
+
+/// Consent to send cards to each source; false until the user says yes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct JudgeConsent {
+    pub google: bool,
+    pub jev: bool,
+}
+
+/// The unsure band of one source; an unset bound falls back to the shared one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SourceBand {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unsure_low: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unsure_high: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -743,6 +811,8 @@ mod providers_serde {
         window: Option<String>,
         /// Requests per minute; absent or zero disables request pacing.
         rpm: Option<u32>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        key_failover: bool,
         headers: BTreeMap<String, String>,
         models: BTreeMap<String, ModelWire>,
     }
@@ -768,6 +838,7 @@ mod providers_serde {
                 headers: w.headers,
                 window: w.window,
                 rpm: w.rpm,
+                key_failover: w.key_failover,
                 models: w
                     .models
                     .into_iter()
@@ -786,6 +857,7 @@ mod providers_serde {
                 key_env: p.key_env.clone(),
                 window: p.window.clone(),
                 rpm: p.rpm,
+                key_failover: p.key_failover,
                 headers: p.headers.clone(),
                 models: p
                     .models

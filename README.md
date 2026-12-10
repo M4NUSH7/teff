@@ -85,7 +85,7 @@ Replace `provider/model` with an available catalogue entry. New projects default
 
 `teff config show --origin` explains each effective value. `teff config <key> <value>` writes globally; add `--project` to write locally. `teff config schema --md` prints keys, types, defaults and ranges; the same tables are in [docs/settings.md](docs/settings.md). `/harness` shows controls and their origins, toggles them for the session and saves them on request. Templates use `${vars.name}`, built-ins such as `${project.root}`, and `${env.NAME}` in marked keys; shell values are quoted and environment values are never persisted.
 
-Legacy `workflow.json` v1 is read when no TOML exists at that layer, with a warning. `teff config migrate [--global] [--dry-run]` writes TOML, keeps `workflow.json.bak`, and selects `none` to preserve the old process. No local model is needed: a configured remote judge with permission to send cards is optional, and every use has a fallback. `teff models prune` removes obsolete model files after confirmation.
+Legacy `workflow.json` v1 is read when no TOML exists at that layer, with a warning. `teff config migrate [--global] [--dry-run]` writes TOML, keeps `workflow.json.bak`, and selects `none` to preserve the old process. No local model is needed: a configured remote judge with permission to send cards is optional, and every use has a fallback.
 
 | Location | Contents |
 |---|---|
@@ -110,7 +110,6 @@ The library uses a hash of the canonical project path to distinguish projects wi
 | `teff setup [--offline <dir>]`, `teff doctor` | Install assets and check readiness |
 | `teff update`, `teff uninstall` | Update or remove the installation |
 | `teff provider list`, `add <id>`, `check [id]`, `rm <id>` | Manage providers and probe capabilities |
-| `teff models list`, `pull <name>`, `rm <name>` | Manage local models |
 | `teff projects list`, `relink <name> <path>`, `rm <name>`, `export <name>` | Manage the project library |
 | `teff memory export`, `teff memory import <file>` | Transfer project memory |
 | `teff mcp list`, `teff mcp add <name>`, `teff mcp rm <name>` | Manage tool servers; see help for transport options |

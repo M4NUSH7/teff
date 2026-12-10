@@ -29,8 +29,8 @@ use serde_json::Value;
 pub use agents::AgentsCfg;
 pub use checks::{Checks, propose_checks};
 pub use config::{
-    ArchiveConfig, CacheSettings, CompileConfig, Config, Context, Difficulty, General, Harness, HarnessCell, Hook, HookEvent, Local, McpServer, McpServers,
-    ModelOverride, OutputStyle, PermissionMode, Permissions, PromptBlocks, Provider, RecallWeights, Routing, SourcesConfig, Subagents,
+    ArchiveConfig, CacheSettings, CompileConfig, Config, Context, Difficulty, General, Harness, HarnessCell, Hook, HookEvent, JudgeConfig, JudgeConsent, Local, McpServer, McpServers,
+    ModelOverride, OutputStyle, PermissionMode, Permissions, PromptBlocks, Provider, RecallWeights, Routing, SourceBand, SourcesConfig, Subagents,
     ToolDecision, WireFormat,
 };
 pub use defaults::{DEFAULT_CONFIG_TOML, DEFAULT_WORKFLOW_JSON, write_defaults};

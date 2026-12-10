@@ -29,6 +29,9 @@ pub fn connect(
         WireFormat::Messages => Ok(Arc::new(messages::Messages::new(entry.clone(), key)?)),
         WireFormat::Responses => Ok(Arc::new(responses::Responses::new(entry.clone(), key)?)),
         WireFormat::Gemini => Ok(Arc::new(gemini::Gemini::new(entry.clone(), key)?)),
+        WireFormat::Decisions => Err(ProviderError::BadRequest {
+            message: "a decisions provider serves typed decisions only".into(),
+        }),
     }
 }
 

@@ -33,6 +33,7 @@ pub fn mode_for(entry: &ModelEntry, local: bool) -> CacheMode {
         }
         WireFormat::ChatCompletions => CacheMode::None,
         WireFormat::Responses | WireFormat::Gemini => CacheMode::Implicit,
+        WireFormat::Decisions => CacheMode::None,
     }
 }
 

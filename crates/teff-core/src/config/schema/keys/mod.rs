@@ -5,6 +5,7 @@ use super::Key;
 pub mod core;
 pub mod general;
 pub mod providers;
+pub mod judge;
 pub mod local;
 pub mod context;
 pub mod plan;
@@ -30,6 +31,7 @@ pub fn all_rows() -> Vec<Key> {
     rows.extend(general::rows());
     rows.extend(providers::rows());
     rows.extend(local::rows());
+    rows.extend(judge::rows());
     rows.extend(context::rows());
     rows.extend(plan::rows());
     rows.extend(permissions::rows());

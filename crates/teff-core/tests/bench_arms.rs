@@ -394,7 +394,13 @@ fn report_orders_every_arm_and_excludes_unscored_efficiency() {
     write_results(&out, "fixture", &rows).unwrap();
     let report = std::fs::read_to_string(&out).unwrap();
     let (_, after_totals) = report.split_once("Arm totals\n").unwrap();
-    let (totals, after_efficiency) = after_totals
+    let totals_end = ["Cost per solved task", "Output efficiency (scored runs)\n"]
+        .iter()
+        .filter_map(|heading| after_totals.find(heading))
+        .min()
+        .unwrap();
+    let totals = &after_totals[..totals_end];
+    let (_, after_efficiency) = after_totals
         .split_once("Output efficiency (scored runs)\n")
         .unwrap();
     let (efficiency, _) = after_efficiency.split_once("Laya per use").unwrap();

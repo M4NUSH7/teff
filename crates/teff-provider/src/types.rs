@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::ProviderError;
 
-/// The four wire formats. A property of the model entry, not of the provider.
+/// The four wire formats of a model, and `Decisions`, the format of a provider that serves typed decisions only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WireFormat {
@@ -16,6 +16,8 @@ pub enum WireFormat {
     Responses,
     Messages,
     Gemini,
+    // [SOT:provider:decisions-format] A provider that serves typed decisions on the Jev wire and nothing else.
+    Decisions,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

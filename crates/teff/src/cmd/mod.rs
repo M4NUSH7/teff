@@ -13,7 +13,6 @@ pub mod memory_archive;
 pub mod memory_dig;
 pub mod memory_find;
 pub mod memory_tune;
-pub mod models;
 pub mod projects;
 pub mod resume;
 pub mod setup;
