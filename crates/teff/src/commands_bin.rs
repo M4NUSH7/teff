@@ -16,8 +16,10 @@ use tokio::sync::mpsc::Sender;
 use tokio::sync::mpsc::error::TrySendError;
 
 use crate::cmd::doctor::{DoctorContext, default_checks};
+use crate::cmd::judge_consent::run_with;
+use crate::cmd::setup::SetupContext;
 use crate::provider_cmd::{
-    Ctx, Deps, DialogRow, FormatArg, Keychain, OsKeychain, ProviderCommand, Ui, add_key,
+    AsStore, Ctx, Deps, DialogRow, FormatArg, Keychain, OsKeychain, ProviderCommand, Ui, add_key,
     add_section, check_text, checked, dialog_rows, env_key_var, execute, is_default,
     provider_rows, set_base_url, set_key_env, ProviderRow,
 };
@@ -272,6 +274,16 @@ fn tag_of(deps: &Deps<'_>, id: &str, name: &str) -> String {
     deps.keychain
         .get_named(id, name)
         .map_or_else(|| "-".to_string(), |key| keys::tag(&Secret::new(key)))
+}
+
+/// After a key is added: the consent question of each decision source that has a key (Google, Jev),
+/// said in the transcript; the answer in the dialog is No, `teff setup` records a yes.
+fn ask_consent(ctx: &Ctx, deps: &Deps<'_>) {
+    let asked = SetupContext::new(ctx.home.clone(), None)
+        .and_then(|setup| run_with(&setup, &ctx.launch, deps.ui, deps.env, &AsStore(deps.keychain)));
+    if let Err(e) = asked {
+        deps.ui.warn(&format!("the consent question was skipped: {e}"));
+    }
 }
 
 /// A key name for `wanted`: empty means `default` for a provider with no key yet.
@@ -612,6 +624,7 @@ impl Provider {
                 let quiet = Deps { ui: &Mute, keychain: deps.keychain, env: deps.env };
                 let found = runtime.block_on(checked(ctx, &quiet, &id));
                 deps.ui.say(&check_text(&found, stored));
+                ask_consent(ctx, deps);
                 Ok(())
             })
             .await
@@ -721,6 +734,7 @@ impl Provider {
                 let quiet = Deps { ui: &Mute, keychain: deps.keychain, env: deps.env };
                 let found = runtime.block_on(checked(ctx, &quiet, &target));
                 deps.ui.say(&check_text(&found, true));
+                ask_consent(ctx, deps);
                 Ok(())
             })
             .await
@@ -1285,7 +1299,8 @@ mod tests {
         let back = s.menu("provider-edit", "mine default", "esc", None).await;
         menu_of(&back, "provider");
 
-        // c: the check runs in place and the pane shows its result
+        // c: the check runs in place and the pane shows its result (esc closed the pane: open it again)
+        s.menu("provider", "mine", "enter", None).await;
         let checked = s.menu("provider-edit", "mine default", "c", None).await;
         assert!(lines(&checked).iter().any(|l| l.starts_with("fail")), "{checked:?}");
         let footer = match menu_of(&checked, "provider-edit") {
@@ -1509,6 +1524,37 @@ key_env = \"OPENROUTER_API_KEY\"
         assert!(
             errors(&s.command("provider", "rm nosuch").await)[0].contains("is not configured")
         );
+        s.finish().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn adding_a_google_key_asks_the_google_question_once_and_another_key_asks_nothing() {
+        use teff_core::judge_privacy::consent_text;
+        use teff_core::judge_transport::Source;
+
+        let mut s = Session::new(&[]).await;
+        let google = consent_text(Source::Google, None);
+        // a provider that is neither Google nor a Jev source: no question
+        s.command("provider", "").await;
+        let add = s.menu("provider", "", "a", Some("mine http://127.0.0.2:1/v1 chat_completions")).await;
+        let row = rows_of(menu_of(&add, "provider-add"))[0].0.clone();
+        let added = s.menu("provider-add", &row, "enter", Some(LONG_KEY)).await;
+        let out = lines(&added);
+        assert!(!out.iter().any(|l| l.contains("Decisions on")), "{out:?}");
+
+        // a Google key: the Google question, once, and not the Jev one
+        let config = std::fs::read_to_string(s.home_file()).unwrap();
+        // the address is a closed loopback port, so the check after the key never leaves the machine
+        std::fs::write(s.home_file(), format!("{config}\n[providers.google]\nbase_url = \"http://127.0.0.2:1/v1\"\n")).unwrap();
+        s.command("provider", "edit google").await;
+        let named = s.menu("provider-edit", "google #none", "k", Some("")).await;
+        menu_of(&named, "provider-key");
+        let key = "fixture-google-key-0001";
+        let keyed = s.menu("provider-key", "google default", "enter", Some(key)).await;
+        let out = lines(&keyed);
+        assert_eq!(out.iter().filter(|l| **l == google).count(), 1, "{out:?}");
+        assert!(!out.iter().any(|l| l.contains("Decisions on Jev")), "{out:?}");
+        assert!(!format!("{keyed:?}").contains(key), "the key never reaches the front end");
         s.finish().await;
     }
 }
