@@ -740,7 +740,7 @@ fn plan_gate_config_defaults_and_command_validation() {
         assert!(config::set(&home, &project, key, value, config::Target::Global).is_err());
         assert!(!home.config_toml().exists());
     }
-    config::set(&home, &project, "local.judge", "off", config::Target::Global).unwrap();
+    config::set(&home, &project, "judge.mode", "off", config::Target::Global).unwrap();
     config::set(
         &home,
         &project,
@@ -751,7 +751,7 @@ fn plan_gate_config_defaults_and_command_validation() {
     .unwrap();
     let mut prepared = teff_core::session::prepare_in(home, &env.root).unwrap();
     prepared.approve_trust().unwrap();
-    assert_eq!(prepared.settings.config.local.judge, teff_gate::judge::JudgeMode::Off);
+    assert_eq!(prepared.settings.config.judge.mode, teff_gate::judge::JudgeMode::Off);
     assert!(!prepared.settings.config.plan.enforce);
 }
 

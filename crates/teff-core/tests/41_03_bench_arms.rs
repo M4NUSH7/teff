@@ -84,7 +84,7 @@ async fn first_request_tools(index_enabled: bool) -> Vec<String> {
     fs::write(root.join("lib.rs"), "pub fn one() {}\n").unwrap();
     let home = TeffHome::at(temp.path().join("home"));
     home.ensure().unwrap();
-    fs::write(home.config_toml(), "[local]\njudge = 'auto'\njudge_remote_ok = false\n").unwrap();
+    fs::write(home.config_toml(), "[judge]\nmode = 'auto'\nconsent.google = false\nconsent.jev = false\n").unwrap();
     let mut prepared = prepare_in(home, &root).unwrap();
     prepared.settings.config.index.enabled = index_enabled;
     let script = Arc::new(ScriptedProvider::new(vec![text_reply("PASS")]));

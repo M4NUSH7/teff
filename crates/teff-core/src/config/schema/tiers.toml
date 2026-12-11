@@ -219,78 +219,8 @@ why = "Set it for your own model so history is compacted at the right moment."
 example = 'providers.myhost.models.small.context_window = 128000'
 
 [[key]]
-path = "local.judge"
-tier = "everyday"
-help = "Whether a small model answers yes/no questions during your work"
-why = "Turn it off to keep everything on this machine or to avoid the extra calls."
-example = 'local.judge = "off"'
-
-[[key]]
-path = "local.judge_remote_ok"
-tier = "advanced"
-help = "Allow question cards to be sent to a remote judge model"
-why = "Turn it on only if you accept that short excerpts of your work leave this machine."
-example = 'local.judge_remote_ok = true'
-
-[[key]]
-path = "local.judge_redact"
-tier = "advanced"
-help = "Text patterns stripped from cards before they are sent"
-why = "Add patterns for names, ids or secrets that must never leave this machine."
-example = 'local.judge_redact = ["ACME-[0-9]+"]'
-
-[[key]]
-path = "local.judge_timeout_ms"
-tier = "file"
-help = "Longest wait for a judge answer"
-why = "Raise it on a slow connection; lower it if waiting holds up your turns."
-example = 'local.judge_timeout_ms = 8000'
-
-[[key]]
-path = "local.judge_cooldown_s"
-tier = "file"
-help = "Pause before asking again after the remote judge fails"
-why = "Raise it if an unreliable connection causes repeated failures."
-example = 'local.judge_cooldown_s = 120'
-
-[[key]]
-path = "local.judge_context_tokens"
-tier = "file"
-help = "How much surrounding context the judge is shown"
-why = "Raise it if answers lack context; lower it to send and spend less."
-example = 'local.judge_context_tokens = 2500'
-
-[[key]]
-path = "local.judge_unsure_low"
-tier = "file"
-help = "Probability at or below which an answer counts as no"
-why = "Lower it if the judge says no too readily."
-example = 'local.judge_unsure_low = 0.2'
-
-[[key]]
-path = "local.judge_unsure_high"
-tier = "file"
-help = "Probability at or above which an answer counts as yes"
-why = "Raise it if the judge says yes too readily."
-example = 'local.judge_unsure_high = 0.95'
-
-[[key]]
-path = "local.judge_cascade"
-tier = "advanced"
-help = "Let the reviewer model settle answers the judge is unsure of"
-why = "Turn it off to avoid the cost of a second, larger model."
-example = 'local.judge_cascade = false'
-
-[[key]]
-path = "local.judge_source"
-tier = "advanced"
-help = "Which service answers the judge's questions"
-why = "Pin one when you only have a key for it or want predictable routing."
-example = 'local.judge_source = "openrouter"'
-
-[[key]]
 path = "judge.mode"
-tier = "advanced"
+tier = "everyday"
 help = "Whether yes/no decisions are made by a judge at all"
 why = "Turn it off to rely on fixed rules only and send nothing out."
 example = 'judge.mode = "off"'

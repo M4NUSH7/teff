@@ -53,7 +53,7 @@ fn kit(timeout_s: u32) -> Kit {
     std::fs::create_dir_all(&project).unwrap();
     let home = teff_core::testing::test_home(&project);
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(home.join("config.toml"), "[local]\n[plan]\nenforce=false\n").unwrap();
+    std::fs::write(home.join("config.toml"), "[plan]\nenforce=false\n").unwrap();
     let prepared = prepare_in(teff_store::TeffHome::at(&home), &project).unwrap();
     let cfg = AgentsCfg { message_timeout_s: timeout_s, max_deviations_per_agent: 50, ..AgentsCfg::default() };
     let mut settings = prepared.settings.clone();
@@ -432,7 +432,7 @@ fn config(env: &Env) {
     std::fs::create_dir_all(env.home()).unwrap();
     std::fs::write(
         env.home().join("config.toml"),
-        "[local]\n[plan]\nenforce=false\n[permissions]\nmode='manual'\nask=[]\nallow=['spawn(*)','read(*)','search(*)','echo(*)','message(*)']\n",
+        "[plan]\nenforce=false\n[permissions]\nmode='manual'\nask=[]\nallow=['spawn(*)','read(*)','search(*)','echo(*)','message(*)']\n",
     )
     .unwrap();
 }

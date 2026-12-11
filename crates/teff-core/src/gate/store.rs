@@ -13,6 +13,7 @@ use teff_store::{Db, new_id, now_ms};
 use tokio::sync::mpsc::Sender;
 
 use super::Outcome;
+use crate::judge_transport::Source;
 
 thread_local! {
     // Gate scoring is synchronous on one blocking thread. Other oracle calls cannot join it.
@@ -269,6 +270,37 @@ fn insert_answer(
         ],
     )?;
     Ok(())
+}
+
+// [SOT:judge:question-sha] Hex SHA-256 of kind, text and options joined by the unit separator.
+pub fn question_sha(q: &Question) -> String {
+    let _ = q;
+    unimplemented!()
+}
+
+/// Hex SHA-256 of the card text.
+pub fn card_sha(text: &str) -> String {
+    let _ = text;
+    unimplemented!()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestStatus {
+    Ok,
+    RateLimited,
+    Error,
+}
+
+// [SOT:judge:request-log] One `judge_requests` row per wire request.
+pub fn record_request(db: &Db, source: Source, status: RequestStatus, questions: u32) {
+    let _ = (db, source, status, questions);
+    unimplemented!()
+}
+
+/// `(rate_limited, total)` of the rows of `source` with `created_at >= since_ms`.
+pub fn rate_limited_share(db: &Db, source: Source, since_ms: i64) -> Result<(u64, u64), String> {
+    let _ = (db, source, since_ms);
+    unimplemented!()
 }
 
 pub(crate) struct Decision<'a> {

@@ -37,7 +37,7 @@ fn scenario_examples_load() {
                 ("workflow.review.when", text("per_task")),
                 ("workflow.git.push", text("never")),
                 ("workflow.ci.when", text("off")),
-                ("local.judge", text("auto")),
+                ("judge.mode", text("auto")),
             ],
             forbidden: vec![],
         },
@@ -79,17 +79,19 @@ fn scenario_examples_load() {
             expected: vec![
                 ("workflow.deviation.on_unapproved", text("kill")),
                 ("workflow.deviation.require_reason", text("block")),
-                ("local.judge", text("off")),
+                ("judge.mode", text("off")),
                 ("workflow.git.sign_commits", Value::Boolean(true)),
                 ("workflow.hooks", guards),
-                ("local.judge_remote_ok", Value::Boolean(false)),
+                ("judge.consent.google", Value::Boolean(false)),
+                ("judge.consent.jev", Value::Boolean(false)),
             ],
             forbidden: vec![
                 ("workflow.deviation.require_reason", "warn"),
                 ("workflow.deviation.on_unapproved", "refuse"),
                 ("workflow.deviation.stop_after", "2"),
-                ("local.judge", "remote"),
-                ("local.judge_remote_ok", "true"),
+                ("judge.mode", "remote"),
+                ("judge.consent.google", "true"),
+                ("judge.consent.jev", "true"),
                 ("workflow.git.sign_commits", "false"),
                 (
                     "workflow.hooks",
@@ -102,7 +104,7 @@ fn scenario_examples_load() {
             expected: vec![
                 ("workflow.subagents.max", Value::Integer(2)),
                 ("memory.compile.every_turns", Value::Integer(0)),
-                ("local.judge", text("off")),
+                ("judge.mode", text("off")),
                 (
                     "workflow.agents.orchestrator.models",
                     list(&["local/compact"]),
@@ -115,7 +117,7 @@ fn scenario_examples_load() {
         Scenario {
             name: "offline",
             expected: vec![
-                ("local.judge", text("off")),
+                ("judge.mode", text("off")),
                 ("workflow.repo.provider", text("none")),
                 ("workflow.ci.provider", text("none")),
                 ("workflow.git.push", text("never")),
@@ -364,7 +366,7 @@ fn regulated_global_locks_refuse_looser_project_choices() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../docs/examples/workflows/regulated");
     for (file, text, key) in [
-        ("config.toml", "[local]\njudge = \"auto\"\n", "local.judge"),
+        ("config.toml", "[judge]\nmode = \"auto\"\n", "judge.mode"),
         (
             "workflow.toml",
             "version = 2\n\n[deviation]\non_unapproved = \"stop\"\n",

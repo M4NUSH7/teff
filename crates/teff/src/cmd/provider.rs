@@ -1688,11 +1688,11 @@ mod tests {
 
     #[test]
     fn section_removal_handles_sub_tables_comments_and_odd_layouts() {
-        let text = "[providers.a]\nbase_url = \"x\"\n\n[providers.a.models.\"v/m\"]\nprice_input = 1.0\n\n# next\n[providers.ab]\nformat = \"gemini\"\n[local]\nthreads = 2\n";
+        let text = "[providers.a]\nbase_url = \"x\"\n\n[providers.a.models.\"v/m\"]\nprice_input = 1.0\n\n# next\n[providers.ab]\nformat = \"gemini\"\n[judge]\nconcurrency = 2\n";
         let out = remove_section(text, "a").unwrap().unwrap();
         assert_eq!(
             out,
-            "# next\n[providers.ab]\nformat = \"gemini\"\n[local]\nthreads = 2\n"
+            "# next\n[providers.ab]\nformat = \"gemini\"\n[judge]\nconcurrency = 2\n"
         );
         assert_eq!(remove_section(text, "zzz").unwrap(), None);
         // A layout the line scan cannot see is refused, not half-edited.
