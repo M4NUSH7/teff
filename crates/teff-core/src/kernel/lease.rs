@@ -46,9 +46,10 @@ pub fn pid_alive(pid: u32) -> bool {
 
 /// Whether the process `pid` is running.
 #[cfg(windows)]
-pub fn pid_alive(_pid: u32) -> bool {
-    // No check yet on Windows (it needs `unsafe`, which the workspace denies), so no lease is cleared here.
-    true
+pub fn pid_alive(pid: u32) -> bool {
+    let output = std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]).output();
+    // The pid is matched as a whole quoted CSV field.
+    matches!(output, Ok(out) if out.status.success() && String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\"")))
 }
 
 // [SOT:kernel:lease-record] Releases a lease whose process is gone and returns the line that says so.
