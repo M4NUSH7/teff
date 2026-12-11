@@ -72,6 +72,7 @@ pub const HAND: &[(&str, &str, &str)] = &[
     ("general.clear_on_start", "Clear screen at start", "clear screen start launch history scrollback"),
     ("general.clear_scrollback", "Clear scrollback at start", "clear scrollback history launch erase terminal"),
     ("general.resize_settle_ms", "Resize settle time", "resize redraw window size flicker settle"),
+    ("general.screen", "Screen", "screen alternate inline full frame"),
     ("index.enabled", "Code index", "index code symbols graph search project"),
     ("index.max_files", "Code index file limit", "index files limit large folder skip"),
     ("subagents.max", "Most subagents at once", "subagents parallel concurrent workers limit"),
@@ -83,6 +84,7 @@ pub const HAND: &[(&str, &str, &str)] = &[
     ("hooks.event", "Hook event", "hook event trigger start tool prompt"),
     ("hooks.match", "Hook match", "hook match pattern tool command filter"),
     ("hooks.run", "Hook command", "hook run command script shell execute"),
+    ("hooks.agent", "Hook agent", "hook agent boundary scribe start"),
     ("hooks.timeout_ms", "Hook timeout", "hook timeout stopped slow milliseconds"),
     ("hooks.fail_closed", "Hook fails closed", "hook fail closed deny crash timeout block"),
     ("context.compact_at", "Compact at", "compact context window share history summary"),
@@ -121,7 +123,7 @@ pub fn category_of(key: &str) -> &'static str {
         "harness"
     } else if key.starts_with("workflow.cache.") || head == "cache" {
         "cache"
-    } else if key.starts_with("workflow.hooks.") || head == "hooks" {
+    } else if head == "hooks" {
         "hooks"
     } else if head == "workflow" {
         "workflow"

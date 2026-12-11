@@ -215,7 +215,7 @@ pub fn calibrate(
             // [SOT:judge:calibrate] A reversed or equal band is refused before any write; both keys land or neither does.
             if low >= high {
                 return Err(format!(
-                    "not applied: the band {low:.2}-{high:.2} has low at or above high; nothing was written"
+                    "not applied: the band {low:.2}-{high:.2} has low at or above high; nothing was written; next: run teff gate calibrate without --apply to see a usable band"
                 ));
             }
             let target = if place == "project" { Target::Project } else { Target::Global };

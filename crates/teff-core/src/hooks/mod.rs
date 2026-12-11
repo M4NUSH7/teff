@@ -100,9 +100,22 @@ pub enum HookEvent {
     SessionEnd {
         session: SessionId,
     },
+    /// A milestone checkpoint: its 1-based index and the commit it made, when it made one.
+    Checkpoint {
+        session: SessionId,
+        milestone: u32,
+        commit: Option<String>,
+    },
+    /// A memory entry was written: its id and kind.
+    MemoryWrite {
+        session: SessionId,
+        id: String,
+        kind: String,
+    },
 }
 
 /// The event names of `config.toml`'s `event` key, in snake case.
+// [SOT:hooks:events] The thirteen hook events; `is_boundary` marks where an agent hook may run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HookKind {
@@ -117,9 +130,55 @@ pub enum HookKind {
     PreCompact,
     TurnEnd,
     SessionEnd,
+    Checkpoint,
+    MemoryWrite,
 }
 
 impl HookKind {
+    /// Every event, in the order the `event` key lists them.
+    pub const ALL: [HookKind; 13] = [
+        HookKind::SessionStart,
+        HookKind::UserPrompt,
+        HookKind::PreTool,
+        HookKind::PostTool,
+        HookKind::GateResult,
+        HookKind::SubagentStart,
+        HookKind::SubagentStop,
+        HookKind::PreGit,
+        HookKind::PreCompact,
+        HookKind::TurnEnd,
+        HookKind::SessionEnd,
+        HookKind::Checkpoint,
+        HookKind::MemoryWrite,
+    ];
+
+    /// One line: when the event fires and what its JSON carries.
+    pub fn doc(self) -> &'static str {
+        match self {
+            HookKind::SessionStart => "Fires when a session starts or resumes; JSON carries session, project, root, resumed.",
+            HookKind::UserPrompt => "Fires when the user sends a prompt; JSON carries session, turn, prompt.",
+            HookKind::PreTool => "Fires before a tool call and may block or rewrite it; JSON carries session, turn, call, role, tool, input.",
+            HookKind::PostTool => "Fires after a tool call; JSON carries session, turn, call, role, tool, input, status, exit_code, summary, error, paths.",
+            HookKind::GateResult => "Fires when a gate gives a verdict; JSON carries session, turn, stage, verdict, weight, missing, conflicts.",
+            HookKind::SubagentStart => "Fires when a subagent starts; JSON carries session, agent, role, brief.",
+            HookKind::SubagentStop => "Fires when a subagent stops; JSON carries session, agent, ok, summary.",
+            HookKind::PreGit => "Fires before a git action and may block or rewrite it; JSON carries session, action, args, message.",
+            HookKind::PreCompact => "Fires before the context is compacted; JSON carries session, context_used.",
+            HookKind::TurnEnd => "Fires when a turn ends; JSON carries session, turn.",
+            HookKind::SessionEnd => "Fires when a session ends; JSON carries session.",
+            HookKind::Checkpoint => "Fires when a milestone checkpoint completes; JSON carries session, milestone (1-based), commit (null when none was made).",
+            HookKind::MemoryWrite => "Fires when a memory entry is written; JSON carries session, id, kind.",
+        }
+    }
+
+    /// Whether an agent hook may run on the event.
+    pub fn is_boundary(self) -> bool {
+        matches!(
+            self,
+            HookKind::TurnEnd | HookKind::Checkpoint | HookKind::PreCompact | HookKind::SessionEnd | HookKind::SubagentStop
+        )
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             HookKind::SessionStart => "session_start",
@@ -133,6 +192,8 @@ impl HookKind {
             HookKind::PreCompact => "pre_compact",
             HookKind::TurnEnd => "turn_end",
             HookKind::SessionEnd => "session_end",
+            HookKind::Checkpoint => "checkpoint",
+            HookKind::MemoryWrite => "memory_write",
         }
     }
 }
@@ -151,6 +212,8 @@ impl HookEvent {
             HookEvent::PreCompact { .. } => HookKind::PreCompact,
             HookEvent::TurnEnd { .. } => HookKind::TurnEnd,
             HookEvent::SessionEnd { .. } => HookKind::SessionEnd,
+            HookEvent::Checkpoint { .. } => HookKind::Checkpoint,
+            HookEvent::MemoryWrite { .. } => HookKind::MemoryWrite,
         }
     }
 
@@ -174,7 +237,9 @@ impl HookEvent {
             | HookEvent::PreGit { session, .. }
             | HookEvent::PreCompact { session, .. }
             | HookEvent::TurnEnd { session, .. }
-            | HookEvent::SessionEnd { session } => session,
+            | HookEvent::SessionEnd { session }
+            | HookEvent::Checkpoint { session, .. }
+            | HookEvent::MemoryWrite { session, .. } => session,
         }
     }
 }

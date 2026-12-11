@@ -23,6 +23,7 @@ mod log;
 mod matcher;
 mod roles;
 mod tool;
+pub mod triggers;
 
 pub use commands::{SKILLS_COMMAND, SKILLS_MENU, SkillCommand, SkillsCommand};
 pub use index::{INDEX_HEADER, IndexPart};
@@ -85,6 +86,10 @@ pub struct Skill {
     /// SHA-256 of `SKILL.md`, hex.
     pub hash: String,
     pub scope: Scope,
+    /// Globs of the files whose use loads the skill at the next turn start; empty when the key is absent.
+    pub paths: Vec<String>,
+    /// Stage names whose start loads the skill at the next turn start; empty when the key is absent.
+    pub stages: Vec<String>,
 }
 
 impl Skill {
@@ -347,7 +352,17 @@ fn discover(folder: &Path, scope: Scope, warnings: &mut Vec<String>, mut memo: O
 }
 
 /// The frontmatter keys a skill reads; the two aliases are the compatible spellings of `invocation` and `command`.
-const FRONT_KEYS: &[&str] = &["name", "description", "hook", "invocation", "command", "disable-model-invocation", "user-invocable"];
+const FRONT_KEYS: &[&str] = &[
+    "name",
+    "description",
+    "hook",
+    "invocation",
+    "command",
+    "disable-model-invocation",
+    "user-invocable",
+    "paths",
+    "stages",
+];
 
 fn parse(dir: &Path, text: &str, raw: &[u8], scope: Scope, hash: impl FnOnce(&[u8]) -> String) -> Result<Skill, String> {
     let (front, body) = frontmatter::split(text, FRONT_KEYS)?;
@@ -387,6 +402,17 @@ fn parse(dir: &Path, text: &str, raw: &[u8], scope: Scope, hash: impl FnOnce(&[u
         Some("false") => false,
         Some(other) => return Err(format!("`command` must be true or false, got `{other}`")),
     };
+    let list = |key: &str, what: &str| -> Result<Vec<String>, String> {
+        match front.get(key) {
+            None => Ok(Vec::new()),
+            Some(v) => match v.items() {
+                Some(items) if (1..=20).contains(&items.len()) => Ok(items.to_vec()),
+                _ => Err(format!("`{key}` must be a list of 1 to 20 {what}")),
+            },
+        }
+    };
+    let paths = list("paths", "globs")?;
+    let stages = list("stages", "stage names")?;
     Ok(Skill {
         name,
         hook: first_words(&hook, HOOK_WORDS),
@@ -397,6 +423,8 @@ fn parse(dir: &Path, text: &str, raw: &[u8], scope: Scope, hash: impl FnOnce(&[u
         body,
         hash: hash(raw),
         scope,
+        paths,
+        stages,
     })
 }
 
@@ -557,11 +585,15 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared) {
         }
     };
     let set = SkillSet::live(skills, p.home.clone(), p.project.root.clone(), p.project.id.clone(), after);
+    let triggers = Arc::new(triggers::SkillTriggers::new());
     let roles = Arc::new(roles.with_skills(set.clone()));
     b.prefix_part(Arc::new(IndexPart::new(set.clone())));
-    b.turn_part(Arc::new(SkillMatcher::new(set.clone(), b.get::<Asker>(), log.clone(), armed.clone())));
+    b.turn_part(Arc::new(
+        SkillMatcher::new(set.clone(), b.get::<Asker>(), log.clone(), armed.clone()).with_triggers(triggers.clone()),
+    ));
     b.tools(Arc::new(SkillTools::new(set.clone(), log.clone())));
     b.hook(log.clone());
+    b.hook(triggers.clone());
     if let Some(registry) = &registry {
         commands::register(registry, &set, &armed, warnings);
     }
@@ -570,4 +602,5 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared) {
     b.put(Arc::new(crate::subagents::RolePromptsSlot(roles)));
     b.put(log);
     b.put(armed);
+    b.put(triggers);
 }

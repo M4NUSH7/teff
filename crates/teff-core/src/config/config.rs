@@ -160,6 +160,15 @@ pub enum OutputStyle {
     Descriptive,
 }
 
+/// Which screen the interactive session runs on: the full-frame screen or the inline one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScreenKind {
+    #[default]
+    Full,
+    Inline,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
@@ -171,6 +180,8 @@ pub struct General {
     pub clear_scrollback: bool,
     /// Milliseconds the terminal size must be still before one full redraw; 0 redraws at once.
     pub resize_settle_ms: u64,
+    /// `full` runs the full-frame screen, `inline` the one on the main screen.
+    pub screen: ScreenKind,
 }
 
 impl Default for General {
@@ -181,6 +192,7 @@ impl Default for General {
             clear_on_start: true,
             clear_scrollback: true,
             resize_settle_ms: 400,
+            screen: ScreenKind::Full,
         }
     }
 }
@@ -607,6 +619,8 @@ pub enum HookEvent {
     PreCompact,
     TurnEnd,
     SessionEnd,
+    Checkpoint,
+    MemoryWrite,
 }
 
 impl HookEvent {
@@ -623,6 +637,8 @@ impl HookEvent {
             Self::PreCompact => "pre_compact",
             Self::TurnEnd => "turn_end",
             Self::SessionEnd => "session_end",
+            Self::Checkpoint => "checkpoint",
+            Self::MemoryWrite => "memory_write",
         }
     }
 }
@@ -633,12 +649,42 @@ pub struct Hook {
     pub event: HookEvent,
     #[serde(default, rename = "match")]
     pub matcher: Option<String>,
+    #[serde(default)]
     pub run: String,
     #[serde(default = "default_hook_timeout")]
     pub timeout_ms: u64,
     /// On `pre_tool` and `pre_git`, a timeout, crash, bad exit or bad JSON denies instead of allowing.
     #[serde(default)]
     pub fail_closed: bool,
+    /// An agent to start instead of a command; boundary events only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+}
+
+impl Hook {
+    /// Why the hook is invalid at load, if it is.
+    // [SOT:hooks:agent] The load rules of an agent hook.
+    pub fn problem(&self) -> Option<String> {
+        let has_run = !self.run.trim().is_empty();
+        if has_run == self.agent.is_some() {
+            return Some("needs exactly one of run or agent".to_string());
+        }
+        if self.agent.is_some() {
+            if !Self::BOUNDARY.contains(&self.event) {
+                return Some(format!(
+                    "an agent hook is allowed only on turn_end, checkpoint, pre_compact, session_end, subagent_stop; never on {}",
+                    self.event.as_str()
+                ));
+            }
+            if self.fail_closed {
+                return Some("an agent hook never blocks; fail_closed does not apply".to_string());
+            }
+        }
+        None
+    }
+
+    const BOUNDARY: [HookEvent; 5] =
+        [HookEvent::TurnEnd, HookEvent::Checkpoint, HookEvent::PreCompact, HookEvent::SessionEnd, HookEvent::SubagentStop];
 }
 
 fn default_hook_timeout() -> u64 {

@@ -5,8 +5,8 @@
   ],
   "tests": [
     "cargo build -p teff-core --examples",
-    "cargo test -p teff-core --lib --test 44_04a_source_router --test 44_20_report_path --no-fail-fast",
-    "cargo test -p teff --bins --no-fail-fast"
+    "cargo test -p teff-core --lib --test 42_15_headless_parity --test 42_17_kernel_properties --test 42_25_review_leftovers --test 44_04a_source_router --test 44_20_report_path --no-fail-fast",
+    "cargo test -p teff --bins --test 42_18_live_run --no-fail-fast"
   ],
   "shards": 4,
   "windows": false
