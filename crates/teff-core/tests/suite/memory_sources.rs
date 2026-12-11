@@ -104,7 +104,7 @@ fn standard_preset_indexes_the_configured_adr_folder() {
     sources::reindex_all(&index, root.path(), &settings, true).unwrap();
     assert_eq!(
         find(&index, "rationale"),
-        ["md:architecture/decisions/0019-search.md"]
+        ["md:architecture/decisions/0019-search.md", "adr:0019"]
     );
 }
 
@@ -133,7 +133,7 @@ fn markdown_globs_index_descriptions_headings_dates_and_superseded_links() {
     let index = RecallIndex::new(db.clone(), settings.config.memory.recall.weights);
     let report = sources::reindex_all(&index, root.path(), &settings, true).unwrap();
     assert!(report.lines.contains(&"markdown: 3 rows".into()));
-    assert_eq!(find(&index, "Copper"), ["md:docs/decisions/0019-index.md"]);
+    assert_eq!(find(&index, "Copper"), ["md:docs/decisions/0019-index.md", "adr:0019"]);
     assert_eq!(find(&index, "ledger"), ["md:records/entry.md"]);
     assert!(!find(&index, "Hidden").contains(&"md:private/hidden.md".to_string()));
     db.flush().unwrap();

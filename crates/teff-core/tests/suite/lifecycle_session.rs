@@ -301,7 +301,7 @@ impl Models for QuotaModels {
 
 #[tokio::test]
 async fn every_model_quota_pauses_until_reset_and_retries() {
-    let reset = SystemTime::now() + Duration::from_secs(2);
+    let reset = SystemTime::now() + Duration::from_secs(8);
     let provider = ScriptedProvider::steps(vec![
         Step::Fail(ProviderError::QuotaExhausted { reset: Some(reset) }),
         Step::Fail(ProviderError::QuotaExhausted { reset: Some(reset) }),

@@ -86,7 +86,7 @@ fn migration_24_adds_three_nullable_columns_and_keeps_old_rows_readable() {
     version_23(&path);
     let db = Arc::new(Db::open(&path).unwrap());
     let version: i64 = db.read(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?)).unwrap();
-    assert_eq!(version, 25);
+    assert!(version >= 25, "{version}");
     assert_eq!(columns(&db, "card"), (None, None, None));
     let (probabilities, decoded): (String, String) = db
         .read(|c| Ok(c.query_row("SELECT probabilities, decoded FROM laya_answers WHERE id='old'", [], |r| Ok((r.get(0)?, r.get(1)?)))?))

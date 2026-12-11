@@ -11,6 +11,9 @@ use super::file;
 /// Longest description, in characters.
 pub const MAX_DESCRIPTION: usize = 120;
 
+/// Most aliases one keyword may declare.
+pub const MAX_ALIASES: usize = 12;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Keyword {
     pub name: String,
@@ -39,6 +42,8 @@ impl Default for SotSettings {
 pub struct Vocabulary {
     keywords: Vec<Keyword>,
     globs: Vec<GlobSet>,
+    /// Parallel to `keywords`.
+    aliases: Vec<Vec<String>>,
     settings: SotSettings,
     doc: DocumentMut,
     /// Stands in for a file that failed to load: empty, and never saved over it.
@@ -50,6 +55,7 @@ impl Default for Vocabulary {
         Vocabulary {
             keywords: Vec::new(),
             globs: Vec::new(),
+            aliases: Vec::new(),
             settings: SotSettings::default(),
             doc: DocumentMut::new(),
             broken: false,
@@ -71,7 +77,7 @@ impl Vocabulary {
 
     /// The vocabulary of a `sot.toml` text.
     pub fn parse(text: &str) -> Result<Self, SotError> {
-        let (keywords, settings, doc) = file::parse(text)?;
+        let (keywords, aliases, settings, doc) = file::parse(text)?;
         let globs = keywords
             .iter()
             .map(|k| compile(&k.paths).map_err(SotError::Invalid))
@@ -79,6 +85,7 @@ impl Vocabulary {
         Ok(Vocabulary {
             keywords,
             globs,
+            aliases,
             settings,
             doc,
             broken: false,
@@ -129,6 +136,14 @@ impl Vocabulary {
         self.get(name).is_some_and(|k| k.active)
     }
 
+    /// The other names a keyword answers to; empty when it has none or is unknown.
+    pub fn aliases(&self, name: &str) -> &[String] {
+        match self.keywords.iter().position(|k| k.name == name) {
+            Some(i) => self.aliases[i].as_slice(),
+            None => &[],
+        }
+    }
+
     pub fn settings(&self) -> SotSettings {
         self.settings
     }
@@ -163,11 +178,13 @@ impl Vocabulary {
         if self.get(&k.name).is_some() {
             return Err(SotError::Invalid(format!("{} is already a keyword", k.name)));
         }
+        self.free_of_aliases(&k.name, None)?;
         let glob = compile(&k.paths).map_err(SotError::Invalid)?;
         let k = Keyword { description, ..k };
         file::push(&mut self.doc, &k);
         self.keywords.push(k);
         self.globs.push(glob);
+        self.aliases.push(Vec::new());
         Ok(())
     }
 
@@ -206,6 +223,7 @@ impl Vocabulary {
         if from != to && self.get(to).is_some() {
             return Err(SotError::Invalid(format!("{to} is already a keyword")));
         }
+        self.free_of_aliases(to, Some(i))?;
         file::set_str(&mut self.doc, from, "name", to);
         self.keywords[i].name = to.to_string();
         Ok(())
@@ -216,6 +234,16 @@ impl Vocabulary {
         file::remove(&mut self.doc, name);
         self.keywords.remove(i);
         self.globs.remove(i);
+        self.aliases.remove(i);
+        Ok(())
+    }
+
+    /// Refuses a name that is an alias of any keyword but `own`: the saved file would not load.
+    fn free_of_aliases(&self, name: &str, own: Option<usize>) -> Result<(), SotError> {
+        let mut others = self.aliases.iter().enumerate().filter(|(i, _)| Some(*i) != own);
+        if others.any(|(_, list)| list.iter().any(|a| a.eq_ignore_ascii_case(name))) {
+            return Err(SotError::Invalid(format!("`{name}` is a keyword name or another keyword's alias")));
+        }
         Ok(())
     }
 
@@ -247,6 +275,21 @@ pub fn check_name(name: &str) -> Result<(), String> {
     } else {
         Err(format!(
             "`{name}` is not a keyword name: capital letters, digits and `_`, starting with a letter, at most 32"
+        ))
+    }
+}
+
+/// 2 to 40 characters of lower-case letters, digits, spaces and hyphens.
+pub fn check_alias(a: &str) -> Result<(), String> {
+    let n = a.chars().count();
+    let ok = (2..=40).contains(&n)
+        && a.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == ' ' || c == '-');
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{a}` is not an alias: 2 to 40 characters, lower-case letters, digits, spaces and hyphens"
         ))
     }
 }

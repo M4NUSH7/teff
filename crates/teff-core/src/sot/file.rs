@@ -6,11 +6,14 @@ use std::path::{Path, PathBuf};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
 
 use super::SotError;
-use super::vocab::{Keyword, SotSettings, check_description, check_name, compile};
+use super::vocab::{Keyword, MAX_ALIASES, SotSettings, check_alias, check_description, check_name, compile};
 
 pub fn path(root: &Path) -> PathBuf {
     root.join(".teff").join("sot.toml")
 }
+
+/// Keywords with their aliases, the settings, and the document the edits go into.
+type Parsed = (Vec<Keyword>, Vec<Vec<String>>, SotSettings, DocumentMut);
 
 /// 1-based line and column of a byte offset.
 fn line_col(text: &str, offset: usize) -> (u32, u32) {
@@ -29,7 +32,7 @@ fn at(text: &str, span: Option<std::ops::Range<usize>>, message: String) -> SotE
     }
 }
 
-pub(super) fn parse(text: &str) -> Result<(Vec<Keyword>, SotSettings, DocumentMut), SotError> {
+pub(super) fn parse(text: &str) -> Result<Parsed, SotError> {
     let doc = toml_edit::Document::parse(text.to_string())
         .map_err(|e| at(text, e.span(), e.message().trim().to_string()))?;
     let mut settings = SotSettings::default();
@@ -44,6 +47,8 @@ pub(super) fn parse(text: &str) -> Result<(Vec<Keyword>, SotSettings, DocumentMu
         }
     }
     let mut keywords: Vec<Keyword> = Vec::new();
+    let mut aliases: Vec<Vec<String>> = Vec::new();
+    let mut spans: Vec<Option<std::ops::Range<usize>>> = Vec::new();
     if let Some(item) = doc.get("keyword") {
         let Some(tables) = item.as_array_of_tables() else {
             return Err(at(
@@ -58,9 +63,53 @@ pub(super) fn parse(text: &str) -> Result<(Vec<Keyword>, SotSettings, DocumentMu
                 return Err(at(text, t.span(), format!("{} is defined twice", k.name)));
             }
             keywords.push(k);
+            aliases.push(alias_list(text, t)?);
+            spans.push(t.get("aliases").and_then(Item::span).or_else(|| t.span()));
+        }
+        for (i, list) in aliases.iter().enumerate() {
+            for (j, a) in list.iter().enumerate() {
+                let clash = keywords.iter().any(|k| k.name.eq_ignore_ascii_case(a))
+                    || list[..j].contains(a)
+                    || aliases[..i].iter().any(|other| other.contains(a));
+                if clash {
+                    return Err(at(
+                        text,
+                        spans[i].clone(),
+                        format!("`{a}` is a keyword name or another keyword's alias"),
+                    ));
+                }
+            }
         }
     }
-    Ok((keywords, settings, doc.into_mut()))
+    Ok((keywords, aliases, settings, doc.into_mut()))
+}
+
+/// The `aliases` list of one keyword table; a missing key is no alias.
+fn alias_list(text: &str, t: &Table) -> Result<Vec<String>, SotError> {
+    let err = |item: Option<&Item>, message: String| {
+        at(text, item.and_then(Item::span).or_else(|| t.span()), message)
+    };
+    let Some(i) = t.get("aliases") else {
+        return Ok(Vec::new());
+    };
+    let list = i
+        .as_array()
+        .ok_or_else(|| err(Some(i), "`aliases` must be a list of names".into()))?;
+    if list.len() > MAX_ALIASES {
+        return Err(err(
+            Some(i),
+            format!("at most {MAX_ALIASES} aliases per keyword (this one has {})", list.len()),
+        ));
+    }
+    let mut out = Vec::new();
+    for v in list.iter() {
+        let s = v
+            .as_str()
+            .ok_or_else(|| err(Some(i), "`aliases` must be a list of names".into()))?;
+        check_alias(s).map_err(|e| err(Some(i), e))?;
+        out.push(s.to_string());
+    }
+    Ok(out)
 }
 
 fn keyword(text: &str, t: &Table) -> Result<Keyword, SotError> {

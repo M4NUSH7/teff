@@ -197,11 +197,11 @@ fn an_unknown_session_is_refused() {
 }
 
 #[test]
-fn the_migration_is_last_and_named_evidence() {
+fn the_evidence_migration_is_named_and_append_only() {
     let files = project_files();
-    let last = files.last().expect("a migration list");
-    assert!(last.ends_with("_evidence.sql"), "{last}");
-    let sql = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/migrations").join(last)).unwrap();
+    let named: Vec<_> = files.iter().filter(|f| f.ends_with("_evidence.sql")).collect();
+    assert_eq!(named.len(), 1, "{files:?}");
+    let sql = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/migrations").join(named[0])).unwrap();
     assert!(sql.contains("evidence_no_update") && sql.contains("evidence_no_delete"), "{sql}");
     assert!(sql.contains("evidence rows are append-only"));
 }

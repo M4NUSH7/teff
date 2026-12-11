@@ -7,10 +7,12 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use teff_store::{Db, StoreError, new_id, now_ms};
 
+use super::hash::norm_sha;
 use super::keywords::fts_query;
 use super::{MAX_CONTENT, MemoryError, Result};
 use crate::engine::enum_str;
 use crate::protocol::Role;
+use crate::sha::sha256_hex;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -177,6 +179,12 @@ pub struct Memory {
     pub valid_from: i64,
     /// When a newer memory replaced it; none while it holds.
     pub valid_to: Option<i64>,
+    /// Why the memory holds, at most 200 characters.
+    pub why: Option<String>,
+    /// SHA-256 of the normalised content.
+    pub norm_sha: Option<String>,
+    /// SHA-256 of the first cited file at write time.
+    pub file_sha: Option<String>,
 }
 
 impl Memory {
@@ -209,6 +217,8 @@ pub struct NewMemory {
     pub compiled: bool,
     pub trust: Trust,
     pub verify: VerifyState,
+    pub why: Option<String>,
+    pub file_sha: Option<String>,
 }
 
 impl NewMemory {
@@ -228,6 +238,8 @@ impl NewMemory {
             compiled: false,
             trust: Trust::default(),
             verify: VerifyState::default(),
+            why: None,
+            file_sha: None,
         }
     }
 }
@@ -294,9 +306,12 @@ pub struct RunRecord {
 
 const COLS: &str = "m.id, m.content, m.type, m.confidence, m.sources, m.supersedes, m.staleness, \
                     m.sot_tags, m.symbols, m.origin, m.created_at, m.updated_at, m.compiled_at, m.deleted_at, \
-                    m.trust, m.verify, m.valid_from, m.valid_to";
+                    m.trust, m.verify, m.valid_from, m.valid_to, m.why, m.norm_sha, m.file_sha";
 /// The column after `COLS` in a query that selects one more value (the BM25 rank).
-const RANK_COL: usize = 18;
+const RANK_COL: usize = 21;
+
+/// The length the `why` column accepts.
+const MAX_WHY: usize = 200;
 
 fn list_of(json: &str) -> Vec<String> {
     serde_json::from_str(json).unwrap_or_default()
@@ -330,6 +345,9 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<Memory> {
         verify: VerifyState::parse(&verify).unwrap_or_default(),
         valid_from: r.get::<_, Option<i64>>(16)?.unwrap_or(created_at),
         valid_to: r.get(17)?,
+        why: r.get(18)?,
+        norm_sha: r.get(19)?,
+        file_sha: r.get(20)?,
     })
 }
 
@@ -344,6 +362,18 @@ pub fn check_content(content: &str) -> std::result::Result<(), String> {
         Err("a memory cannot be empty".into())
     } else if n > MAX_CONTENT {
         Err(format!("a memory is at most {MAX_CONTENT} characters; this one has {n}"))
+    } else {
+        Ok(())
+    }
+}
+
+/// A reason that fits the `why` column and says something.
+pub(super) fn check_why(why: &str) -> std::result::Result<(), String> {
+    let n = why.chars().count();
+    if why.trim().is_empty() {
+        Err("a why cannot be empty".into())
+    } else if n > MAX_WHY {
+        Err(format!("a why is at most {MAX_WHY} characters; this one has {n}"))
     } else {
         Ok(())
     }
@@ -545,9 +575,17 @@ impl MemoryStore {
 
     pub fn insert(&self, n: &NewMemory) -> Result<Memory> {
         check_content(&n.content).map_err(StoreError::Invalid)?;
+        if let Some(why) = &n.why {
+            check_why(why).map_err(StoreError::Invalid)?;
+        }
         let mut n = n.clone();
         // A cited `file:line` keeps the hash of that line as it is now.
-        super::verify::stamp(&self.root(), &mut n.sources);
+        let root = self.root();
+        super::verify::stamp(&root, &mut n.sources);
+        if n.file_sha.is_none() {
+            let cited = n.sources.iter().find_map(|s| super::verify::cited_path(s));
+            n.file_sha = cited.and_then(|path| super::verify::read_cited(&root, &path)).map(|bytes| sha256_hex(&bytes));
+        }
         Ok(self.db.write(move |tx| {
             let now = now_ms();
             let taken = match &n.id {
@@ -560,8 +598,9 @@ impl MemoryStore {
             }
             tx.execute(
                 "INSERT INTO memories (id, content, type, confidence, sources, supersedes, staleness,
-                   sot_tags, symbols, origin, created_at, updated_at, compiled_at, trust, verify, valid_from)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14, ?11)",
+                   sot_tags, symbols, origin, created_at, updated_at, compiled_at, trust, verify, valid_from,
+                   why, norm_sha, file_sha)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14, ?11, ?15, ?16, ?17)",
                 params![
                     id,
                     n.content,
@@ -577,6 +616,9 @@ impl MemoryStore {
                     n.compiled.then_some(now),
                     n.trust.as_str(),
                     n.verify.as_str(),
+                    n.why,
+                    norm_sha(&n.content),
+                    n.file_sha,
                 ],
             )?;
             if let Some(old) = &n.supersedes {
@@ -587,6 +629,20 @@ impl MemoryStore {
                 )?;
             }
             need(tx, &id)
+        })?)
+    }
+
+    /// Fills `norm_sha` of every live row that lacks it; the count of rows filled.
+    pub fn backfill_norm_sha(&self) -> Result<usize> {
+        Ok(self.db.write(|tx| {
+            let rows = tx
+                .prepare("SELECT id, content FROM memories WHERE norm_sha IS NULL AND deleted_at IS NULL")?
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for (id, content) in &rows {
+                tx.execute("UPDATE memories SET norm_sha = ?1 WHERE id = ?2", params![norm_sha(content), id])?;
+            }
+            Ok(rows.len())
         })?)
     }
 
@@ -718,8 +774,8 @@ impl MemoryStore {
         Ok(self.db.write(move |tx| {
             need(tx, &id)?;
             tx.execute(
-                "UPDATE memories SET content = ?1, updated_at = ?2 WHERE id = ?3",
-                params![content, now_ms(), id],
+                "UPDATE memories SET content = ?1, norm_sha = ?2, updated_at = ?3 WHERE id = ?4",
+                params![content, norm_sha(&content), now_ms(), id],
             )?;
             Ok(())
         })?)

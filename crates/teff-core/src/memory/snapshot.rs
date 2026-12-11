@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use teff_store::now_ms;
 
-use super::store::{Filter, Memory, MemoryStore, MemoryType, NewMemory, Staleness, Trust};
+use super::store::{Filter, Memory, MemoryStore, MemoryType, NewMemory, Staleness, Trust, check_why};
 use super::{MAX_CONTENT, MemoryError, Result};
 use crate::sot::SotState;
 
@@ -37,7 +37,7 @@ pub fn export_jsonl(store: &MemoryStore, project: &str) -> Result<String> {
     let mut out = json!({"teff_memory": 1, "project": project, "exported_at": now_ms()}).to_string();
     out.push('\n');
     for m in fresh(store)? {
-        let line = json!({
+        let mut line = json!({
             "id": m.id,
             "content": m.content,
             "type": m.kind.as_str(),
@@ -48,6 +48,12 @@ pub fn export_jsonl(store: &MemoryStore, project: &str) -> Result<String> {
             "created_at": m.created_at,
             "origin": m.origin,
         });
+        if let Some(why) = &m.why {
+            line["why"] = json!(why);
+        }
+        if let Some(sha) = &m.file_sha {
+            line["file_sha"] = json!(sha);
+        }
         out.push_str(&line.to_string());
         out.push('\n');
     }
@@ -131,6 +137,10 @@ struct Line {
     symbols: Vec<String>,
     staleness: Option<String>,
     created_at: Option<i64>,
+    #[serde(default)]
+    why: Option<String>,
+    #[serde(default)]
+    file_sha: Option<String>,
 }
 
 /// Imports an export. A file without the header line is refused. Contents already present are
@@ -159,7 +169,10 @@ pub fn import_jsonl(store: &MemoryStore, text: &str, cx: &ImportContext) -> Resu
         };
         let content = line.content.trim().to_string();
         let kind = MemoryType::parse(&line.kind);
-        let usable = kind.is_some() && !content.is_empty() && content.chars().count() <= MAX_CONTENT;
+        let usable = kind.is_some()
+            && !content.is_empty()
+            && content.chars().count() <= MAX_CONTENT
+            && line.why.as_deref().is_none_or(|why| check_why(why).is_ok());
         let Some(kind) = kind.filter(|_| usable) else {
             report.invalid += 1;
             continue;
@@ -187,6 +200,8 @@ pub fn import_jsonl(store: &MemoryStore, text: &str, cx: &ImportContext) -> Resu
         new.staleness = line.staleness.as_deref().and_then(Staleness::parse).unwrap_or(Staleness::Fresh);
         new.created_at = line.created_at;
         new.id = line.id;
+        new.why = line.why;
+        new.file_sha = line.file_sha;
         new.origin = Some(project.clone());
         new.trust = Trust::Imported;
         store.insert(&new)?;

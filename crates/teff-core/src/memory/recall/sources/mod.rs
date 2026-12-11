@@ -11,6 +11,7 @@ use crate::config::Settings;
 use crate::memory::Result;
 
 pub(crate) mod git;
+pub mod history;
 mod markdown;
 
 /// One line per source run by `teff memory reindex`.
@@ -78,12 +79,21 @@ fn reindex_stages(
         patterns.push(adr);
     }
     let markdown = markdown::index(index, root, &patterns, full);
+    let history = if cancelled() {
+        Ok(history::HistoryReport::default())
+    } else {
+        let roots = history::HistoryRoots::for_project(settings.workflow.waves.adr_dir.trim_end_matches('/'));
+        history::index(index, root, &roots, full)
+    };
     let git = if cancelled() { Ok(0) } else { git::index(index, root, full) };
     let (markdown, skipped) = markdown?;
+    let history = history?;
     let git = git?;
     index.db.flush()?;
     let mut lines = vec![format!("stores: {} rows", stored.rows), format!("markdown: {markdown} rows")];
     lines.extend(skipped.iter().map(|file| format!("markdown: skipped {file}")));
+    lines.push(format!("history: {} rows", history.rows));
+    lines.extend(history.skipped.iter().map(|file| format!("history: skipped {file}")));
     lines.push(format!("git: {git} rows"));
     Ok(SourcesReport { lines })
 }

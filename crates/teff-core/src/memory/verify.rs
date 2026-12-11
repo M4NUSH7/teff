@@ -11,8 +11,9 @@ use rusqlite::{OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use teff_store::Db;
 
-use super::store::{MemoryStore, MemoryType, Staleness, VerifyState};
+use super::store::{Memory, MemoryStore, MemoryType, Staleness, VerifyState};
 use super::{MemoryError, Result};
+use crate::sha::sha256_hex;
 
 /// Longest a git check runs; a check that outlives it says nothing either way.
 const GIT_BUDGET: Duration = Duration::from_secs(2);
@@ -22,6 +23,26 @@ pub const PROMPT_GIT_CHECKS: usize = 8;
 pub const ARCHIVE_AFTER: i64 = 3;
 /// Folders searched for the file of an ADR cited by number, after the configured one.
 const ADR_DIRS: [&str; 3] = [".memory/decisions", "docs/decisions", "docs/adr"];
+
+/// How a path citation stands against the file now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CiteState {
+    Current,
+    Moved,
+    Changed,
+    Gone,
+}
+
+impl CiteState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CiteState::Current => "current",
+            CiteState::Moved => "moved",
+            CiteState::Changed => "changed",
+            CiteState::Gone => "gone",
+        }
+    }
+}
 
 /// One citation a memory (or a plan) carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,6 +127,51 @@ pub fn parse(source: &str) -> Cite {
 pub fn line_hash(line: &str) -> String {
     let digest = Sha256::digest(line.trim().as_bytes());
     digest.iter().take(6).map(|b| format!("{b:02x}")).collect()
+}
+
+// [SOT:mem:cite] The state of one path citation: current, moved, changed or gone.
+pub fn cite_state(root: &Path, source: &str, file_sha: Option<&str>) -> CiteState {
+    let (path, line, hash) = match parse(source) {
+        Cite::Path { path, line, hash } => (path, line, hash),
+        // A broken path citation points outside the root; the other broken kinds name no file.
+        Cite::Broken if !["dec:", "turn:", "sym:"].iter().any(|p| source.trim().starts_with(p)) => return CiteState::Gone,
+        _ => return CiteState::Current,
+    };
+    let Some(bytes) = read_cited(root, &path) else {
+        // A directory has no content to compare.
+        return if resolve_cited(root, &path).is_some_and(|full| full.is_dir()) { CiteState::Current } else { CiteState::Gone };
+    };
+    let Some(hash) = hash else {
+        let same = file_sha.is_none_or(|sha| sha == sha256_hex(&bytes));
+        return if same { CiteState::Current } else { CiteState::Changed };
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    if line.and_then(|n| line_of(&text, n)).is_some_and(|l| line_hash(l) == hash) {
+        CiteState::Current
+    } else if text.lines().any(|l| line_hash(l) == hash) {
+        CiteState::Moved
+    } else {
+        CiteState::Changed
+    }
+}
+
+/// The file a `sources` entry cites, when it is a path citation.
+pub(super) fn cited_path(source: &str) -> Option<String> {
+    match parse(source) {
+        Cite::Path { path, .. } => Some(path),
+        _ => None,
+    }
+}
+
+/// The bytes of `path` when it is a readable file that resolves inside `root`.
+pub(super) fn read_cited(root: &Path, path: &str) -> Option<Vec<u8>> {
+    std::fs::read(resolve_cited(root, path)?).ok()
+}
+
+/// `path` canonicalized, when it exists and resolves inside `root`.
+fn resolve_cited(root: &Path, path: &str) -> Option<PathBuf> {
+    let full = root.join(path).canonicalize().ok()?;
+    full.starts_with(root.canonicalize().ok()?).then_some(full)
 }
 
 /// The 1-based `line` of `text`.
@@ -210,6 +276,17 @@ impl Verifier {
             bumped: Mutex::new(HashSet::new()),
         });
         self
+    }
+
+    /// The worst state over the memory's path citations: gone, changed, moved, current.
+    pub fn cite_state_of(&self, m: &Memory) -> CiteState {
+        // `file_sha` is of the first cited file, so no other file is compared with it.
+        let first = m.sources.iter().find_map(|s| cited_path(s));
+        m.sources
+            .iter()
+            .map(|s| cite_state(&self.root, s, m.file_sha.as_deref().filter(|_| cited_path(s) == first)))
+            .max()
+            .unwrap_or(CiteState::Current)
     }
 
     /// Starts a prompt: the git cap counts from here.
@@ -337,11 +414,16 @@ impl Verifier {
         }
         let mut cites: Vec<(String, Cite)> = m.sources.iter().map(|s| (s.trim().to_string(), parse(s))).collect();
         cites.extend(m.symbols.iter().map(|s| (format!("sym:{s}"), Cite::Symbol(s.clone()))));
-        let state = fold(cites.iter().map(|(key, c)| self.verdict(key, c)));
+        // A moved line still holds; only `counted` reaches the archive rule, never a changed file alone.
+        let counted = fold(cites.iter().map(|(key, c)| match c {
+            Cite::Path { hash: Some(_), .. } if cite_state(&self.root, key, None) == CiteState::Moved => Some(true),
+            _ => self.verdict(key, c),
+        }));
+        let state = if self.cite_state_of(&m) >= CiteState::Changed { VerifyState::Stale } else { counted };
         if state != m.verify {
             store.set_verify(&m.id, state)?;
         }
-        if state == VerifyState::Stale {
+        if counted == VerifyState::Stale {
             if self.first_stale(&m.id) {
                 let failures = self.bump(&m.id)?;
                 if failures >= ARCHIVE_AFTER && m.kind == MemoryType::Fact && m.staleness == Staleness::Fresh {

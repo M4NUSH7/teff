@@ -66,7 +66,7 @@ pub(super) const SOURCES: [Source; 4] = [
         s.verify,
         'mem:' || s.id,
         substr(replace(replace(s.content, char(10), ' '), char(13), ' '), 1, 200),
-        '',
+        coalesce(s.why, ''),
         coalesce((SELECT group_concat(f, ' ') FROM (SELECT DISTINCT s.file AS f FROM json_each(CASE WHEN json_valid(s.symbols) THEN s.symbols ELSE '[]' END) j JOIN symbols s ON s.id = j.value ORDER BY f)), ''),
         coalesce((SELECT group_concat(n, ' ') FROM (SELECT DISTINCT s.name || ' ' || s.qualified AS n FROM json_each(CASE WHEN json_valid(s.symbols) THEN s.symbols ELSE '[]' END) j JOIN symbols s ON s.id = j.value ORDER BY n)), ''),
         coalesce((SELECT group_concat(value, ' ') FROM json_each(CASE WHEN json_valid(s.sot_tags) THEN s.sot_tags ELSE '[]' END) WHERE typeof(value) = 'text'), ''),
