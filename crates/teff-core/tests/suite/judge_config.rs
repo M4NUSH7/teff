@@ -1,4 +1,4 @@
-//! `local.judge*` keys and `roles.judge` (phase 12 unit 01).
+//! `judge.*` keys and `roles.judge` (phase 12 unit 01).
 
 use crate::config_common;
 
@@ -13,10 +13,10 @@ fn set(env: &Env, key: &str, value: &str) -> config::Result<std::path::PathBuf> 
 
 #[test]
 fn judge_keys_default_round_trip_and_reject_bad_values() {
-    let local = Config::default().local;
-    assert_eq!(local.judge, JudgeMode::Auto);
-    assert!(!local.judge_remote_ok && local.judge_redact.is_empty());
-    assert_eq!((local.judge_timeout_ms, local.judge_cooldown_s, local.judge_context_tokens), (4000, 60, 1500));
+    let judge = Config::default().judge;
+    assert_eq!(judge.mode, JudgeMode::Auto);
+    assert!(!judge.any_consent() && judge.redact.is_empty());
+    assert_eq!((judge.timeout_ms, judge.cooldown_s, judge.context_tokens), (2000, 60, 1500));
 
     let env = Env::new();
     write_defaults(&env.home).unwrap();
@@ -24,31 +24,32 @@ fn judge_keys_default_round_trip_and_reject_bad_values() {
     assert!(s.warnings.is_empty(), "{:?}", s.warnings);
     assert_eq!(s.config, Config::default());
 
-    for mode in ["auto", "remote", "laya", "off"] {
-        set(&env, "local.judge", mode).unwrap();
+    for mode in ["auto", "remote", "off"] {
+        set(&env, "judge.mode", mode).unwrap();
     }
-    let err = rules::check("local.judge", &json!("bogus")).unwrap_err();
-    assert!(err.contains("auto") && err.contains("remote") && err.contains("laya") && err.contains("off"), "{err}");
+    let err = rules::check("judge.mode", &json!("bogus")).unwrap_err();
+    assert!(err.contains("auto") && err.contains("remote") && err.contains("off"), "{err}");
     let before = std::fs::read_to_string(env.home.config_toml()).unwrap();
-    assert!(set(&env, "local.judge", "bogus").is_err());
+    assert!(set(&env, "judge.mode", "bogus").is_err());
     assert_eq!(std::fs::read_to_string(env.home.config_toml()).unwrap(), before);
 
-    set(&env, "local.judge_remote_ok", "true").unwrap();
-    set(&env, "local.judge_timeout_ms", "9000").unwrap();
+    set(&env, "judge.consent.google", "true").unwrap();
+    set(&env, "judge.consent.jev", "true").unwrap();
+    set(&env, "judge.timeout_ms", "9000").unwrap();
     let (s, _) = env.load();
-    assert_eq!(s.config.local.judge, JudgeMode::Off);
-    assert!(s.config.local.judge_remote_ok);
-    assert_eq!(s.config.local.judge_timeout_ms, 9000);
+    assert_eq!(s.config.judge.mode, JudgeMode::Off);
+    assert!(s.config.judge.consent.google && s.config.judge.consent.jev);
+    assert_eq!(s.config.judge.timeout_ms, 9000);
     for (key, bad) in [
-        ("local.judge_timeout_ms", 100),
-        ("local.judge_timeout_ms", 40_000),
-        ("local.judge_cooldown_s", 4000),
-        ("local.judge_context_tokens", 100),
-        ("local.judge_context_tokens", 5000),
+        ("judge.timeout_ms", 100),
+        ("judge.timeout_ms", 40_000),
+        ("judge.cooldown_s", 4000),
+        ("judge.context_tokens", 100),
+        ("judge.context_tokens", 5000),
     ] {
         assert!(rules::check(key, &json!(bad)).is_err(), "{key} {bad}");
     }
-    assert!(rules::check("local.judge_cooldown_s", &json!(0)).is_ok());
+    assert!(rules::check("judge.cooldown_s", &json!(0)).is_ok());
 }
 
 #[test]

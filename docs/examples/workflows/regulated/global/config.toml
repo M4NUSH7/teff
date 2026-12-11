@@ -1,7 +1,10 @@
 # For teams keeping judge cards on the machine.
 # Changes from strict: deny permission to send judge cards remotely explicitly.
 # Install: copy to ~/.teff/config.toml together with this folder's workflow.toml.
-[local]
-judge = "off"
-# This lockable permission keeps cards local even if a project changes judge mode.
-judge_remote_ok = false
+[judge]
+mode = "off"
+
+# These lockable permissions keep cards local even if a project changes judge mode.
+[judge.consent]
+google = false
+jev = false

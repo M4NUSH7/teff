@@ -215,7 +215,7 @@ async fn reply_parsing_lists_answers_and_errors_are_table_driven() {
     ];
     let env = Env::new();
     std::fs::create_dir_all(env.home()).unwrap();
-    std::fs::write(env.home().join("config.toml"), "[local]\n").unwrap();
+    std::fs::write(env.home().join("config.toml"), "").unwrap();
     std::fs::create_dir_all(env.root.join(".teff")).unwrap();
     std::fs::write(env.root.join(".teff/workflow.json"), r#"{"agents":{"max_messages_per_agent":30}}"#).unwrap();
     let slot: Arc<Mutex<Option<Arc<Mailbox>>>> = Arc::default();

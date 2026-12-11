@@ -223,7 +223,7 @@ pub fn configure(home: &Path, mode: &str, extra: &str, workflow: Option<Value>) 
     std::fs::create_dir_all(home).unwrap();
     std::fs::write(
         home.join("config.toml"),
-        format!("[local]\n[plan]\nenforce=false\n[permissions]\nmode='{mode}'\nask=[]
+        format!("[plan]\nenforce=false\n[permissions]\nmode='{mode}'\nask=[]
 allow=['spawn(*)','read(*)','search(*)','echo(*)']\n{extra}"),
     )
     .unwrap();

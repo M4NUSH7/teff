@@ -7,7 +7,7 @@ mod codec;
 mod evidence;
 pub mod oracles;
 pub mod runner;
-mod store;
+pub mod store;
 pub mod view;
 
 pub use bridge::{GateBridge, LeaseCheck, MemorySource, Outcome};
@@ -27,8 +27,8 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared) {
         Arc::new(crate::tokens::count),
         Some(sink.clone()),
     ));
-    let local = &p.settings.config.local;
-    ask.set_mode(local.judge.with_remote_consent(local.judge_remote_ok));
+    let judge = &p.settings.config.judge;
+    ask.set_mode(judge.mode.with_remote_consent(judge.any_consent()));
     crate::judge_privacy::install(b, p, &ask, &sink);
     ask.set_context_source(Arc::new(crate::judge_context::JudgeContextSource::new(b, p, db.clone())));
     let bridge = Arc::new(GateBridge::new(

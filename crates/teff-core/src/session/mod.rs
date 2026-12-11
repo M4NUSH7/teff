@@ -173,6 +173,10 @@ pub fn open(p: Prepared, o: SessionOptions) -> Result<(FrontEnd, SessionHandle),
         .style
         .unwrap_or_else(|| style_of(settings.config.general.output_style));
     let begun = begin(&built.shared, &project, style, o.resume, None)?;
+    let lease_note = begun
+        .resumed
+        .then(|| crate::kernel::lease::clear_stale(&built.shared.db, &built.shared.settings, &begun.session.0))
+        .flatten();
     let branch = read_branch(&project.root);
     let launch = Launch {
         built,
@@ -193,6 +197,9 @@ pub fn open(p: Prepared, o: SessionOptions) -> Result<(FrontEnd, SessionHandle),
     let (front, engine) = protocol::channel(256);
     if let Some(text) = index_note {
         let _ = engine.events.try_send(protocol::Event::StatusNote { key: "index".into(), text });
+    }
+    if let Some(text) = lease_note {
+        let _ = engine.events.try_send(protocol::Event::StatusNote { key: "lease".into(), text });
     }
     let notes = engine.events.clone();
     let join = tokio::spawn(crate::engine::run(launch, engine.ops, engine.events));

@@ -19,18 +19,13 @@ pub fn overview_line(status: &JudgeStatus, consent: bool) -> String {
         return "judge   no judge: rules and fallbacks   nothing leaves this machine".into();
     }
     if consent && let Some(remote) = destination(status) {
-        let next = if status.tiers.contains(&Tier::Scripted) {
-            " then laya"
-        } else {
-            ""
-        };
         return format!(
-            "judge   {}: remote {remote}{next}   cards leave this machine",
+            "judge   {}: remote {remote}   cards leave this machine",
             status.mode.as_str()
         );
     }
     if status.tiers.contains(&Tier::Scripted) {
-        "judge   laya only   nothing leaves this machine".into()
+        "judge   scripted answers only   nothing leaves this machine".into()
     } else {
         "judge   no judge: rules and fallbacks   nothing leaves this machine".into()
     }
@@ -61,10 +56,10 @@ pub fn rate(unknown: u64, questions: u64) -> String {
 
 fn table(rows: impl IntoIterator<Item = (i64, TierCount)>) -> Vec<String> {
     let mut lines =
-        vec!["use  questions  remote  laya  fallback  remote unknown  laya unknown".into()];
+        vec!["use  questions  remote  scripted  fallback  remote unknown  scripted unknown".into()];
     lines.extend(rows.into_iter().map(|(use_no, count)| {
         format!(
-            "{use_no:<5}{:<11}{:<8}{:<6}{:<10}{:<16}{}",
+            "{use_no:<5}{:<11}{:<8}{:<10}{:<10}{:<16}{}",
             count.remote + count.laya + count.fallback,
             count.remote,
             count.laya,
@@ -100,16 +95,9 @@ pub fn section_with_patterns(
     let tiers = if status.mode == JudgeMode::Off {
         "no judge: rules and fallbacks; nothing leaves this machine".into()
     } else if consent && let Some(remote) = destination(status) {
-        format!(
-            "remote {remote} (cards leave this machine){}  then use fallback",
-            if status.tiers.contains(&Tier::Scripted) {
-                "  then laya (local)"
-            } else {
-                ""
-            }
-        )
+        format!("remote {remote} (cards leave this machine)  then use fallback")
     } else if status.tiers.contains(&Tier::Scripted) {
-        "laya (local)  then use fallback; nothing leaves this machine".into()
+        "scripted (no model)  then use fallback; nothing leaves this machine".into()
     } else {
         "no judge: rules and fallbacks; nothing leaves this machine".into()
     };
@@ -135,6 +123,7 @@ pub fn section_with_patterns(
                 count.remote += questions;
                 count.remote_unknown += unknown;
             }
+            // stored value of the scripted tier
             "laya" => {
                 count.laya += questions;
                 count.laya_unknown += unknown;
@@ -163,7 +152,7 @@ pub(super) fn snapshot(cx: &crate::engine::CommandCx<'_>) -> (JudgeStatus, bool,
     use crate::judge_privacy::{ConsentGate, RegexRedactor};
     let consent =
         cx.get::<ConsentGate>()
-            .map_or(cx.settings().config.local.judge_remote_ok, |gate| {
+            .map_or(cx.settings().config.judge.any_consent(), |gate| {
                 gate.refresh();
                 gate.consent()
             });
@@ -172,8 +161,8 @@ pub(super) fn snapshot(cx: &crate::engine::CommandCx<'_>) -> (JudgeStatus, bool,
             mode: cx
                 .settings()
                 .config
-                .local
                 .judge
+                .mode
                 .with_remote_consent(consent),
             tiers: vec![],
             remote: None,

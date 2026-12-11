@@ -311,7 +311,7 @@ impl Pipeline for ReviewRun {
 async fn the_review_stores_the_quality_findings_in_the_decision_evidence() {
     let env = Env::new();
     std::fs::create_dir_all(env.home()).unwrap();
-    std::fs::write(env.home().join("config.toml"), "[local]\n[plan]\nenforce=false\n[permissions]\nmode='auto'\nask=[]\n").unwrap();
+    std::fs::write(env.home().join("config.toml"), "[plan]\nenforce=false\n[permissions]\nmode='auto'\nask=[]\n").unwrap();
     let shared = "def shared():\n    \"\"\"why\"\"\"\n    return 1\n";
     std::fs::write(env.root.join("a.py"), "def keep():\n    \"\"\"why\"\"\"\n    return 1\n").unwrap();
     std::fs::write(env.root.join("b.py"), shared).unwrap();
