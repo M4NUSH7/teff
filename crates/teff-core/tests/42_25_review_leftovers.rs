@@ -161,15 +161,24 @@ async fn changed_since_error_pauses() {
             let tag = env_tag(&root);
             std::thread::spawn(move || {
                 // Kill the blocked `ls-files` of this test's repository (its temp folder name is unique); bounded at 10 s.
+                let started = std::time::Instant::now();
+                let mut shown = false;
                 for _ in 0..1000 {
-                    let listing = Command::new("ps").args(["-eo", "pid=,args="]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+                    let listing = Command::new("ps").args(["-eo", "pid=,wchan:32=,args="]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
                     let pid = listing.lines().map(str::trim).find(|l| l.contains("ls-files") && l.contains(&tag)).and_then(|l| l.split_whitespace().next().map(str::to_string));
                     if let Some(pid) = pid {
-                        let _ = Command::new("kill").args(["-9", &pid]).status();
+                        let killed = Command::new("kill").args(["-9", &pid]).status();
+                        eprintln!("diag: killed {pid} after {:?}: {killed:?}", started.elapsed());
                         return;
+                    }
+                    if !shown && started.elapsed() > std::time::Duration::from_secs(3) {
+                        shown = true;
+                        let git: Vec<&str> = listing.lines().filter(|l| l.contains("git")).collect();
+                        eprintln!("diag: tag {tag}; no ls-files after 3 s; git processes (pid wchan args): {git:#?}");
                     }
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
+                eprintln!("diag: gave up after {:?}", started.elapsed());
             });
             let mut st = KernelState::new(&t.session().0, Size::Large);
             let outcome = verify_run(t, &mut st, &milestone("M1", &[]), &base, "no check").await;
