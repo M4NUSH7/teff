@@ -43,6 +43,7 @@ pub mod judge_gemini;
 pub mod judge_privacy;
 pub mod judge_remote;
 pub mod judge_record;
+pub mod judge_router;
 pub mod judge_shape;
 pub mod judge_source;
 pub mod judge_transport;

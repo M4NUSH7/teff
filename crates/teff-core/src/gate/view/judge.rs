@@ -5,6 +5,50 @@ use teff_gate::judge::{JudgeMode, Tier};
 use teff_store::Db;
 
 use crate::judge_privacy::destination;
+use crate::judge_router::LaneReport;
+use crate::judge_transport::Source;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LaneState {
+    Ok,
+    Open { reason: String, retry_in_s: u64 },
+    Probe,
+    NotConfigured,
+    NoConsent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceRow {
+    pub source: Source,
+    pub configured: bool,
+    pub consent: bool,
+    pub state: LaneState,
+    pub serving: bool,
+    pub calibrated: Vec<Use>,
+    pub rate_limited: u64,
+    pub requests: u64,
+}
+
+pub fn source_rows(
+    _report: &[LaneReport],
+    _serving: Option<Source>,
+    _consent: &dyn Fn(Source) -> bool,
+    _shares: &dyn Fn(Source) -> (u64, u64),
+) -> Vec<SourceRow> {
+    unimplemented!("44-07a: source_rows")
+}
+
+pub fn decisions_line(_rows: &[SourceRow]) -> Option<String> {
+    unimplemented!("44-07a: decisions_line")
+}
+
+pub fn row_text(_row: &SourceRow) -> String {
+    unimplemented!("44-07a: row_text")
+}
+
+pub fn source_change_text(_from: Option<Source>, _to: Source, _reason: Option<&str>) -> String {
+    unimplemented!("44-07a: source_change_text")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredTier {

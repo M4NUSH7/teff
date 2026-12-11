@@ -10,15 +10,18 @@ use teff_core::commands::{
 };
 use teff_core::config::TeffHome;
 use teff_core::engine::{CommandCx, EngineBuilder};
-use teff_core::protocol::{Event, Menu, MenuAct, MenuEmpty, MenuPrompt, TextKind};
+use teff_core::protocol::{Event, Menu, MenuAct, MenuPrompt, MenuSearch, TextKind};
+use teff_provider::keys::{self, DEFAULT_KEY, Secret, valid_name};
 use tokio::sync::mpsc::Sender;
 use tokio::sync::mpsc::error::TrySendError;
 
 use crate::cmd::doctor::{DoctorContext, default_checks};
+use crate::cmd::judge_consent::run_with;
+use crate::cmd::setup::SetupContext;
 use crate::provider_cmd::{
-    Ctx, Deps, FormatArg, Keychain, OsKeychain, ProviderCommand, ProviderRow, Ui, add_key,
-    add_section, check_text, checked, env_key_var, execute, is_default, provider_rows,
-    set_base_url, set_key, set_key_env,
+    AsStore, Ctx, Deps, DialogRow, FormatArg, Keychain, OsKeychain, ProviderCommand, Ui, add_key,
+    add_section, check_text, checked, dialog_rows, env_key_var, execute, is_default,
+    provider_rows, set_base_url, set_key_env, ProviderRow,
 };
 
 type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
@@ -115,20 +118,27 @@ pub struct Provider {
 }
 
 const ADD_MENU: &str = "provider-add";
-/// Configured providers, one per row.
+/// A named key typed for one provider.
+const KEY_MENU: &str = "provider-key";
+/// Every catalogue provider and every configured custom one, connected first.
 const PROVIDER_MENU: &str = "provider";
-/// One provider's key; a custom provider's key source and base URL too.
+/// One provider's named keys; a custom provider's key source and base URL too.
 const EDIT_MENU: &str = "provider-edit";
+
+const CACHE_WARNING: &str = "a key on another account starts the prompt cache again";
+const FORMAT_WORDS: &str = "chat_completions, responses, messages, gemini, decisions";
 
 impl Provider {
     pub fn new(home: TeffHome, launch: PathBuf, keychain: Chain, env: EnvFn) -> Self {
+        let mut spec = CommandSpec::new(
+            "provider",
+            "Add, edit, check or remove model providers",
+            "/providers [list | add <id> [base-url format] | edit <id> | check [id] | remove <id>]",
+        )
+        .with_args(&["list", "add", "edit", "check", "remove", "rm"]);
+        spec.aliases = vec!["providers".into()];
         Provider {
-            spec: CommandSpec::new(
-                "provider",
-                "Add, edit, check or remove model providers",
-                "/providers [list | add <id> [base-url format] | edit <id> | check [id] | remove <id>]",
-            )
-            .with_args(&["list", "add", "edit", "check", "remove", "rm"]),
+            spec,
             home,
             launch,
             keychain,
@@ -247,6 +257,54 @@ impl Ui for Mute {
     fn warn(&self, _text: &str) {}
 }
 
+/// What the detail pane shows of one provider.
+struct Pane {
+    default: bool,
+    /// The variable whose value wins over every stored key.
+    env: Option<String>,
+    /// Each stored key's name and tag, in the order they were added; empty when `env` wins.
+    named: Vec<(String, String)>,
+    active: String,
+    /// The configured section's row; `None` for a catalogue provider that is not configured.
+    row: Option<ProviderRow>,
+}
+
+/// The tag of a stored key, `-` when it cannot be read.
+fn tag_of(deps: &Deps<'_>, id: &str, name: &str) -> String {
+    deps.keychain
+        .get_named(id, name)
+        .map_or_else(|| "-".to_string(), |key| keys::tag(&Secret::new(key)))
+}
+
+/// After a key is added: the consent question of each decision source that has a key (Google, Jev),
+/// said in the transcript; the answer in the dialog is No, `teff setup` records a yes.
+fn ask_consent(ctx: &Ctx, deps: &Deps<'_>) {
+    let asked = SetupContext::new(ctx.home.clone(), None)
+        .and_then(|setup| run_with(&setup, &ctx.launch, deps.ui, deps.env, &AsStore(deps.keychain)));
+    if let Err(e) = asked {
+        deps.ui.warn(&format!("the consent question was skipped: {e}"));
+    }
+}
+
+/// A key name for `wanted`: empty means `default` for a provider with no key yet.
+fn key_name(wanted: &str, existing: &[String]) -> Result<String, String> {
+    let wanted = wanted.trim();
+    if wanted.is_empty() {
+        return if existing.is_empty() {
+            Ok(DEFAULT_KEY.to_string())
+        } else {
+            Err("a key name is needed because the provider already has a key; next: type a name such as work".to_string())
+        };
+    }
+    if !valid_name(wanted) {
+        return Err(format!("`{wanted}` is not a usable key name; next: use 1 to 32 letters, digits, - and _"));
+    }
+    if existing.iter().any(|n| n == wanted) {
+        return Err(format!("a key named {wanted} already exists; next: choose another name, or delete that key first"));
+    }
+    Ok(wanted.to_string())
+}
+
 impl Provider {
     /// Runs a command; `true` when it changed nothing it could not (a check that failed
     /// still wrote its results).
@@ -261,25 +319,17 @@ impl Provider {
         }
     }
 
-    async fn rows(&self, events: Sender<Event>) -> Result<Vec<ProviderRow>, String> {
-        self.with_deps(events, None, provider_rows).await?
+    async fn rows(&self, events: Sender<Event>) -> Result<Vec<DialogRow>, String> {
+        self.with_deps(events, None, dialog_rows).await?
     }
 
-    /// The menu of configured providers.
+    /// The list menu: every provider, the connected ones first.
+    // [SOT:providers:dialog] The list and its detail pane: one dialog, one action per key press.
     async fn open(&self, cx: &mut CommandCx<'_>, selected: Option<String>) {
         let rows = match self.rows(cx.events().clone()).await {
             Ok(r) => r,
             Err(e) => return complain(cx, &e),
         };
-        let none = rows.is_empty();
-        let footer = (!none).then_some("keys are shown masked; changes apply to the next request".to_string());
-        // [SOT:providers:add] No provider: one status line, the add key, the CLI line, no key hints over nothing.
-        let empty = none.then(|| MenuEmpty {
-            status: "No providers yet.".into(),
-            key: Some("a".into()),
-            action: Some("Add a provider".into()),
-            cli: Some("teff provider add <id>".into()),
-        });
         let add = menu_key_prompt(
             "a",
             "add",
@@ -290,132 +340,194 @@ impl Provider {
                 ..MenuPrompt::default()
             },
         );
-        let keys = if none {
-            vec![add, menu_key("esc", "close")]
-        } else {
-            vec![
-                add,
-                menu_key("e", "edit"),
-                menu_key("c", "check"),
-                menu_key_prompt(
-                    "x",
-                    "clear",
-                    MenuPrompt {
-                        label: "remove {cell:0} and its keychain entry? (y/n)".into(),
-                        initial: String::new(),
-                        secret: false,
-                        ..MenuPrompt::default()
-                    },
-                ),
-                menu_key("esc", "close"),
-            ]
-        };
+        let clear = menu_key_prompt(
+            "x",
+            "clear",
+            MenuPrompt {
+                label: "remove {cell:0} and its keychain entry? (y/n)".into(),
+                initial: String::new(),
+                secret: false,
+                ..MenuPrompt::default()
+            },
+        );
         open_menu(
             cx,
             "provider",
             Menu {
                 menu: PROVIDER_MENU.into(),
                 title: "Providers".into(),
-                columns: ["provider", "key source", "key", "last check"]
+                columns: ["provider", "state", "key", "last check"]
                     .into_iter()
                     .map(String::from)
                     .collect(),
                 rows: rows
-                    .iter()
+                    .into_iter()
                     .map(|r| {
-                        menu_row(
-                            &r.id,
-                            vec![
-                                r.id.clone(),
-                                r.source.clone(),
-                                r.masked.clone(),
-                                r.last.clone(),
-                            ],
-                        )
+                        let mut row = menu_row(&r.id, vec![r.id.clone(), r.state, r.key, r.last]);
+                        row.dim = !r.connected;
+                        row
                     })
                     .collect(),
-                keys,
-                footer,
+                keys: vec![menu_key("enter", "open"), add, clear, menu_key("esc", "close")],
+                footer: Some(
+                    "keys are shown by their 8-character tag; changes apply to the next request; decision sources: /providers-decisions"
+                        .into(),
+                ),
                 selected,
-                empty,
+                search: Some(MenuSearch {
+                    query: String::new(),
+                    hint: "search providers".into(),
+                }),
                 ..Menu::default()
             },
         );
     }
 
-    /// The edit picker of one provider.
-    async fn open_edit(&self, cx: &mut CommandCx<'_>, id: &str) {
-        let rows = match self.rows(cx.events().clone()).await {
-            Ok(r) => r,
+    /// What the detail pane needs of `id`; `None` when it is neither in the catalogue nor configured.
+    async fn pane(&self, events: Sender<Event>, id: &str) -> Result<Option<Pane>, String> {
+        let id = id.to_string();
+        self.with_deps(events, None, move |ctx, deps| -> Result<Option<Pane>, String> {
+            let row = provider_rows(ctx, deps)?.into_iter().find(|r| r.id == id);
+            let default = row.as_ref().map_or_else(|| is_default(&ctx.home, &id), |r| r.default);
+            if !default && row.is_none() {
+                return Ok(None);
+            }
+            let env = env_key_var(ctx, deps.env, &id);
+            let (named, active) = if env.is_some() {
+                (Vec::new(), String::new())
+            } else {
+                let named: Vec<(String, String)> = deps
+                    .keychain
+                    .names(&id)
+                    .into_iter()
+                    .map(|name| {
+                        let tag = tag_of(deps, &id, &name);
+                        (name, tag)
+                    })
+                    .collect();
+                (named, deps.keychain.active(&id))
+            };
+            Ok(Some(Pane {
+                default,
+                env,
+                named,
+                active,
+                row,
+            }))
+        })
+        .await?
+    }
+
+    /// The detail pane of one provider: its named keys; a custom provider's key source and base URL too.
+    // [SOT:providers:dialog] The detail pane: one row per named key, one action per key press.
+    async fn open_edit(&self, cx: &mut CommandCx<'_>, id: &str, selected: Option<String>) {
+        let pane = match self.pane(cx.events().clone(), id).await {
+            Ok(Some(p)) => p,
+            Ok(None) => {
+                return complain(cx, &format!("provider `{id}` is not configured; next: add it with teff provider add {id}"));
+            }
             Err(e) => return complain(cx, &e),
         };
-        let Some(row) = rows.into_iter().find(|r| r.id == id) else {
-            return complain(cx, &format!("provider `{id}` is not configured; next: add it with teff provider add {id}"));
-        };
-        let var = row.key_env.clone().unwrap_or_else(|| "-".into());
-        let key_row = menu_row(&format!("{id} key"), vec!["key".into(), row.masked.clone(), "k".into()]);
-        let key_prompt = menu_key_prompt(
-            "k",
-            "key (keychain)",
-            MenuPrompt {
-                label: format!("API key of {id} (hidden)"),
-                initial: String::new(),
-                secret: true,
-                ..MenuPrompt::default()
-            },
-        );
-        // [SOT:catalogue:default] A default provider's address is fixed: its menu is the key.
-        let (rows, keys, footer) = if row.default {
-            (
-                vec![key_row],
-                vec![key_prompt, menu_key("esc", "back")],
-                "default provider: its address cannot be changed".to_string(),
-            )
+        let mut rows: Vec<_> = pane
+            .named
+            .iter()
+            .map(|(name, tag)| {
+                let state = if *name == pane.active { "active" } else { "" };
+                menu_row(&format!("{id} {name}"), vec![name.clone(), tag.clone(), state.into()])
+            })
+            .collect();
+        match &pane.env {
+            Some(var) => {
+                let tag = pane.row.as_ref().map_or_else(|| "-".to_string(), |r| r.masked.clone());
+                rows.push(menu_row(&format!("{id} #env"), vec![format!("env {var}"), tag, "active".into()]));
+            }
+            None if rows.is_empty() => rows.push(menu_row(&format!("{id} #none"), vec!["no key".into(), "-".into(), String::new()])),
+            None => {}
+        }
+        let mut notes: Vec<String> = Vec::new();
+        if let Some(var) = &pane.env {
+            notes.push(format!("the key comes from {var}; stored keys are not used"));
+        }
+        let key_env = pane.row.as_ref().and_then(|r| r.key_env.clone());
+        let base_url = pane.row.as_ref().map(|r| r.base_url.clone()).unwrap_or_default();
+        let var = key_env.clone().unwrap_or_else(|| "-".into());
+        if let Some(row) = &pane.row {
+            notes.push(format!("key: {}; last check: {}", row.source, row.last));
+        }
+        // [SOT:catalogue:default] A default provider's address is fixed: its pane is its keys.
+        if pane.default {
+            notes.push("default provider: its address cannot be changed".into());
         } else {
-            (
-                vec![
-                    key_row,
-                    menu_row(&format!("{id} key_env"), vec!["key source".into(), var.clone(), "v".into()]),
-                    menu_row(&format!("{id} base_url"), vec!["base URL".into(), row.base_url.clone(), "u".into()]),
-                ],
-                vec![
-                    key_prompt,
-                    menu_key_prompt(
-                        "v",
-                        "key source",
-                        MenuPrompt {
-                            label: "environment variable name".into(),
-                            initial: row.key_env.unwrap_or_default(),
-                            secret: false,
-                            ..MenuPrompt::default()
-                        },
-                    ),
-                    menu_key_prompt(
-                        "u",
-                        "base URL",
-                        MenuPrompt {
-                            label: "base URL".into(),
-                            initial: row.base_url,
-                            secret: false,
-                            ..MenuPrompt::default()
-                        },
-                    ),
-                    menu_key("esc", "back"),
-                ],
-                format!("the key is read from {var} first, then the keychain"),
-            )
-        };
+            rows.push(menu_row(&format!("{id} #key_env"), vec!["key source".into(), var.clone(), String::new()]));
+            rows.push(menu_row(&format!("{id} #base_url"), vec!["base URL".into(), base_url.clone(), String::new()]));
+            if pane.env.is_none() {
+                notes.push(format!("the key is read from {var} first, then the keychain"));
+            }
+        }
+        if id == "google" || id.starts_with("google-") {
+            notes.push("quota is per Google project, not per key".into());
+        }
+        if pane.named.len() >= 2 {
+            notes.push(CACHE_WARNING.into());
+        }
+        let mut keys = vec![
+            menu_key("enter", "use key"),
+            menu_key_prompt(
+                "k",
+                "add key",
+                MenuPrompt {
+                    label: "key name".into(),
+                    initial: String::new(),
+                    secret: false,
+                    ..MenuPrompt::default()
+                },
+            ),
+            menu_key_prompt(
+                "d",
+                "delete key",
+                MenuPrompt {
+                    label: "delete key {cell:0}? (y/n)".into(),
+                    initial: String::new(),
+                    secret: false,
+                    ..MenuPrompt::default()
+                },
+            ),
+            menu_key("c", "check"),
+        ];
+        if !pane.default {
+            keys.push(menu_key_prompt(
+                "v",
+                "key source",
+                MenuPrompt {
+                    label: "environment variable name".into(),
+                    initial: key_env.unwrap_or_default(),
+                    secret: false,
+                    ..MenuPrompt::default()
+                },
+            ));
+            keys.push(menu_key_prompt(
+                "u",
+                "base URL",
+                MenuPrompt {
+                    label: "base URL".into(),
+                    initial: base_url,
+                    secret: false,
+                    ..MenuPrompt::default()
+                },
+            ));
+        }
+        keys.push(menu_key("esc", "back"));
         open_menu(
             cx,
             "provider",
             Menu {
                 menu: EDIT_MENU.into(),
-                title: format!("Edit provider {id}"),
-                columns: vec!["what".into(), "now".into(), "key".into()],
+                title: id.to_string(),
+                columns: vec!["key".into(), "tag".into(), "state".into()],
                 rows,
                 keys,
-                footer: Some(footer),
-                selected: None,
+                footer: Some(notes.join("; ")),
+                selected,
                 ..Menu::default()
             },
         );
@@ -431,7 +543,7 @@ impl Provider {
                 if FormatArg::parse(format).is_none() {
                     return complain(
                         cx,
-                        &format!("unknown wire format `{format}`; next: use one of chat_completions, responses, messages, gemini"),
+                        &format!("unknown wire format `{format}`; next: use one of {FORMAT_WORDS}"),
                     );
                 }
                 if is_default(&self.home, id) {
@@ -512,6 +624,7 @@ impl Provider {
                 let quiet = Deps { ui: &Mute, keychain: deps.keychain, env: deps.env };
                 let found = runtime.block_on(checked(ctx, &quiet, &id));
                 deps.ui.say(&check_text(&found, stored));
+                ask_consent(ctx, deps);
                 Ok(())
             })
             .await
@@ -528,21 +641,9 @@ impl Provider {
                 let Some(spec) = act.input.as_deref() else { return };
                 self.open_add(cx, spec).await;
             }
-            "e" => {
+            "enter" => {
                 let Some(id) = act.row.clone() else { return };
-                self.open_edit(cx, &id).await;
-            }
-            "c" => {
-                let Some(id) = act.row.clone() else { return };
-                let cmd = ProviderCommand::Check {
-                    id: Some(id.clone()),
-                    model: None,
-                    refresh_catalogue: false,
-                };
-                if self.report(cx, cmd, None).await {
-                    applied(cx);
-                }
-                self.open(cx, Some(id)).await;
+                self.open_edit(cx, &id, None).await;
             }
             "x" => {
                 let Some(id) = act.row.clone() else { return };
@@ -563,23 +664,191 @@ impl Provider {
         }
     }
 
-    async fn on_edit(&self, act: &MenuAct, cx: &mut CommandCx<'_>) {
-        let Some((id, _)) = act.row.as_deref().and_then(|r| r.split_once(' ')) else {
+    /// `k` in the pane: the name is checked first, then the key is typed hidden.
+    async fn ask_key(&self, cx: &mut CommandCx<'_>, id: &str, typed: &str) {
+        let (target, wanted) = (id.to_string(), typed.to_string());
+        let name = self
+            .with_deps(cx.events().clone(), None, move |_ctx, deps| key_name(&wanted, &deps.keychain.names(&target)))
+            .await
+            .and_then(|r| r);
+        let name = match name {
+            Ok(name) => name,
+            Err(e) => return complain(cx, &e),
+        };
+        let row = format!("{id} {name}");
+        open_menu(
+            cx,
+            "provider",
+            Menu {
+                menu: KEY_MENU.into(),
+                title: format!("Add key {name} to {id}"),
+                columns: vec!["provider".into(), "key".into()],
+                rows: vec![menu_row(&row, vec![id.to_string(), "(hidden)".into()])],
+                keys: vec![
+                    menu_key_prompt(
+                        "enter",
+                        "enter the key",
+                        MenuPrompt {
+                            label: "API key (hidden)".into(),
+                            initial: String::new(),
+                            secret: true,
+                            ..MenuPrompt::default()
+                        },
+                    ),
+                    menu_key("esc", "cancel"),
+                ],
+                footer: Some("the key is stored in the OS keychain and checked".into()),
+                selected: Some(row),
+                ..Menu::default()
+            },
+        );
+    }
+
+    /// The typed key of the `k` flow: stored under its name, then the provider is checked.
+    async fn on_key(&self, act: &MenuAct, cx: &mut CommandCx<'_>) {
+        let Some((id, name)) = act.row.as_deref().and_then(|r| r.split_once(' ')) else {
             return;
         };
-        let id = id.to_string();
+        let (id, name) = (id.to_string(), name.to_string());
         if act.key == "esc" {
-            return self.open(cx, Some(id)).await;
+            return self.open_edit(cx, &id, None).await;
         }
-        if matches!(act.key.as_str(), "u" | "v") && is_default(&self.home, &id) {
+        if act.key != "enter" {
+            return;
+        }
+        close_menu(cx, &act.menu);
+        let Some(key) = act.input.as_deref().map(str::trim).filter(|k| !k.is_empty()).map(str::to_string) else {
+            return complain(cx, "no key entered; next: press k and paste the key");
+        };
+        let runtime = tokio::runtime::Handle::current();
+        let (target, stored_name) = (id.clone(), name);
+        let done = self
+            .with_deps(cx.events().clone(), None, move |ctx, deps| -> Result<(), String> {
+                add_section(ctx, deps, &target, None, None)?;
+                let tag = keys::tag(&Secret::new(key.clone()));
+                let stored = deps
+                    .keychain
+                    .set_named(&target, &stored_name, &Secret::new(key))
+                    .map_err(|e| format!("{e}; store the key in an environment variable instead"))?;
+                deps.ui.say(&format!("Key {stored_name} saved for {target} ({tag}), {}", stored.describe()));
+                let quiet = Deps { ui: &Mute, keychain: deps.keychain, env: deps.env };
+                let found = runtime.block_on(checked(ctx, &quiet, &target));
+                deps.ui.say(&check_text(&found, true));
+                ask_consent(ctx, deps);
+                Ok(())
+            })
+            .await
+            .and_then(|r| r);
+        match done {
+            Ok(()) => {
+                applied(cx);
+                self.open_edit(cx, &id, None).await;
+            }
+            Err(e) => complain(cx, &e),
+        }
+    }
+
+    /// `enter` in the pane: the row's key becomes the active one.
+    // [SOT:providers:switch-key] The switch handler: set_active, one reload, one transcript line; the active key says nothing.
+    async fn switch_key(&self, cx: &mut CommandCx<'_>, id: &str, name: &str) {
+        if name.starts_with('#') {
+            return;
+        }
+        let (target, key) = (id.to_string(), name.to_string());
+        let done = self
+            .with_deps(cx.events().clone(), None, move |_ctx, deps| -> Result<Option<String>, String> {
+                if deps.keychain.active(&target) == key {
+                    return Ok(None);
+                }
+                deps.keychain.set_active(&target, &key)?;
+                Ok(Some(tag_of(deps, &target, &key)))
+            })
+            .await
+            .and_then(|r| r);
+        match done {
+            Ok(None) => {}
+            Ok(Some(tag)) => {
+                say(cx, &format!("keys: {id} now uses key {name} ({tag}); {CACHE_WARNING}"));
+                applied(cx);
+                self.open_edit(cx, id, Some(format!("{id} {name}"))).await;
+            }
+            Err(e) => complain(cx, &e),
+        }
+    }
+
+    /// `d` in the pane: after a yes, the row's key is deleted.
+    async fn delete_key(&self, cx: &mut CommandCx<'_>, id: &str, name: &str, answer: Option<&str>) {
+        if name.starts_with('#') {
+            return;
+        }
+        let yes = answer.is_some_and(|a| matches!(a.trim().to_ascii_lowercase().as_str(), "y" | "yes"));
+        if !yes {
+            say(cx, &format!("kept key {name} of {id}"));
+            return self.open_edit(cx, id, None).await;
+        }
+        let (target, key) = (id.to_string(), name.to_string());
+        let done = self
+            .with_deps(cx.events().clone(), None, move |_ctx, deps| deps.keychain.delete_named(&target, &key))
+            .await
+            .and_then(|r| r);
+        match done {
+            Ok(true) => {
+                say(cx, &format!("removed key {name} of {id}"));
+                applied(cx);
+                self.open_edit(cx, id, None).await;
+            }
+            Ok(false) => complain(cx, &format!("{id} has no key named {name}")),
+            Err(e) => complain(cx, &e),
+        }
+    }
+
+    async fn on_edit(&self, act: &MenuAct, cx: &mut CommandCx<'_>) {
+        let Some((id, tail)) = act.row.as_deref().and_then(|r| r.split_once(' ')) else {
+            return;
+        };
+        let (id, tail) = (id.to_string(), tail.to_string());
+        match act.key.as_str() {
+            "esc" => self.open(cx, Some(id)).await,
+            "enter" => self.switch_key(cx, &id, &tail).await,
+            "k" => {
+                let Some(typed) = act.input.as_deref() else { return };
+                self.ask_key(cx, &id, typed).await;
+            }
+            "d" => self.delete_key(cx, &id, &tail, act.input.as_deref()).await,
+            "c" => {
+                let target = id.clone();
+                let ready = self
+                    .with_deps(cx.events().clone(), None, move |ctx, deps| add_section(ctx, deps, &target, None, None))
+                    .await
+                    .and_then(|r| r);
+                if let Err(e) = ready {
+                    return complain(cx, &e);
+                }
+                let cmd = ProviderCommand::Check {
+                    id: Some(id.clone()),
+                    model: None,
+                    refresh_catalogue: false,
+                };
+                if self.report(cx, cmd, None).await {
+                    applied(cx);
+                }
+                self.open_edit(cx, &id, None).await;
+            }
+            "u" | "v" => self.set_field(act, cx, &id).await,
+            _ => {}
+        }
+    }
+
+    /// `v` and `u` in the pane of a custom provider: its key source and base URL.
+    async fn set_field(&self, act: &MenuAct, cx: &mut CommandCx<'_>, id: &str) {
+        if is_default(&self.home, id) {
             return complain(cx, &format!("{id} is a default provider; only its key can be changed; next: change the key with teff provider add {id}"));
         }
         let Some(input) = act.input.clone() else { return };
         let field = act.key.clone();
-        let target = id.clone();
+        let target = id.to_string();
         let done = self
-            .with_deps(cx.events().clone(), None, move |ctx, deps| match field.as_str() {
-                "k" => set_key(ctx, deps, &target, &input),
+            .with_deps(cx.events().clone(), None, move |ctx, _deps| match field.as_str() {
                 "v" => set_key_env(ctx, &target, &input),
                 "u" => set_base_url(ctx, &target, &input),
                 _ => Err(String::new()),
@@ -590,7 +859,7 @@ impl Provider {
             Ok(line) => {
                 say(cx, &line);
                 applied(cx);
-                self.open_edit(cx, &id).await;
+                self.open_edit(cx, id, None).await;
             }
             Err(e) if e.is_empty() => {}
             Err(e) => complain(cx, &e),
@@ -641,7 +910,7 @@ impl Command for Provider {
                         applied(cx);
                     }
                 }
-                ["edit", id] => self.open_edit(cx, id).await,
+                ["edit", id] => self.open_edit(cx, id, None).await,
                 ["add", rest @ ..] if rest.len() == 1 || rest.len() == 3 => {
                     self.open_add(cx, &rest.join(" ")).await;
                 }
@@ -654,6 +923,7 @@ impl Command for Provider {
         Box::pin(async move {
             match act.menu.as_str() {
                 ADD_MENU => self.on_add(act, cx).await,
+                KEY_MENU => self.on_key(act, cx).await,
                 PROVIDER_MENU => self.on_list(act, cx).await,
                 EDIT_MENU => self.on_edit(act, cx).await,
                 _ => {}
@@ -932,7 +1202,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_provider_menu_lists_providers_with_masked_keys() {
+    async fn the_provider_menu_lists_providers_with_their_key_tags() {
         let mut s = Session::new(&[("OPENROUTER_API_KEY", LONG_KEY)]).await;
         std::fs::write(
             s.home_file(),
@@ -941,22 +1211,23 @@ mod tests {
         .unwrap();
         let opened = s.command("provider", "").await;
         let menu = menu_of(&opened, "provider");
-        let Event::Menu { columns, keys, .. } = menu else { unreachable!() };
-        assert_eq!(columns, &["provider", "key source", "key", "last check"]);
+        let Event::Menu { columns, keys, rows, search, .. } = menu else { unreachable!() };
+        assert_eq!(columns, &["provider", "state", "key", "last check"]);
         let names: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
-        assert_eq!(names, ["a", "e", "c", "x", "esc"]);
-        let rows = rows_of(menu);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].1[0], "openrouter");
-        assert_eq!(rows[0].1[1], "env OPENROUTER_API_KEY");
-        assert_eq!(rows[0].1[2], "sk-…WXYZ");
-        assert_eq!(rows[0].1.len(), 4, "no base URL cell: {rows:?}");
-        assert_eq!(rows[0].1[3], "never checked");
+        assert_eq!(names, ["enter", "a", "x", "esc"]);
+        assert_eq!(search.as_ref().map(|s| s.hint.as_str()), Some("search providers"));
+        // The connected provider comes first; every other catalogue provider follows, dimmed.
+        let first_dim = rows.iter().position(|r| r.dim).expect("a provider is not connected");
+        assert!(rows[..first_dim].iter().any(|r| r.cells[0] == "openrouter"));
+        assert!(rows[first_dim..].iter().all(|r| r.dim && r.cells[1] == "not connected" && r.cells[2] == "-"));
+        let mine = rows.iter().find(|r| r.cells[0] == "openrouter").unwrap();
+        assert_eq!(&mine.cells[1..], &["connected", "env OPENROUTER_API_KEY", "never checked"]);
         assert!(!format!("{opened:?}").contains(LONG_KEY), "the key never reaches the front end");
 
-        // `list` shows the source and the mask, never the key
+        // `list` shows the source and the tag, never the key
         let listed = lines(&s.command("provider", "list").await);
-        assert!(listed[1].contains("env OPENROUTER_API_KEY") && listed[1].contains("sk-…WXYZ"), "{listed:?}");
+        let tag = teff_provider::keys::tag(&Secret::new(LONG_KEY));
+        assert!(listed[1].contains("env OPENROUTER_API_KEY") && listed[1].contains(&tag), "{listed:?}");
         assert!(!listed.iter().any(|l| l.contains(LONG_KEY)));
         s.finish().await;
     }
@@ -977,50 +1248,66 @@ mod tests {
         assert_eq!(s.keychain.get("mine").as_deref(), Some(LONG_KEY));
         assert!(!format!("{added:?}").contains(LONG_KEY));
 
-        // e: the picker of key, key source and base URL
-        let edit = s.menu("provider", "mine", "e", None).await;
+        // enter: the pane of the key, key source and base URL
+        let edit = s.menu("provider", "mine", "enter", None).await;
         let menu = menu_of(&edit, "provider-edit");
-        let Event::Menu { keys, footer, .. } = menu else { unreachable!() };
+        let Event::Menu { keys, footer, title, .. } = menu else { unreachable!() };
+        assert_eq!(title, "mine");
         let names: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
-        assert_eq!(names, ["k", "v", "u", "esc"]);
+        assert_eq!(names, ["enter", "k", "d", "c", "v", "u", "esc"]);
         assert!(!footer.as_deref().unwrap_or("").contains("default provider"), "{footer:?}");
-        assert!(keys[0].prompt.as_ref().unwrap().secret, "the key is typed masked");
         let rows = rows_of(menu);
-        assert_eq!(rows[0].1[1], "sk-…WXYZ");
-        assert_eq!(rows[1].1[1], "MINE_API_KEY");
-        assert_eq!(rows[2].1[1], "http://127.0.0.2:1/v1");
+        let tag = teff_provider::keys::tag(&Secret::new(LONG_KEY));
+        assert_eq!(rows[0].1, ["default".to_string(), tag, "active".to_string()]);
+        assert_eq!(rows[1].1[..2], ["key source", "MINE_API_KEY"]);
+        assert_eq!(rows[2].1[..2], ["base URL", "http://127.0.0.2:1/v1"]);
 
+        // d: asks first; y deletes the key, k stores another one typed hidden
+        let kept = s.menu("provider-edit", "mine default", "d", Some("n")).await;
+        assert_eq!(lines(&kept)[0], "kept key default of mine");
+        assert!(s.keychain.get("mine").is_some());
+        let deleted = s.menu("provider-edit", "mine default", "d", Some("y")).await;
+        assert_eq!(reload_count(&deleted), 1, "{deleted:?}");
+        assert_eq!(s.keychain.get("mine"), None);
         let other = "sk-another-key-9876543210zyxwABCD";
-        let keyed = s.menu("provider-edit", "mine key", "k", Some(other)).await;
+        let named = s.menu("provider-edit", "mine #none", "k", Some("")).await;
+        let Event::Menu { keys, .. } = menu_of(&named, "provider-key") else { unreachable!() };
+        assert!(keys[0].prompt.as_ref().unwrap().secret, "the key is typed masked");
+        let keyed = s.menu("provider-key", "mine default", "enter", Some(other)).await;
         assert_eq!(reload_count(&keyed), 1, "{keyed:?}");
         assert_eq!(s.keychain.get("mine").as_deref(), Some(other));
-        assert!(!format!("{keyed:?}").contains(other));
-        assert_eq!(rows_of(menu_of(&keyed, "provider-edit"))[0].1[1], "sk-…ABCD");
+        assert!(!format!("{named:?}{keyed:?}").contains(other));
+        let tag = teff_provider::keys::tag(&Secret::new(other));
+        assert_eq!(rows_of(menu_of(&keyed, "provider-edit"))[0].1[1], tag);
 
-        let url = s.menu("provider-edit", "mine base_url", "u", Some("http://127.0.0.3:1/v1/")).await;
+        let url = s.menu("provider-edit", "mine #base_url", "u", Some("http://127.0.0.3:1/v1/")).await;
         assert_eq!(reload_count(&url), 1, "{url:?}");
         let config = std::fs::read_to_string(s.home_file()).unwrap();
         assert!(config.contains("base_url = \"http://127.0.0.3:1/v1\""), "{config}");
-        let bad = s.menu("provider-edit", "mine base_url", "u", Some("ftp://x")).await;
+        let bad = s.menu("provider-edit", "mine #base_url", "u", Some("ftp://x")).await;
         assert!(errors(&bad)[0].contains("must start with http"), "{bad:?}");
 
         // the key source must name a variable; a key pasted there is refused
-        let pasted = s.menu("provider-edit", "mine key_env", "v", Some(LONG_KEY)).await;
+        let pasted = s.menu("provider-edit", "mine #key_env", "v", Some(LONG_KEY)).await;
         assert_eq!(errors(&pasted).len(), 1, "{pasted:?}");
         assert_eq!(reload_count(&pasted), 0);
         assert!(!format!("{pasted:?}").contains(LONG_KEY), "{pasted:?}");
         assert!(!std::fs::read_to_string(s.home_file()).unwrap().contains(LONG_KEY));
-        let var = s.menu("provider-edit", "mine key_env", "v", Some("MY_GATEWAY_KEY")).await;
+        let var = s.menu("provider-edit", "mine #key_env", "v", Some("MY_GATEWAY_KEY")).await;
         assert_eq!(reload_count(&var), 1, "{var:?}");
         assert!(std::fs::read_to_string(s.home_file()).unwrap().contains("key_env = \"MY_GATEWAY_KEY\""));
-        let back = s.menu("provider-edit", "mine key", "esc", None).await;
+        let back = s.menu("provider-edit", "mine default", "esc", None).await;
         menu_of(&back, "provider");
 
-        // c: the check runs in place and the row shows its result
-        let checked = s.menu("provider", "mine", "c", None).await;
+        // c: the check runs in place and the pane shows its result (esc closed the pane: open it again)
+        s.menu("provider", "mine", "enter", None).await;
+        let checked = s.menu("provider-edit", "mine default", "c", None).await;
         assert!(lines(&checked).iter().any(|l| l.starts_with("fail")), "{checked:?}");
-        let row = &rows_of(menu_of(&checked, "provider"))[0];
-        assert!(row.1[3].starts_with("failed"), "{row:?}");
+        let footer = match menu_of(&checked, "provider-edit") {
+            Event::Menu { footer, .. } => footer.clone().unwrap_or_default(),
+            _ => unreachable!(),
+        };
+        assert!(footer.contains("last check: failed"), "{footer}");
 
         // x: asks first; n keeps it, y removes the section and the keychain entry
         let kept = s.menu("provider", "mine", "x", Some("n")).await;
@@ -1030,9 +1317,9 @@ mod tests {
         assert_eq!(reload_count(&gone), 1, "{gone:?}");
         assert_eq!(s.keychain.get("mine"), None);
         assert!(!std::fs::read_to_string(s.home_file()).unwrap().contains("[providers.mine]"));
-        assert!(rows_of(menu_of(&gone, "provider")).is_empty());
+        assert!(rows_of(menu_of(&gone, "provider")).iter().all(|(id, _)| id != "mine"));
 
-        // the text form opens the same picker
+        // the text form opens the same pane
         assert!(errors(&s.command("provider", "edit mine").await)[0].contains("not configured"));
         s.finish().await;
     }
@@ -1048,27 +1335,29 @@ key_env = \"OPENROUTER_API_KEY\"
         )
         .unwrap();
         s.command("provider", "").await;
-        let edit = s.menu("provider", "openrouter", "e", None).await;
+        let edit = s.menu("provider", "openrouter", "enter", None).await;
         let menu = menu_of(&edit, "provider-edit");
         let Event::Menu { keys, footer, .. } = menu else { unreachable!() };
         let names: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
-        assert_eq!(names, ["k", "esc"]);
-        assert_eq!(footer.as_deref(), Some("default provider: its address cannot be changed"));
+        assert_eq!(names, ["enter", "k", "d", "c", "esc"]);
+        assert!(footer.as_deref().unwrap_or("").contains("default provider: its address cannot be changed"), "{footer:?}");
         let rows = rows_of(menu);
         assert_eq!(rows.len(), 1, "{rows:?}");
-        assert_eq!(rows[0].1[0], "key");
+        assert_eq!(rows[0].1[0], "env OPENROUTER_API_KEY");
 
         let only_key = "openrouter is a default provider; only its key can be changed; next: change the key with teff provider add openrouter";
         let before = std::fs::read_to_string(s.home_file()).unwrap();
-        for (row, key) in [("openrouter base_url", "u"), ("openrouter key_env", "v")] {
+        for (row, key) in [("openrouter #base_url", "u"), ("openrouter #key_env", "v")] {
             let refused = s.menu("provider-edit", row, key, Some("http://127.0.0.9:1/v1")).await;
             assert_eq!(errors(&refused), [only_key], "{key}: {refused:?}");
             assert_eq!(reload_count(&refused), 0);
         }
         assert_eq!(std::fs::read_to_string(s.home_file()).unwrap(), before, "nothing was written");
 
-        let keyed = s.menu("provider-edit", "openrouter key", "k", Some("sk-another-key-9876543210zyxwABCD")).await;
-        assert_eq!(reload_count(&keyed), 1, "{keyed:?}");
+        // k asks for the key hidden; the check after it is left to the add flows above.
+        let named = s.menu("provider-edit", "openrouter #env", "k", Some("")).await;
+        let Event::Menu { keys, .. } = menu_of(&named, "provider-key") else { unreachable!() };
+        assert!(keys[0].prompt.as_ref().unwrap().secret);
         s.finish().await;
     }
 
@@ -1162,27 +1451,6 @@ key_env = \"OPENROUTER_API_KEY\"
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_provider_menu_with_no_provider_sends_the_empty_state() {
-        let mut s = Session::new(&[]).await;
-        let opened = s.command("provider", "").await;
-        let Event::Menu { empty, keys, rows, footer, .. } = menu_of(&opened, "provider") else { unreachable!() };
-        assert!(rows.is_empty());
-        assert_eq!(
-            empty,
-            &Some(MenuEmpty {
-                status: "No providers yet.".into(),
-                key: Some("a".into()),
-                action: Some("Add a provider".into()),
-                cli: Some("teff provider add <id>".into()),
-            })
-        );
-        assert_eq!(keys.iter().map(|k| k.key.as_str()).collect::<Vec<_>>(), ["a", "esc"]);
-        assert!(keys[0].prompt.is_some(), "the action key opens the id prompt");
-        assert_eq!(footer, &None, "no footer over nothing");
-        s.finish().await;
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
     async fn an_environment_key_is_found_used_without_storing_and_checked() {
         let mut s = Session::new(&[("MINE_API_KEY", LONG_KEY)]).await;
         let opened = s.command("provider", "add mine http://127.0.0.2:1/v1 chat_completions").await;
@@ -1256,6 +1524,37 @@ key_env = \"OPENROUTER_API_KEY\"
         assert!(
             errors(&s.command("provider", "rm nosuch").await)[0].contains("is not configured")
         );
+        s.finish().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn adding_a_google_key_asks_the_google_question_once_and_another_key_asks_nothing() {
+        use teff_core::judge_privacy::consent_text;
+        use teff_core::judge_transport::Source;
+
+        let mut s = Session::new(&[]).await;
+        let google = consent_text(Source::Google, None);
+        // a provider that is neither Google nor a Jev source: no question
+        s.command("provider", "").await;
+        let add = s.menu("provider", "", "a", Some("mine http://127.0.0.2:1/v1 chat_completions")).await;
+        let row = rows_of(menu_of(&add, "provider-add"))[0].0.clone();
+        let added = s.menu("provider-add", &row, "enter", Some(LONG_KEY)).await;
+        let out = lines(&added);
+        assert!(!out.iter().any(|l| l.contains("Decisions on")), "{out:?}");
+
+        // a Google key: the Google question, once, and not the Jev one
+        let config = std::fs::read_to_string(s.home_file()).unwrap();
+        // the address is a closed loopback port, so the check after the key never leaves the machine
+        std::fs::write(s.home_file(), format!("{config}\n[providers.google]\nbase_url = \"http://127.0.0.2:1/v1\"\n")).unwrap();
+        s.command("provider", "edit google").await;
+        let named = s.menu("provider-edit", "google #none", "k", Some("")).await;
+        menu_of(&named, "provider-key");
+        let key = "fixture-google-key-0001";
+        let keyed = s.menu("provider-key", "google default", "enter", Some(key)).await;
+        let out = lines(&keyed);
+        assert_eq!(out.iter().filter(|l| **l == google).count(), 1, "{out:?}");
+        assert!(!out.iter().any(|l| l.contains("Decisions on Jev")), "{out:?}");
+        assert!(!format!("{keyed:?}").contains(key), "the key never reaches the front end");
         s.finish().await;
     }
 }

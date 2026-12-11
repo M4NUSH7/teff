@@ -488,7 +488,7 @@ impl DoctorCheck for JudgeCheck {
 }
 
 impl JudgeCheck {
-    fn check_with(&self, ctx: &DoctorContext, key: &dyn Fn(&teff_provider::ProviderEntry) -> bool) -> Vec<CheckResult> {
+    pub(crate) fn check_with(&self, ctx: &DoctorContext, key: &dyn Fn(&teff_provider::ProviderEntry) -> bool) -> Vec<CheckResult> {
         use teff_core::judge_privacy::RegexRedactor;
         use teff_core::gate::view::judge::{rate, stored_tiers};
         use teff_core::config::Config;
