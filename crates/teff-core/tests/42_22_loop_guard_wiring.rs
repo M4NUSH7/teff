@@ -8,7 +8,7 @@ mod kit;
 use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
-use loop_common::{Env, ProbeTool, Tools, finish, read_session, run_turn, started};
+use loop_common::{Env, finish, read_session, run_turn, started};
 use serde_json::{Value, json};
 use teff_core::agent::AgentOutcome;
 use teff_core::engine::{EngineError, Pipeline, Turn};
@@ -16,7 +16,6 @@ use teff_core::kernel::loop_guard::{LoopStep, after_batch};
 use teff_core::protocol::Event;
 use teff_core::session::Approvals;
 use teff_core::testing::{ScriptedProvider, text_reply, tool_reply};
-use teff_core::tool::Tool;
 use teff_gate::ask::{Asker, Use};
 use teff_provider::{ChatRequest, Part, StopReason, StreamEvent};
 
@@ -83,11 +82,9 @@ async fn in_turn<P: Send + Sync + 'static, R: Send + 'static>(
     kit::configure(&env.home(), "auto", "", Some(workflow));
     let out = Arc::new(Mutex::new(None));
     let pipeline = Arc::new(Run { job, param, out: out.clone() });
-    let (read, _probe) = ProbeTool::new("read", true);
     let slot = ask.clone();
     let o = kit::open(&env.home(), &env.root, kit::Fleet::single(script), ask, Approvals::DenyAll, move |b| {
         b.put(Arc::new(Asker::scripted(Arc::new(move |u, c, qs| qs.iter().map(|_| slot(u, c, qs)).collect()))));
-        b.tools(Arc::new(Tools(vec![Arc::new(read) as Arc<dyn Tool>])));
         b.pipeline(pipeline);
     });
     let (mut front, handle) = (o.front, o.handle);
