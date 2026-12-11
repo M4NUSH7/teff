@@ -1,4 +1,5 @@
 //! Key failover leaves a key variable alone: while the provider's variable holds a value, no switch is made.
+#![allow(unsafe_code)]
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
