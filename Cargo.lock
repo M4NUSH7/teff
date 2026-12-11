@@ -3933,6 +3933,7 @@ dependencies = [
  "similar",
  "tar",
  "teff-core",
+ "teff-gate",
  "teff-provider",
  "teff-store",
  "tempfile",

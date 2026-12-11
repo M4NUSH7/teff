@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
@@ -15,17 +15,23 @@ use teff_provider::decisions::{
     DecisionSource, DecisionsClient, DecisionsData, cached_model_ids, capable_models, probe,
     resolve_url, source_candidates,
 };
+use teff_provider::gemini_decision::GeminiClient;
 use teff_provider::probe::{CAPABILITIES_FILE, CapabilityFile};
+use teff_provider::provider::is_decisions;
 use teff_provider::{ProviderEntry, Registry, Secret};
 use tokio::runtime::Handle;
 
-use crate::config::{self, ModelRef, ProjectRef, Settings, TeffHome};
+use crate::config::{self, ProjectRef, Settings, TeffHome};
 use crate::engine::EngineBuilder;
 use crate::gate::DecisionSink;
 use crate::hooks::{Hook, HookEvent, HookKind, HookReply};
-use crate::judge_remote::RemoteJudge;
-use crate::judge_router::{LaneReport, SourceRouter};
-use crate::judge_transport::Source;
+use crate::judge_avail::Lane;
+use crate::judge_band::band_for_source;
+use crate::judge_cache::{AnswerCache, DbAnswerCache};
+use crate::judge_dispatch::DispatchCfg;
+use crate::judge_gemini::GeminiTransport;
+use crate::judge_router::{LaneInfo, LaneReport, RouterCfg, SourcePref, SourceRouter};
+use crate::judge_transport::{JevTransport, Source};
 use crate::session::Prepared;
 
 pub const CACHE_FILE: &str = "decision-source.json";
@@ -219,13 +225,13 @@ fn write_cache(cache_dir: &Path, file: &CacheFile) {
 }
 
 /// A source the table lists, its provider entry when the registry has it, and its key.
-struct Scoped<'a> {
-    source: &'a DecisionSource,
+struct Scoped {
+    source: DecisionSource,
     entry: Option<ProviderEntry>,
     key: Option<Secret>,
 }
 
-impl Scoped<'_> {
+impl Scoped {
     fn usable(&self) -> bool {
         self.entry
             .as_ref()
@@ -237,16 +243,46 @@ impl Scoped<'_> {
     }
 }
 
-fn scope<'a>(i: &'a Inputs<'_>) -> Vec<Scoped<'a>> {
+/// The model of a custom `decisions` provider: the TypeSafe default.
+const CUSTOM_MODEL: &str = "jev-latest";
+
+fn scope(i: &Inputs<'_>) -> Vec<Scoped> {
     let registry = Registry::from_catalogue(
         i.catalogue,
         &crate::providers::provider_settings(&i.settings.config),
     )
     .ok();
-    let sources: Vec<&DecisionSource> = match &i.pin {
-        Some(id) => i.data.source(id).into_iter().collect(),
-        None => i.data.sources.iter().collect(),
+    let mut sources: Vec<DecisionSource> = match &i.pin {
+        Some(id) => i.data.source(id).cloned().into_iter().collect(),
+        None => i.data.sources.clone(),
     };
+    if i.pin.is_none()
+        && let Some(registry) = &registry
+    {
+        let mut custom: Vec<&ProviderEntry> = registry
+            .providers()
+            .filter(|e| {
+                is_decisions(e)
+                    && !sources.iter().any(|s| s.provider == e.id)
+                    && (i.key)(*e).is_some()
+            })
+            .collect();
+        custom.sort_by(|a, b| a.id.cmp(&b.id));
+        let added: Vec<DecisionSource> = custom
+            .into_iter()
+            .map(|e| DecisionSource {
+                provider: e.id.clone(),
+                model: Some(CUSTOM_MODEL.into()),
+                path: i
+                    .settings
+                    .config
+                    .providers
+                    .get(&e.id)
+                    .and_then(|s| s.decisions_path.clone()),
+            })
+            .collect();
+        sources.extend(added);
+    }
     sources
         .into_iter()
         .map(|source| {
@@ -260,7 +296,7 @@ fn scope<'a>(i: &'a Inputs<'_>) -> Vec<Scoped<'a>> {
         .collect()
 }
 
-fn all_tag(scoped: &[Scoped<'_>]) -> String {
+fn all_tag(scoped: &[Scoped]) -> String {
     let keys: Vec<&str> = scoped
         .iter()
         .filter_map(|s| s.key.as_ref().map(Secret::expose))
@@ -269,14 +305,14 @@ fn all_tag(scoped: &[Scoped<'_>]) -> String {
 }
 
 /// What a source that was not probed reports: no key, or skipped (not in the registry, or a winner came first).
-fn idle(s: &Scoped<'_>) -> Outcome {
+fn idle(s: &Scoped) -> Outcome {
     match (&s.entry, s.usable()) {
         (Some(_), false) => Outcome::NoKey,
         _ => Outcome::Skipped,
     }
 }
 
-fn untouched(scoped: &[Scoped<'_>]) -> Vec<Tried> {
+fn untouched(scoped: &[Scoped]) -> Vec<Tried> {
     scoped
         .iter()
         .map(|s| Tried {
@@ -289,7 +325,7 @@ fn untouched(scoped: &[Scoped<'_>]) -> Vec<Tried> {
 }
 
 /// The cached answer when it is still good: no probe is made.
-fn cached(i: &Inputs<'_>, scoped: &[Scoped<'_>]) -> Option<Resolution> {
+fn cached(i: &Inputs<'_>, scoped: &[Scoped]) -> Option<Resolution> {
     if i.force {
         return None;
     }
@@ -429,14 +465,14 @@ pub async fn probe_sources(i: &Inputs<'_>) -> Resolution {
         } else {
             Vec::new()
         };
-        let candidates = source_candidates(s.source, &capable, &cached_ids);
+        let candidates = source_candidates(&s.source, &capable, &cached_ids);
         let mut reason = "no model to probe".to_string();
         for model in candidates {
             let Some(client) = &client else {
                 reason = "no http client".into();
                 break;
             };
-            let url = source_url(i, entry, s.source, &model);
+            let url = source_url(i, entry, &s.source, &model);
             let report = probe(client, entry, s.key.as_ref(), &model, &url).await;
             if report.ok {
                 record.outcome = Outcome::Ok;
@@ -494,30 +530,133 @@ pub async fn probe_sources(i: &Inputs<'_>) -> Resolution {
     }
 }
 
-/// Builds the remote judge for `chosen` and puts it on `ask`; `false` when it cannot be built.
+/// Builds the router over the keys and `chosen`, puts it on `ask` and on `state`; `false` when no lane exists.
 pub fn activate(
     ask: &Arc<Asker>,
     settings: &Settings,
-    chosen: &Chosen,
-    handle: Handle,
-    catalogue: &Catalogue,
-    key: &dyn Fn(&ProviderEntry) -> Option<Secret>,
+    chosen: Option<&Chosen>,
+    deps: &Deps,
+    sink: &Arc<DecisionSink>,
+    consent: ConsentFn,
+    state: Option<&SourceState>,
 ) -> bool {
-    let mut copy = settings.clone();
-    copy.workflow.roles.judge = vec![ModelRef {
-        provider: chosen.provider.clone(),
-        model: chosen.model.clone(),
-    }];
-    if let Some(path) = &chosen.path {
-        let section = copy.config.providers.entry(chosen.provider.clone()).or_default();
-        section.decisions_path.get_or_insert_with(|| path.clone());
+    let router = build_router(settings, deps, chosen, Handle::current(), ask, sink, consent).map(Arc::new);
+    let built = router.is_some();
+    if let Some(router) = &router {
+        ask.set_remote(router.clone());
     }
-    let Some(mut remote) = RemoteJudge::from_parts(&copy, handle, catalogue, key) else {
-        return false;
+    if let Some(state) = state {
+        state.set_router(router);
+    }
+    built
+}
+
+pub type ConsentFn = Arc<dyn Fn(Source) -> bool + Send + Sync>;
+
+fn pref_of(text: &str) -> SourcePref {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "google" => SourcePref::Google,
+        "jev" => SourcePref::Jev,
+        _ => SourcePref::Auto,
+    }
+}
+
+fn google_lane(registry: &Registry, deps: &Deps, concurrency: usize) -> Option<LaneInfo> {
+    let entry = registry.provider("google")?;
+    let key = (deps.key)(entry)?;
+    let key_tag = teff_provider::keys::tag(&key);
+    let transport = GeminiTransport::new(entry.clone(), Some(key), GeminiClient::new().ok()?);
+    Some(LaneInfo {
+        lane: Arc::new(Lane::new(Arc::new(transport), concurrency)),
+        provider: "google".into(),
+        key_tag,
+    })
+}
+
+fn jev_lane(
+    settings: &Settings,
+    registry: &Registry,
+    deps: &Deps,
+    chosen: &Chosen,
+    concurrency: usize,
+) -> Option<LaneInfo> {
+    let entry = registry.provider(&chosen.provider)?;
+    let provider = settings.config.providers.get(&entry.id);
+    let path = chosen
+        .path
+        .as_deref()
+        .or_else(|| {
+            deps.catalogue
+                .provider(&entry.id)
+                .and_then(|p| p.model(&chosen.model))
+                .and_then(|m| m.decisions_path.as_deref())
+        })
+        .or_else(|| provider.and_then(|s| s.decisions_path.as_deref()));
+    let served = entry.model_or_default(&chosen.model);
+    let secret = (deps.key)(entry);
+    let key_tag = secret.as_ref().map(teff_provider::keys::tag).unwrap_or_default();
+    let url = resolve_url(entry.base_for(&served), path, &deps.data, &entry.id);
+    let rpm = provider.and_then(|s| s.rpm);
+    let transport =
+        JevTransport::new(entry.clone(), secret, url, chosen.model.clone(), served.price, rpm).ok()?;
+    Some(LaneInfo {
+        lane: Arc::new(Lane::new(Arc::new(transport), concurrency)),
+        provider: chosen.provider.clone(),
+        key_tag,
+    })
+}
+
+// [SOT:judge:build-router] One router over a Google lane and a Jev lane, built from the keys and the consent closure.
+pub fn build_router(
+    settings: &Settings,
+    deps: &Deps,
+    chosen: Option<&Chosen>,
+    handle: Handle,
+    ask: &Arc<Asker>,
+    sink: &Arc<DecisionSink>,
+    consent: ConsentFn,
+) -> Option<SourceRouter> {
+    let judge = &settings.config.judge;
+    let registry = Registry::from_catalogue(
+        &deps.catalogue,
+        &crate::providers::provider_settings(&settings.config),
+    )
+    .ok()?;
+    let concurrency = judge.concurrency as usize;
+    let google = google_lane(&registry, deps, concurrency);
+    let jev = chosen.and_then(|c| jev_lane(settings, &registry, deps, c, concurrency));
+    let pref = pref_of(&judge.source);
+    let (first, second) = if pref == SourcePref::Jev { (jev, google) } else { (google, jev) };
+    let lanes: Vec<LaneInfo> = first.into_iter().chain(second).collect();
+    if lanes.is_empty() {
+        return None;
+    }
+    let dispatch = DispatchCfg {
+        single_timeout: Duration::from_millis(judge.timeout_ms),
+        batch_timeout: Duration::from_millis(judge.batch_timeout_ms),
+        cooldown: Duration::from_secs(judge.cooldown_s),
+        count: ask.counter(),
+        sleep: Arc::new(|wait: Duration| -> BoxFuture<'static, ()> { Box::pin(tokio::time::sleep(wait)) }),
     };
-    remote.route_warnings(ask);
-    ask.set_remote(Arc::new(remote));
-    true
+    let band_cfg = judge.clone();
+    let cfg = RouterCfg {
+        pref,
+        dispatch,
+        bands: Arc::new(move |source| band_for_source(&band_cfg, source).0),
+        max_card_tokens: 800 + judge.context_tokens as usize,
+        now: Arc::new(Instant::now),
+    };
+    let cache: Option<Arc<dyn AnswerCache>> = Some(Arc::new(DbAnswerCache::new(sink.db())));
+    let notices = sink.clone();
+    Some(SourceRouter::new(
+        cfg,
+        lanes,
+        consent,
+        cache,
+        sink.request_log(),
+        Arc::new(move |text: &str| notices.notice(text)),
+        handle,
+    ))
 }
 
 /// Records `resolution` for the menu and, unless `roles.judge` is set, puts its choice on the session's asker.
@@ -531,15 +670,16 @@ pub fn use_resolution(
     if let Some(state) = &state {
         state.record(resolution);
     }
-    let (Some(chosen), Some(ask)) = (&resolution.chosen, cx.get::<Asker>()) else {
+    let (Some(ask), Some(start)) = (cx.get::<Asker>(), cx.get::<PromptStart>()) else {
         return;
     };
     if !settings.workflow.judge_models().is_empty() {
         return;
     }
-    let handle = Handle::current();
-    if activate(&ask, settings, chosen, handle, &deps.catalogue, &*deps.key)
-        && let Some(state) = state
+    let chosen = resolution.chosen.as_ref();
+    let consent = start.0.consent.clone();
+    if activate(&ask, settings, chosen, deps, &start.0.sink, consent, state.as_deref())
+        && let (Some(chosen), Some(state)) = (chosen, &state)
     {
         state.set_in_use(Some(chosen.clone()));
     }
@@ -637,6 +777,7 @@ struct Starter {
     state: Arc<SourceState>,
     handle: Handle,
     deps: DepsFn,
+    consent: ConsentFn,
 }
 
 impl Starter {
@@ -664,14 +805,12 @@ impl Starter {
 
     fn finish(&self, settings: &Settings, deps: &Deps, resolution: Resolution) {
         self.state.record(&resolution);
-        match &resolution.chosen {
-            Some(chosen) => {
-                let handle = self.handle.clone();
-                if activate(&self.ask, settings, chosen, handle, &deps.catalogue, &*deps.key) {
-                    self.state.set_in_use(Some(chosen.clone()));
-                }
-            }
-            None => self.sink.warning(NO_SOURCE_WARNING),
+        let chosen = resolution.chosen.as_ref();
+        let consent = self.consent.clone();
+        if !activate(&self.ask, settings, chosen, deps, &self.sink, consent, Some(&self.state)) {
+            self.sink.warning(NO_SOURCE_WARNING);
+        } else if let Some(chosen) = chosen {
+            self.state.set_in_use(Some(chosen.clone()));
         }
     }
 }
@@ -703,9 +842,15 @@ impl Hook for PromptStart {
     }
 }
 
-pub fn install(b: &mut EngineBuilder, p: &Prepared, ask: &Arc<Asker>, sink: &Arc<DecisionSink>) {
+pub fn install(
+    b: &mut EngineBuilder,
+    p: &Prepared,
+    ask: &Arc<Asker>,
+    sink: &Arc<DecisionSink>,
+    consent: ConsentFn,
+) {
     let home = p.home.clone();
-    install_with(b, p, ask, sink, Arc::new(move || Deps::real(&home)));
+    install_with(b, p, ask, sink, Arc::new(move || Deps::real(&home)), consent);
 }
 
 /// [`install`] with the catalogue, keys and clock supplied by the caller (tests). It makes no network call and returns at once.
@@ -715,6 +860,7 @@ pub fn install_with(
     ask: &Arc<Asker>,
     sink: &Arc<DecisionSink>,
     deps: DepsFn,
+    consent: ConsentFn,
 ) {
     let state = Arc::new(SourceState::default());
     b.put(state.clone());
@@ -730,6 +876,7 @@ pub fn install_with(
         state,
         handle,
         deps,
+        consent,
     });
     starter.start(p.settings.clone());
     let prompt = Arc::new(PromptStart(starter));
