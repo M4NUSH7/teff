@@ -157,18 +157,15 @@ fn lay_out(blocks: &[Block], laid: &mut usize, cached: &mut Cached) {
 // [SOT:tui:layout] a pure function of the block and the width of the frame being drawn
 pub fn layout(block: &Block, width: u16) -> Vec<RLine<'static>> {
     let frame = usize::from(width);
-    let text = |gutter: Gutter| match gutter {
-        Gutter::None => width,
-        Gutter::Orb | Gutter::Blank => width.saturating_sub(AGENT_GUTTER as u16),
-    };
+    let text = width.saturating_sub(AGENT_GUTTER as u16);
     match block {
         Block::Lines(lines) => view::rows_of(lines, frame),
         Block::Markdown { src, kind, gutter } => {
-            let lines = md_blocks::lines(src, *kind, text(*gutter));
+            let lines = md_blocks::lines(src, *kind, text);
             view::rows_of(&with_gutter(lines, *gutter), frame)
         }
         Block::CodeHeader { info, gutter } => {
-            let lines = md_blocks::header_lines(info, text(*gutter));
+            let lines = md_blocks::header_lines(info, text);
             view::rows_of(&with_gutter(lines, *gutter), frame)
         }
         Block::Shell { text: shell, hidden } => {

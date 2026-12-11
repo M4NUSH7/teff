@@ -1,0 +1,13 @@
+{
+  "lint": [
+    "cargo check -p teff --all-targets",
+    "cargo clippy -p teff --all-targets -- -D warnings",
+    "cargo check -p teff --all-targets",
+    "cargo clippy -p teff --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo accept -p teff --bin teff f43_06_sidebar"
+  ],
+  "shards": 4,
+  "windows": false
+}
