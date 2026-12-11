@@ -1,4 +1,4 @@
-//! The dialog stack: overlays drawn over the transcript; the top one takes the keys (43-07a).
+//! The dialog stack: overlays drawn over the transcript; the top one takes the keys.
 
 #![allow(dead_code, reason = "the full-frame screen pushes, draws and sends keys to the dialogs")]
 
