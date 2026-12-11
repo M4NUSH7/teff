@@ -9,7 +9,7 @@ use teff_store::{ProjectRef, TeffHome};
 use crate::engine::Turn;
 use crate::git::runner::{Git, relative};
 use crate::protocol::Role;
-use crate::subagents::run_declared_in;
+use crate::subagents::run_declared_at;
 
 use super::evidence::{EvidenceRow, record};
 use super::types::{KernelState, Milestone, RevertOutcome};
@@ -109,7 +109,7 @@ pub async fn run(t: &Turn<'_>, st: &KernelState, milestone: &Milestone, base: &s
     let (outcome, row) = match copy_tests(&root, &dir, tests) {
         Err(why) => (RevertOutcome::Skipped(why), None),
         Ok(()) => {
-            let done = run_declared_in(t, Role::Implementor, &milestone.id, std::slice::from_ref(&command), &HashSet::new(), dir.clone()).await;
+            let done = run_declared_at(t, Role::Implementor, &milestone.id, std::slice::from_ref(&command), &HashSet::new(), dir.clone(), root.clone()).await;
             match (done.refused, done.ran.first()) {
                 (Some(why), _) => (RevertOutcome::Skipped(why), None),
                 (None, None) => (RevertOutcome::Skipped("the revert command did not run".into()), None),

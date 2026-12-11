@@ -141,7 +141,7 @@ fn status_notes(events: &[Event], key: &str) -> Vec<String> {
 // ---------------------------------------------------------------------------------------
 // Behaviour 1: a `changed_since` error is a pause, never a silent skip.
 
-/// Git blocks reading `.git/info/exclude` when it is a FIFO with no writer: `git ls-files --others` (the second half of `changed_since`) hangs until the runner's deadline, while `git diff` never reads that file.
+/// `git ls-files --others` (the second half of `changed_since`) opens `.git/info/exclude` before it reads the index, and `git diff` never opens it. With that file a FIFO, `ls-files` waits in the open; a thread sees that process (so the diff is done), corrupts the index, then opens the FIFO, and `ls-files` dies on the index.
 #[tokio::test]
 async fn changed_since_error_pauses() {
     if !cfg!(unix) {
@@ -158,6 +158,18 @@ async fn changed_since_error_pauses() {
             let _ = std::fs::remove_file(&exclude);
             let made = Command::new("mkfifo").arg(&exclude).status().expect("mkfifo runs");
             assert!(made.success(), "mkfifo failed");
+            let (fifo, index, pattern) = (exclude.clone(), root.join(".git").join("index"), format!("{} ls-files", root.display()));
+            std::thread::spawn(move || {
+                // `ls-files` of this root exists only after the diff is done, and it waits in the FIFO open until the writer opens.
+                let mut waited = 0;
+                while !Command::new("pgrep").arg("-f").arg(&pattern).output().map(|o| o.status.success()).unwrap_or(false) && waited < 1500 {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    waited += 1;
+                }
+                std::fs::write(&index, b"corrupt").expect("the index is overwritten");
+                let writer = std::fs::OpenOptions::new().write(true).open(&fifo).expect("the FIFO opens once ls-files reads it");
+                drop(writer);
+            });
             let mut st = KernelState::new(&t.session().0, Size::Large);
             let outcome = verify_run(t, &mut st, &milestone("M1", &[]), &base, "no check").await;
             std::fs::remove_file(&exclude).unwrap();
