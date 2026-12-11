@@ -4,7 +4,6 @@ use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 
-use teff_core::kernel::resume::exit_code;
 use teff_core::protocol::{Event, FrontEnd, ImageInput, Op, OutputStyle, PermissionMode, TextKind};
 
 use crate::transcript::{Builder, Line, LineKind, diff_lines};
@@ -85,7 +84,7 @@ fn print(out: &mut dyn Write, lines: &[Line], color: bool) {
 
 /// Sends `UserPrompt`, prints finished lines, sends `Shutdown` after the first `TurnEnded`,
 /// waits for `SessionEnded`, then prints the usage line. Exit code 0, or 1 on an `Error` event,
-/// a `Text` of kind `Error` or `Question`, a `stopped:` status, or the engine going away before the turn ended; 3 when it ends paused.
+/// a `Text` of kind `Error` or `Question`, a `stopped:` status, or the engine going away before the turn ended.
 #[cfg(test)]
 pub async fn run_with(
     front: FrontEnd,
@@ -154,8 +153,6 @@ pub async fn run_images(
     builder.set_width(width());
     let mut failed = false;
     let mut turn_ended = false;
-    // A pause with no end time; a timed one resumes by itself.
-    let mut paused: Option<String> = None;
     if let Some(want) = require
         && !await_mode(&mut front, &mut builder, out, color, want).await
     {
@@ -185,8 +182,6 @@ pub async fn run_images(
                 ..
             } => failed = true,
             Event::Status { verb, .. } if verb == "stopped:" => failed = true,
-            Event::Paused { reason, until: None } => paused = Some(reason.clone()),
-            Event::Resumed => paused = None,
             _ => {}
         }
         print(
@@ -221,9 +216,5 @@ pub async fn run_images(
         t.cost_usd
     );
     let _ = out.flush();
-    let code = exit_code(paused.as_deref(), failed);
-    if let Some(reason) = paused.filter(|_| !failed) {
-        eprintln!("paused: {reason}; resume with: teff run --resume");
-    }
-    code
+    i32::from(failed)
 }

@@ -162,7 +162,6 @@ fn exactly_the_core_tables_exist() {
         "evidence",
         "kernel_state",
         "judge_requests",
-        "kernel_lease",
     ]
     .into_iter()
     .map(String::from)

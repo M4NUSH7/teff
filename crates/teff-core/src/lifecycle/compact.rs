@@ -20,18 +20,11 @@ const ROTATE_AT: f32 = 0.9;
 pub struct Lifecycle {
     compact_at: f32,
     harness: crate::config::HarnessCell,
-    kernel: bool,
 }
 
 impl Lifecycle {
     pub fn new(compact_at: f32) -> Self {
-        Self { compact_at, harness: crate::config::HarnessCell::default(), kernel: false }
-    }
-
-    /// In kernel mode the boundary scheduler compacts, so the turn-end check is never due.
-    pub fn with_kernel(mut self, kernel: bool) -> Self {
-        self.kernel = kernel;
-        self
+        Self { compact_at, harness: crate::config::HarnessCell::default() }
     }
 
     pub fn with_harness(mut self, harness: crate::config::HarnessCell) -> Self {
@@ -302,7 +295,7 @@ fn synthetic(message: &Message) -> bool {
 
 impl Compactor for Lifecycle {
     fn due(&self, context_used: f32) -> bool {
-        !self.kernel && context_used >= if self.harness.get().compaction { self.compact_at } else { ROTATE_AT }
+        context_used >= if self.harness.get().compaction { self.compact_at } else { ROTATE_AT }
     }
     fn compact<'a>(&'a self, t: &'a mut Turn<'_>) -> BoxFuture<'a, Result<(), EngineError>> {
         Box::pin(async move {
@@ -334,11 +327,6 @@ impl Cut {
     /// Keeps 1 turn whole and stubs results over 100 characters; `n` is only for the log line.
     pub fn harder(_n: u32) -> Cut {
         Cut { keep_recent_turns: 1, stub_min_len: 100 }
-    }
-
-    /// As `rebuild_history`, with the full text of every stubbed result, to store as blobs.
-    pub(crate) fn rebuild_with_originals(&self, db: &Db, session: &SessionId) -> Result<(Vec<Message>, Vec<String>), String> {
-        rebuild(db, session, self)
     }
 }
 

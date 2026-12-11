@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use futures_util::StreamExt;
-use futures_util::future::join_all;
 use serde_json::{Value, json};
 use teff_provider::fallback::ModelKey;
 use teff_provider::{
@@ -20,11 +19,6 @@ use crate::context::{
 use crate::engine::{EngineError, Shared, TurnIo, tool_specs, wait_cancel};
 use crate::facts::{Fact, FactKind, codec};
 use crate::hooks::{HookDecision, HookEvent};
-use crate::kernel::boundary::{self, BoundaryCx, BoundaryOutcome};
-use crate::kernel::loop_guard::LoopStep;
-use crate::kernel::recover::{Recover, RecoverCx, Recovery};
-use crate::kernel::types::{KernelState, PauseReason};
-use crate::kernel::{keepalive, window};
 use crate::models::PickError;
 use crate::permission::{Approval, PermissionRequest, Verdict};
 use crate::protocol::{
@@ -131,14 +125,6 @@ pub struct Agent {
     config_error: Option<String>,
     /// Set only while `workflow.kernel.enabled` is true.
     loop_guard: Option<crate::kernel::loop_guard::LoopGuard>,
-    /// Held while the user is asked, so calls that run together never show two prompts.
-    approval_lock: tokio::sync::Mutex<()>,
-    /// Set by a loop step; the next request carries it in the `Reminder` section, once.
-    loop_reminder: Option<String>,
-    /// The overflow count of the current context-too-long episode.
-    recover: Recover,
-    /// A soft compaction is scheduled for the next boundary.
-    boundary_scheduled: bool,
 }
 
 /// What one agent entry caps: model calls per run, and the spend over the agent's life.
@@ -199,8 +185,6 @@ enum Next {
     Cancelled,
     /// The error is reported; the turn ends.
     Failed,
-    /// The kernel asks the run to stop for a person; the state is already saved as paused.
-    Paused(PauseReason),
 }
 
 struct CallDone {
@@ -270,10 +254,6 @@ impl Agent {
                 let kernel = &shared_settings.workflow.kernel;
                 kernel.enabled.then(|| crate::kernel::loop_guard::LoopGuard::new(kernel.loop_repeat, kernel.loop_idle_turns))
             },
-            approval_lock: tokio::sync::Mutex::new(()),
-            loop_reminder: None,
-            recover: Recover::default(),
-            boundary_scheduled: false,
         }
     }
 
@@ -319,24 +299,6 @@ impl Agent {
 
     pub fn last_call(&self) -> Option<&LastCall> {
         self.last_call.as_ref()
-    }
-
-    /// The loop guard slot, for the kernel to take the guard out and put it back.
-    pub fn loop_guard_mut(&mut self) -> &mut Option<crate::kernel::loop_guard::LoopGuard> {
-        &mut self.loop_guard
-    }
-
-    pub(crate) fn shared(&self) -> &Arc<Shared> {
-        &self.shared
-    }
-
-    /// Whether a soft compaction waits for the next boundary.
-    pub fn boundary_scheduled(&self) -> bool {
-        self.boundary_scheduled
-    }
-
-    pub fn set_boundary_scheduled(&mut self, scheduled: bool) {
-        self.boundary_scheduled = scheduled;
     }
 
     pub fn stats(&self) -> &TurnStats {
@@ -400,7 +362,6 @@ impl Agent {
         if let Some(message) = &self.config_error {
             return Err(EngineError::Build(message.clone()));
         }
-        crate::kernel::steer::probe_guard(&self.shared.db, &self.shared.settings, &self.spec.session).map_err(EngineError::Internal)?;
         let turn = io.turn();
         self.push_message(turn, Message::user(prompt.to_string()))?;
         let picked = match self.shared.models.pick(self.spec.role) {
@@ -413,8 +374,7 @@ impl Agent {
         for guard in &self.shared.call_guards {
             guard.before_model_call(&self.spec.session, &picked, &self.shared.settings, io).await.map_err(EngineError::Internal)?;
         }
-        let dynamic = self.dynamic();
-        self.context.set_dynamic(dynamic);
+        self.context.set_dynamic(self.dynamic());
         let mut req = self.context.request(&RequestParams {
             model: picked.key.model.clone(),
             max_output: crate::output::role_max_output(
@@ -433,9 +393,7 @@ impl Agent {
         let min = policy.min_prefix_tokens.unwrap_or_else(|| teff_provider::cache::min_prefix(&picked.entry));
         self.cache_misses.before(&req, self.context.epoch(), mode, &policy, min);
         let started = Instant::now();
-        let sent = picked.provider.stream(&req).await;
-        self.loop_reminder = None;
-        let stream = match sent {
+        let stream = match picked.provider.stream(&req).await {
             Ok(s) => s,
             Err(e) => {
                 let _ = self.provider_failure(io, &picked.key, &e, (0, started)).await;
@@ -558,10 +516,6 @@ impl Agent {
                     outcome.stop = StopReason::Other("error".into());
                     break;
                 }
-                Next::Paused(reason) => {
-                    outcome.stop = StopReason::Other(format!("paused: {}", reason.as_str()));
-                    break;
-                }
             };
             outcome.model_calls += 1;
             self.stats.model_calls += 1;
@@ -648,82 +602,70 @@ impl Agent {
             let mut cancelled = reply.cancelled;
             let mut plan_end = None;
             let mut halted: Option<crate::contract::Halt> = None;
-            let mut batch: Vec<(String, Value)> = Vec::new();
-            // [SOT:kernel:parallel-reads] Calls run range by range; a range runs together and is handled in call order.
-            let kernel = &self.shared.settings.workflow.kernel;
-            let cap = if kernel.enabled { kernel.parallel_reads as usize } else { 1 };
-            let shareable: Vec<bool> = reply.calls.iter()
-                .map(|(id, name, input)| cap > 1 && reply.calls.len() > 1 && self.may_share_range(io, id, name, input))
-                .collect();
-            let ranges = crate::kernel::parallel::groups(&shareable, cap);
-            let mut calls = reply.calls.into_iter();
-            for range in ranges {
-                let members = calls.by_ref().take(range.len());
-                let skip = if halted.is_some() {
-                    Some("not run: stopped after unapproved deviations")
-                } else if self.repeat_failures == self.failure_limit() {
+            for (id, name, input) in reply.calls {
+                if halted.is_some() {
+                    results.push(Part::ToolResult {
+                        id,
+                        content: "not run: stopped after unapproved deviations".into(),
+                        is_error: true,
+                    });
+                    continue;
+                }
+                let limit = self.tools.iter()
+                    .find(|t| t.def().name == self.failed_tool)
+                    .and_then(|t| t.repeat_limit())
+                    .unwrap_or(MAX_REPEAT_FAILURES);
+                if self.repeat_failures == limit {
                     // Pair every pending call so a subsequent turn can reuse this history.
-                    Some("not run: repeated tool failures")
-                } else {
-                    None
-                };
-                if let Some(why) = skip {
-                    results.extend(members.map(|(id, _, _)| Part::ToolResult { id, content: why.into(), is_error: true }));
+                    results.push(Part::ToolResult {
+                        id,
+                        content: "not run: repeated tool failures".into(),
+                        is_error: true,
+                    });
                     continue;
                 }
                 if cancelled || io.cancelled() {
                     cancelled = true;
-                    results.extend(members.map(|(id, _, _)| cancelled_result(&id)));
+                    results.push(cancelled_result(&id));
                     continue;
                 }
-                let mut names = Vec::with_capacity(range.len());
-                let mut running = Vec::with_capacity(range.len());
-                for (id, name, input) in members {
-                    if self.loop_guard.is_some() {
-                        batch.push((name.clone(), input.clone()));
-                    }
-                    names.push(name.clone());
-                    running.push(self.exec_call(io, &msg_id, id, name, input));
+                if let Some(guard) = self.loop_guard.as_mut() {
+                    let _ = guard.observe_call(&name, &input);
                 }
-                let finished = join_all(running).await;
+                let done = self.exec_call(io, &msg_id, id, name.clone(), input).await;
                 halted = self.halt_verdict();
-                for (name, done) in names.into_iter().zip(finished) {
-                    outcome.tool_calls += 1;
-                    self.stats.tool_calls += 1;
-                    self.hook_ctx.extend(done.hook_ctx);
-                    if let Some(out) = &done.output {
-                        if matches!(&out.compression, Some(c) if c.method == Method::Pointer) {
-                            self.stats.duplicate_reads += 1;
-                        }
-                        if name == "edit" && out.status == ToolStatus::Failed {
-                            self.stats.failed_edits += 1;
-                        }
-                        if name == "plan" {
-                            plan_end = Some(out.end_run);
-                        }
+                outcome.tool_calls += 1;
+                self.stats.tool_calls += 1;
+                self.hook_ctx.extend(done.hook_ctx);
+                if let Some(out) = &done.output {
+                    if matches!(&out.compression, Some(c) if c.method == Method::Pointer) {
+                        self.stats.duplicate_reads += 1;
                     }
-                    // The counter stays at the limit once reached, whatever the rest of the range did.
-                    if self.repeat_failures != self.failure_limit() {
-                        if matches!(&done.part, Part::ToolResult { is_error: true, .. }) {
-                            self.repeat_failures = if self.failed_tool == name {
-                                self.repeat_failures + 1
-                            } else {
-                                1
-                            };
-                            self.failed_tool = name;
-                        } else if name == self.failed_tool || done.mutating {
-                            self.repeat_failures = 0;
-                            self.failed_tool.clear();
-                        }
+                    if name == "edit" && out.status == ToolStatus::Failed {
+                        self.stats.failed_edits += 1;
                     }
-                    results.push(done.part);
+                    if name == "plan" {
+                        plan_end = Some(out.end_run);
+                    }
                 }
+                if matches!(&done.part, Part::ToolResult { is_error: true, .. }) {
+                    self.repeat_failures = if self.failed_tool == name {
+                        self.repeat_failures + 1
+                    } else {
+                        1
+                    };
+                    self.failed_tool = name;
+                } else if name == self.failed_tool || done.mutating {
+                    self.repeat_failures = 0;
+                    self.failed_tool.clear();
+                }
+                results.push(done.part);
             }
             // The last plan result of the batch decides; a later taskless plan reopens the run.
             if let Some(end) = plan_end {
                 end_next = end;
             }
-            let seen = if self.loop_guard.is_some() { results.clone() } else { Vec::new() };
+            let new_result = !results.is_empty();
             self.push_message(
                 turn,
                 Message {
@@ -731,15 +673,8 @@ impl Agent {
                     parts: results,
                 },
             )?;
-            match crate::kernel::loop_guard::after_batch(self, io, turn, &batch, &seen).await {
-                LoopStep::Continue => {}
-                LoopStep::EndTurn(line) => {
-                    outcome.stop = StopReason::Other("loop".into());
-                    outcome.text = if outcome.text.is_empty() { line } else { format!("{}
-{line}", outcome.text) };
-                    break;
-                }
-                LoopStep::Remind(text) => self.loop_reminder = Some(text),
+            if let Some(guard) = self.loop_guard.as_mut() {
+                let _ = guard.observe_turn(false, new_result);
             }
             if let Some(halt) = halted {
                 self.apply_halt(io, turn, &halt).await;
@@ -755,7 +690,10 @@ impl Agent {
                 outcome.cancelled = true;
                 break;
             }
-            let limit = self.failure_limit();
+            let limit = self.tools.iter()
+                .find(|t| t.def().name == self.failed_tool)
+                .and_then(|t| t.repeat_limit())
+                .unwrap_or(MAX_REPEAT_FAILURES);
             if self.repeat_failures == limit {
                 let target = format!("{} failed {limit} times in a row", self.failed_tool);
                 let line = format!("stopped: {target}");
@@ -778,15 +716,6 @@ impl Agent {
                 outcome.stop = StopReason::Other("repeated_failure".into());
                 outcome.text = line;
                 break;
-            }
-            // Only the session's own agent: others share its message log and must not rebuild from it.
-            if self.shared.settings.workflow.kernel.enabled && self.spec.info.depth == 0 {
-                let cx = BoundaryCx { agent: &mut *self, io, turn, at_checkpoint: false, model_changed: false };
-                if let BoundaryOutcome::Pause(reason) = boundary::apply(cx).await {
-                    let _ = KernelState::mark_paused(&self.shared.db, &self.spec.session.0, reason);
-                    outcome.stop = StopReason::Other(format!("paused: {}", reason.as_str()));
-                    break;
-                }
             }
         }
         Ok(outcome)
@@ -856,7 +785,7 @@ impl Agent {
             .collect();
     }
 
-    fn dynamic(&mut self) -> Vec<(DynamicSection, String)> {
+    fn dynamic(&self) -> Vec<(DynamicSection, String)> {
         let mut sections: BTreeMap<DynamicSection, Vec<String>> = BTreeMap::new();
         for (s, t) in &self.turn_sections {
             sections.entry(*s).or_default().push(t.clone());
@@ -874,10 +803,6 @@ impl Agent {
             && let Some(line) = crate::kernel::steer::steer_line(&self.shared, &self.spec.session)
         {
             sections.entry(DynamicSection::Reminder).or_default().push(line);
-        }
-        // Kept until a reply is consumed, so a retried request carries it too.
-        if let Some(text) = &self.loop_reminder {
-            sections.entry(DynamicSection::Reminder).or_default().push(text.clone());
         }
         sections.entry(DynamicSection::Clock).or_default().push(format!(
             "date {} · context {}%",
@@ -922,14 +847,6 @@ impl Agent {
                     continue;
                 }
             };
-            if self.shared.settings.workflow.kernel.enabled && self.spec.info.depth == 0 {
-                let model_changed =self.last_call.as_ref().is_some_and(|c| c.model != picked.key);
-                let cx = BoundaryCx { agent: &mut *self, io, turn: io.turn(), at_checkpoint: false, model_changed };
-                if let BoundaryOutcome::Pause(reason) = boundary::apply(cx).await {
-                    let _ = KernelState::mark_paused(&self.shared.db, &self.spec.session.0, reason);
-                    return Next::Paused(reason);
-                }
-            }
             if image_message.is_some() && !picked.entry.caps.image_input {
                 self.report_error(io, "provider", Some("no_image_input"), &format!(
                     "{} does not take images; /model shows the models that do (img column)", picked.key
@@ -951,8 +868,7 @@ impl Agent {
                     return Next::Cancelled;
                 }
             }
-            let dynamic = self.dynamic();
-            self.context.set_dynamic(dynamic);
+            self.context.set_dynamic(self.dynamic());
             let mut req = self.context.request(&RequestParams {
                 model: picked.key.model.clone(),
                 max_output: crate::output::role_max_output(
@@ -980,10 +896,6 @@ impl Agent {
                 guard.shape_request(&mut req);
             }
             let mode = self.shared.models.cache_mode(&picked.key, &picked.entry);
-            // One slot per session: only the session's own agent fills it.
-            if self.shared.settings.workflow.kernel.enabled && self.spec.info.depth == 0 {
-                keepalive::remember(&self.shared, &picked.provider, &req, keepalive::KeepPlan::for_cache(mode, req.cache_ttl));
-            }
             let min = policy
                 .min_prefix_tokens
                 .unwrap_or_else(|| teff_provider::cache::min_prefix(&picked.entry));
@@ -992,26 +904,17 @@ impl Agent {
             let started = Instant::now();
             let stream = match picked.provider.stream(&req).await {
                 Ok(s) => s,
-                Err(e) => {
-                    match self.recover_overflow(io, &picked.key, &e).await {
-                        Some(Recovery::Retry) => continue,
-                        Some(Recovery::Pause) => return Next::Paused(PauseReason::ContextTooLong),
-                        None => {}
+                Err(e) => match self.provider_failure(io, &picked.key, &e, (retries, started)).await {
+                    Failure::Retry => {
+                        retries += 1;
+                        self.phase(io, ActivityPhase::Retrying, None).await;
+                        continue;
                     }
-                    match self.provider_failure(io, &picked.key, &e, (retries, started)).await {
-                        Failure::Retry => {
-                            retries += 1;
-                            self.phase(io, ActivityPhase::Retrying, None).await;
-                            continue;
-                        }
-                        Failure::End => return Next::Failed,
-                    }
-                }
+                    Failure::End => return Next::Failed,
+                },
             };
             match self.consume(io, stream, started).await {
                 Consumed::Done(mut reply) => {
-                    self.recover.on_success();
-                    self.loop_reminder = None;
                     reply.key = picked.key;
                     reply.entry = picked.entry;
                     reply.retries = retries;
@@ -1029,41 +932,16 @@ impl Agent {
                         Next::Reply(Box::new(reply))
                     };
                 }
-                Consumed::Error(e) => {
-                    match self.recover_overflow(io, &picked.key, &e).await {
-                        Some(Recovery::Retry) => continue,
-                        Some(Recovery::Pause) => return Next::Paused(PauseReason::ContextTooLong),
-                        None => {}
+                Consumed::Error(e) => match self.provider_failure(io, &picked.key, &e, (retries, started)).await {
+                    Failure::Retry => {
+                        retries += 1;
+                        self.phase(io, ActivityPhase::Retrying, None).await;
+                        continue;
                     }
-                    match self.provider_failure(io, &picked.key, &e, (retries, started)).await {
-                        Failure::Retry => {
-                            retries += 1;
-                            self.phase(io, ActivityPhase::Retrying, None).await;
-                            continue;
-                        }
-                        Failure::End => return Next::Failed,
-                    }
-                }
+                    Failure::End => return Next::Failed,
+                },
             }
         }
-    }
-
-    /// The kernel's answer to a context-too-long reply; `None` (the caller reports the error) unless the kernel is on, this is the session's own agent and `e` is that error.
-    async fn recover_overflow(&mut self, io: &TurnIo, key: &ModelKey, e: &ProviderError) -> Option<Recovery> {
-        if !self.shared.settings.workflow.kernel.enabled || self.spec.info.depth > 0 || !matches!(e, ProviderError::ContextTooLong) {
-            return None;
-        }
-        let sent_tokens = self.context.breakdown().rows.iter().map(|(_, n)| n).sum();
-        let cx = RecoverCx {
-            shared: &self.shared,
-            context: &mut self.context,
-            session: &self.spec.session,
-            io,
-            turn: io.turn(),
-            key,
-            sent_tokens,
-        };
-        Some(self.recover.on_overflow(cx).await)
     }
 
     /// The working indicator's phase. A subagent's work shows as the session `Orchestrating`.
@@ -1216,9 +1094,6 @@ impl Agent {
             usage: usage.clone(),
         });
         let input_side = usage.input + usage.cache_read + usage.cache_write;
-        if reply.usage.is_some() && !reply.cancelled {
-            window::learn_success_for(&self.shared, &reply.key, &reply.entry, input_side);
-        }
         let cache_miss = reply
             .usage
             .as_ref()
@@ -1361,25 +1236,6 @@ impl Agent {
         });
         cx.write_set = Some(Arc::new(book.get(&id)?.write_lease()));
         Some(id)
-    }
-
-    /// How many failures in a row of the last failed tool end the run.
-    fn failure_limit(&self) -> u32 {
-        self.tools.iter()
-            .find(|t| t.def().name == self.failed_tool)
-            .and_then(|t| t.repeat_limit())
-            .unwrap_or(MAX_REPEAT_FAILURES)
-    }
-
-    /// True for a call of a known read-only tool that asks for no approval.
-    fn may_share_range(&self, io: &TurnIo, id: &str, name: &str, input: &Value) -> bool {
-        let Some(tool) = self.tools.iter().find(|t| t.def().name == name) else {
-            return false;
-        };
-        tool.def().read_only
-            && input.is_object()
-            && tool.actions(input, &self.tool_cx(io, &CallId(id.to_string())))
-                .is_ok_and(|actions| actions.iter().all(|a| a.ask.is_none()))
     }
 
     /// The gate's stop or kill verdict for this agent, once.
@@ -1528,7 +1384,7 @@ impl Agent {
         let main = self.bind_main_contract(turn, &mut cx);
         let mut gate_cx = cx.clone();
         gate_cx.agent = main.clone().or_else(|| cx.agent.clone());
-        let ask = IoAsk { io, call: call.clone(), lock: &self.approval_lock };
+        let ask = IoAsk { io, call: call.clone() };
         let said = said_of(&input);
         let target = tool.target(&input);
         if pre.decision == Some(HookDecision::Deny) {
@@ -1630,16 +1486,7 @@ impl Agent {
                     return self.denied(io, msg_id, &id, &name, &target, &input, started, reason, ctx).await;
                 }
                 let action = actions.iter().map(|a| a.display.as_str()).collect::<Vec<_>>().join("; ");
-                let prompting = self.approval_lock.lock().await;
-                let wait = keepalive::watch(&self.shared, &self.spec.session, io.events_tx());
-                // A call that waited for another prompt shows none after an interrupt.
-                let decision = if io.cancelled() {
-                    ApprovalDecision::Deny
-                } else {
-                    io.ask(Some(call.clone()), action, reason).await
-                };
-                drop(wait);
-                drop(prompting);
+                let decision = io.ask(Some(call.clone()), action, reason).await;
                 if io.cancelled() {
                     let text = "cancelled by user".to_string();
                     self.log_call(turn, msg_id, &name, &input, None, ToolStatus::Cancelled, None, started.elapsed(), &text);
@@ -1680,9 +1527,7 @@ impl Agent {
         })
         .await;
         let call_started = Instant::now();
-        let wait = keepalive::watch(&self.shared, &self.spec.session, io.events_tx());
         let out = call_tool(&tool, input.clone(), &cx, io).await;
-        drop(wait);
         let mutating = if let Some(gate) = self.shared.get::<crate::plan_gate::PlanGate>() {
             let mutating = gate.is_mutating(tool.def(), &actions);
             gate.after_call(tool.def(), &actions, &cx, out.status);
@@ -1912,7 +1757,6 @@ const MAIN_AGENT: &str = "orchestrator-main";
 struct IoAsk<'a> {
     io: &'a TurnIo,
     call: CallId,
-    lock: &'a tokio::sync::Mutex<()>,
 }
 
 impl crate::contract::UserAsk for IoAsk<'_> {
@@ -1921,12 +1765,7 @@ impl crate::contract::UserAsk for IoAsk<'_> {
             if self.io.approvals() == Approvals::DenyAll {
                 return Err("no one to approve (headless)".into());
             }
-            let prompting = self.lock.lock().await;
-            if self.io.cancelled() {
-                return Err("cancelled".into());
-            }
             let decision = self.io.ask(Some(self.call.clone()), action, why).await;
-            drop(prompting);
             if self.io.cancelled() {
                 return Err("cancelled".into());
             }

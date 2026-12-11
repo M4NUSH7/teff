@@ -1,6 +1,6 @@
 //! Search in the transcript: `ctrl+f` finds text in the store's rows and scrolls to it (43-05b).
 
-#![allow(dead_code, reason = "the screen of unit 43-04 wires these in")]
+#![allow(dead_code, reason = "the full-frame screen opens find and sends it keys")]
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Modifier;

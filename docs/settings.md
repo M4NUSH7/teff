@@ -217,6 +217,16 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | providers.*.models.*.price_cache_read | float |  | 0-10000 | config.toml | no | no | Price per million cached input tokens read |
 | providers.*.models.*.price_cache_write | float |  | 0-10000 | config.toml | no | no | Price per million input tokens written to the cache |
 | providers.*.models.*.context_window | int |  | 1-100000000 | config.toml | no | no | Context window in tokens |
+| local.judge | enum | "auto" | auto\|remote\|laya\|off | config.toml | yes (remote<auto\|laya<off) | no | Typed judge: auto or remote (both need judge_remote_ok), off; laya is a deprecated alias of auto |
+| local.judge_remote_ok | bool | false | true\|false | config.toml | yes (false) | no | True lets cards leave this machine for the judge model in roles.judge |
+| local.judge_redact | string[] | [] |  | config.toml | no | no | Regular expressions removed from cards before they leave |
+| local.judge_timeout_ms | int | 4000 | 500-30000 | config.toml | no | no | Milliseconds a judge answer may take |
+| local.judge_cooldown_s | int | 60 | 0-3600 | config.toml | no | no | Seconds of pause after a remote failure |
+| local.judge_context_tokens | int | 1500 | 200-4000 | config.toml | no | no | Size of the harness context block |
+| local.judge_unsure_low | float | 0.3 | 0-1 | config.toml | no | no | A yes/no answer with P(true) at or below this is no |
+| local.judge_unsure_high | float | 0.9 | 0-1 | config.toml | no | no | A yes/no answer with P(true) at or above this is yes |
+| local.judge_cascade | bool | true | true\|false | config.toml | no | no | An unsure judge answer goes to the reviewer model for that question |
+| local.judge_source | enum | "auto" | auto\|openrouter\|vercel\|typesafe | config.toml | no | no | Which provider serves typed decisions; auto probes in that order |
 | judge.mode | enum | "auto" | auto\|remote\|off | config.toml | yes (remote<auto<off) | no | Decision layer: auto or remote (both need consent for a source), off |
 | judge.source | enum | "auto" | auto\|google\|jev | config.toml | no | no | Which source answers: auto picks per use, or google, or jev |
 | judge.jev_gateway | enum | "auto" | auto\|openrouter\|vercel\|typesafe | config.toml | no | no | Which gateway serves Jev; auto probes in that order |

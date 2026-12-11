@@ -91,27 +91,13 @@ pub fn effective_for(shared: &Shared, key: &ModelKey, entry: &ModelEntry) -> u64
     if !kernel.enabled {
         return entry.context;
     }
-    let learned = cache_dir(shared).and_then(|cache| WindowStore::open(&cache).0.get(key));
+    let learned = shared
+        .folder
+        .parent()
+        .and_then(Path::parent)
+        .and_then(|home| {
+            let cache = crate::config::TeffHome::at(home).cache();
+            WindowStore::open(&cache).0.get(key)
+        });
     effective_window(entry.context, learned, kernel.window_assumed)
-}
-
-/// The cache folder `windows.json` lives in.
-fn cache_dir(shared: &Shared) -> Option<PathBuf> {
-    shared.folder.parent().and_then(Path::parent).map(|home| crate::config::TeffHome::at(home).cache())
-}
-
-/// Stores the input of a successful call for a model whose catalogue window is 0; a failed write is dropped.
-pub fn learn_success_for(shared: &Shared, key: &ModelKey, entry: &ModelEntry, input_tokens: u64) {
-    let kernel = &shared.settings.workflow.kernel;
-    if !kernel.enabled || entry.context > 0 {
-        return;
-    }
-    if let Some(cache) = cache_dir(shared) {
-        let mut store = WindowStore::open(&cache).0;
-        // A first success at or below the assumed window must not shrink it.
-        if store.get(key).is_none() && input_tokens <= kernel.window_assumed {
-            return;
-        }
-        let _ = store.learn_success(key, input_tokens);
-    }
 }

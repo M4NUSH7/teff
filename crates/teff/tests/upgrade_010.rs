@@ -158,10 +158,10 @@ fn config_warns_once_per_deprecated_key_and_the_effective_settings_stay() {
     let out = up.teff(&["config"]);
     assert!(out.status.success(), "{}", stderr(&out));
     let err = stderr(&out);
-    for key in ["local", "plan.laya_wait_ms"] {
-        let marker = format!("unknown key {key} in ");
-        let hits: Vec<&str> = err.lines().filter(|l| l.contains(&marker)).collect();
+    for key in ["local.laya", "plan.laya_wait_ms"] {
+        let hits: Vec<&str> = err.lines().filter(|l| l.contains(&format!("{key} in "))).collect();
         assert_eq!(hits.len(), 1, "{key} must be warned once:\n{err}");
+        assert!(hits[0].contains("deprecated"), "{}", hits[0]);
     }
     let text = stdout(&out);
     let line = |key: &str| text.lines().find(|l| l.starts_with(&format!("{key} = "))).unwrap_or_else(|| panic!("no {key} in:\n{text}")).to_string();

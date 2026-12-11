@@ -5,7 +5,6 @@ use crate::diff::{DiffInput, DiffView};
 use crate::tui::block::Block;
 
 /// The stacked rows of `input` at `width`, from column 0.
-#[allow(dead_code, reason = "called by layout (43-01)")]
 pub fn lines(input: &DiffInput, width: u16) -> Vec<Line> {
     diff_lines(&DiffView::new(input, width))
 }

@@ -1,6 +1,6 @@
 //! The dialog stack: overlays drawn over the transcript; the top one takes the keys (43-07a).
 
-#![allow(dead_code, unused_variables, reason = "shell: unit 43-07a fills the bodies")]
+#![allow(dead_code, reason = "the full-frame screen pushes, draws and sends keys to the dialogs")]
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;

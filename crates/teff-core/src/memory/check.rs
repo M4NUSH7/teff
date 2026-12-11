@@ -73,12 +73,6 @@ const GIT_BUDGET: Duration = Duration::from_millis(1500);
 
 /// As `run_checks`, with `git_budget` for the git call; a git timeout is a warning line, not an error.
 pub fn run_checks_within(db: &Db, root: &Path, git_budget: Duration) -> Result<CheckReport> {
-    run_checks_until(db, root, git_budget, None)
-}
-
-/// As `run_checks_within`, counting only rows with `created_at` at or before `cutoff`; `None` counts every row.
-pub(crate) fn run_checks_until(db: &Db, root: &Path, git_budget: Duration, cutoff: Option<i64>) -> Result<CheckReport> {
-    let until = cutoff.unwrap_or(i64::MAX);
     let history = git_commits(root, git_budget)?;
     let commits: Vec<String> = history
         .iter()
@@ -98,11 +92,11 @@ pub(crate) fn run_checks_until(db: &Db, root: &Path, git_budget: Duration, cutof
         .as_ref()
         .map(|_| super::recall::sources::stale_markdown(root, &changes));
     let (mut lines, sources) = db.read(|c| {
-        let mut lines = vec![sql_line(c, "turns_without_summary", &format!(
+        let mut lines = vec![sql_line(c, "turns_without_summary",
             "SELECT DISTINCT f.session_id || ':' || f.turn, NULL FROM turn_facts f
-             LEFT JOIN turn_summaries s ON s.session_id = f.session_id AND s.turn = f.turn AND s.created_at <= {until}
-             WHERE f.created_at <= {until} AND f.kind = 'tool' AND (s.session_id IS NULL OR s.model IS NULL)
-             ORDER BY 1"))?];
+             LEFT JOIN turn_summaries s ON s.session_id = f.session_id AND s.turn = f.turn
+             WHERE f.kind = 'tool' AND (s.session_id IS NULL OR s.model IS NULL)
+             ORDER BY 1")?];
         let mut stmt = c.prepare("SELECT sha FROM commits")?;
         let recorded = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<HashSet<_>>>()?;
         let first: Option<i64> = c.query_row("SELECT min(at) FROM commits", [], |r| r.get(0))?;
@@ -116,24 +110,24 @@ pub(crate) fn run_checks_until(db: &Db, root: &Path, git_budget: Duration, cutof
             lines.push(CheckLine { name: "commits_without_row".into(), ..CheckLine::default() });
             lines.push(CheckLine { name: "warning".into(), ids: vec!["git history timed out".into()], ..CheckLine::default() });
         }
-        lines.push(sql_line(c, "decisions_without_understanding", &format!(
-            "SELECT id, NULL FROM decisions WHERE created_at <= {until} AND (understanding IS NULL OR trim(understanding) = '') ORDER BY id"))?);
-        lines.push(sql_line(c, "compile_decisions", &format!(
+        lines.push(sql_line(c, "decisions_without_understanding",
+            "SELECT id, NULL FROM decisions WHERE understanding IS NULL OR trim(understanding) = '' ORDER BY id")?);
+        lines.push(sql_line(c, "compile_decisions",
             "SELECT id, created_at FROM decisions
-             WHERE created_at <= {until} AND id > coalesce((SELECT through_decision FROM compile_runs WHERE finished_at IS NOT NULL
-                                  ORDER BY started_at DESC, id DESC LIMIT 1), '') ORDER BY id"))?);
-        lines.push(sql_line(c, "compile_summaries", &format!(
+             WHERE id > coalesce((SELECT through_decision FROM compile_runs WHERE finished_at IS NOT NULL
+                                  ORDER BY started_at DESC, id DESC LIMIT 1), '') ORDER BY id")?);
+        lines.push(sql_line(c, "compile_summaries",
             "SELECT s.session_id || ':' || s.turn, s.created_at FROM turn_summaries s
-             WHERE s.created_at <= {until} AND s.status IN ('FAILURE', 'PARTIAL') AND (s.created_at > coalesce(
+             WHERE s.status IN ('FAILURE', 'PARTIAL') AND (s.created_at > coalesce(
                (SELECT through_summary_at FROM compile_runs WHERE finished_at IS NOT NULL
                 ORDER BY started_at DESC, id DESC LIMIT 1), -1)
                OR (s.created_at = (SELECT through_summary_at FROM compile_runs WHERE finished_at IS NOT NULL
                                   ORDER BY started_at DESC, id DESC LIMIT 1)
                    AND s.created_at >= (SELECT started_at FROM compile_runs WHERE finished_at IS NOT NULL
                                         ORDER BY started_at DESC, id DESC LIMIT 1)
-                   AND NOT EXISTS (SELECT 1 FROM memories m, json_each(m.sources) j WHERE m.created_at <= {until} AND j.value = s.session_id || ':' || s.turn)
-                   AND NOT EXISTS (SELECT 1 FROM agent_memory a, json_each(a.sources) j WHERE a.created_at <= {until} AND j.value = s.session_id || ':' || s.turn)))
-             ORDER BY s.created_at, s.session_id, s.turn"))?);
+                   AND NOT EXISTS (SELECT 1 FROM memories m, json_each(m.sources) j WHERE j.value = s.session_id || ':' || s.turn)
+                   AND NOT EXISTS (SELECT 1 FROM agent_memory a, json_each(a.sources) j WHERE j.value = s.session_id || ':' || s.turn)))
+             ORDER BY s.created_at, s.session_id, s.turn")?);
         let indexed = c.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'recall_rows'", [], |_| Ok(()))
             .optional()?.is_some();
         // Lag is a source row with no recall row (by recall id), whoever indexed the others.
@@ -144,24 +138,22 @@ pub(crate) fn run_checks_until(db: &Db, root: &Path, git_budget: Duration, cutof
             ("commits", "s.sha", "'commit:' || substr(s.sha, 1, 8)", ""),
         ] {
             let name = format!("index_{table}");
-            // `commits` has no `created_at` column.
-            let existed = if table == "commits" { String::new() } else { format!("s.created_at <= {until} AND ") };
             lines.push(if indexed {
                 sql_line(c, &name, &format!(
-                    "SELECT {id}, NULL FROM {table} s WHERE {existed}{live}NOT EXISTS (SELECT 1 FROM recall_rows r WHERE r.id = {recall_id}) ORDER BY s.rowid"
+                    "SELECT {id}, NULL FROM {table} s WHERE {live}NOT EXISTS (SELECT 1 FROM recall_rows r WHERE r.id = {recall_id}) ORDER BY s.rowid"
                 ))?
             } else {
                 CheckLine { name, ..CheckLine::default() }
             });
         }
-        let mut stmt = c.prepare(&format!(
+        let mut stmt = c.prepare(
             "SELECT m.id, CAST(j.value AS TEXT),
                EXISTS(SELECT 1 FROM decisions d WHERE j.value = d.id OR j.value = 'dec:' || d.id)
                OR EXISTS(SELECT 1 FROM turn_summaries s WHERE j.value = s.session_id || ':' || s.turn
                          OR j.value = 'turn:' || s.session_id || ':' || s.turn),
                m.trust = 'user'
              FROM memories m LEFT JOIN json_each(CASE WHEN json_valid(m.sources) THEN m.sources ELSE '[]' END) j
-             WHERE m.created_at <= {until} AND m.deleted_at IS NULL ORDER BY m.id"))?;
+             WHERE m.deleted_at IS NULL ORDER BY m.id")?;
         let sources = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, bool>(2)?, r.get::<_, bool>(3)?)))?;
         let sources = sources.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok((lines, sources))
@@ -290,12 +282,10 @@ const NOTE_BUDGET: Duration = Duration::from_secs(2);
 
 /// Session start: runs the checks in the background with a 2 s budget and sends one `memory` status note when any count is non-zero. The task ends with the database released; the caller joins it at session end.
 pub fn start_note(db: Arc<Db>, root: PathBuf, events: Sender<Event>) -> tokio::task::JoinHandle<()> {
-    // Taken before the spawn: rows the first turn writes are not counted.
-    let cutoff = teff_store::now_ms();
     tokio::spawn(async move {
         let begun = std::time::Instant::now();
         // The blocking check is awaited to its end (git has its own budget), so `db` is released before this task ends.
-        let Ok(Ok(report)) = tokio::task::spawn_blocking(move || run_checks_until(&db, &root, GIT_BUDGET, Some(cutoff))).await else {
+        let Ok(Ok(report)) = tokio::task::spawn_blocking(move || run_checks(&db, &root)).await else {
             return;
         };
         let gaps = report.gaps();

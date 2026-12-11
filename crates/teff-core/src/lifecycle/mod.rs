@@ -30,7 +30,7 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared) {
     let harness = b.harness(p.settings.config.harness);
     b.compactor(Arc::new(Lifecycle::new(
         p.settings.config.context.compact_at as f32,
-    ).with_harness(harness).with_kernel(p.settings.workflow.kernel.enabled)));
+    ).with_harness(harness)));
     b.put(Arc::new(crate::commands::HandoffSlot(Arc::new(
         HandoffWriter,
     ))));
