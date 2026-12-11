@@ -280,6 +280,10 @@ impl RoleModels {
         if !self.settings().config.providers.get(&key.provider).is_some_and(|p| p.key_failover) {
             return false;
         }
+        // A set key variable wins over the vault: a rebuilt provider would read it again.
+        if self.registry().provider(&key.provider).is_some_and(|e| e.key_env.iter().any(|n| env_has_value(n))) {
+            return false;
+        }
         let Some(name) = self.failover.next(vault.as_ref(), &key.provider, Instant::now()) else {
             return false;
         };
@@ -671,6 +675,11 @@ impl Models for RoleModels {
             self.pick(role)
         }
     }
+}
+
+// A variable with a non-blank value, as `keys::env_or_stored` reads it.
+fn env_has_value(name: &str) -> bool {
+    std::env::var(name).ok().filter(|v| !v.trim().is_empty()).is_some()
 }
 
 fn config_role(role: Role) -> config::Role {

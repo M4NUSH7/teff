@@ -5,7 +5,7 @@
   ],
   "tests": [
     "cargo build -p teff-core --examples",
-    "cargo test -p teff-core --lib --test 44_05a_consent_gate --test 44_06b_answer_cache_bands --test 44_11_failover_notice --no-fail-fast",
+    "cargo test -p teff-core --lib --test 44_05a_consent_gate --test 44_06b_answer_cache_bands --test 44_11_failover_notice --test 44_19_w3_review_fixes --no-fail-fast",
     "cargo build -p teff-provider --examples",
     "cargo test -p teff-provider --lib --test 44_11_key_failover --no-fail-fast",
     "cargo test -p teff --bins --no-fail-fast"

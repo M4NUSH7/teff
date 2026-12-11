@@ -273,11 +273,19 @@ impl Scan {
         }
 
         let marker = self.home.root().join("key-migration.json");
-        for file in [self.home.credentials_json(), self.names_file(), marker] {
+        // The index and the migration marker stay while a key is left, so it can be found and removed later.
+        let (credentials, index_files) = (self.home.credentials_json(), [self.names_file(), marker]);
+        let files = std::iter::once(credentials).chain(index_files.iter().filter(|_| failures.is_empty()).cloned());
+        for file in files {
             match std::fs::remove_file(&file) {
                 Ok(()) => out.push(format!("removed {}", file.display())),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => out.push(format!("could not remove {}: {}", file.display(), e.kind())),
+            }
+        }
+        if !failures.is_empty() {
+            for file in index_files.iter().filter(|f| f.exists()) {
+                out.push(format!("kept {}: a key could not be removed", file.display()));
             }
         }
 
@@ -747,3 +755,7 @@ mod tests {
         assert_eq!(headless.matches("commands_creds").count(), 0);
     }
 }
+
+#[cfg(test)]
+#[path = "tests44/44_19_wipe_failed_delete.rs"]
+mod t44_19_wipe_failed_delete;
