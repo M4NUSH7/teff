@@ -156,11 +156,11 @@ struct Found {
 }
 
 /// The state `/wipe-credentials` works on, owned so it can run on a blocking thread.
-struct Scan {
-    home: TeffHome,
-    launch: PathBuf,
-    vault: Vault,
-    env: EnvFn,
+pub(crate) struct Scan {
+    pub(crate) home: TeffHome,
+    pub(crate) launch: PathBuf,
+    pub(crate) vault: Vault,
+    pub(crate) env: EnvFn,
 }
 
 /// A provider section found in a config file.
@@ -241,7 +241,7 @@ impl Scan {
     }
 
     /// The deletion: one line per thing removed or failed, and whether a config file changed.
-    fn wipe(&self) -> (Vec<String>, bool) {
+    pub(crate) fn wipe(&self) -> (Vec<String>, bool) {
         let mut out = Vec::new();
         let (mut keys_removed, mut customs_removed) = (0usize, 0usize);
         // Read before the sections go: a removed provider's variable can still hold a value.

@@ -12,6 +12,7 @@ use crate::engine::EngineBuilder;
 use crate::gate::DecisionSink;
 use crate::hooks::{Hook, HookEvent, HookKind, HookReply};
 use crate::judge_context::{drop_outside_root, redact_secrets};
+use crate::judge_transport::Source;
 use crate::session::Prepared;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,9 +133,36 @@ pub struct ConsentGate {
     consent: AtomicBool,
 }
 
+// [SOT:judge:consenting] The only way a lane list is built: a source without consent gets no lane.
+pub fn consenting(consent: &dyn Fn(Source) -> bool, configured: &[Source]) -> Vec<Source> {
+    let _ = (consent, configured);
+    unimplemented!()
+}
+
+// [SOT:judge:consent-text] The vendors that would receive a card, named in the consent prompt.
+pub fn consent_text(source: Source, gateway: Option<&str>) -> String {
+    let _ = (source, gateway);
+    unimplemented!()
+}
+
 impl ConsentGate {
     pub fn consent(&self) -> bool {
         self.consent.load(Ordering::Relaxed)
+    }
+
+    // [SOT:judge:consent-source] One flag per source, read live at each prompt.
+    pub fn consent_for(&self, source: Source) -> bool {
+        let _ = source;
+        unimplemented!()
+    }
+
+    pub fn consent_any(&self) -> bool {
+        unimplemented!()
+    }
+
+    /// A closure over the live flags, so a consent change applies without rebuilding the router.
+    pub fn checker(&self) -> Arc<dyn Fn(Source) -> bool + Send + Sync> {
+        unimplemented!()
     }
 
     pub fn refresh(&self) {
