@@ -8,7 +8,8 @@
     "cargo clippy -p teff-core --all-targets -- -D warnings"
   ],
   "tests": [
-    "cargo accept -p teff --test 42_14_run_resume"
+    "cargo accept -p teff --test 42_14_run_resume",
+    "cargo accept -p teff-core --test 42_02c_kernel_driver"
   ],
   "shards": 4,
   "windows": false

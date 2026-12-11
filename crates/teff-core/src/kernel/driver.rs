@@ -247,6 +247,13 @@ impl Run<'_, '_, '_> {
         match planned {
             Ok(list) if !list.is_empty() => {
                 self.st.milestones = list.len() as u32;
+                // A resume reads the plan from this file, so a stage that saved none gets one here.
+                if self.st.plan_path.is_none() {
+                    if let Err(why) = plan_file::write(&self.t.shared().root, &self.st.session, &list) {
+                        return Err(self.failed(Stage::Plan, why).await);
+                    }
+                    self.st.plan_path = Some(format!(".teff/plans/{}.md", self.st.session));
+                }
                 self.after(Stage::Plan).await?;
                 Ok(list)
             }
