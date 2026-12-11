@@ -2,9 +2,11 @@
 
 use std::sync::Arc;
 
+use rusqlite::params;
 use teff_gate::protocol::{Card, Question};
 use teff_store::Db;
 
+use crate::gate::store::{card_sha, question_sha};
 use crate::judge_transport::Source;
 
 /// What identifies one remembered answer.
@@ -22,7 +24,6 @@ pub trait AnswerCache: Send + Sync {
 }
 
 /// The cache over the `laya_answers` rows the decision sink writes.
-#[allow(dead_code)]
 pub struct DbAnswerCache {
     db: Arc<Db>,
 }
@@ -33,17 +34,44 @@ impl DbAnswerCache {
     }
 }
 
+const HIT_SQL: &str = "SELECT probabilities FROM laya_answers
+    WHERE source = ?1 AND judge_model = ?2 AND question_sha = ?3 AND card_sha = ?4
+    AND judge = 'remote' AND cached = 0 ORDER BY created_at DESC LIMIT 1";
+
 impl AnswerCache for DbAnswerCache {
     fn get(&self, key: &CacheKey) -> Option<Vec<f32>> {
-        let _ = key;
-        unimplemented!()
+        let stored = self
+            .db
+            .read(|c| {
+                let mut stmt = c.prepare(HIT_SQL)?;
+                let mut rows = stmt.query(params![
+                    key.source.as_str(),
+                    key.model,
+                    key.question_sha,
+                    key.card_sha
+                ])?;
+                match rows.next()? {
+                    Some(row) => Ok(Some(row.get::<_, String>(0)?)),
+                    None => Ok(None),
+                }
+            })
+            .ok()??;
+        let probabilities: Vec<f32> = serde_json::from_str(&stored).ok()?;
+        if probabilities.is_empty() || probabilities.iter().any(|p| !p.is_finite() || *p < 0.0) {
+            return None;
+        }
+        Some(probabilities)
     }
 }
 
 /// The key of one question about one card, from the card text after redaction.
 pub fn key_for(source: Source, model: &str, card: &Card, q: &Question) -> CacheKey {
-    let _ = (source, model, card, q);
-    unimplemented!()
+    CacheKey {
+        source,
+        model: model.to_string(),
+        question_sha: question_sha(q),
+        card_sha: card_sha(&card.text),
+    }
 }
 
 /// Per item and question, the cached probabilities or `None`.
@@ -53,6 +81,10 @@ pub fn lookup(
     model: &str,
     items: &[(Card, Vec<Question>)],
 ) -> Vec<Vec<Option<Vec<f32>>>> {
-    let _ = (cache, source, model, items);
-    unimplemented!()
+    items
+        .iter()
+        .map(|(card, questions)| {
+            questions.iter().map(|q| cache.get(&key_for(source, model, card, q))).collect()
+        })
+        .collect()
 }
