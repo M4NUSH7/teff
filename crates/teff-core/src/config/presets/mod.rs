@@ -18,7 +18,7 @@ const SOURCES: [(&str, &str); 5] = [
 /// One parsed preset; the keys inside each table are written without the file prefix.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Preset {
-    pub name: &'static str,
+    pub name: String,
     pub workflow: toml::Table,
     pub config: toml::Table,
 }
@@ -59,7 +59,7 @@ pub fn load(name: &str) -> Result<Preset, String> {
     if let Some(extra) = table.keys().next() {
         return Err(format!("preset {name}: unknown table [{extra}]"));
     }
-    Ok(Preset { name, workflow, config })
+    Ok(Preset { name: name.to_string(), workflow, config })
 }
 
 /// Every built-in preset, parsed.
@@ -79,7 +79,21 @@ impl Preset {
     /// The problems with this preset against `registry`: an unknown key, a value its rule refuses, a wrong file.
     pub fn validate(&self, registry: &Registry) -> Vec<String> {
         let mut problems = Vec::new();
+        // An array of tables (`[[hooks]]`) with no row of its own is checked field by field.
+        let mut values = Vec::new();
         for v in self.values() {
+            if let (toml::Value::Array(items), None) = (&v.value, registry.get(&v.path))
+                && !items.is_empty()
+                && items.iter().all(toml::Value::is_table)
+            {
+                for item in items.iter().filter_map(toml::Value::as_table) {
+                    flatten(v.file, &v.path, item, &mut values);
+                }
+                continue;
+            }
+            values.push(v);
+        }
+        for v in values {
             let Some(key) = registry.get(&v.path) else {
                 problems.push(format!("{}: unknown key {}", self.name, v.path));
                 continue;

@@ -193,7 +193,13 @@ async fn a_masked_run_that_fails_writes_no_fact_row_and_an_unmasked_one_does() {
     assert!(facts(&env).is_empty(), "{:?}", facts(&env));
     // The control: the same run without the mask keeps its row, exit code included.
     shell(&mut front, "exit 3").await;
-    let rows = facts(&env);
+    // The fact writer is a background task and `env.db()` is a fresh handle: poll, bounded.
+    let start = std::time::Instant::now();
+    let mut rows = facts(&env);
+    while rows.is_empty() && start.elapsed() < std::time::Duration::from_secs(5) {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        rows = facts(&env);
+    }
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!((rows[0].0.as_deref(), rows[0].2), (Some("exit 3"), Some(3)));
     finish(front, handle).await;

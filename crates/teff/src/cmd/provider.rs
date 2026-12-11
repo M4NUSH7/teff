@@ -219,7 +219,7 @@ pub fn is_default(home: &TeffHome, id: &str) -> bool {
 
 /// The sentence for an edit of a default provider's address or key source.
 fn default_only_key(id: &str) -> String {
-    format!("{id} is a default provider; only its key can be changed")
+    format!("{id} is a default provider; only its key can be changed; next: change the key with teff provider add {id}")
 }
 
 // ---- entry point ----
@@ -358,7 +358,7 @@ fn prepare(
     let registry = registry(ctx, &cfg)?;
     let entry = registry
         .provider(id)
-        .ok_or_else(|| format!("provider `{id}` is not configured"))?;
+        .ok_or_else(|| format!("provider `{id}` is not configured; next: add it with teff provider add {id}"))?;
     obtain_key(deps, entry)
 }
 
@@ -373,7 +373,7 @@ pub fn add_section(
 ) -> Result<(), String> {
     if !valid_id(id) {
         return Err(format!(
-            "`{id}` is not a usable provider id (letters, digits, `-` and `_`)"
+            "`{id}` is not a usable provider id (letters, digits, `-` and `_`); next: choose an id of letters, digits, - and _"
         ));
     }
     let cfg = load_config(ctx)?;
@@ -381,7 +381,9 @@ pub fn add_section(
         .provider(id)
         .cloned();
     if known.is_some() && (base_url.is_some() || format.is_some()) {
-        return Err(format!("{id} is a default provider; its address cannot be changed"));
+        return Err(format!(
+            "{id} is a default provider; its address cannot be changed; next: add your own endpoint under another id with teff provider add <id> --base-url <url> --format <format>"
+        ));
     }
     let configured = cfg.providers.get(id);
     match &known {
@@ -462,7 +464,7 @@ pub fn add_key(
     let registry = registry(ctx, &cfg)?;
     let entry = registry
         .provider(id)
-        .ok_or_else(|| format!("provider `{id}` is not configured"))?;
+        .ok_or_else(|| format!("provider `{id}` is not configured; next: add it with teff provider add {id}"))?;
     if let Some(key) = pasted.map(str::trim).filter(|k| !k.is_empty()) {
         let hint = entry
             .key_env
@@ -482,7 +484,11 @@ pub fn add_key(
         )),
         Some((_, KeySource::Keychain)) => Ok(("Using the key already in the keychain".to_string(), false)),
         None if entry.local => Ok((format!("{} runs on this machine; no key needed", entry.id), false)),
-        None => Err("no key entered".into()),
+        None => Err(format!(
+            "no key entered; next: run teff provider add {} again and enter the key, or set {} in your environment",
+            entry.id,
+            entry.key_env.first().cloned().unwrap_or_else(|| default_key_var(&entry.id))
+        )),
     }
 }
 
@@ -498,7 +504,7 @@ fn custom_endpoint(
     format: Option<FormatArg>,
 ) -> Result<(String, FormatArg), String> {
     let missing = |what: &str| {
-        format!("`{id}` is not in the catalogue; pass --base-url and --format ({what} is missing)")
+        format!("`{id}` is not in the catalogue; pass --base-url and --format ({what} is missing); next: pass --base-url and --format, or choose a catalogue id")
     };
     let url = match base_url {
         Some(url) => url.to_string(),
@@ -513,7 +519,7 @@ fn custom_endpoint(
     let url = url.trim().trim_end_matches('/').to_string();
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err(format!(
-            "base URL `{url}` must start with http:// or https://"
+            "base URL `{url}` must start with http:// or https://; next: give a full address such as https://host/v1"
         ));
     }
     let format = match format {
@@ -527,7 +533,12 @@ fn custom_endpoint(
                 FormatArg::ChatCompletions
             } else {
                 FormatArg::parse(&answer)
-                    .ok_or_else(|| format!("unknown wire format `{}`", answer.trim()))?
+                    .ok_or_else(|| {
+                        format!(
+                            "unknown wire format `{}`; next: use one of chat_completions, responses, messages, gemini",
+                            answer.trim()
+                        )
+                    })?
             }
         }
         None => return Err(missing("--format")),
@@ -890,7 +901,7 @@ fn configured(ctx: &Ctx, id: &str) -> Result<(), String> {
     if load_config(ctx)?.providers.contains_key(id) {
         Ok(())
     } else {
-        Err(format!("provider `{id}` is not configured"))
+        Err(format!("provider `{id}` is not configured; next: add it with teff provider add {id}"))
     }
 }
 
@@ -899,7 +910,10 @@ pub fn set_key(ctx: &Ctx, deps: &Deps<'_>, id: &str, key: &str) -> Result<String
     configured(ctx, id)?;
     let key = key.trim();
     if key.is_empty() {
-        return Err("no key entered".into());
+        return Err(format!(
+            "no key entered; next: run teff provider add {id} again and enter the key, or set {} in your environment",
+            default_key_var(id)
+        ));
     }
     let stored = deps.keychain.set(id, &Secret::new(key.to_string()))?;
     let masked = keys::mask(key);
@@ -927,7 +941,7 @@ pub fn set_base_url(ctx: &Ctx, id: &str, url: &str) -> Result<String, String> {
     }
     let url = url.trim().trim_end_matches('/');
     if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err(format!("base URL `{url}` must start with http:// or https://"));
+        return Err(format!("base URL `{url}` must start with http:// or https://; next: give a full address such as https://host/v1"));
     }
     set_global(ctx, &format!("providers.{id}.base_url"), url)?;
     Ok(format!("{id} base URL {url}"))
@@ -938,7 +952,7 @@ pub fn set_base_url(ctx: &Ctx, id: &str, url: &str) -> Result<String, String> {
 fn remove(ctx: &Ctx, deps: &Deps<'_>, id: &str, yes: bool) -> Result<(), String> {
     let cfg = load_config(ctx)?;
     if !cfg.providers.contains_key(id) {
-        return Err(format!("provider `{id}` is not configured"));
+        return Err(format!("provider `{id}` is not configured; next: add it with teff provider add {id}"));
     }
     let registry = registry(ctx, &cfg)?;
     let source = registry
@@ -1527,12 +1541,16 @@ mod tests {
             (Some("https://x.example/v1"), Some(FormatArg::Messages)),
         ] {
             let err = prepare(&ctx, &deps, "openrouter", url, format).unwrap_err();
-            assert_eq!(err, "openrouter is a default provider; its address cannot be changed");
+            assert_eq!(
+                err,
+                "openrouter is a default provider; its address cannot be changed; next: add your own endpoint under another id with teff provider add <id> --base-url <url> --format <format>"
+            );
         }
         assert_eq!(config_text(&ctx), "", "a refused add writes nothing");
         prepare(&ctx, &deps, "openrouter", None, None).unwrap();
 
-        let only_key = "openrouter is a default provider; only its key can be changed";
+        let only_key =
+            "openrouter is a default provider; only its key can be changed; next: change the key with teff provider add openrouter";
         assert_eq!(set_base_url(&ctx, "openrouter", "https://x.example/v1").unwrap_err(), only_key);
         assert_eq!(set_key_env(&ctx, "openrouter", "MY_VAR").unwrap_err(), only_key);
         assert!(!config_text(&ctx).contains("x.example") && !config_text(&ctx).contains("MY_VAR"));
@@ -2042,7 +2060,24 @@ mod tests {
 
         let bare = Deps { ui: &ui, keychain: &keychain, env: &|_| None };
         add_section(&ctx, &bare, "moonshotai", None, None).unwrap();
-        assert_eq!(add_key(&ctx, &bare, "moonshotai", Some("  ")).unwrap_err(), "no key entered");
+        assert_eq!(
+            add_key(&ctx, &bare, "moonshotai", Some("  ")).unwrap_err(),
+            "no key entered; next: run teff provider add moonshotai again and enter the key, or set MOONSHOT_API_KEY in your environment"
+        );
+    }
+
+    #[test]
+    fn add_key_refusal_names_the_providers_own_key_variable() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx(&dir);
+        set_global(&ctx, "providers.corp.base_url", "https://corp.invalid/v1").unwrap();
+        set_global(&ctx, "providers.corp.format", "chat_completions").unwrap();
+        set_global(&ctx, "providers.corp.key_env", "MY_CORP_TOKEN").unwrap();
+        let keychain = FakeKeychain::default();
+        let ui = Scripted::new(false, &[], &[]);
+        let deps = Deps { ui: &ui, keychain: &keychain, env: &|_| None };
+        let err = add_key(&ctx, &deps, "corp", None).unwrap_err();
+        assert!(err.contains("set MY_CORP_TOKEN in your environment"), "{err}");
     }
 
     #[test]

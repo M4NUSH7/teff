@@ -25,7 +25,7 @@ mod init;
 mod menu;
 mod model;
 mod models_screen;
-mod primaries;
+pub(crate) mod primaries;
 mod registry;
 mod resume;
 pub mod settings_index;

@@ -277,9 +277,9 @@ async fn an_invalid_reply_gets_one_retry_and_a_second_failure_is_reported() {
             .unwrap();
         assert_eq!(stopped.0, ok);
         if !ok {
-            assert!(stopped.1.starts_with("invalid return: "), "{stopped:?}");
+            assert!(stopped.1.starts_with("return dropped: "), "{stopped:?}");
             let last = request_text(&orchestrator_requests(&script).pop().unwrap());
-            assert!(last.contains("explore-1 explore failed") && last.contains("invalid return"), "{last}");
+            assert!(last.contains("explore-1 explore failed") && last.contains("return dropped"), "{last}");
             assert_eq!(rows(&env.db(), "SELECT ok, ret FROM subagent_runs"), vec![vec!["0".to_string(), "NULL".to_string()]]);
         }
     }

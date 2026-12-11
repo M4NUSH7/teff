@@ -22,7 +22,7 @@ use super::{
     label_of, returns,
 };
 use crate::agent::{Agent, AgentSpec, InboxSender};
-use crate::agents::{self, Access, AgentDef, AgentError, Base, EffectiveAgent};
+use crate::agents::{self, Access, AgentDef, AgentError, Base, EffectiveAgent, ReturnShape};
 use crate::context::{PrefixPiece, SessionInfo};
 use crate::contract::Halt;
 use crate::engine::{Shared, TurnIo, Turn, enum_str, wait_cancel};
@@ -157,6 +157,8 @@ impl Drop for ParkOnDrop<'_> {
 struct Follow {
     id: AgentId,
     kind: SubRole,
+    /// The `returns` shape of the entry, fixed at its spawn.
+    shape: ReturnShape,
     task: Option<TaskId>,
     parent: SessionId,
     session: SessionId,
@@ -229,6 +231,8 @@ impl Exec {
 struct Job {
     id: AgentId,
     kind: SubRole,
+    /// The `returns` shape of the entry, fixed at spawn.
+    shape: ReturnShape,
     task: Option<TaskId>,
     parent: SessionId,
     session: SessionId,
@@ -402,7 +406,7 @@ impl Manager {
             checks: &req.checks,
             agent_memory: &agent_memory,
             commands: &req.commands,
-            schema: returns::schema_text(kind),
+            schema: returns::shape_text(entry.returns),
         });
 
         let (id, avoid) = {
@@ -484,6 +488,7 @@ impl Manager {
         let job = Job {
             id: id.clone(),
             kind,
+            shape: entry.returns,
             task: req.task,
             parent,
             session,
@@ -627,7 +632,7 @@ impl Manager {
     // The detached task
 
     async fn drive(self: Arc<Self>, job: Job) {
-        let Job { id, kind, task, parent, session, shared, io, mut agent, brief, goal, write_set, kill, tx, enqueued, ready, scope, unit } = job;
+        let Job { id, kind, shape, task, parent, session, shared, io, mut agent, brief, goal, write_set, kill, tx, enqueued, ready, scope, unit } = job;
         let _unit = unit;
         let _ = ready.await;
         let lease = LeaseGuard { leases: self.leases.clone(), id: id.clone() };
@@ -660,7 +665,7 @@ impl Manager {
             .await;
         io.emit(Event::SubagentStarted { agent: id.clone(), role: kind.role(), task: task.clone(), session: Some(session.clone()) }).await;
 
-        let run = self.execute(&mut agent, &io, brief, kind);
+        let run = self.execute(&mut agent, &io, brief, shape);
         let mut killed = kill;
         let scoped = async {
             match scope {
@@ -773,7 +778,7 @@ impl Manager {
     }
 
     /// One run with its one retry; the agent's reply is the return.
-    async fn execute(&self, agent: &mut Agent, io: &TurnIo, brief: String, kind: SubRole) -> Exec {
+    async fn execute(&self, agent: &mut Agent, io: &TurnIo, brief: String, shape: ReturnShape) -> Exec {
         let mut prompt = brief;
         let mut retried = false;
         loop {
@@ -790,16 +795,13 @@ impl Manager {
             if matches!(&outcome.stop, StopReason::Other(s) if s == "budget") {
                 return Exec::failed(outcome.text);
             }
-            match returns::validate(kind, &outcome.text) {
+            match returns::validate_shape(shape, &outcome.text) {
                 Ok(ret) => return Exec { ok: true, interrupted: false, summary: returns::summary(&ret), ret: Some(ret) },
                 Err(e) if !retried => {
                     retried = true;
-                    prompt = format!(
-                        "your reply was not valid: {e}; reply with the JSON only, with exactly these fields: {}",
-                        returns::schema_text(kind)
-                    );
+                    prompt = returns::retry_prompt(shape, &e);
                 }
-                Err(e) => return Exec::failed(format!("invalid return: {e}")),
+                Err(e) => return Exec::failed(returns::dropped_summary(shape, &e)),
             }
         }
     }
@@ -918,6 +920,7 @@ impl Manager {
             let follow = Follow {
                 id: r.id.clone(),
                 kind: r.kind,
+                shape: r.resolved.returns,
                 task: r.task.clone(),
                 parent: r.parent.clone(),
                 session: r.session.clone(),
@@ -945,7 +948,7 @@ impl Manager {
 
     /// One more run of a finished agent, under its lease and the cap like the first.
     async fn follow_up(self: Arc<Self>, follow: Follow) {
-        let Follow { id, kind, task, parent, session, goal, write_set, mut agent, io, shared, text, scope } = follow;
+        let Follow { id, kind, shape, task, parent, session, goal, write_set, mut agent, io, shared, text, scope } = follow;
         let lease = LeaseGuard { leases: self.leases.clone(), id: id.clone() };
         let permit = self.admit(&io, &id, &session, kind, &task, &write_set).await;
         let mut cancelled = permit.is_none();
@@ -978,7 +981,7 @@ impl Manager {
                 }
             }
             ret = match &outcome {
-                Ok(o) if !cancelled && halt.is_none() => returns::validate(kind, &o.text).ok(),
+                Ok(o) if !cancelled && halt.is_none() => returns::validate_shape(shape, &o.text).ok(),
                 _ => None,
             };
             failed = !cancelled && ret.is_none();

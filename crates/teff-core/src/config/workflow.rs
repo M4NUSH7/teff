@@ -11,14 +11,14 @@ use serde_json::Value;
 
 use super::agents::AgentsCfg;
 use super::checks::Checks;
-use super::config::{CacheSettings, Hook, OutputStyle, Subagents};
+use super::config::{CacheSettings, OutputStyle, Subagents};
 use super::layers::Span;
 use super::merge::{Directives, Parsed, normalise_path, parse_error, strip_unknown};
 use super::schema::Registry;
 use super::{ConfigError, Result, to_json};
 
 /// Arrays that concatenate global then project instead of replacing.
-pub(crate) const CONCAT: [&str; 1] = ["hooks"];
+pub(crate) const CONCAT: [&str; 0] = [];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -40,7 +40,6 @@ pub struct Workflow {
     pub budget: Budget,
     /// Role name to the MCP server names it may see.
     pub mcp: BTreeMap<String, Vec<String>>,
-    pub hooks: Vec<Hook>,
     /// Agent type to its prompt-caching keys; an unknown agent type is a load warning.
     pub cache: BTreeMap<String, CacheSettings>,
     /// `[deviation]`: the deviation policy (ADR 0031).
@@ -75,7 +74,6 @@ impl Default for Workflow {
             output_style: OutputStyle::Efficient,
             budget: Budget::default(),
             mcp: BTreeMap::new(),
-            hooks: Vec::new(),
             cache: BTreeMap::new(),
             deviation: crate::contract::DeviationPolicy::default(),
             agent_defs: BTreeMap::new(),
@@ -919,7 +917,11 @@ pub(crate) fn parse_toml(path: &Path, text: &str, registry: &Registry) -> Result
         }
         drop_key(&mut value, &key);
         let at = spans.get(&key).copied().unwrap_or_default();
-        unknown_lines.push(format!("unknown key {key} in {}:{}:{}", path.display(), at.line, at.col));
+        let mut line = format!("unknown key {key} in {}:{}:{}", path.display(), at.line, at.col);
+        if key == "hooks" {
+            line.push_str("; hooks in workflow.toml is now hooks in config.toml; move the entries");
+        }
+        unknown_lines.push(line);
         unknown.push(key);
     }
     parsed.unknown = unknown;

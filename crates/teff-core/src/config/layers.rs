@@ -10,6 +10,7 @@ use super::merge::{self, Layer as MergeLayer, Merged, get_path, normalise_path};
 use super::rules::{self, ValueKind};
 use super::schema::{Enforce, Key, Registry, Strict, presets};
 use super::workflow::{self, LayerFile};
+use super::workflow_file::{self, FileOrigin};
 use super::{Config, ConfigError, Result, TeffHome, Workflow, config, read_optional, to_json, trust};
 
 /// A position in a config file, 1-based.
@@ -271,18 +272,34 @@ pub(crate) fn resolve(
     };
     let floor_preset = preset.as_ref().is_some_and(|(_, _, kind)| *kind == LayerKind::Global);
     if let Some((name, from, named_by)) = &preset {
-        let Ok(shipped) = presets::load(name) else {
-            let msg = format!("unknown preset `{name}`; known presets: {}", presets::names().join(", "));
-            return Err(match from {
-                Some((file, at)) => ConfigError::At { file: file.clone(), line: at.line, col: at.col, msg },
-                None => ConfigError::Invalid { path: PathBuf::from("--set"), message: msg },
-            });
+        let files = match workflow_file::chain(name, home.root(), root) {
+            Ok(files) => files,
+            Err(problems) => {
+                let (file, line, msg) = match problems.iter().find(|p| p.key != "(name)") {
+                    Some(first) => {
+                        let rest = problems.iter().filter(|p| *p != first).map(|p| format!("\n{p}"));
+                        let msg = format!("{}: found {}; accepted {}", first.key, first.found, first.accepted);
+                        (Some(first.file.clone()), first.line as u32, rest.fold(msg, |all, p| all + &p))
+                    }
+                    None => {
+                        let known = workflow_file::names(home.root(), root).join(", ");
+                        (None, 0, format!("unknown preset `{name}`; known presets: {known}"))
+                    }
+                };
+                return Err(match (file, from) {
+                    (Some(file), _) => ConfigError::At { file, line, col: 1, msg },
+                    (None, Some((file, at))) => ConfigError::At { file: file.clone(), line: at.line, col: at.col, msg },
+                    (None, None) => ConfigError::Invalid { path: PathBuf::from("--set"), message: msg },
+                });
+            }
         };
+        let shipped = workflow_file::merged(&files);
+        let from_project = files.iter().any(|f| f.origin == FileOrigin::Project);
         let (mut pc, mut pw) = preset_tables(&shipped)?;
-        if *named_by == LayerKind::Project && filter_project {
+        if (*named_by == LayerKind::Project || from_project) && filter_project {
             trust::filter_preset(&mut pc, &mut pw, registry);
         }
-        let file = PathBuf::from(format!("presets/{name}.toml"));
+        let file = files.last().map_or_else(|| PathBuf::from(format!("presets/{name}.toml")), |f| f.path.clone());
         for (value, layers) in [(pc, &mut cfg_layers), (pw, &mut wf_layers)] {
             if value.as_object().is_some_and(|m| !m.is_empty()) {
                 let mut layer = MergeLayer::new(LayerKind::Preset, file.clone(), value);

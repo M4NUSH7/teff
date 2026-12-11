@@ -108,7 +108,6 @@ fn the_round_trip_through_load_layers_gives_the_same_values() {
         "workflow.git.protect",
         "workflow.budget.session_usd",
         "workflow.checks.test",
-        "workflow.hooks",
     ];
     let reg = Registry::default();
     let env = Env::new();
@@ -153,7 +152,9 @@ fn mailbox_scalars_stay_scalars_beside_the_agent_tables() {
     assert_eq!(agents["audit"].as_bool(), Some(false));
     assert!(agents["orchestrator"]["models"].is_array());
     assert!(agents["orchestrator"]["mcp"].is_array());
-    assert_eq!(t["hooks"].as_array().map(Vec::len), Some(2));
+    assert!(!t.contains_key("hooks"), "{}", plan.converted.toml);
+    let note = "hooks was not carried over: hooks are read from config.toml now; move these 2 entries there as [[hooks]] tables";
+    assert!(plan.converted.notes.iter().any(|n| n == note), "{:?}", plan.converted.notes);
 }
 
 #[test]
@@ -180,7 +181,6 @@ fn a_migrated_project_asks_for_approval_again_and_keeps_its_other_settings() {
     env.approve();
     let (approved, _) = env.load();
     assert_eq!(approved.workflow.checks.test.as_deref(), Some("make test PKG=${PKG}"));
-    assert_eq!(approved.workflow.hooks.len(), 2);
 }
 
 #[test]
