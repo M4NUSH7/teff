@@ -60,6 +60,7 @@ fn hook(event: CfgEvent, run: String, timeout_ms: u64, fail_closed: bool) -> con
         run,
         timeout_ms,
         fail_closed,
+        agent: None,
     }
 }
 

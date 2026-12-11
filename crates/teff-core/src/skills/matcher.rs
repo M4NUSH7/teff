@@ -53,11 +53,18 @@ pub struct SkillMatcher {
     asker: Option<Arc<Asker>>,
     log: Arc<InvocationLog>,
     armed: Arc<Armed>,
+    triggers: Option<Arc<super::triggers::SkillTriggers>>,
 }
 
 impl SkillMatcher {
     pub fn new(skills: impl Into<SkillSet>, asker: Option<Arc<Asker>>, log: Arc<InvocationLog>, armed: Arc<Armed>) -> Self {
-        SkillMatcher { skills: skills.into(), asker, log, armed }
+        SkillMatcher { skills: skills.into(), asker, log, armed, triggers: None }
+    }
+
+    /// Attaches the touched-path and stage triggers whose due skills load at a turn start.
+    pub fn with_triggers(mut self, triggers: Arc<super::triggers::SkillTriggers>) -> Self {
+        self.triggers = Some(triggers);
+        self
     }
 
     /// The section for this turn; `None` when no skill applies.
@@ -75,6 +82,29 @@ impl SkillMatcher {
             .collect();
         if !asked.is_empty() {
             return Some(asked.join("\n\n"));
+        }
+        let due = self.triggers.as_ref().map(|tr| tr.due(&t.session, &skills)).unwrap_or_default();
+        if !due.is_empty() {
+            let mut loaded: Vec<String> = Vec::new();
+            let mut named: Vec<String> = Vec::new();
+            for name in &due {
+                let Some(skill) = skills.get(name) else { continue };
+                // At most two triggered bodies load per turn; the rest are named.
+                if loads_itself(skill) && loaded.len() < 2 {
+                    self.log.record(&t.session, t.turn, skill, How::Auto);
+                    loaded.push(loaded_section(skill, ""));
+                } else {
+                    named.push(skill.name.clone());
+                }
+            }
+            let mut text = loaded.join("\n\n");
+            if !named.is_empty() {
+                if !text.is_empty() {
+                    text.push_str("\n\n");
+                }
+                text.push_str(&format!("possibly relevant skills: {}; load with the skill tool", named.join(", ")));
+            }
+            return (!text.is_empty()).then_some(text);
         }
         let found = skills.candidates(&t.prompt, CANDIDATES);
         if found.is_empty() {

@@ -203,9 +203,8 @@ fn every_numeric_enum_and_boolean_leaf_has_a_rule() {
     let env = Env::new();
     env.write_home(
         "config.toml",
-        "[providers.p]\nbase_url = \"https://x\"\nformat = \"chat_completions\"\n[providers.p.models.m]\nprice_input = 1.0\nprice_output = 2.0\nprice_cache_read = 0.1\nprice_cache_write = 0.2\ncontext_window = 1000\n[mcp.servers.docs]\nenabled = true\n[[hooks]]\nevent = \"pre_tool\"\nrun = \"x\"\n",
+        "[providers.p]\nbase_url = \"https://x\"\nformat = \"chat_completions\"\n[providers.p.models.m]\nprice_input = 1.0\nprice_output = 2.0\nprice_cache_read = 0.1\nprice_cache_write = 0.2\ncontext_window = 1000\n[mcp.servers.docs]\nenabled = true\n[[hooks]]\nevent = \"pre_tool\"\nrun = \"x\"\n[[hooks]]\nevent = \"turn_end\"\nrun = \"y\"\n",
     );
-    env.write_home("workflow.json", r#"{"hooks": [{"event": "turn_end", "run": "y"}]}"#);
     let (settings, sources) = env.load();
     let mut missing = Vec::new();
     for leaf in config::leaves(&settings, &sources) {
@@ -218,7 +217,7 @@ fn every_numeric_enum_and_boolean_leaf_has_a_rule() {
             assert!(rules::rule(&leaf.key).is_some(), "{}", leaf.key);
         }
     }
-    for key in ["hooks.event", "hooks.timeout_ms", "workflow.hooks.event", "workflow.hooks.timeout_ms", "judge.timeout_ms", "providers.p.format", "mcp.servers.docs.default", "permissions.mode", "judge.mode", "workflow.git.commit", "workflow.git.dirty_tree"] {
+    for key in ["hooks.event", "hooks.timeout_ms", "judge.timeout_ms", "providers.p.format", "mcp.servers.docs.default", "permissions.mode", "judge.mode", "workflow.git.commit", "workflow.git.dirty_tree"] {
         assert!(rules::rule(key).is_some(), "{key}");
     }
     assert!(missing.is_empty(), "no rule for {missing:?}");

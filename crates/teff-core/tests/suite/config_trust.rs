@@ -12,6 +12,26 @@ fn summary(env: &Env) -> Vec<String> {
     }
 }
 
+/// The fixtures with their hooks where 14a reads them: `[[hooks]]` in `config.toml`, none in `workflow.json`.
+fn with_config_hooks(home: Option<&str>, project: Option<&str>) -> Env {
+    let env = Env::with_fixtures(home, project);
+    let strip = |path: std::path::PathBuf| {
+        let Ok(text) = std::fs::read_to_string(&path) else { return };
+        let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        v.as_object_mut().unwrap().remove("hooks");
+        std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+    };
+    strip(env.home.workflow_json());
+    strip(env.root().join(".teff").join("workflow.json"));
+    if project.is_some() {
+        let cfg = env.root().join(".teff").join("config.toml");
+        let mut text = std::fs::read_to_string(&cfg).unwrap();
+        text.push_str("\n[[hooks]]\nevent = \"post_tool\"\nrun = \".teff/hooks/after.sh\"\n");
+        std::fs::write(&cfg, text).unwrap();
+    }
+    env
+}
+
 #[test]
 fn an_empty_surface_needs_no_approval() {
     let env = Env::new();
@@ -56,7 +76,7 @@ fn refused_yolo_is_left_out_of_the_approval_summary() {
 
 #[test]
 fn a_project_hook_needs_approval_with_a_readable_summary() {
-    let env = Env::with_fixtures(None, Some("project"));
+    let env = with_config_hooks(None, Some("project"));
     assert!(trust_hash(env.root()).is_some());
     let lines = summary(&env);
     for want in [
@@ -79,7 +99,7 @@ fn a_project_hook_needs_approval_with_a_readable_summary() {
 
 #[test]
 fn until_approved_the_surface_is_removed_and_the_rest_applies() {
-    let env = Env::with_fixtures(Some("home"), Some("project"));
+    let env = with_config_hooks(Some("home"), Some("project"));
     let (s, sources) = env.load();
 
     // Removed: nothing the project adds on the surface is in the merged result.
@@ -94,8 +114,6 @@ fn until_approved_the_surface_is_removed_and_the_rest_applies() {
     assert!(s.config.mcp.servers.is_empty());
     assert_eq!(s.workflow.checks.test, None);
     assert!(s.workflow.mcp.is_empty());
-    let runs: Vec<&str> = s.workflow.hooks.iter().map(|h| h.run.as_str()).collect();
-    assert_eq!(runs, ["~/.teff/hooks/after.sh"]);
     let project_cfg = env
         .root()
         .join(".teff")
@@ -126,7 +144,7 @@ fn until_approved_the_surface_is_removed_and_the_rest_applies() {
 
 #[test]
 fn approving_the_hash_makes_the_project_trusted_and_restores_the_surface() {
-    let env = Env::with_fixtures(Some("home"), Some("project"));
+    let env = with_config_hooks(Some("home"), Some("project"));
     let hash = trust_hash(env.root()).unwrap();
     assert_eq!(hash.len(), 64);
     assert!(hash.bytes().all(|b| b.is_ascii_hexdigit()));
@@ -144,7 +162,7 @@ fn approving_the_hash_makes_the_project_trusted_and_restores_the_surface() {
     let (s, _) = env.load();
     assert_eq!(s.trust, TrustState::Trusted);
     assert!(s.warnings.is_empty(), "{:?}", s.warnings);
-    assert_eq!(s.config.hooks.len(), 2);
+    assert_eq!(s.config.hooks.len(), 3, "the global guard and both project hooks");
     assert_eq!(s.config.permissions.deny.len(), 2);
     assert!(s.config.mcp.servers["docs"].enabled);
     assert_eq!(s.workflow.checks.test.as_deref(), Some("cargo test"));
@@ -153,7 +171,7 @@ fn approving_the_hash_makes_the_project_trusted_and_restores_the_surface() {
 
 #[test]
 fn editing_a_hook_script_asks_again() {
-    let env = Env::with_fixtures(Some("home"), Some("project"));
+    let env = with_config_hooks(Some("home"), Some("project"));
     env.approve();
     assert_eq!(env.load().0.trust, TrustState::Trusted);
 
@@ -176,7 +194,7 @@ fn editing_a_hook_script_asks_again() {
 
 #[test]
 fn every_part_of_the_surface_changes_the_hash() {
-    let env = Env::with_fixtures(None, Some("project"));
+    let env = with_config_hooks(None, Some("project"));
     let base = trust_hash(env.root()).unwrap();
     let teff = env.root().join(".teff");
     let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
@@ -205,9 +223,9 @@ fn every_part_of_the_surface_changes_the_hash() {
             wf.replace("cargo test", "make test"),
         ),
         (
-            "workflow hook",
-            teff.join("workflow.json"),
-            wf.replace("after.sh", "later.sh"),
+            "config hook",
+            teff.join("config.toml"),
+            cfg.replace("after.sh", "later.sh"),
         ),
         (
             "workflow mcp",
@@ -388,4 +406,27 @@ fn a_toml_file_without_surface_keys_leaves_a_json_pin_matching() {
     let before = trust_hash(env.root()).unwrap();
     env.write_project(".teff/workflow.toml", "[git]\nbase = \"x\"\n");
     assert_eq!(trust_hash(env.root()).unwrap(), before);
+}
+
+#[test]
+fn a_project_workflow_file_alone_needs_approval() {
+    let env = Env::new();
+    env.write_project(".teff/workflows/team.toml", "[checks]\ntest = \"make test\"\n");
+    assert!(trust_hash(env.root()).is_some());
+    assert_eq!(summary(&env), ["workflow file .teff/workflows/team.toml"]);
+    assert!(matches!(env.load().0.trust, TrustState::NeedsApproval { .. }));
+
+    env.approve();
+    assert_eq!(env.load().0.trust, TrustState::Trusted);
+}
+
+#[test]
+fn editing_a_project_workflow_file_changes_the_hash() {
+    let env = Env::new();
+    env.write_project(".teff/workflows/team.toml", "[git]\nbase = \"dev\"\n");
+    let h = trust_hash(env.root()).unwrap();
+    env.approve();
+    env.write_project(".teff/workflows/team.toml", "[git]\nbase = \"next\"\n");
+    assert_ne!(trust_hash(env.root()).unwrap(), h);
+    assert!(matches!(env.load().0.trust, TrustState::NeedsApproval { .. }));
 }

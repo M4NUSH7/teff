@@ -23,11 +23,6 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | workflow.merge.replace | string[] | [] |  | workflow.toml | no | no | Dotted table keys this file replaces instead of merging |
 | workflow.vars.* | string |  |  | workflow.toml | no | yes | User variable, used as ${vars.<name>}; the value is a template |
 | workflow.mcp.* | string[] |  |  | workflow.toml | no | no | Server names a role may see, per role |
-| workflow.hooks.event | enum |  | session_start\|user_prompt\|pre_tool\|post_tool\|gate_result\|subagent_start\|subagent_stop\|pre_git\|pre_compact\|turn_end\|session_end | workflow.toml | no | no | Event the hook runs on |
-| workflow.hooks.match | string |  |  | workflow.toml | no | no | Tool or command pattern the hook applies to |
-| workflow.hooks.run | string |  |  | workflow.toml | no | no | Command to run |
-| workflow.hooks.timeout_ms | duration | 5000 | 1-600000 ms | workflow.toml | no | no | Milliseconds before the hook is stopped |
-| workflow.hooks.fail_closed | bool | false | true\|false | workflow.toml | yes (true) | no | On pre_tool and pre_git, a timeout, crash or bad exit denies instead of allowing |
 | workflow.cache.*.enabled | bool |  | true\|false | workflow.toml | no | no | Use prompt caching for this agent type |
 | workflow.cache.*.ttl | enum |  | 5m\|1h | workflow.toml | no | no | How long a cached prefix lives for this agent type |
 | workflow.cache.*.breakpoints | enum |  | auto\|tools\|tools+system\|off | workflow.toml | no | no | Where cache breakpoints are placed for this agent type |
@@ -270,9 +265,10 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | mcp.servers.*.ask | string[] | [] |  | config.toml | yes (superset) | no | Tool names that ask first |
 | mcp.servers.*.deny | string[] | [] |  | config.toml | no | no | Tool names always refused |
 | mcp.servers.*.trust_hints | bool | false | true\|false | config.toml | yes (false) | no | Trust the server's read-only and destructive tool hints; off treats every tool as mutating |
-| hooks.event | enum |  | session_start\|user_prompt\|pre_tool\|post_tool\|gate_result\|subagent_start\|subagent_stop\|pre_git\|pre_compact\|turn_end\|session_end | config.toml | no | no | Event the hook runs on |
+| hooks.event | enum |  | session_start\|user_prompt\|pre_tool\|post_tool\|gate_result\|subagent_start\|subagent_stop\|pre_git\|pre_compact\|turn_end\|session_end\|checkpoint\|memory_write | config.toml | no | no | Event the hook runs on |
 | hooks.match | string |  |  | config.toml | no | no | Tool or command pattern the hook applies to |
 | hooks.run | string |  |  | config.toml | no | no | Command to run |
+| hooks.agent | string |  |  | config.toml | no | no | Agent to start instead of a command; boundary events only |
 | hooks.timeout_ms | duration | 5000 | 1-600000 ms | config.toml | no | no | Milliseconds before the hook is stopped |
 | hooks.fail_closed | bool | false | true\|false | config.toml | yes (true) | no | On pre_tool and pre_git, a timeout, crash or bad exit denies instead of allowing |
 | cache.enabled | bool |  | true\|false | config.toml | no | no | Use prompt caching; unset falls through to the provider default |

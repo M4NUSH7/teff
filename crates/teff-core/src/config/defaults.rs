@@ -135,8 +135,7 @@ pub const DEFAULT_WORKFLOW_JSON: &str = r#"{
   },
   "output_style": "efficient",
   "budget": { "session_usd": 5.0, "on_limit": "pause", "unpriced": "warn" },
-  "mcp": {},
-  "hooks": []
+  "mcp": {}
 }
 "#;
 

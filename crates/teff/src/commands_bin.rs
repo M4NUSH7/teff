@@ -350,7 +350,7 @@ impl Provider {
             Err(e) => return complain(cx, &e),
         };
         let Some(row) = rows.into_iter().find(|r| r.id == id) else {
-            return complain(cx, &format!("provider `{id}` is not configured"));
+            return complain(cx, &format!("provider `{id}` is not configured; next: add it with teff provider add {id}"));
         };
         let var = row.key_env.clone().unwrap_or_else(|| "-".into());
         let key_row = menu_row(&format!("{id} key"), vec!["key".into(), row.masked.clone(), "k".into()]);
@@ -429,10 +429,13 @@ impl Provider {
             [id] => (*id, (*id).to_string()),
             [id, url, format] => {
                 if FormatArg::parse(format).is_none() {
-                    return complain(cx, &format!("unknown wire format `{format}`"));
+                    return complain(
+                        cx,
+                        &format!("unknown wire format `{format}`; next: use one of chat_completions, responses, messages, gemini"),
+                    );
                 }
                 if is_default(&self.home, id) {
-                    return complain(cx, &format!("{id} is a default provider; its address cannot be changed"));
+                    return complain(cx, &format!("{id} is a default provider; its address cannot be changed; next: add your own endpoint under another id"));
                 }
                 (*id, format!("{id} {url} {format}"))
             }
@@ -569,7 +572,7 @@ impl Provider {
             return self.open(cx, Some(id)).await;
         }
         if matches!(act.key.as_str(), "u" | "v") && is_default(&self.home, &id) {
-            return complain(cx, &format!("{id} is a default provider; only its key can be changed"));
+            return complain(cx, &format!("{id} is a default provider; only its key can be changed; next: change the key with teff provider add {id}"));
         }
         let Some(input) = act.input.clone() else { return };
         let field = act.key.clone();
@@ -1055,7 +1058,7 @@ key_env = \"OPENROUTER_API_KEY\"
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(rows[0].1[0], "key");
 
-        let only_key = "openrouter is a default provider; only its key can be changed";
+        let only_key = "openrouter is a default provider; only its key can be changed; next: change the key with teff provider add openrouter";
         let before = std::fs::read_to_string(s.home_file()).unwrap();
         for (row, key) in [("openrouter base_url", "u"), ("openrouter key_env", "v")] {
             let refused = s.menu("provider-edit", row, key, Some("http://127.0.0.9:1/v1")).await;
@@ -1073,7 +1076,11 @@ key_env = \"OPENROUTER_API_KEY\"
     async fn adding_a_catalogue_id_with_an_address_is_refused() {
         let mut s = Session::new(&[]).await;
         let out = s.command("provider", "add openrouter http://127.0.0.2:1/v1 chat_completions").await;
-        assert_eq!(errors(&out), ["openrouter is a default provider; its address cannot be changed"], "{out:?}");
+        assert_eq!(
+            errors(&out),
+            ["openrouter is a default provider; its address cannot be changed; next: add your own endpoint under another id"],
+            "{out:?}"
+        );
         assert!(
             !out.iter().any(|e| matches!(e, Event::Menu { .. })),
             "no key prompt for a refused add: {out:?}"
