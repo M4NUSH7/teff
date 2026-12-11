@@ -230,7 +230,7 @@ fn every_part_of_the_surface_changes_the_hash() {
         (
             "workflow mcp",
             teff.join("workflow.json"),
-            wf.replace("[\"docs\"]", "[\"docs\", \"x\"]"),
+            wf.replace("\"docs\"", "\"docs\", \"x\""),
         ),
         ("mcp.json", teff.join("mcp.json"), "{\"servers\":{}}".into()),
         (
