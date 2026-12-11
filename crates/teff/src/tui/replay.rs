@@ -133,7 +133,7 @@ fn dot(status: Option<&str>) -> Style {
 }
 
 /// One dim line as its own block.
-fn note(text: impl Into<String>) -> Block {
+pub(crate) fn note(text: impl Into<String>) -> Block {
     Block::Lines(vec![Line::new(
         LineKind::Status,
         vec![Span::new(text, Style::Dim)],
