@@ -310,8 +310,8 @@ fn context_grid_keeps_one_hundred_cells() {
             .rows()
             .into_iter()
             .map(|row| row.chars().take(20).collect::<String>())
-            .filter(|lead| lead.contains(['\u{25a0}', '\u{25a1}']))
-            .filter(|lead| lead.chars().all(|c| matches!(c, '\u{25a0}' | '\u{25a1}' | ' ')))
+            .filter(|lead| lead.contains(['\u{25a0}', '\u{25a1}', '\u{22a0}']))
+            .filter(|lead| lead.chars().all(|c| matches!(c, '\u{25a0}' | '\u{25a1}' | '\u{22a0}' | ' ')))
             .map(|lead| lead.chars().filter(|c| *c != ' ').count())
             .collect()
     };
