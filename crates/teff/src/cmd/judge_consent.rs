@@ -21,6 +21,7 @@ impl SetupStep for StepJudgeConsent {
 }
 
 /// The decision sources that have a key, in the order Google, Jev; Jev carries the provider id it was found by.
+#[allow(dead_code)] // stub: the setup consent question calls it
 pub(crate) fn consent_sources(
     _settings: &config::Settings,
     _registry: &teff_provider::Registry,

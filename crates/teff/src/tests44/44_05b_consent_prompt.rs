@@ -171,7 +171,8 @@ fn t44_05b_non_interactive_and_offline_write_nothing_but_still_say_it() {
 
 #[test]
 fn t44_05b_already_consented_and_local_sources_are_skipped() {
-    let cases: [(&str, Option<&str>, &[(&str, &str)]); 3] = [
+    type Case<'a> = (&'a str, Option<&'a str>, &'a [(&'a str, &'a str)]);
+    let cases: [Case; 3] = [
         ("[judge.consent]\ngoogle = true\n", None, &[GOOGLE_KEY]),
         ("[judge.consent]\njev = true\n", None, &[OPENROUTER_KEY]),
         (MOCK_LOCAL, Some(MOCK_ROLE), &[]),

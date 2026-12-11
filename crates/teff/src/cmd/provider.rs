@@ -180,15 +180,18 @@ pub trait Keychain {
         unimplemented!()
     }
 
+    #[allow(dead_code)] // stub: the providers dialog calls it
     fn get_named(&self, _provider: &str, _name: &str) -> Option<String> {
         unimplemented!()
     }
 
+    #[allow(dead_code)] // stub: the providers dialog calls it
     fn set_named(&self, _provider: &str, _name: &str, _key: &Secret) -> Result<Stored, String> {
         unimplemented!()
     }
 
     /// `false` when there was no such key.
+    #[allow(dead_code)] // stub: the providers dialog calls it
     fn delete_named(&self, _provider: &str, _name: &str) -> Result<bool, String> {
         unimplemented!()
     }
