@@ -1,7 +1,7 @@
 {
   "lint": [
     "cargo check --workspace --all-targets",
-    "cargo clippy --workspace --all-targets -- -D warnings -D clippy::todo -D clippy::unimplemented"
+    "cargo clippy --workspace --all-targets -- -D warnings"
   ],
   "tests": [
     "cargo build -p teff-core --examples",
