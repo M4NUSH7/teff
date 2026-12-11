@@ -9,7 +9,6 @@ pub mod error;
 pub mod fallback;
 pub mod gemini_decision;
 pub mod http;
-pub mod key_failover;
 pub mod key_migrate;
 pub mod keys;
 pub mod model_list;

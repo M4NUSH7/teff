@@ -5,12 +5,10 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Instant, SystemTime};
+use std::time::SystemTime;
 
 use teff_provider::cache::CacheMode;
 use teff_provider::fallback::{Fallback, ModelKey};
-use teff_provider::key_failover::Failover;
-use teff_provider::keys::{KeyVault, tag};
 use teff_provider::provider::ConfigError;
 use teff_provider::{
     Effort, ModelEntry, Price, Provider, ProviderEntry, ProviderError, Registry, Secret, Usage,
@@ -118,10 +116,6 @@ pub trait Models: Send + Sync {
     fn take_picker_notices(&self) -> Vec<String> {
         Vec::new()
     }
-    /// Notice lines a key failover queued, drained once.
-    fn take_notices(&self) -> Vec<String> {
-        Vec::new()
-    }
     /// The prompt-caching policy of a role for the next request; asked on every call.
     fn cache_policy(&self, role: Role) -> CachePolicy {
         CachePolicy::builtin(config_role(role))
@@ -182,11 +176,6 @@ pub struct RoleModels {
     inner: Mutex<Inner>,
     /// `modellist.toml` paths and the notices already given (see [`RoleModels::with_modellist`]).
     modellist: Mutex<ModelListState>,
-    /// The vault a key failover switches in; `None` turns failover off.
-    vault: Option<Arc<dyn KeyVault + Send + Sync>>,
-    failover: Failover,
-    /// Failover notices not yet drained by `take_notices`.
-    notices: Mutex<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -202,7 +191,7 @@ impl RoleModels {
     /// check` probed; connects through `teff_provider::wire::connect`; keeps its fallback state
     /// in `<cache_dir>/exhausted.json`.
     pub fn new(settings: Arc<Settings>, cache_dir: &Path) -> Result<Self, ConfigError> {
-        let models = Self::with_cache(
+        Self::with_cache(
             settings,
             cache_dir,
             Arc::new(teff_provider::wire::connect),
@@ -210,8 +199,7 @@ impl RoleModels {
                 teff_provider::keys::lookup(&entry.id, &entry.key_env).map(|(secret, _)| secret)
             }),
             Arc::new(SystemTime::now),
-        )?;
-        Ok(models.with_key_vault(Arc::new(teff_provider::keys::OsVault::default_location())))
+        )
     }
 
     /// [`RoleModels::new`] with the connector, the key lookup and the clock injected.
@@ -251,9 +239,6 @@ impl RoleModels {
             clock,
             inner: Mutex::new(Inner::default()),
             modellist: Mutex::new(ModelListState::default()),
-            vault: None,
-            failover: Failover::new(),
-            notices: Mutex::new(Vec::new()),
         }
     }
 
@@ -261,46 +246,6 @@ impl RoleModels {
     pub fn with_modellist(self, user: std::path::PathBuf, project: std::path::PathBuf) -> Self {
         self.modellist.lock().unwrap_or_else(|p| p.into_inner()).files = Some((user, project));
         self
-    }
-
-    /// The vault a key failover switches the active key in.
-    pub fn with_key_vault(mut self, vault: Arc<dyn KeyVault + Send + Sync>) -> Self {
-        self.vault = Some(vault);
-        self
-    }
-
-    // A limited key of an opted-in provider moves to its next stored key.
-    fn fail_over(&self, key: &ModelKey, err: &ProviderError) -> bool {
-        if !matches!(err, ProviderError::RateLimited { .. } | ProviderError::QuotaExhausted { .. }) {
-            return false;
-        }
-        let Some(vault) = &self.vault else {
-            return false;
-        };
-        if !self.settings().config.providers.get(&key.provider).is_some_and(|p| p.key_failover) {
-            return false;
-        }
-        // A set key variable wins over the vault: a rebuilt provider would read it again.
-        if self.registry().provider(&key.provider).is_some_and(|e| e.key_env.iter().any(|n| env_has_value(n))) {
-            return false;
-        }
-        let Some(name) = self.failover.next(vault.as_ref(), &key.provider, Instant::now()) else {
-            return false;
-        };
-        let Some(next) = vault.get_named(&key.provider, &name) else {
-            return false;
-        };
-        if vault.set_active(&key.provider, &name).is_err() {
-            return false;
-        }
-        self.lock().providers.retain(|k, _| k.provider != key.provider);
-        let text = format!(
-            "keys: {} switched to key {name} ({}) after a rate limit; a key on another account bills that account",
-            key.provider,
-            tag(&Secret::new(next))
-        );
-        self.notices.lock().unwrap_or_else(|p| p.into_inner()).push(text);
-        true
     }
 
     /// The providers of the registry now in force.
@@ -489,20 +434,12 @@ impl Models for RoleModels {
     }
 
     fn report(&self, key: &ModelKey, err: &ProviderError) {
-        // A switched key is fresh: the provider stays usable, so the fallback hears nothing.
-        if self.fail_over(key, err) {
-            return;
-        }
         let now = (self.clock)();
         let mut inner = self.lock();
         let inner = &mut *inner;
         for fallback in inner.fallbacks.values_mut().chain(inner.agents.values_mut()) {
             fallback.report(key, err, now);
         }
-    }
-
-    fn take_notices(&self) -> Vec<String> {
-        std::mem::take(&mut *self.notices.lock().unwrap_or_else(|p| p.into_inner()))
     }
 
     fn price(&self, key: &ModelKey, usage: &Usage) -> Option<f64> {
@@ -675,11 +612,6 @@ impl Models for RoleModels {
             self.pick(role)
         }
     }
-}
-
-// A variable with a non-blank value, as `keys::env_or_stored` reads it.
-fn env_has_value(name: &str) -> bool {
-    std::env::var(name).ok().filter(|v| !v.trim().is_empty()).is_some()
 }
 
 fn config_role(role: Role) -> config::Role {
