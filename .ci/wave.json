@@ -1,0 +1,14 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff-core --all-targets",
+    "cargo clippy -p teff-core --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo accept -p teff-core --test 42_28_start_note_race --test 42_02c_kernel_driver",
+    "cargo accept -p teff-core --test suite memory_check"
+  ],
+  "shards": 4,
+  "windows": false
+}
