@@ -141,7 +141,7 @@ fn status_notes(events: &[Event], key: &str) -> Vec<String> {
 // ---------------------------------------------------------------------------------------
 // Behaviour 1: a `changed_since` error is a pause, never a silent skip.
 
-/// `git ls-files --others` (the second half of `changed_since`) opens `.git/info/exclude` before it reads the index, and `git diff` never opens it. With that file a FIFO, `ls-files` waits in the open; a thread sees that process (so the diff is done), corrupts the index, then opens the FIFO, and `ls-files` dies on the index.
+/// `git ls-files --others` (the second half of `changed_since`) opens `.git/info/exclude` and `git diff` never does; with that file a FIFO, `ls-files` waits there and a thread kills it, so `changed_since` fails after the diff succeeded.
 #[tokio::test]
 async fn changed_since_error_pauses() {
     if !cfg!(unix) {
@@ -158,17 +158,18 @@ async fn changed_since_error_pauses() {
             let _ = std::fs::remove_file(&exclude);
             let made = Command::new("mkfifo").arg(&exclude).status().expect("mkfifo runs");
             assert!(made.success(), "mkfifo failed");
-            let (fifo, index, pattern) = (exclude.clone(), root.join(".git").join("index"), format!("{} ls-files", root.display()));
+            let tag = env_tag(&root);
             std::thread::spawn(move || {
-                // `ls-files` of this root exists only after the diff is done, and it waits in the FIFO open until the writer opens.
-                let mut waited = 0;
-                while !Command::new("pgrep").arg("-f").arg(&pattern).output().map(|o| o.status.success()).unwrap_or(false) && waited < 1500 {
+                // Kill the blocked `ls-files` of this test's repository (its temp folder name is unique); bounded at 10 s.
+                for _ in 0..1000 {
+                    let listing = Command::new("ps").args(["-eo", "pid=,args="]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+                    let pid = listing.lines().map(str::trim).find(|l| l.contains("ls-files") && l.contains(&tag)).and_then(|l| l.split_whitespace().next().map(str::to_string));
+                    if let Some(pid) = pid {
+                        let _ = Command::new("kill").args(["-9", &pid]).status();
+                        return;
+                    }
                     std::thread::sleep(std::time::Duration::from_millis(10));
-                    waited += 1;
                 }
-                std::fs::write(&index, b"corrupt").expect("the index is overwritten");
-                let writer = std::fs::OpenOptions::new().write(true).open(&fifo).expect("the FIFO opens once ls-files reads it");
-                drop(writer);
             });
             let mut st = KernelState::new(&t.session().0, Size::Large);
             let outcome = verify_run(t, &mut st, &milestone("M1", &[]), &base, "no check").await;
@@ -181,6 +182,11 @@ async fn changed_since_error_pauses() {
     assert!(script.requests().is_empty(), "no review of a change nobody could list");
     let notes = status_notes(&events, "verify");
     assert!(notes.iter().any(|text| text.starts_with("verify: git status failed: ")), "the git error is in the text: {notes:?}");
+}
+
+/// The unique temp folder name in a test repository's path.
+fn env_tag(root: &Path) -> String {
+    root.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| root.display().to_string())
 }
 
 // ---------------------------------------------------------------------------------------
