@@ -188,8 +188,8 @@ pub fn calibrate(
     let pref = ProjectRef { id: row.id.clone(), name: row.name.clone(), is_git: root.join(".git").exists(), root };
     let launch = if dir.starts_with(&pref.root) { dir.to_path_buf() } else { pref.root.clone() };
     let (settings, _) = config::load_with_sources(home, &pref, &library, &launch).map_err(|e| e.to_string())?;
-    let local = &settings.config.local;
-    let (band, _) = teff_core::judge_remote::unsure_band(local.judge_unsure_low, local.judge_unsure_high);
+    let judge = &settings.config.judge;
+    let (band, _) = teff_core::judge_remote::unsure_band(judge.unsure_low, judge.unsure_high);
     let (cur_low, cur_high) = (f64::from(band.0), f64::from(band.1));
     let (low, high) = (suggested.low.unwrap_or(cur_low), suggested.high.unwrap_or(cur_high));
     let share = |low: f64, high: f64| {
@@ -224,8 +224,8 @@ pub fn calibrate(
                 Target::Project => pref.root.join(".teff").join("config.toml"),
             };
             let before = std::fs::read(&file).ok();
-            let written = config::set(home, &pref, "local.judge_unsure_low", &format!("{low:.2}"), target)
-                .and_then(|_| config::set(home, &pref, "local.judge_unsure_high", &format!("{high:.2}"), target));
+            let written = config::set(home, &pref, "judge.unsure_low", &format!("{low:.2}"), target)
+                .and_then(|_| config::set(home, &pref, "judge.unsure_high", &format!("{high:.2}"), target));
             if let Err(e) = written {
                 match before {
                     Some(bytes) => drop(std::fs::write(&file, bytes)),
@@ -368,8 +368,8 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tmp");
         let (home, repo) = project(tmp.path());
         // The current low 0.60 stays (no low is suggested) while the suggested high is 0.50.
-        std::fs::write(home.root().join("config.toml"), "[local]
-judge_unsure_low = 0.6
+        std::fs::write(home.root().join("config.toml"), "[judge]
+unsure_low = 0.6
 ").expect("config");
         let before = std::fs::read_to_string(home.root().join("config.toml")).expect("read");
         let shown = calibrate(&home, &repo, Some("proj"), 0.95, None).expect("preview");

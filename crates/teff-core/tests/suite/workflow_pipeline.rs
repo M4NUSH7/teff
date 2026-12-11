@@ -157,7 +157,7 @@ async fn judge_wait_zero_skips_the_question() {
     ] {
         let env = Env::new();
         std::fs::create_dir_all(env.home()).unwrap();
-        std::fs::write(env.home().join("config.toml"), "[local]\n[plan]\nenforce=false\njudge_wait_ms=0\n[permissions]\nmode='auto'\nask=[]\n").unwrap();
+        std::fs::write(env.home().join("config.toml"), "[plan]\nenforce=false\njudge_wait_ms=0\n[permissions]\nmode='auto'\nask=[]\n").unwrap();
         for name in ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt", "g.txt", "h.txt", "i.txt", "j.txt"] {
             std::fs::write(env.root.join(name), "existing\n").unwrap();
         }
@@ -201,7 +201,7 @@ async fn without_a_model_tier_the_rule_decides_whether_to_request_a_plan() {
         for (prompt, plans) in [("what does main do?", false), ("add the serde crate and derive Serialize on Config", true)] {
             let env = Env::new();
             configure(&env.home(), false, "", None);
-            std::fs::write(env.home().join("config.toml"), "[local]\njudge='off'\n[plan]\nenforce=false\n").unwrap();
+            std::fs::write(env.home().join("config.toml"), "[judge]\nmode='off'\n[plan]\nenforce=false\n").unwrap();
             let replies = if plans { vec![done("no plan"), done("still no plan"), done("done directly")] } else { vec![done("hello")] };
             let script = ScriptedProvider::new(replies);
             let (mut front, handle) = teff_core::testing::engine_with(&env.root, script.clone(), Approvals::DenyAll, |_| {});

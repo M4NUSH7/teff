@@ -55,7 +55,7 @@ async fn the_panel_lists_every_control_and_tuning_key_with_value_and_origin() {
     for want in [
         "harness.rtk", "harness.cut", "harness.read_trim", "harness.search_shape", "harness.stubs",
         "harness.compaction", "harness.memory_inject", "harness.prompt.sot", "harness.prompt.turn_state",
-        "plan.enforce", "plan.roles.worker", "local.judge", "general.output_style",
+        "plan.enforce", "plan.roles.worker", "judge.mode", "general.output_style",
         "context.shell_output_max", "context.compact_at", "context.memory_budget", "context.stub_after_turns",
     ] {
         assert!(rows.iter().any(|r| r.key == want), "{want}");
@@ -229,7 +229,7 @@ async fn the_config_menu_says_applies_now_only_for_keys_the_session_re_reads() {
     assert!(findings(&live).contains(&"applies now".to_string()), "{live:?}");
     assert!(!findings(&live).contains(&"applies next session".to_string()), "{live:?}");
 
-    let judge = menu_action(&mut front, "config", Some("local.judge"), "enter", Some("off")).await;
+    let judge = menu_action(&mut front, "config", Some("judge.mode"), "enter", Some("off")).await;
     assert!(findings(&judge).contains(&"applies now".to_string()), "{judge:?}");
 
     let later = menu_action(&mut front, "config", Some("general.output_style"), "enter", Some("descriptive")).await;

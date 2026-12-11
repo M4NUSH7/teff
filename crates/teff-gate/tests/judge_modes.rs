@@ -93,8 +93,8 @@ fn consent_decides_whether_auto_and_remote_can_ask_anyone() {
 }
 
 #[test]
-fn the_old_laya_value_parses_as_auto_and_no_mode_prints_laya() {
-    assert_eq!(serde_json::from_str::<JudgeMode>("\"laya\"").unwrap(), JudgeMode::Auto);
+fn the_old_laya_value_is_refused_and_no_mode_prints_laya() {
+    assert!(serde_json::from_str::<JudgeMode>("\"laya\"").is_err());
     for (text, mode) in [("auto", JudgeMode::Auto), ("remote", JudgeMode::Remote), ("off", JudgeMode::Off)] {
         assert_eq!(serde_json::from_str::<JudgeMode>(&format!("\"{text}\"")).unwrap(), mode);
         assert_eq!(mode.as_str(), text);

@@ -138,7 +138,7 @@ async fn loop_a_role_without_a_model_ends_the_turn_with_the_hint() {
 async fn loop_other_provider_errors_end_the_turn_and_are_stored() {
     let env = Env::new();
     std::fs::create_dir_all(env.home()).unwrap();
-    std::fs::write(env.home().join("config.toml"), "[local]\n").unwrap();
+    std::fs::write(env.home().join("config.toml"), "").unwrap();
     let script = ScriptedProvider::steps(vec![Step::Fail(ProviderError::Auth)]);
     let (mut front, handle) = engine_pair(&env.root, script);
     started(&mut front).await;

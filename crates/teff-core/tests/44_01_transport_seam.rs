@@ -71,9 +71,10 @@ fn yes_with(p: f32, model: &str) -> Result<TransportReply, TransportError> {
 
 fn settings(cooldown_s: u64) -> Settings {
     let mut config = Config::default();
-    config.local.judge_timeout_ms = 5000;
-    config.local.judge_cooldown_s = cooldown_s;
-    config.local.judge_remote_ok = true;
+    config.judge.timeout_ms = 5000;
+    config.judge.cooldown_s = cooldown_s;
+    config.judge.consent.google = true;
+    config.judge.consent.jev = true;
     Settings {
         config,
         workflow: Workflow::default(),

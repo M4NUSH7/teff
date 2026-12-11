@@ -23,12 +23,11 @@ impl Tier {
     }
 }
 
-/// `local.judge`: which tiers may answer.
+/// `judge.mode`: which tiers may answer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum JudgeMode {
     #[default]
-    #[serde(alias = "laya")]
     Auto,
     Remote,
     Off,
@@ -43,7 +42,7 @@ impl JudgeMode {
         }
     }
 
-    /// The mode the asker runs under: without `local.judge_remote_ok` no card can reach a remote tier.
+    /// The mode the asker runs under: without `judge.consent` no card can reach a remote tier.
     pub fn with_remote_consent(self, remote_ok: bool) -> Self {
         match (self, remote_ok) {
             (Self::Auto | Self::Remote, false) => Self::Off,

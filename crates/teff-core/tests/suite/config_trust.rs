@@ -21,7 +21,7 @@ fn an_empty_surface_needs_no_approval() {
     // Settings that are not on the surface do not create one.
     env.write_project(
         ".teff/config.toml",
-        "[general]\noutput_style = \"descriptive\"\n[local]\njudge_timeout_ms = 2000\n",
+        "[general]\noutput_style = \"descriptive\"\n[judge]\ntimeout_ms = 2500\n",
     );
     env.write_project(
         ".teff/workflow.json",
@@ -31,7 +31,7 @@ fn an_empty_surface_needs_no_approval() {
     assert_eq!(trust_hash(env.root()), None);
     let (s, _) = env.load();
     assert_eq!(s.trust, TrustState::NotNeeded);
-    assert_eq!(s.config.local.judge_timeout_ms, 2000);
+    assert_eq!(s.config.judge.timeout_ms, 2500);
     assert_eq!(s.workflow.git.base, "dev");
     assert!(s.warnings.is_empty(), "{:?}", s.warnings);
 }
@@ -108,8 +108,8 @@ fn until_approved_the_surface_is_removed_and_the_rest_applies() {
     );
 
     // Applied: everything else in the project files.
-    assert_eq!(s.config.local.judge_cooldown_s, 90);
-    assert_eq!(s.config.local.judge_timeout_ms, 6000);
+    assert_eq!(s.config.judge.cooldown_s, 90);
+    assert_eq!(s.config.judge.timeout_ms, 6000);
     assert_eq!(s.config.routing.difficulty.files, 0.5);
     assert_eq!(s.workflow.git.base, "develop");
     assert_eq!(s.workflow.budget.session_usd, 1.5);
@@ -256,7 +256,7 @@ fn layout_comments_and_key_order_do_not_change_the_hash() {
     // A change outside the surface is not an approval event either.
     env.write_project(
         ".teff/config.toml",
-        "[local]\njudge_timeout_ms = 3000\n[permissions]\nallow = [\"shell(npm *)\"]\ndeny = [\"shell(curl *)\"]\n",
+        "[judge]\ntimeout_ms = 3000\n[permissions]\nallow = [\"shell(npm *)\"]\ndeny = [\"shell(curl *)\"]\n",
     );
     assert_eq!(trust_hash(env.root()).unwrap(), h);
 }

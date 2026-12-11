@@ -54,7 +54,7 @@ fn setup_loads_an_old_config_that_names_laya() {
     let sb = Sandbox::new(&[]);
     fs::write(
         sb.home.path().join("config.toml"),
-        "[local]\nlaya = \"auto\"\nlaya_abstain = [0.3, 0.7]\nthreads = 2\njudge = \"laya\"\n[plan]\nlaya_wait_ms = 100\n",
+        "[judge]\nlaya = \"auto\"\nlaya_abstain = [0.3, 0.7]\nthreads = 2\njudge = \"laya\"\n[plan]\nlaya_wait_ms = 100\n",
     )
     .unwrap();
     let out = sb.setup_offline();
@@ -68,9 +68,9 @@ fn the_judge_step_offers_the_remote_judge_or_none_and_never_enables_consent() {
     let out = sb.setup_offline();
     assert!(out.status.success(), "{}", stderr(&out));
     let text = stdout(&out);
-    assert!(text.contains("Remote judge consent is unchanged"), "{text}");
+    assert!(text.contains("Judge consent is unchanged"), "{text}");
     assert!(!text.to_lowercase().contains("laya"), "{text}");
     let config = fs::read_to_string(sb.home.path().join("config.toml")).unwrap();
-    assert!(!config.contains("judge_remote_ok = true"), "{config}");
+    assert!(!config.contains("google = true") && !config.contains("jev = true"), "{config}");
     assert!(!config.contains("laya"), "the written defaults must not name Laya keys: {config}");
 }

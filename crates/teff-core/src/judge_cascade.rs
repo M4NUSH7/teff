@@ -167,7 +167,7 @@ impl Reviewer for ReviewerJudge {
 }
 
 pub fn install(b: &mut EngineBuilder, p: &Prepared, ask: &Arc<Asker>) {
-    ask.set_cascade(p.settings.config.local.judge_cascade);
+    ask.set_cascade(p.settings.config.judge.cascade);
     let Ok(handle) = Handle::try_current() else { return };
     let models = Arc::new(ModelsCell::lazy(Arc::new(p.settings.clone()), p.home.cache()));
     let mut reviewer = ReviewerJudge::new(models, handle, b.db().cloned());
