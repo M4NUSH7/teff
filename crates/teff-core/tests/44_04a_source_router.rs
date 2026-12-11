@@ -273,10 +273,10 @@ impl RequestLog for Log {
 }
 
 /// A cache over a map; a hit is what `put` stored for the same source, model, question and card.
-type CacheKey = (Source, String, String, String);
+type MapKey = (Source, String, String, String);
 
 #[derive(Default)]
-struct MapCache(Mutex<HashMap<CacheKey, Vec<f32>>>);
+struct MapCache(Mutex<HashMap<MapKey, Vec<f32>>>);
 
 impl MapCache {
     fn put(&self, source: Source, model: &str, card: &Card, question: &Question, probabilities: Vec<f32>) {
