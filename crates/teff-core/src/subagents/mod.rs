@@ -27,7 +27,7 @@ pub use agents_cmd::AgentsCommand;
 pub use leases::Leases;
 pub(crate) use manager::inbox_text;
 pub use manager::{Manager, Pending, SpawnCx, WaitGuard};
-pub(crate) use runner::{Ledger, run_declared};
+pub(crate) use runner::{Ledger, run_declared, run_declared_in};
 pub use runner::SubagentRunner;
 pub use spawn_tool::SpawnTools;
 
@@ -38,6 +38,8 @@ pub enum SubRole {
     Worker,
     Implementor,
     Reviewer,
+    /// A one-shot text agent started by the harness or the user; never spawned by the lead.
+    Utility,
 }
 
 impl SubRole {
@@ -47,6 +49,7 @@ impl SubRole {
             SubRole::Worker => "worker",
             SubRole::Implementor => "implementor",
             SubRole::Reviewer => "reviewer",
+            SubRole::Utility => "utility",
         }
     }
 
@@ -62,6 +65,7 @@ impl SubRole {
             SubRole::Explore | SubRole::Worker => Role::Worker,
             SubRole::Implementor => Role::Implementor,
             SubRole::Reviewer => Role::Reviewer,
+            SubRole::Utility => Role::Utility,
         }
     }
 

@@ -1,5 +1,6 @@
 //! The revert run: a test added with its code must fail on the milestone's base commit.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -7,6 +8,8 @@ use teff_store::{ProjectRef, TeffHome};
 
 use crate::engine::Turn;
 use crate::git::runner::{Git, relative};
+use crate::protocol::Role;
+use crate::subagents::run_declared_in;
 
 use super::evidence::{EvidenceRow, record};
 use super::types::{KernelState, Milestone, RevertOutcome};
@@ -106,18 +109,24 @@ pub async fn run(t: &Turn<'_>, st: &KernelState, milestone: &Milestone, base: &s
     let (outcome, row) = match copy_tests(&root, &dir, tests) {
         Err(why) => (RevertOutcome::Skipped(why), None),
         Ok(()) => {
-            let ran = crate::gate::runner::run_detailed(&command, &dir, t.io()).await;
-            let name = format!("{}#revert", milestone.id);
-            let row = EvidenceRow::from_output(&st.session, t.number(), Some(&name), &command, ran.exit_code, &ran.blob, 65536, None, ran.started_ms, ran.finished_ms);
-            let outcome = match ran.exit_code {
-                Some(0) => RevertOutcome::NotFailing { files: tests.to_vec() },
-                Some(_) => RevertOutcome::Failing,
-                None => {
-                    let why = ran.run.first_error.clone().unwrap_or_else(|| "timeout or cancel".into());
-                    RevertOutcome::Skipped(format!("the revert run gave no exit code: {why}"))
+            let done = run_declared_in(t, Role::Implementor, &milestone.id, std::slice::from_ref(&command), &HashSet::new(), dir.clone()).await;
+            match (done.refused, done.ran.first()) {
+                (Some(why), _) => (RevertOutcome::Skipped(why), None),
+                (None, None) => (RevertOutcome::Skipped("the revert command did not run".into()), None),
+                (None, Some(ran)) => {
+                    let name = format!("{}#revert", milestone.id);
+                    let row = EvidenceRow::from_output(&st.session, t.number(), Some(&name), &command, ran.exit_code, &ran.blob, 65536, None, ran.started_ms, ran.finished_ms);
+                    let outcome = match ran.exit_code {
+                        Some(0) => RevertOutcome::NotFailing { files: tests.to_vec() },
+                        Some(_) => RevertOutcome::Failing,
+                        None => {
+                            let why = ran.run.first_error.clone().unwrap_or_else(|| "timeout or cancel".into());
+                            RevertOutcome::Skipped(format!("the revert run gave no exit code: {why}"))
+                        }
+                    };
+                    (outcome, Some(row))
                 }
-            };
-            (outcome, Some(row))
+            }
         }
     };
     let _ = git.run_admin(&["worktree", "remove", "--force", &path]).await;

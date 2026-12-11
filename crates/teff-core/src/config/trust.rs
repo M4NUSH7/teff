@@ -18,10 +18,10 @@ pub const TRUST_PIN: &str = "project-trust";
 /// Keys of `.teff/config.toml` in the trusted surface.
 pub(crate) const CONFIG_SURFACE: [&str; 3] = ["hooks", "mcp", "permissions"];
 /// Keys of `.teff/workflow.json` in the trusted surface.
-pub(crate) const WORKFLOW_SURFACE: [&str; 3] = ["checks", "hooks", "mcp"];
+pub(crate) const WORKFLOW_SURFACE: [&str; 2] = ["checks", "mcp"];
 
 /// Tables of `.teff/workflow.toml` in the trusted surface.
-pub(crate) const WORKFLOW_SURFACE_V2: [&str; 5] = ["checks", "hooks", "mcp", "repo", "ci"];
+pub(crate) const WORKFLOW_SURFACE_V2: [&str; 4] = ["checks", "mcp", "repo", "ci"];
 /// Fields of `agents.<name>` in the trusted surface: what an agent may run, reach and write, and the file it takes as a prompt.
 pub(crate) const AGENT_SURFACE: [&str; 6] = ["tools", "exec", "network", "write", "mcp", "prompt"];
 
@@ -178,6 +178,20 @@ impl Surface {
         if let Ok(bytes) = std::fs::read(dir.join("mcp.json")) {
             s.summary.push("mcp servers file .teff/mcp.json".into());
             s.entries.insert(".teff/mcp.json".into(), bytes);
+        }
+        if let Ok(read) = std::fs::read_dir(dir.join("workflows")) {
+            let mut named: Vec<(String, std::path::PathBuf)> = read
+                .flatten()
+                .filter(|e| e.path().is_file() && e.path().extension().is_some_and(|x| x == "toml"))
+                .map(|e| (format!(".teff/workflows/{}", e.file_name().to_string_lossy()), e.path()))
+                .collect();
+            named.sort();
+            for (rel, path) in named {
+                if let Ok(bytes) = std::fs::read(&path) {
+                    s.summary.push(format!("workflow file {rel}"));
+                    s.entries.insert(rel, bytes);
+                }
+            }
         }
         let mut files = Vec::new();
         collect_files(&dir.join("hooks"), ".teff/hooks", &mut files);
