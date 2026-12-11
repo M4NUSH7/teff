@@ -1043,7 +1043,7 @@ pub(super) fn agent_line(line: Line, first: bool) -> Line {
 
 /// The user's line as it enters the scrollback: a blank line before it (`gap`, unless the
 /// last line was blank already), `› text`, then a blank line.
-fn echo(text: &str, gap: bool) -> Vec<Line> {
+pub(super) fn echo(text: &str, gap: bool) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
     if gap {
         lines.push(Line::new(LineKind::Status, Vec::new()));
