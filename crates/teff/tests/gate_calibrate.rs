@@ -91,7 +91,7 @@ fn calibrate_prints_the_current_and_suggested_band_the_counts_and_how_to_change_
         "{stdout}"
     );
     // Nothing was written.
-    assert!(!home.root().join("config.toml").exists() || !fs::read_to_string(home.root().join("config.toml")).unwrap().contains("judge_unsure"));
+    assert!(!home.root().join("config.toml").exists() || !fs::read_to_string(home.root().join("config.toml")).unwrap().contains("unsure_"));
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn apply_user_writes_both_keys_to_the_user_file() {
     assert!(stdout.contains("Set the unsure band to 0.39-0.61 (saved to user)"), "{stdout}");
     assert!(!stdout.contains("change with:"), "{stdout}");
     let text = fs::read_to_string(home.root().join("config.toml")).expect("user config");
-    assert!(text.contains("judge_unsure_low = 0.39") && text.contains("judge_unsure_high = 0.61"), "{text}");
+    assert!(text.contains("unsure_low = 0.39") && text.contains("unsure_high = 0.61"), "{text}");
     assert!(!repo.join(".teff").join("config.toml").exists());
 }
 
@@ -124,8 +124,8 @@ fn apply_project_writes_the_project_file_too() {
     assert!(ok, "{stderr}");
     assert!(stdout.contains("Set the unsure band to 0.39-0.61 (saved to project)"), "{stdout}");
     let text = fs::read_to_string(repo.join(".teff").join("config.toml")).expect("project config");
-    assert!(text.contains("judge_unsure_low = 0.39") && text.contains("judge_unsure_high = 0.61"), "{text}");
-    assert!(!home.root().join("config.toml").exists() || !fs::read_to_string(home.root().join("config.toml")).unwrap().contains("judge_unsure"));
+    assert!(text.contains("unsure_low = 0.39") && text.contains("unsure_high = 0.61"), "{text}");
+    assert!(!home.root().join("config.toml").exists() || !fs::read_to_string(home.root().join("config.toml")).unwrap().contains("unsure_"));
 }
 
 #[test]

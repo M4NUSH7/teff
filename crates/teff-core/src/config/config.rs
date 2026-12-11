@@ -23,8 +23,7 @@ pub struct Config {
     pub orchestrators: Orchestrators,
     #[serde(with = "providers_serde")]
     pub providers: BTreeMap<String, Provider>,
-    pub local: Local,
-    /// `[judge]`: the decision layer; replaces `[local]` when that section is removed.
+    /// `[judge]`: the decision layer and its sources.
     pub judge: JudgeConfig,
     pub context: Context,
     pub memory: MemoryConfig,
@@ -247,45 +246,6 @@ impl Default for PlanRoles {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Local {
-    // [SOT:judge:config] The typed judge: which tiers may answer and what may leave the machine.
-    pub judge: JudgeMode,
-    /// Consent to send cards to the remote decisions provider.
-    pub judge_remote_ok: bool,
-    /// Regular expressions removed from cards before they leave the machine.
-    pub judge_redact: Vec<String>,
-    pub judge_timeout_ms: u64,
-    pub judge_cooldown_s: u64,
-    pub judge_context_tokens: u32,
-    /// A yes/no answer with P(true) at or below this is no.
-    pub judge_unsure_low: f64,
-    /// A yes/no answer with P(true) at or above this is yes.
-    pub judge_unsure_high: f64,
-    /// An unsure answer goes to the reviewer model for that question.
-    pub judge_cascade: bool,
-    /// Which provider serves typed decisions: auto, openrouter, vercel or typesafe.
-    pub judge_source: String,
-}
-
-impl Default for Local {
-    fn default() -> Self {
-        Self {
-            judge: JudgeMode::Auto,
-            judge_remote_ok: false,
-            judge_redact: Vec::new(),
-            judge_timeout_ms: 4000,
-            judge_cooldown_s: 60,
-            judge_context_tokens: 1500,
-            judge_unsure_low: 0.30,
-            judge_unsure_high: 0.90,
-            judge_cascade: true,
-            judge_source: "auto".to_string(),
-        }
-    }
-}
-
 // [SOT:judge:config] The decision layer: which sources may answer, what may leave the machine, and the limits.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -330,6 +290,35 @@ impl Default for JudgeConfig {
             cascade: true,
             google: None,
             jev: None,
+        }
+    }
+}
+
+impl JudgeConfig {
+    /// True when any source may receive cards.
+    pub fn any_consent(&self) -> bool {
+        self.consent.google || self.consent.jev
+    }
+
+    /// Consent for one source.
+    pub fn consent_for(&self, source: crate::judge_transport::Source) -> bool {
+        use crate::judge_transport::Source;
+        match source {
+            Source::Google => self.consent.google,
+            Source::Jev => self.consent.jev,
+        }
+    }
+
+    /// `(unsure_low, unsure_high)` of one source, else the starting band.
+    pub fn band_for(&self, source: crate::judge_transport::Source) -> (f64, f64) {
+        use crate::judge_transport::Source;
+        let own = match source {
+            Source::Google => self.google,
+            Source::Jev => self.jev,
+        };
+        match own {
+            Some(SourceBand { unsure_low: Some(low), unsure_high: Some(high) }) => (low, high),
+            _ => (self.unsure_low, self.unsure_high),
         }
     }
 }
@@ -656,35 +645,6 @@ fn default_hook_timeout() -> u64 {
     5000
 }
 
-// [SOT:judge:deprecated] Removed keys: read, dropped, one warning per key per file; `local.judge = "laya"` reads as auto.
-const DEPRECATED: [(&str, &str); 4] = [
-    ("local", "laya"),
-    ("local", "laya_abstain"),
-    ("local", "threads"),
-    ("plan", "laya_wait_ms"),
-];
-
-fn take_deprecated(value: &mut Value) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for (table, key) in DEPRECATED {
-        if let Some(Value::Object(t)) = value.get_mut(table)
-            && t.shift_remove(key).is_some()
-        {
-            out.push((format!("{table}.{key}"), "is deprecated and ignored (removed in 0.2.0)".to_string()));
-        }
-    }
-    if let Some(Value::Object(t)) = value.get_mut("local")
-        && t.get("judge").and_then(Value::as_str) == Some("laya")
-    {
-        t.insert("judge".into(), Value::String("auto".into()));
-        out.push((
-            "local.judge = \"laya\"".into(),
-            "is deprecated and read as \"auto\" (removed in 0.2.0)".into(),
-        ));
-    }
-    out
-}
-
 /// Parses one `config.toml`: syntax and types with line and column, `yolo` replaced by
 /// `manual`, literal keys under `providers` refused, unknown keys stripped and listed.
 pub(crate) fn parse(path: &Path, text: &str) -> Result<Parsed> {
@@ -722,7 +682,6 @@ pub(crate) fn parse(path: &Path, text: &str) -> Result<Parsed> {
             ),
         });
     }
-    let deprecated = take_deprecated(&mut value);
     let refused = super::rules::prune(&mut value, "");
     let typed: Config = if refused.is_empty() {
         typed
@@ -740,7 +699,7 @@ pub(crate) fn parse(path: &Path, text: &str) -> Result<Parsed> {
         yolo,
         single_rate_models,
         refused,
-        deprecated,
+        deprecated: Vec::new(),
     })
 }
 

@@ -16,7 +16,7 @@ fn configure(env: &Env, workflow: Option<Value>) {
     std::fs::create_dir_all(env.home()).unwrap();
     std::fs::write(
         env.home().join("config.toml"),
-        "[local]\n[plan]\nenforce=false\n[permissions]\nmode='auto'\nask=[]\n",
+        "[plan]\nenforce=false\n[permissions]\nmode='auto'\nask=[]\n",
     )
     .unwrap();
     if let Some(workflow) = workflow {

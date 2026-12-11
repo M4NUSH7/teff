@@ -68,8 +68,9 @@ async fn second_model_gets_the_rest_of_the_ask_budget() {
     let answer = TransportReply { model: "second".into(), answers: vec![vec![Some(vec![0.95])]], usage: None };
     let second = Fake::new("second", 0, Ok(answer));
     let mut config = Config::default();
-    config.local.judge_timeout_ms = 1000;
-    config.local.judge_remote_ok = true;
+    config.judge.timeout_ms = 1000;
+    config.judge.consent.google = true;
+    config.judge.consent.jev = true;
     let settings = Settings {
         config,
         workflow: Workflow::default(),

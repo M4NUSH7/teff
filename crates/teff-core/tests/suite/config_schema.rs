@@ -68,16 +68,16 @@ fn every_v01_key_is_registered_with_its_v01_default() {
 
 #[test]
 fn the_defaults_texts_agree_with_the_registry() {
-    // [local] ships commented out; read those lines as set.
-    let mut in_local = false;
+    // [judge] ships commented out; read those lines as set.
+    let mut in_judge = false;
     let mut text = String::new();
     for line in DEFAULT_CONFIG_TOML.lines() {
         let t = line.trim_start();
         if t.starts_with('[') {
-            in_local = t.starts_with("[local]");
+            in_judge = t.starts_with("[judge]");
         }
         let commented_key = t.strip_prefix("# ").filter(|r| r.split_whitespace().nth(1) == Some("="));
-        text.push_str(if in_local { commented_key.unwrap_or(line) } else { line });
+        text.push_str(if in_judge { commented_key.unwrap_or(line) } else { line });
         text.push('\n');
     }
     let config: toml::Table = toml::from_str(&text).unwrap();
@@ -93,8 +93,8 @@ fn the_defaults_texts_agree_with_the_registry() {
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
-    // the local keys really were read
-    assert!(all.iter().any(|(p, _)| p == "local.judge_timeout_ms"));
+    // the judge keys really were read
+    assert!(all.iter().any(|(p, _)| p == "judge.timeout_ms"));
 }
 
 #[test]
@@ -181,8 +181,8 @@ fn the_version_preset_and_policy_rows_are_the_spec_ones() {
 }
 
 #[test]
-fn local_judge_keeps_laya_and_unfiltered_max_lives_in_config_toml() {
-    assert!(rules::check("local.judge", &serde_json::json!("laya")).is_ok());
+fn judge_mode_refuses_laya_and_unfiltered_max_lives_in_config_toml() {
+    assert!(rules::check("judge.mode", &serde_json::json!("laya")).is_err());
     assert_eq!(registry().get("memory.unfiltered_max").unwrap().file, ConfigFile::Config);
 }
 
@@ -253,10 +253,10 @@ fn every_preset_validates_against_the_registry() {
 fn a_preset_with_an_unknown_key_or_a_bad_value_does_not_validate() {
     let mut p = presets::load("standard").unwrap();
     p.workflow.insert("no_such_key".into(), toml::Value::Boolean(true));
-    p.config.insert("local".into(), toml::Value::Table(toml::Table::from_iter([("judge".to_string(), toml::Value::String("maybe".into()))])));
+    p.config.insert("judge".into(), toml::Value::Table(toml::Table::from_iter([("mode".to_string(), toml::Value::String("maybe".into()))])));
     let problems = p.validate(registry()).join("\n");
     assert!(problems.contains("unknown key workflow.no_such_key"), "{problems}");
-    assert!(problems.contains("local.judge must be one of"), "{problems}");
+    assert!(problems.contains("judge.mode must be one of"), "{problems}");
     assert!(presets::load("nope").is_err());
 }
 
@@ -301,8 +301,8 @@ fn the_presets_differ_as_section_4_4_says() {
     assert_eq!(get("docs", "workflow.checks.test_at_end"), s("off"));
     assert_eq!(get("strict", "workflow.review.diff_check"), s("block"));
     assert_eq!(get("solo", "workflow.git.push"), s("never"));
-    assert_eq!(get("strict", "local.judge"), s("off"));
-    assert_eq!(get("standard", "local.judge"), s("auto"));
+    assert_eq!(get("strict", "judge.mode"), s("off"));
+    assert_eq!(get("standard", "judge.mode"), s("auto"));
     assert_eq!(get("strict", "workflow.policy.default_enforce"), s("block"));
     assert_eq!(get("standard", "workflow.policy.default_enforce"), s("warn"));
 }

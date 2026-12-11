@@ -125,10 +125,9 @@ pub fn is_live(key: &str) -> bool {
         "workflow.cache",
         "providers",
         "cache",
-        "local.judge",
+        "judge",
     ];
-    key.starts_with("local.judge")
-        || LIVE.iter().any(|p| key == *p || key.strip_prefix(p).is_some_and(|rest| rest.starts_with('.')))
+    LIVE.iter().any(|p| key == *p || key.strip_prefix(p).is_some_and(|rest| rest.starts_with('.')))
 }
 
 /// After a write: reloads, prints each warning, then `applies now` and/or `applies next session` by [`is_live`].
