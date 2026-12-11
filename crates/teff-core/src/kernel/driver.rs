@@ -577,10 +577,8 @@ impl Stages for RealStages {
                     path
                 }
             };
-            let reverted = match revert::try_added_tests_for(&root, note.diff_base(), &session).await {
-                Ok(tests) => revert::run(cx.t, cx.st, &current, note.diff_base(), &tests).await,
-                Err(why) => super::types::RevertOutcome::Skipped(why),
-            };
+            let tests = revert::added_tests_for(&root, note.diff_base(), &session).await;
+            let reverted = revert::run(cx.t, cx.st, &current, note.diff_base(), &tests).await;
             checkpoint::run(cx.t, cx.st, &current, &plan_path, reverted, verify).await
         })
     }

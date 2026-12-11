@@ -1,7 +1,7 @@
 //! `teff provider add|check|list|rm`, the setup step that offers `add`, and the doctor check
 //! per configured provider.
 //!
-//! Keys live in the environment, the OS keychain or, when the keychain refuses, the credentials file that `OsVault` writes (mode 0600 on Unix) and announces.
+//! Keys live in the environment or the OS keychain; when the keychain refuses, the key goes to a file with mode 0600 and the command says so.
 
 use std::future::Future;
 use std::io::{BufRead, IsTerminal, Write};
@@ -88,6 +88,7 @@ pub enum FormatArg {
     Responses,
     Messages,
     Gemini,
+    Decisions,
 }
 
 impl FormatArg {
@@ -97,6 +98,7 @@ impl FormatArg {
             FormatArg::Responses => WireFormat::Responses,
             FormatArg::Messages => WireFormat::Messages,
             FormatArg::Gemini => WireFormat::Gemini,
+            FormatArg::Decisions => WireFormat::Decisions,
         }
     }
 
@@ -106,6 +108,7 @@ impl FormatArg {
             "responses" => Some(FormatArg::Responses),
             "messages" | "anthropic" => Some(FormatArg::Messages),
             "gemini" | "google" => Some(FormatArg::Gemini),
+            "decisions" => Some(FormatArg::Decisions),
             _ => None,
         }
     }
@@ -165,7 +168,37 @@ pub trait Keychain {
     fn set(&self, provider: &str, key: &Secret) -> Result<Stored, String>;
     /// `false` when there was no entry.
     fn delete(&self, provider: &str) -> Result<bool, String>;
+
+    /// The key names of `provider` in insertion order.
+    fn names(&self, provider: &str) -> Vec<String> {
+        self.get(provider).map(|_| keys::DEFAULT_KEY.to_string()).into_iter().collect()
+    }
+
+    /// The name of the active key of `provider`.
+    fn active(&self, _provider: &str) -> String {
+        keys::DEFAULT_KEY.to_string()
+    }
+
+    fn set_active(&self, _provider: &str, name: &str) -> Result<(), String> {
+        if name == keys::DEFAULT_KEY { Ok(()) } else { Err(NO_NAMES.to_string()) }
+    }
+
+    fn get_named(&self, provider: &str, name: &str) -> Option<String> {
+        if name == keys::DEFAULT_KEY { self.get(provider) } else { None }
+    }
+
+    fn set_named(&self, provider: &str, name: &str, key: &Secret) -> Result<Stored, String> {
+        if name == keys::DEFAULT_KEY { self.set(provider, key) } else { Err(NO_NAMES.to_string()) }
+    }
+
+    /// `false` when there was no such key.
+    fn delete_named(&self, provider: &str, name: &str) -> Result<bool, String> {
+        if name == keys::DEFAULT_KEY { self.delete(provider) } else { Err(NO_NAMES.to_string()) }
+    }
 }
+
+/// What a keychain without named keys answers for any other name.
+const NO_NAMES: &str = "named keys are not supported by this keychain";
 
 pub struct OsKeychain;
 
@@ -180,6 +213,30 @@ impl Keychain for OsKeychain {
 
     fn delete(&self, provider: &str) -> Result<bool, String> {
         OsVault::default_location().delete(provider)
+    }
+
+    fn names(&self, provider: &str) -> Vec<String> {
+        OsVault::default_location().names(provider)
+    }
+
+    fn active(&self, provider: &str) -> String {
+        OsVault::default_location().active(provider)
+    }
+
+    fn set_active(&self, provider: &str, name: &str) -> Result<(), String> {
+        OsVault::default_location().set_active(provider, name)
+    }
+
+    fn get_named(&self, provider: &str, name: &str) -> Option<String> {
+        OsVault::default_location().get_named(provider, name)
+    }
+
+    fn set_named(&self, provider: &str, name: &str, key: &Secret) -> Result<Stored, String> {
+        OsVault::default_location().set_named(provider, name, key)
+    }
+
+    fn delete_named(&self, provider: &str, name: &str) -> Result<bool, String> {
+        OsVault::default_location().delete_named(provider, name)
     }
 }
 
@@ -472,7 +529,7 @@ pub fn add_key(
             .map_or_else(String::new, |var| format!(" or set {var}"));
         let stored = deps
             .keychain
-            .set(&entry.id, &Secret::new(key.to_string()))
+            .set_named(&entry.id, keys::DEFAULT_KEY, &Secret::new(key.to_string()))
             .map_err(|e| format!("{e}; store the key in an environment variable instead{hint}"))?;
         let sentence = teff_core::commands::confirm::key_saved(id, &key_tail(key), &stored.describe());
         return Ok((sentence, true));
@@ -527,7 +584,7 @@ fn custom_endpoint(
         None if deps.ui.interactive() => {
             let answer = deps
                 .ui
-                .line("Wire format (chat_completions, responses, messages, gemini) [chat_completions]: ")
+                .line("Wire format (chat_completions, responses, messages, gemini, decisions) [chat_completions]: ")
                 .unwrap_or_default();
             if answer.trim().is_empty() {
                 FormatArg::ChatCompletions
@@ -535,7 +592,7 @@ fn custom_endpoint(
                 FormatArg::parse(&answer)
                     .ok_or_else(|| {
                         format!(
-                            "unknown wire format `{}`; next: use one of chat_completions, responses, messages, gemini",
+                            "unknown wire format `{}`; next: use one of chat_completions, responses, messages, gemini, decisions",
                             answer.trim()
                         )
                     })?
@@ -780,7 +837,7 @@ struct Status {
     local: bool,
     key_vars: Vec<String>,
     key: Option<KeySource>,
-    /// `keys::mask` of the key; never the key.
+    /// `<name> <tag>` of the key (`keys::tag`); never the key.
     masked: Option<String>,
     base_url: String,
     last: Option<LastCheck>,
@@ -800,13 +857,21 @@ fn statuses(ctx: &Ctx, deps: &Deps<'_>) -> Result<Vec<Status>, String> {
                 id: entry.id.clone(),
                 local: entry.local,
                 key_vars: entry.key_env.clone(),
-                masked: found.as_ref().map(|(secret, _)| keys::mask(secret.expose())),
+                masked: found.as_ref().map(|(secret, source)| name_and_tag(deps, &entry.id, secret, source)),
                 key: found.map(|(_, source)| source),
                 base_url: entry.base_url.clone(),
                 last: capabilities.last_check(&entry.id),
             }
         })
         .collect())
+}
+
+/// `<name> <tag>` of a stored key, the tag alone of an environment key: the only forms of a key a screen may show.
+fn name_and_tag(deps: &Deps<'_>, id: &str, key: &Secret, source: &KeySource) -> String {
+    match source {
+        KeySource::Env(_) => keys::tag(key),
+        KeySource::Keychain => format!("{} {}", deps.keychain.active(id), keys::tag(key)),
+    }
 }
 
 fn age(secs: u64) -> String {
@@ -870,7 +935,7 @@ pub struct ProviderRow {
     pub id: String,
     /// `env VAR`, `keychain`, `none needed` or `missing`.
     pub source: String,
-    /// `keys::mask` of the key, `-` without one.
+    /// `<name> <tag>` of the key, `-` without one.
     pub masked: String,
     pub base_url: String,
     pub last: String,
@@ -897,30 +962,66 @@ pub fn provider_rows(ctx: &Ctx, deps: &Deps<'_>) -> Result<Vec<ProviderRow>, Str
         .collect())
 }
 
+/// One row of the `/providers` list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DialogRow {
+    pub id: String,
+    /// An environment key, a stored key, or a local provider.
+    pub connected: bool,
+    /// `connected`, `local` or `not connected`.
+    pub state: String,
+    /// `<name> <tag>`, `env <VARIABLE>` or `-`; never a key.
+    pub key: String,
+    pub last: String,
+}
+
+/// Every catalogue provider and every configured custom one: the connected ones first, each group in catalogue order.
+pub fn dialog_rows(ctx: &Ctx, deps: &Deps<'_>) -> Result<Vec<DialogRow>, String> {
+    let cfg = load_config(ctx)?;
+    let catalogue = probe::effective_catalogue(&ctx.cache());
+    let capabilities = CapabilityFile::load(&ctx.capabilities_path());
+    let now = SystemTime::now();
+    // Id, the variables its key is read from, whether it runs on this machine.
+    let mut all: Vec<(String, Vec<String>, bool)> = Vec::new();
+    for p in &catalogue.providers {
+        let mut vars: Vec<String> = cfg.providers.get(&p.id).and_then(|c| c.key_env.clone()).into_iter().collect();
+        vars.extend(p.key_env.iter().cloned());
+        all.push((p.id.clone(), vars, p.local));
+    }
+    for (id, c) in &cfg.providers {
+        if catalogue.provider(id).is_none() {
+            let var = c.key_env.clone().unwrap_or_else(|| default_key_var(id));
+            all.push((id.clone(), vec![var], c.base_url.as_deref().is_some_and(catalogue::is_local)));
+        }
+    }
+    let rows: Vec<DialogRow> = all
+        .into_iter()
+        .map(|(id, vars, local)| {
+            let env_var = vars.iter().find(|v| (deps.env)(v).is_some_and(|value| !value.trim().is_empty()));
+            let stored = deps.keychain.get(&id).map(Secret::new);
+            let (key, connected) = match (env_var, stored) {
+                (Some(var), _) => (format!("env {var}"), true),
+                (None, Some(secret)) => (format!("{} {}", deps.keychain.active(&id), keys::tag(&secret)), true),
+                (None, None) => ("-".to_string(), local),
+            };
+            let state = match (connected, key.as_str()) {
+                (false, _) => "not connected",
+                (true, "-") => "local",
+                (true, _) => "connected",
+            };
+            DialogRow { last: last_text(capabilities.last_check(&id), now), id, connected, state: state.into(), key }
+        })
+        .collect();
+    let (up, down): (Vec<DialogRow>, Vec<DialogRow>) = rows.into_iter().partition(|r| r.connected);
+    Ok(up.into_iter().chain(down).collect())
+}
+
 fn configured(ctx: &Ctx, id: &str) -> Result<(), String> {
     if load_config(ctx)?.providers.contains_key(id) {
         Ok(())
     } else {
         Err(format!("provider `{id}` is not configured; next: add it with teff provider add {id}"))
     }
-}
-
-/// Stores `key` in the keychain for `id`.
-pub fn set_key(ctx: &Ctx, deps: &Deps<'_>, id: &str, key: &str) -> Result<String, String> {
-    configured(ctx, id)?;
-    let key = key.trim();
-    if key.is_empty() {
-        return Err(format!(
-            "no key entered; next: run teff provider add {id} again and enter the key, or set {} in your environment",
-            default_key_var(id)
-        ));
-    }
-    let stored = deps.keychain.set(id, &Secret::new(key.to_string()))?;
-    let masked = keys::mask(key);
-    Ok(match stored {
-        Stored::Keychain => format!("stored the key of {id} in the OS keychain ({masked})"),
-        other => format!("{} for {id} ({masked})", other.describe()),
-    })
 }
 
 /// Names the environment variable `id`'s key is read from; config refuses what is not a name.
@@ -1554,7 +1655,6 @@ mod tests {
         assert_eq!(set_base_url(&ctx, "openrouter", "https://x.example/v1").unwrap_err(), only_key);
         assert_eq!(set_key_env(&ctx, "openrouter", "MY_VAR").unwrap_err(), only_key);
         assert!(!config_text(&ctx).contains("x.example") && !config_text(&ctx).contains("MY_VAR"));
-        assert!(set_key(&ctx, &deps, "openrouter", KEY).is_ok(), "its key can still be set");
 
         // A custom provider stays editable.
         prepare(&ctx, &deps, "my-gw", Some("https://gw.example/v1"), Some(FormatArg::Messages)).unwrap_err();

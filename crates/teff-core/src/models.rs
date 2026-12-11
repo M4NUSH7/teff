@@ -74,6 +74,14 @@ pub trait Models: Send + Sync {
     fn pick(&self, role: Role) -> Result<Picked, PickError>;
     /// `RateLimited` and `QuotaExhausted` feed the fallback.
     fn report(&self, key: &ModelKey, err: &ProviderError);
+    /// The name of the key `key`'s provider was connected with; read when the model is picked, before the request.
+    fn key_in_use(&self, _key: &ModelKey) -> Option<String> {
+        None
+    }
+    /// [`Models::report`] for a request that used the key `used`; a report for a key no longer active changes nothing.
+    fn report_used(&self, key: &ModelKey, _used: Option<&str>, err: &ProviderError) {
+        self.report(key, err)
+    }
     fn price(&self, key: &ModelKey, usage: &Usage) -> Option<f64>;
     /// Session-only model for a role (`/model`); `None` clears it. Default: refused.
     fn set_override(&self, _role: Role, _key: Option<ModelKey>) -> Result<(), String> {

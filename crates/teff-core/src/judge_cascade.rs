@@ -81,6 +81,7 @@ impl ReviewerJudge {
             // An answer that could not be read leaves the question unsure.
             Ok(Err(UtilityError::Invalid { .. })) => Ok(ReviewReply { decoded: Decoded::Unknown, model }),
             Ok(Err(UtilityError::NoModel { .. })) => Err(self.no_model()),
+            Ok(Err(UtilityError::FailedOver { .. })) => unimplemented!(),
             Ok(Err(UtilityError::Provider(e))) => Err(match e {
                 ProviderError::Auth => JudgeError::Auth,
                 ProviderError::RateLimited { .. } | ProviderError::QuotaExhausted { .. } => JudgeError::RateLimited,
