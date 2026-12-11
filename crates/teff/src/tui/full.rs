@@ -190,7 +190,8 @@ impl FullState {
             self.copy.mark(&mut tail, first);
         }
         let footer = if self.find.is_open() {
-            FooterState::Custom(self.find.bar(self.matching_rows(width), layout.footer.width))
+            let count = self.matching_rows(width);
+            FooterState::Custom(self.find.bar(count, layout.footer.width))
         } else if self.copy.is_open() {
             FooterState::Custom(self.copy.bar(layout.footer.width))
         } else if following {
