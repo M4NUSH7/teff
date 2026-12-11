@@ -1,0 +1,13 @@
+{
+  "lint": [
+    "cargo check -p teff -p teff-core -p teff-provider --all-targets",
+    "cargo clippy -p teff -p teff-core -p teff-provider --all-targets -- -D warnings",
+    "cargo check -p teff-provider --all-targets",
+    "cargo clippy -p teff-provider --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo accept -p teff-provider --test 45_16f_refusals_teff_provider --test 44_08_named_keys"
+  ],
+  "shards": 4,
+  "windows": false
+}

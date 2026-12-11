@@ -15,8 +15,6 @@ mod launch;
 pub mod release;
 mod transcript;
 mod tui;
-#[cfg(test)]
-mod tests44;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
