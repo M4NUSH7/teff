@@ -15,7 +15,7 @@ use teff_provider::{
 };
 
 use crate::engine::EngineBuilder;
-use crate::models::{Models, PickError, Picked};
+use crate::models::{ModelChoice, Models, PickError, Picked};
 use crate::protocol::{FrontEnd, Role, ToolStatus};
 use crate::session::{Approvals, SessionHandle, SessionOptions, open, prepare_in};
 use crate::tool::{Action, ActionError, ActionKind, AgentInfo, Tool, ToolCx, ToolDef, ToolOutput, ToolProvider};
@@ -279,6 +279,19 @@ impl Models for StaticModels {
 
     fn price(&self, _key: &ModelKey, _usage: &Usage) -> Option<f64> {
         None
+    }
+
+    fn choices(&self) -> Vec<ModelChoice> {
+        vec![ModelChoice {
+            image_input: false,
+            key: Self::key(),
+            variant: None,
+            context: self.window,
+            tools: true,
+            reasoning: false,
+            price: None,
+            has_key: true,
+        }]
     }
 }
 

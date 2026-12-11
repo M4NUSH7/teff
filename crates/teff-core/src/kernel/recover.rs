@@ -95,12 +95,10 @@ impl Recover {
     }
 }
 
-/// The window the rebuilt history is measured against; 0 (never too big) when no model is picked.
+/// The window of the model that overflowed, which the rebuilt history is measured against.
 fn fit_window(cx: &RecoverCx<'_>) -> u64 {
-    match cx.shared.models.pick(Role::Utility) {
-        Ok(picked) => window::effective_for(cx.shared, cx.key, &picked.entry),
-        Err(_) => 0,
-    }
+    let context = cx.shared.models.choices().iter().find(|choice| choice.key == *cx.key).map_or(0, |choice| choice.context);
+    window::effective_for_context(cx.shared, cx.key, context)
 }
 
 /// The cache folder `windows.json` lives in.
