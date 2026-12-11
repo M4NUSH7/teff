@@ -6,7 +6,7 @@
   "tests": [
     "cargo build -p teff-core --examples",
     "cargo test -p teff-core --lib --test 45_01_agent_file_loader --test 45_07_bundled_agents --test 45_08_return_shape_validation --test 45_09a_workflow_file_loader --test 45_14a_hook_events_one_key_set --test 45_17c_skills_loaded_by_rule --test 45_20_review_fixes --no-fail-fast",
-    "cargo test -p teff-core --test suite --no-fail-fast -- config_defaults:: config_edit:: config_layers:: config_merge:: config_migrate:: config_rules:: config_schema:: config_trust:: hookrun:: hooks_exit:: scenario_examples:: settings_index:: subagents_manager:: subagents_runner::",
+    "cargo test -p teff-core --test suite --no-fail-fast -- config_defaults:: config_edit:: config_layers:: config_merge:: config_migrate:: config_rules:: config_schema:: config_trust:: hookrun:: hooks_exit:: scenario_examples:: settings_index:: subagents_manager:: subagents_runner:: user_shell_mask::",
     "cargo build -p teff-provider --examples",
     "cargo test -p teff-provider --lib --test 44_08_named_keys --test 45_16f_refusals_teff_provider --no-fail-fast",
     "cargo test -p teff --bins --test 45_16e_refusals_teff_binary --no-fail-fast"

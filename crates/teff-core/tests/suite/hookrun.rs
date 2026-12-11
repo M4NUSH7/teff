@@ -118,7 +118,7 @@ async fn invalid_json_logged_and_ignored() {
     let root = tmp.path().join("proj");
     std::fs::create_dir_all(&root).unwrap();
     let r = HookRunner::new(
-        vec![entry(CfgEvent::PreTool, None, "invalid.ps1", 8000)],
+        vec![entry(CfgEvent::PreTool, None, &script("invalid"), 8000)],
         root,
         Some(db.clone()),
     );
@@ -152,8 +152,8 @@ async fn timeout_kills_and_is_ignored() {
 async fn last_reports_each_entry() {
     let (_t, r) = runner(
         vec![
-            entry(CfgEvent::PreTool, Some("shell"), "deny.ps1", 8000),
-            entry(CfgEvent::PostTool, None, "empty.ps1", 8000),
+            entry(CfgEvent::PreTool, Some("shell"), &script("deny"), 8000),
+            entry(CfgEvent::PostTool, None, &script("empty"), 8000),
         ],
         None,
     );
@@ -172,7 +172,7 @@ async fn nonzero_exit_still_parses() {
     let root = tmp.path().join("proj");
     std::fs::create_dir_all(&root).unwrap();
     let r = HookRunner::new(
-        vec![entry(CfgEvent::PreTool, None, "nonzero.ps1", 8000)],
+        vec![entry(CfgEvent::PreTool, None, &script("nonzero"), 8000)],
         root,
         Some(db.clone()),
     );
