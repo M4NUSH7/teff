@@ -1,7 +1,5 @@
 //! Which screen a launch runs on, and whether it replays an earlier transcript.
 
-#![allow(dead_code, reason = "the launcher calls these")]
-
 use teff_core::config::ScreenKind;
 
 /// The screen to run: `Full` only when it is requested and the terminal takes escape sequences.

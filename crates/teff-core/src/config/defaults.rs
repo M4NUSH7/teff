@@ -12,6 +12,7 @@ pub const DEFAULT_CONFIG_TOML: &str = r#"# teff machine settings. A project .tef
 
 [general]
 output_style = "efficient"      # or "descriptive"
+screen = "full"                 # or "inline"
 update_check = true
 clear_on_start = true           # clear the screen before the welcome box
 clear_scrollback = true         # also erase the scrollback at launch; false keeps the history

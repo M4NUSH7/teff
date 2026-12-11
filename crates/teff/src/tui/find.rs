@@ -1,4 +1,4 @@
-//! Search in the transcript: `ctrl+f` finds text in the store's rows and scrolls to it (43-05b).
+//! Search in the transcript: `ctrl+f` finds text in the store's rows and scrolls to it.
 
 #![allow(dead_code, reason = "the full-frame screen opens find and sends it keys")]
 

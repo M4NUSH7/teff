@@ -18,6 +18,7 @@ use teff_store::Db;
 use crate::cmd::resume::{self, Which};
 use crate::{commands_bin, commands_creds, commands_decision};
 use crate::headless;
+use crate::tui::block::Block;
 use crate::tui::{self, ShellInfo};
 
 /// The project's stored output style, else `general.output_style`.
@@ -47,6 +48,14 @@ fn migrate_keys(prepared: &Prepared) {
     }
     for (id, reason) in &report.failed {
         eprintln!("keys: could not move the key of {id}: {reason}; it stays where it was");
+    }
+}
+
+/// The replayed blocks, or one note block that says why there are none; never a line on stderr.
+fn replay_or_note<E: std::fmt::Display>(loaded: Result<Vec<Block>, E>) -> Vec<Block> {
+    match loaded {
+        Ok(blocks) => blocks,
+        Err(e) => vec![tui::replay::note(format!("could not read the earlier transcript: {e}"))],
     }
 }
 
@@ -80,11 +89,7 @@ pub async fn interactive(
     let clear_scrollback = prepared.settings.config.general.clear_scrollback;
     let kind = tui::mode::effective(prepared.settings.config.general.screen, tui::term::ansi());
     let replay = match (&resume, tui::mode::replay_wanted(kind, resume.is_some())) {
-        (Some(id), true) => tui::replay::load(&prepared.folder.join("teff.db"), &id.0, &prepared.folder)
-            .unwrap_or_else(|e| {
-                eprintln!("warning  could not read the earlier transcript: {e}");
-                Vec::new()
-            }),
+        (Some(id), true) => replay_or_note(tui::replay::load(&prepared.folder.join("teff.db"), &id.0, &prepared.folder)),
         _ => Vec::new(),
     };
     let (home, launch) = (prepared.home.clone(), prepared.launch.clone());
@@ -164,3 +169,7 @@ async fn run_headless(dir: &Path, prompt: String, images: Vec<ImageInput>, yolo:
     handle.wait().await.map_err(|e| e.to_string())?;
     Ok(code)
 }
+
+#[cfg(test)]
+#[path = "tui/tests/f43_19_replay_note.rs"]
+mod f43_19_replay_note;

@@ -599,7 +599,6 @@ pub async fn run(front: FrontEnd, info: ShellInfo, dir: &Path, clear_scrollback:
 }
 
 /// Runs the screen `kind` names: `Full` takes the `replay` blocks, `Inline` drops them.
-#[allow(dead_code, reason = "the launcher calls the dispatcher")]
 pub async fn run_with(
     front: FrontEnd,
     info: ShellInfo,
