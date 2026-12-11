@@ -12,7 +12,7 @@ use teff_core::engine::{CommandCx, EngineBuilder};
 use teff_core::protocol::{Menu, MenuAct};
 use teff_provider::catalogue;
 use teff_provider::probe;
-use teff_provider::keys::{self, KeyVault, OsVault};
+use teff_provider::keys::{KeyVault, OsVault};
 
 use crate::provider_cmd::{is_default, remove_section};
 
@@ -156,11 +156,11 @@ struct Found {
 }
 
 /// The state `/wipe-credentials` works on, owned so it can run on a blocking thread.
-struct Scan {
-    home: TeffHome,
-    launch: PathBuf,
-    vault: Vault,
-    env: EnvFn,
+pub(crate) struct Scan {
+    pub(crate) home: TeffHome,
+    pub(crate) launch: PathBuf,
+    pub(crate) vault: Vault,
+    pub(crate) env: EnvFn,
 }
 
 /// A provider section found in a config file.
@@ -192,12 +192,22 @@ impl Scan {
         probe::effective_catalogue(&self.home.cache())
     }
 
-    /// Every id that may hold a key: the catalogue in force, `vercel`, `typesafe`, the configs and the credentials file.
+    /// The index of key names, beside the credentials file.
+    fn names_file(&self) -> PathBuf {
+        self.home.credentials_json().with_file_name("key-names.json")
+    }
+
+    /// Every id that may hold a key: the catalogue in force, `vercel`, `typesafe`, the configs, the credentials file and the key names.
     fn candidates(&self) -> BTreeSet<String> {
         let mut ids: BTreeSet<String> = self.catalogue().providers.into_iter().map(|p| p.id).collect();
         ids.extend(["vercel".to_string(), "typesafe".to_string()]);
         ids.extend(self.configs().iter().flat_map(|p| sections(p)).map(|s| s.id));
         ids.extend(self.vault.stored_ids());
+        // [SOT:creds:wipe-named] A provider listed in key-names.json may hold keys only in the keychain.
+        let listed = std::fs::read_to_string(self.names_file())
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&text).ok());
+        ids.extend(listed.into_iter().flat_map(|index| index.into_iter().map(|(id, _)| id)));
         ids
     }
 
@@ -241,7 +251,7 @@ impl Scan {
     }
 
     /// The deletion: one line per thing removed or failed, and whether a config file changed.
-    fn wipe(&self) -> (Vec<String>, bool) {
+    pub(crate) fn wipe(&self) -> (Vec<String>, bool) {
         let mut out = Vec::new();
         let (mut keys_removed, mut customs_removed) = (0usize, 0usize);
         // Read before the sections go: a removed provider's variable can still hold a value.
@@ -249,11 +259,11 @@ impl Scan {
 
         let mut failures = BTreeSet::new();
         for id in self.candidates() {
-            let mask = self.vault.get(&id).map_or_else(|| "…".to_string(), |k| keys::mask(&k));
+            let named = self.vault.names(&id).len().max(1);
             match self.vault.delete(&id) {
                 Ok(true) => {
                     keys_removed += 1;
-                    out.push(format!("removed the key of {id} ({mask})"));
+                    out.push(format!("removed {named} key(s) of {id}"));
                 }
                 Ok(false) => {}
                 // One line per distinct failure, not one per provider.
@@ -262,11 +272,13 @@ impl Scan {
             }
         }
 
-        let file = self.home.credentials_json();
-        match std::fs::remove_file(&file) {
-            Ok(()) => out.push(format!("removed {}", file.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => out.push(format!("could not remove {}: {}", file.display(), e.kind())),
+        let marker = self.home.root().join("key-migration.json");
+        for file in [self.home.credentials_json(), self.names_file(), marker] {
+            match std::fs::remove_file(&file) {
+                Ok(()) => out.push(format!("removed {}", file.display())),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => out.push(format!("could not remove {}: {}", file.display(), e.kind())),
+            }
         }
 
         let project = match self.project_config() {
@@ -595,7 +607,7 @@ mod tests {
 
         let out = lines(&events);
         for id in ["anthropic", "groq", "openrouter"] {
-            assert!(out.iter().any(|l| l.starts_with(&format!("removed the key of {id} ("))), "{id}: {out:?}");
+            assert!(out.iter().any(|l| l.starts_with("removed ") && l.ends_with(&format!(" key(s) of {id}"))), "{id}: {out:?}");
         }
         assert!(out.iter().any(|l| l.starts_with("removed custom provider mine from ")), "{out:?}");
         assert!(out.iter().any(|l| l.starts_with("removed custom provider theirs from ")), "{out:?}");
@@ -689,7 +701,7 @@ mod tests {
         std::fs::write(scan.home.credentials_json(), format!("{{\"groq\": \"{FILE_KEY}\"}}\n")).unwrap();
         let (out, _) = scan.wipe();
         assert!(!scan.home.credentials_json().exists());
-        assert!(out.iter().any(|l| l.starts_with("removed the key of groq (")), "{out:?}");
+        assert!(out.contains(&"removed 1 key(s) of groq".to_string()), "{out:?}");
         assert!(out.contains(&"Removed 1 keys and 0 custom providers".to_string()), "{out:?}");
         assert!(!out.iter().any(|l| l.starts_with("could not remove the key of")), "{out:?}");
     }
