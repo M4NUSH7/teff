@@ -14,10 +14,85 @@ fn invalid(error: impl std::fmt::Display) -> MemoryError {
 }
 
 /// The anchor of a heading: lower-case words joined with `-`, `section` when nothing is left.
-#[allow(dead_code)] // stub: 47-02b calls it, 47-06a uses it
+// [SOT:mem:sections] Section rows take `md:PATH#SLUG`; 47-06a calls this to build `open(id, section)`.
 pub(crate) fn section_slug(heading: &str) -> String {
-    let _ = heading;
-    unimplemented!("47-02b: section_slug")
+    let words: Vec<&str> = heading
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let slug = words.join("-").to_ascii_lowercase();
+    if slug.is_empty() { "section".to_string() } else { slug }
+}
+
+/// The body cap of one markdown row.
+const SECTION_CHARS: usize = 8_000;
+
+/// The text of an ATX heading (`#` to `######` then a space); `None` for any other line.
+fn heading(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start();
+    let hashes = trimmed.chars().take_while(|c| *c == '#').count();
+    if !(1..=6).contains(&hashes) {
+        return None;
+    }
+    let rest = &trimmed[hashes..];
+    rest.starts_with(' ').then(|| rest.trim())
+}
+
+/// The leading `---` block's scalar fields as `fm.KEY:VALUE` tokens; `status` also gives `status:VALUE`.
+fn frontmatter(text: &str) -> Vec<String> {
+    let mut lines = text.lines();
+    if !lines.next().is_some_and(|line| line.trim() == "---") {
+        return Vec::new();
+    }
+    let mut tokens = Vec::new();
+    for line in lines.take_while(|line| line.trim() != "---") {
+        let Some((name, value)) = line.split_once(':') else { continue };
+        let (name, value) = (name.trim(), value.trim().trim_matches(['\'', '"']));
+        if name.is_empty() || value.is_empty() || matches!(value, "|" | ">") {
+            continue;
+        }
+        let value = value.replace(' ', "_");
+        tokens.push(format!("fm.{name}:{value}"));
+        if name == "status" {
+            tokens.push(format!("status:{value}"));
+        }
+    }
+    tokens
+}
+
+/// The preamble after the frontmatter and one `(heading, text)` per section, headings outside a fence.
+fn split(text: &str) -> (String, Vec<(String, String)>) {
+    let lines: Vec<&str> = text.lines().collect();
+    let start = match lines.first() {
+        Some(line) if line.trim() == "---" => lines
+            .iter()
+            .skip(1)
+            .position(|line| line.trim() == "---")
+            .map_or(1, |end| end + 2),
+        _ => 0,
+    };
+    let mut preamble: Vec<&str> = Vec::new();
+    let mut sections: Vec<(String, Vec<&str>)> = Vec::new();
+    let mut fence = false;
+    for line in lines.into_iter().skip(start) {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fence = !fence;
+        } else if !fence && let Some(text) = heading(line) {
+            sections.push((text.to_string(), vec![line]));
+            continue;
+        }
+        match sections.last_mut() {
+            Some((_, body)) => body.push(line),
+            None => preamble.push(line),
+        }
+    }
+    (preamble.join("\n"), sections.into_iter().map(|(text, body)| (text, body.join("\n"))).collect())
+}
+
+/// One row's body, cut at the section cap.
+fn capped(text: &str) -> String {
+    text.chars().take(SECTION_CHARS).collect()
 }
 
 fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
@@ -153,6 +228,23 @@ fn files(root: &Path, patterns: &[String], skipped: &mut Vec<String>) -> Result<
     Ok(matched)
 }
 
+/// Writes `row` when it changed, or on a full reindex; counts the write and keeps the id live.
+fn store(
+    index: &RecallIndex,
+    previous: &BTreeMap<String, RecallRow>,
+    full: bool,
+    live: &mut BTreeSet<String>,
+    count: &mut usize,
+    row: RecallRow,
+) -> Result<()> {
+    if full || previous.get(&row.id) != Some(&row) {
+        index.upsert(&row)?;
+        *count += 1;
+    }
+    live.insert(row.id);
+    Ok(())
+}
+
 pub(super) fn index(
     index: &RecallIndex,
     root: &Path,
@@ -186,44 +278,64 @@ pub(super) fn index(
             let at = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis().min(i64::MAX as u128) as i64);
             std::fs::read_to_string(&file).map(|body| (at, body))
         });
-        let (at, body) = match read {
+        let (at, text) = match read {
             Ok(read) => read,
             Err(error) => {
                 skipped.push(format!("{path}: {error}"));
-                live.insert(id);
+                let anchor = format!("{id}#");
+                for kept in previous.keys().filter(|kept| **kept == id || kept.starts_with(&anchor)) {
+                    live.insert((*kept).clone());
+                }
                 continue;
             }
         };
-        let links = superseded(&body);
-        let mut meta = format!("{} md", super::date_keys(at));
-        for link in &links {
-            meta.push_str(&format!(" superseded:{link}"));
-        }
-        if !links.is_empty() {
-            meta.push_str(" status:superseded");
-        }
-        let row = RecallRow {
-            id: id.clone(),
-            kind: RecallKind::Memory,
-            at,
-            line: summary(&body, &path),
-            body,
-            keys: Keys {
-                path,
-                meta,
-                ..Keys::default()
-            },
-            trust: Trust::Harness,
-            verify: VerifyState::Unchecked,
-            source_ref: id.clone(),
-            valid_from: Some(at),
-            valid_to: (!links.is_empty()).then_some(at),
+        let fm = frontmatter(&text);
+        let base = format!("{} md section", super::date_keys(at));
+        let (preamble, sections) = split(&text);
+        let build = |id: String, line: String, source: &str, body: String| -> RecallRow {
+            let links = superseded(source);
+            let mut meta = base.clone();
+            for token in &fm {
+                meta.push(' ');
+                meta.push_str(token);
+            }
+            for link in &links {
+                meta.push_str(&format!(" superseded:{link}"));
+            }
+            if !links.is_empty() {
+                meta.push_str(" status:superseded");
+            }
+            RecallRow {
+                id: id.clone(),
+                kind: RecallKind::Memory,
+                at,
+                line,
+                body,
+                keys: Keys { path: path.clone(), meta, ..Keys::default() },
+                trust: Trust::Harness,
+                verify: VerifyState::Unchecked,
+                source_ref: id,
+                valid_from: Some(at),
+                valid_to: (!links.is_empty()).then_some(at),
+            }
         };
-        if full || previous.get(&id) != Some(&row) {
-            index.upsert(&row)?;
-            count += 1;
+        if !preamble.trim().is_empty() {
+            let row = build(id.clone(), summary(&text, &path), &preamble, capped(&preamble));
+            store(index, &previous, full, &mut live, &mut count, row)?;
         }
-        live.insert(id);
+        let mut seen = BTreeMap::new();
+        for (heading, section) in sections {
+            let slug = section_slug(&heading);
+            let nth = seen.entry(slug.clone()).or_insert(0usize);
+            *nth += 1;
+            let id = if *nth == 1 {
+                format!("md:{path}#{slug}")
+            } else {
+                format!("md:{path}#{slug}-{}", *nth)
+            };
+            let row = build(id, heading.chars().take(200).collect(), &section, capped(&section));
+            store(index, &previous, full, &mut live, &mut count, row)?;
+        }
     }
     for id in previous.keys().filter(|id| !live.contains(*id)) {
         index.remove(id)?;
