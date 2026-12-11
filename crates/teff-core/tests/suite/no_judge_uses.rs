@@ -289,7 +289,7 @@ async fn skill_off_names_candidates_without_loading_a_body() {
 
 fn configure(env: &Env) {
     std::fs::create_dir_all(env.home()).unwrap();
-    std::fs::write(env.home().join("config.toml"), "[local]\njudge='off'\n[plan]\nenforce=false\njudge_wait_ms=0\n[permissions]\nmode='manual'\nask=[]\nallow=['spawn(*)','read(*)','search(*)','echo(*)']\n").unwrap();
+    std::fs::write(env.home().join("config.toml"), "[judge]\nmode='off'\n[plan]\nenforce=false\njudge_wait_ms=0\n[permissions]\nmode='manual'\nask=[]\nallow=['spawn(*)','read(*)','search(*)','echo(*)']\n").unwrap();
 }
 
 fn assert_engine_off(asker: &Asker) {

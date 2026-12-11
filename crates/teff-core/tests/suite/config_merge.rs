@@ -36,10 +36,10 @@ fn project_overrides_global_key_by_key() {
     let c = &s.config;
     // Set in both files: the project wins.
     assert_eq!(c.general.output_style, OutputStyle::Efficient);
-    assert_eq!(c.local.judge_timeout_ms, 6000);
+    assert_eq!(c.judge.timeout_ms, 6000);
     // Set only globally: kept, even though the project sets a sibling key.
     assert!(!c.general.update_check);
-    assert_eq!(c.local.judge, JudgeMode::Remote);
+    assert_eq!(c.judge.mode, JudgeMode::Remote);
     assert_eq!(
         c.providers["custom"].base_url.as_deref(),
         Some("https://example.com/v1")
@@ -50,7 +50,7 @@ fn project_overrides_global_key_by_key() {
     );
     assert_eq!(c.providers["custom"].window.as_deref(), Some("5h"));
     // Set only in the project.
-    assert_eq!(c.local.judge_cooldown_s, 90);
+    assert_eq!(c.judge.cooldown_s, 90);
     assert_eq!(c.routing.difficulty.files, 0.5);
     // Untouched by either: the default.
     assert_eq!(c.routing.difficulty.lines, 0.20);
@@ -125,8 +125,8 @@ fn every_merged_leaf_reports_its_source_file() {
 
     assert_eq!(leaf(&all, "general.output_style").source, p_cfg);
     assert_eq!(leaf(&all, "general.update_check").source, g_cfg);
-    assert_eq!(leaf(&all, "local.judge").source, g_cfg);
-    assert_eq!(leaf(&all, "local.judge_cooldown_s").source, p_cfg);
+    assert_eq!(leaf(&all, "judge.mode").source, g_cfg);
+    assert_eq!(leaf(&all, "judge.cooldown_s").source, p_cfg);
     assert_eq!(leaf(&all, "providers.custom.base_url").source, g_cfg);
     assert_eq!(leaf(&all, "context.compact_at").source, "default");
     assert_eq!(leaf(&all, "workflow.git.base").source, p_wf);

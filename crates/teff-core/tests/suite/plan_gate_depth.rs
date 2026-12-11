@@ -336,7 +336,7 @@ async fn plan_gate_rule_cannot_be_lowered_and_off_never_asks_oracle() {
             calls: AtomicUsize::new(0),
             warms: AtomicUsize::new(0),
         });
-        let config = if off { "[plan]\njudge_wait_ms=0\n" } else { "[local]\n" };
+        let config = if off { "[plan]\njudge_wait_ms=0\n" } else { "" };
         let GateSession {
             gate,
             mut front,

@@ -97,7 +97,7 @@ fn configure(env: &Env, checks: bool) {
     std::fs::create_dir_all(env.home()).unwrap();
     std::fs::write(
         env.home().join("config.toml"),
-        "[local]\njudge='off'\n[plan]\nenforce=false\n[permissions]\nmode='auto'\nask=[]\n",
+        "[judge]\nmode='off'\n[plan]\nenforce=false\n[permissions]\nmode='auto'\nask=[]\n",
     )
     .unwrap();
     if checks {
@@ -427,7 +427,7 @@ async fn gate_without_models_has_no_warning_and_no_stderr() {
     configure(&env, false);
     std::fs::write(
         env.home().join("config.toml"),
-        "[local]\njudge='auto'\n[plan]\nenforce=false\n",
+        "[judge]\nmode='auto'\n[plan]\nenforce=false\n",
     )
     .unwrap();
     assert!(!env.home().join("models").exists());
@@ -485,7 +485,7 @@ async fn gate_off_has_no_judge_no_warmup_and_no_depth_answer() {
     configure(&env, false);
     std::fs::write(
         env.home().join("config.toml"),
-        "[local]\njudge='off'\n[plan]\nenforce=true\n",
+        "[judge]\nmode='off'\n[plan]\nenforce=true\n",
     )
     .unwrap();
     let slot = Arc::new(Mutex::new(None));
@@ -528,7 +528,7 @@ async fn gate_consent_without_a_judge_model_installs_no_depth_oracle() {
     configure(&env, false);
     std::fs::write(
         env.home().join("config.toml"),
-        "[local]\njudge_remote_ok=true\n[plan]\njudge_wait_ms=2000\n",
+        "[judge]\nconsent.google=true\nconsent.jev=true\n[plan]\njudge_wait_ms=2000\n",
     )
     .unwrap();
     let slot = Arc::new(Mutex::new(None));
@@ -606,7 +606,7 @@ async fn gate_risk_and_vocabulary_oracles_store_their_answers_without_a_judge() 
     let env = Env::new();
     configure(&env, false);
     std::fs::write(env.home().join("config.toml"),
-        "[local]\njudge='auto'\n[plan]\nenforce=false\n[permissions]\nmode='auto'\nask=[]\n").unwrap();
+        "[judge]\nmode='auto'\n[plan]\nenforce=false\n[permissions]\nmode='auto'\nask=[]\n").unwrap();
     std::fs::create_dir_all(env.root.join(".teff")).unwrap();
     std::fs::write(
         env.root.join(".teff/sot.toml"),
@@ -654,7 +654,7 @@ async fn gate_without_local_models_keeps_unknown_shell_commands_in_auto_mode() {
             let env = Env::new();
             configure(&env, false);
             std::fs::write(env.home().join("config.toml"), format!(
-                "[local]\njudge='{local}'\n[plan]\nenforce=false\n[permissions]\nmode='auto'\nask=[]\n"
+                "[judge]\nmode='{local}'\n[plan]\nenforce=false\n[permissions]\nmode='auto'\nask=[]\n"
             )).unwrap();
             assert!(!env.home().join("models").exists());
             std::fs::create_dir_all(env.root.join(".teff")).unwrap();

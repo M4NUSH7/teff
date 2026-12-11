@@ -23,12 +23,13 @@ const REQUEST: &str = include_str!("../../../teff-provider/tests/fixtures/decisi
 
 fn settings(models: &[&str], timeout: u64) -> Settings {
     let mut config = Config::default();
-    config.local.judge_timeout_ms = timeout;
-    config.local.judge_cooldown_s = 60;
-    config.local.judge_remote_ok = true;
+    config.judge.timeout_ms = timeout;
+    config.judge.cooldown_s = 60;
+    config.judge.consent.google = true;
+    config.judge.consent.jev = true;
     // The yes/no band the golden answers were written for; the default band is tested below.
-    config.local.judge_unsure_low = 0.40;
-    config.local.judge_unsure_high = 0.60;
+    config.judge.unsure_low = 0.40;
+    config.judge.unsure_high = 0.60;
     Settings { config, workflow: serde_json::from_value::<Workflow>(json!({"roles":{"judge":models.iter().map(|m| format!("fixture/{m}")).collect::<Vec<_>>()}})).unwrap(), instructions: Instructions::default(), trust: TrustState::NotNeeded, warnings: vec![] }
 }
 
@@ -56,8 +57,8 @@ async fn yes_no_with_band(p: f64, low: f64, high: f64, asks: usize) -> (Server, 
     body["answers"]["q2"]["noul"] = json!(p);
     let server = Server::start((0..asks).map(|_| Reply::status(200, &body.to_string())).collect()).await;
     let mut settings = settings(&["judge"], 5000);
-    settings.config.local.judge_unsure_low = low;
-    settings.config.local.judge_unsure_high = high;
+    settings.config.judge.unsure_low = low;
+    settings.config.judge.unsure_high = high;
     let mut remote = judge_with(&settings, &server.base, &["judge"]);
     let warnings = Arc::new(Mutex::new(Vec::new()));
     let captured = warnings.clone();

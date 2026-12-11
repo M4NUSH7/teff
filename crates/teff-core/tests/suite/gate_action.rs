@@ -15,7 +15,7 @@ fn configure(env: &Env) {
     std::fs::create_dir_all(env.home()).unwrap();
     std::fs::write(
         env.home().join("config.toml"),
-        "[local]\n[plan]\nenforce=false\n",
+        "[plan]\nenforce=false\n",
     )
     .unwrap();
 }

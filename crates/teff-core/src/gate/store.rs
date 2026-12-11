@@ -13,6 +13,7 @@ use teff_store::{Db, new_id, now_ms};
 use tokio::sync::mpsc::Sender;
 
 use super::Outcome;
+use crate::judge_transport::{Source, source_of};
 
 thread_local! {
     // Gate scoring is synchronous on one blocking thread. Other oracle calls cannot join it.
@@ -35,6 +36,8 @@ pub(crate) struct AnswerRow {
     first_probabilities: Option<String>,
     cascade: Option<&'static str>,
     reviewer_model: Option<String>,
+    source: Option<&'static str>,
+    question_sha: String,
 }
 
 pub struct DecisionSink {
@@ -171,6 +174,12 @@ impl AnswerSink for DecisionSink {
                 .as_ref()
                 .and_then(|c| c.reviewer_model.clone())
                 .filter(|m| !m.is_empty()),
+            source: meta
+                .provider
+                .as_deref()
+                .filter(|_| meta.tier == Tier::Remote)
+                .map(|provider| source_of(provider).as_str()),
+            question_sha: question_sha(q),
         };
         let row = CAPTURE.with(|slot| {
             let mut slot = slot.borrow_mut();
@@ -235,20 +244,17 @@ fn insert_answer(
     gate: Option<&str>,
     row: &AnswerRow,
 ) -> teff_store::Result<()> {
-    let sha = Sha256::digest(row.card.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    // [SOT:judge:answer-source] Each answer row stores its source and question hash.
     c.execute(
         "INSERT INTO laya_answers (id, session_id, use_no, card_sha, card, question, kind, options,
         probabilities, decoded, checkpoint, cached, gate_decision_id, created_at, judge, judge_model,
-        context_sha, latency_ms, first_probabilities, cascade, reviewer_model)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
+        context_sha, latency_ms, first_probabilities, cascade, reviewer_model, source, question_sha)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)",
         params![
             new_id(),
             session,
             row.use_no,
-            sha,
+            card_sha(&row.card),
             row.card,
             row.question,
             row.kind,
@@ -265,10 +271,64 @@ fn insert_answer(
             row.latency_ms,
             row.first_probabilities,
             row.cascade,
-            row.reviewer_model
+            row.reviewer_model,
+            row.source,
+            row.question_sha
         ],
     )?;
     Ok(())
+}
+
+// [SOT:judge:question-sha] Hex SHA-256 of kind, text and options joined by the unit separator.
+pub fn question_sha(q: &Question) -> String {
+    let options = q.options.join("\u{1f}");
+    card_sha(&format!("{}\u{1f}{}\u{1f}{options}", q.kind.type_name(), q.text))
+}
+
+/// Hex SHA-256 of the card text.
+pub fn card_sha(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestStatus {
+    Ok,
+    RateLimited,
+    Error,
+}
+
+// [SOT:judge:request-log] One `judge_requests` row per wire request.
+pub fn record_request(db: &Db, source: Source, status: RequestStatus, questions: u32) {
+    let status = match status {
+        RequestStatus::Ok => "ok",
+        RequestStatus::RateLimited => "rate_limited",
+        RequestStatus::Error => "error",
+    };
+    let (id, at) = (new_id(), now_ms());
+    db.submit(move |tx| {
+        tx.execute(
+            "INSERT INTO judge_requests (id, source, status, questions, created_at) VALUES (?1,?2,?3,?4,?5)",
+            params![id, source.as_str(), status, questions, at],
+        )?;
+        Ok(())
+    });
+}
+
+/// `(rate_limited, total)` of the rows of `source` with `created_at >= since_ms`.
+pub fn rate_limited_share(db: &Db, source: Source, since_ms: i64) -> Result<(u64, u64), String> {
+    db.flush().map_err(|e| e.to_string())?;
+    db.read(|c| {
+        Ok(c.query_row(
+            "SELECT COALESCE(SUM(status = 'rate_limited'), 0), COUNT(*) FROM judge_requests
+            WHERE source = ?1 AND created_at >= ?2",
+            params![source.as_str(), since_ms],
+            |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)),
+        )?)
+    })
+    .map_err(|e| e.to_string())
 }
 
 pub(crate) struct Decision<'a> {

@@ -106,7 +106,7 @@ fn task(id: &str) -> TaskPlan {
 
 fn configure(env: &Env, review: Value) {
     std::fs::create_dir_all(env.home()).unwrap();
-    std::fs::write(env.home().join("config.toml"), "[local]\n[plan]\nenforce=false\n[permissions]\nmode='auto'\nask=[]\n").unwrap();
+    std::fs::write(env.home().join("config.toml"), "[plan]\nenforce=false\n[permissions]\nmode='auto'\nask=[]\n").unwrap();
     std::fs::write(env.home().join("workflow.json"), json!({"review": review}).to_string()).unwrap();
 }
 
