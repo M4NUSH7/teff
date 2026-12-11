@@ -229,7 +229,7 @@ fn the_key_table_matches_the_accepted_keys() {
 fn a_duplicate_name_names_both_paths() {
     let first = accepted("explore.scout.toml", "");
     let second = accepted("worker.scout.toml", "");
-    assert!(check_unique(&[first.clone()]).is_empty());
+    assert!(check_unique(std::slice::from_ref(&first)).is_empty());
     let errors = check_unique(&[first, second]);
     assert_eq!(errors.len(), 1, "{errors:?}");
     let text = errors[0].to_string();

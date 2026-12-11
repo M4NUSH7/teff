@@ -80,15 +80,20 @@ fn defaults(name: &str, base: Base, wf: &Workflow) -> EffectiveAgent {
             _ => Vec::new(),
         },
         id_prefix: base.initial(),
-        returns: match base {
-            Base::Explore => ReturnShape::Ranges,
-            Base::Reviewer => ReturnShape::Verdict,
-            Base::Worker | Base::Implementor => ReturnShape::Record,
-            Base::Orchestrator | Base::Utility => ReturnShape::Text,
-        },
+        returns: default_returns(base),
         slash: false,
         spawnable: true,
         prompt_text: None,
+    }
+}
+
+/// The return shape an agent of `base` has when it names none.
+pub(super) fn default_returns(base: Base) -> ReturnShape {
+    match base {
+        Base::Explore => ReturnShape::Ranges,
+        Base::Reviewer => ReturnShape::Verdict,
+        Base::Worker | Base::Implementor => ReturnShape::Record,
+        Base::Orchestrator | Base::Utility => ReturnShape::Text,
     }
 }
 
@@ -218,6 +223,16 @@ pub fn resolve_checked(name: &str, settings: &Settings) -> Result<(EffectiveAgen
         agent.budget_tokens = Some(tokens);
     }
     agent.deviation = def.deviation;
+    agent.prompt_text = def.prompt_text.filter(|p| !p.trim().is_empty());
+    if let Some(shape) = def.returns {
+        agent.returns = shape;
+    }
+    if let Some(slash) = def.slash {
+        agent.slash = slash;
+    }
+    if let Some(spawnable) = def.spawnable {
+        agent.spawnable = spawnable;
+    }
     if let Some(prefix) = def.id_prefix {
         if !prefix.is_ascii_alphabetic() {
             return Err(invalid(name, format!("id_prefix is one letter, got `{prefix}`")));

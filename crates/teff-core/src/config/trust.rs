@@ -18,10 +18,10 @@ pub const TRUST_PIN: &str = "project-trust";
 /// Keys of `.teff/config.toml` in the trusted surface.
 pub(crate) const CONFIG_SURFACE: [&str; 3] = ["hooks", "mcp", "permissions"];
 /// Keys of `.teff/workflow.json` in the trusted surface.
-pub(crate) const WORKFLOW_SURFACE: [&str; 3] = ["checks", "hooks", "mcp"];
+pub(crate) const WORKFLOW_SURFACE: [&str; 2] = ["checks", "mcp"];
 
 /// Tables of `.teff/workflow.toml` in the trusted surface.
-pub(crate) const WORKFLOW_SURFACE_V2: [&str; 5] = ["checks", "hooks", "mcp", "repo", "ci"];
+pub(crate) const WORKFLOW_SURFACE_V2: [&str; 4] = ["checks", "mcp", "repo", "ci"];
 /// Fields of `agents.<name>` in the trusted surface: what an agent may run, reach and write, and the file it takes as a prompt.
 pub(crate) const AGENT_SURFACE: [&str; 6] = ["tools", "exec", "network", "write", "mcp", "prompt"];
 

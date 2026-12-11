@@ -1,5 +1,5 @@
-# For teams keeping judge cards on the machine.
-# Changes from strict: deny permission to send judge cards remotely explicitly.
+# For teams keeping judge cards on the machine and guarding tool and git calls.
+# Changes from strict: deny permission to send judge cards remotely explicitly and add fail-closed guards.
 # Install: copy to ~/.teff/config.toml together with this folder's workflow.toml.
 [judge]
 mode = "off"
@@ -8,3 +8,13 @@ mode = "off"
 [judge.consent]
 google = false
 jev = false
+
+[[hooks]]
+event = "pre_tool"
+run = "git diff --check"
+fail_closed = true
+
+[[hooks]]
+event = "pre_git"
+run = "git diff --check"
+fail_closed = true
