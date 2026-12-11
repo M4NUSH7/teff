@@ -264,7 +264,7 @@ fn scope(i: &Inputs<'_>) -> Vec<Scoped> {
             .filter(|e| {
                 is_decisions(e)
                     && !sources.iter().any(|s| s.provider == e.id)
-                    && (i.key)(*e).is_some()
+                    && (i.key)(e).is_some()
             })
             .collect();
         custom.sort_by(|a, b| a.id.cmp(&b.id));
