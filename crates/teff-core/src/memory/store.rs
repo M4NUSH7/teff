@@ -391,11 +391,13 @@ fn need(c: &Connection, id: &str) -> teff_store::Result<Memory> {
 pub struct MemoryStore {
     db: Arc<Db>,
     root: Option<PathBuf>,
+    #[allow(dead_code)] // stub: 47-16 sets and reads the last written id
+    last_written: std::sync::Mutex<Option<String>>,
 }
 
 impl MemoryStore {
     pub fn new(db: Arc<Db>) -> Self {
-        MemoryStore { db, root: None }
+        MemoryStore { db, root: None, last_written: std::sync::Mutex::new(None) }
     }
 
     /// The project root cited `file:line` sources are read under; the working folder without one.

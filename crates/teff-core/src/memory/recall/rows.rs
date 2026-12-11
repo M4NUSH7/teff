@@ -166,6 +166,13 @@ pub(super) fn ensure_tri(c: &Connection) -> rusqlite::Result<bool> {
     Ok(have < 4)
 }
 
+/// Creates the stemmed table and its triggers when absent; true when either was missing (the table needs a rebuild).
+#[allow(dead_code)] // stub: 47-02a calls it from query_with
+pub(super) fn ensure_stem(c: &Connection) -> rusqlite::Result<bool> {
+    let _ = c;
+    unimplemented!("47-02a: ensure_stem")
+}
+
 /// Refills the trigram table from every recall row.
 pub(super) fn tri_fill(c: &Connection) -> rusqlite::Result<()> {
     c.execute("DELETE FROM recall_tri", [])?;
