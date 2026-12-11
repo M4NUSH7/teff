@@ -306,10 +306,11 @@ fn windows_path_renders_byte_for_byte() {
 
 #[test]
 fn input_rows_follow_the_height() {
+    // the prompt is laid out for the transcript area, two rows under the header and footer
     let cases = WIDTHS
         .iter()
-        .map(|&(width, rows)| (width, rows, 6usize))
-        .chain([(60, 20, 3), (80, 23, 3)]);
+        .map(|&(width, rows)| (width, rows, if rows - 2 < 24 { 3usize } else { 6 }))
+        .chain([(60, 20, 3), (80, 23, 3), (80, 26, 6)]);
     for (width, rows, want) in cases {
         let mut screen = H43::new(width, rows);
         screen.event(&started("shop-api", Some("main"), PermissionMode::Manual));
