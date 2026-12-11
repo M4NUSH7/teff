@@ -406,8 +406,13 @@ pub(crate) async fn run_declared(t: &Turn<'_>, role: Role, task: &str, commands:
 
 // The same, run in `root`: a unit's worktree under `git.isolation = "worktree"`.
 pub(crate) async fn run_declared_in(t: &Turn<'_>, role: Role, task: &str, commands: &[String], skip: &HashSet<String>, root: PathBuf) -> DeclaredRun {
+    run_declared_at(t, role, task, commands, skip, root.clone(), root).await
+}
+
+// The same, run in the folder `run` while the permission check and its paths use `policy` (a folder outside the project, such as the revert worktree).
+pub(crate) async fn run_declared_at(t: &Turn<'_>, role: Role, task: &str, commands: &[String], skip: &HashSet<String>, run: PathBuf, policy: PathBuf) -> DeclaredRun {
     let mut done = DeclaredRun::default();
-    if let Err(why) = run_each(t, role, task, commands, skip, &mut done, root).await {
+    if let Err(why) = run_each(t, role, task, commands, skip, &mut done, (run, policy)).await {
         done.refused = Some(why);
     }
     done
@@ -420,7 +425,7 @@ async fn run_each(
     commands: &[String],
     skip: &HashSet<String>,
     done: &mut DeclaredRun,
-    root: PathBuf,
+    (run, policy): (PathBuf, PathBuf),
 ) -> Result<(), String> {
     let (shared, io) = (t.shared(), t.io());
     for original in commands.iter().map(|c| c.trim()).filter(|c| !c.is_empty() && !skip.contains(*c)) {
@@ -451,7 +456,7 @@ async fn run_each(
         let mut action = Action::new(ActionKind::Shell, format!("run {}", crate::tools::short(command)));
         action.command = Some(command.to_string());
         action.source_command = Some(original.to_string());
-        action.paths.push(root.clone());
+        action.paths.push(policy.clone());
         let actions = [action];
         let req = PermissionRequest {
             tool: "shell",
@@ -459,7 +464,7 @@ async fn run_each(
             actions: &actions,
             role,
             mode: t.mode(),
-            root: &root,
+            root: &policy,
             write_set: None,
             hook: pre.decision,
         };
@@ -497,7 +502,7 @@ async fn run_each(
             reason: None,
         };
         io.emit(status).await;
-        let ran = crate::gate::runner::run_detailed(command, &root, io).await;
+        let ran = crate::gate::runner::run_detailed(command, &run, io).await;
         if io.cancelled() {
             log_declared(t, &input, ToolStatus::Cancelled, approval.as_str(), "cancelled", None, started);
             return Err("cancelled".into());
