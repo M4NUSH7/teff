@@ -269,7 +269,8 @@ impl App {
                 line
             };
             self.in_message = message;
-            self.last_blank = line.spans.iter().all(|s| s.text.trim().is_empty());
+            // A block marker has no text of its own but stands for rows.
+            self.last_blank = line.slot.is_none() && line.spans.iter().all(|s| s.text.trim().is_empty());
             out.push(line);
         }
         out
@@ -297,6 +298,10 @@ impl App {
         self.last_blank = true;
         self.in_message = false;
         self.welcome.clone_from(&self.welcome_base);
+        // The old agent views and held lines go, and their blocks with them.
+        if self.builder.has_sink() {
+            self.builder.sink().borrow_mut().clear();
+        }
         self.builder = Builder::new(style);
         self.builder.set_text_indent(AGENT_GUTTER as u16);
         self.builder.set_width(self.width);

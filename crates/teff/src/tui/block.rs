@@ -3,7 +3,7 @@
 #![allow(dead_code, reason = "the types later units of phase 43 read")]
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use ratatui::text::Line as RLine;
@@ -39,6 +39,8 @@ pub enum Gutter {
 pub struct Sink {
     next: u32,
     slots: HashMap<u32, Block>,
+    /// Slots whose marker an agent view holds, so it can be replayed.
+    held: HashSet<u32>,
 }
 
 pub type SinkRef = Rc<RefCell<Sink>>;
@@ -54,9 +56,35 @@ impl Sink {
         marker
     }
 
-    /// The block of marker `id`, once.
+    /// The block of marker `id`: a copy while the slot is held, else the block itself, once.
     pub fn take(&mut self, id: u32) -> Option<Block> {
-        self.slots.remove(&id)
+        if self.held.contains(&id) {
+            self.slots.get(&id).cloned()
+        } else {
+            self.slots.remove(&id)
+        }
+    }
+
+    /// Keeps the block of `id` through every `take`, until `release` or `discard`.
+    pub fn hold(&mut self, id: u32) {
+        self.held.insert(id);
+    }
+
+    /// Ends the hold: the next `take` is the last.
+    pub fn release(&mut self, id: u32) {
+        self.held.remove(&id);
+    }
+
+    /// Drops the block of a marker that no line carries any more.
+    pub fn discard(&mut self, id: u32) {
+        self.held.remove(&id);
+        self.slots.remove(&id);
+    }
+
+    /// Drops every block: no marker line is left.
+    pub fn clear(&mut self) {
+        self.held.clear();
+        self.slots.clear();
     }
 
     #[cfg(test)]
