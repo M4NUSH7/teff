@@ -12,7 +12,7 @@ use support::{FakeClock, FakeSleep};
 use teff_core::commands::settings_index;
 use teff_core::config::Target;
 use teff_core::judge_avail::{Availability, Lane};
-use teff_core::judge_dispatch::{DispatchCfg, LaneFailure, LaneRun, run_on_lane, run_on_lane_holding};
+use teff_core::judge_dispatch::{DispatchCfg, LaneFailure, LaneRun, run_on_lane};
 use teff_core::judge_transport::{DecisionTransport, Source, TransportError, TransportLimits, TransportReply};
 use teff_gate::ask::Use;
 use teff_gate::judge::JudgeRequest;
@@ -95,8 +95,8 @@ fn due_lane(clock: &FakeClock) -> Lane {
     lane
 }
 
-/// One run with one card per name; `holds_probe` hands over a probe the caller took.
-async fn run(lane: &Lane, clock: &FakeClock, names: &[&str], holds_probe: bool) -> Result<LaneRun, LaneFailure> {
+/// One run with one card per name.
+async fn run(lane: &Lane, clock: &FakeClock, names: &[&str]) -> Result<LaneRun, LaneFailure> {
     let cards: Vec<Card> = names.iter().map(|n| Card { text: (*n).to_string() }).collect();
     let questions = [Question { kind: Kind::Noul, text: "is it ok".into(), options: vec!["no".into(), "yes".into()] }];
     let reqs: Vec<JudgeRequest<'_>> = cards
@@ -111,55 +111,31 @@ async fn run(lane: &Lane, clock: &FakeClock, names: &[&str], holds_probe: bool) 
         sleep: FakeSleep::new().sleep_fn(),
     };
     let now = clock.now_fn();
-    if holds_probe {
-        run_on_lane_holding(lane, &reqs, &cfg, &now, TAG, true).await
-    } else {
-        run_on_lane(lane, &reqs, &cfg, &now, TAG).await
-    }
-}
-
-#[tokio::test]
-async fn a_run_that_did_not_take_the_probe_never_closes_the_breaker() {
-    let clock = FakeClock::new();
-    let lane = due_lane(&clock);
-    assert!(lane.take_probe(clock.now()), "another caller takes the probe");
-    run(&lane, &clock, &["good"], false).await.unwrap();
-    assert!(matches!(lane.availability(clock.now(), TAG), Availability::Open { .. }));
-    assert_eq!(lane.concurrency(), 4);
-}
-
-#[tokio::test]
-async fn a_handed_over_probe_closes_the_breaker() {
-    let clock = FakeClock::new();
-    let lane = due_lane(&clock);
-    assert!(lane.take_probe(clock.now()));
-    run(&lane, &clock, &["good"], true).await.unwrap();
-    assert_eq!(lane.availability(clock.now(), TAG), Availability::Closed);
-    assert_eq!(lane.concurrency(), 8);
+    run_on_lane(lane, &reqs, &cfg, &now, TAG).await
 }
 
 #[tokio::test]
 async fn a_run_that_takes_the_probe_itself_closes_the_breaker() {
     let clock = FakeClock::new();
     let lane = due_lane(&clock);
-    run(&lane, &clock, &["good"], false).await.unwrap();
+    run(&lane, &clock, &["good"]).await.unwrap();
     assert_eq!(lane.availability(clock.now(), TAG), Availability::Closed);
     assert_eq!(lane.concurrency(), 8);
 }
 
 #[tokio::test]
 async fn an_all_malformed_probe_leaves_the_lane_open_for_a_later_probe() {
-    for holds_probe in [false, true] {
+    for caller_took_it in [false, true] {
         let clock = FakeClock::new();
         let lane = due_lane(&clock);
-        if holds_probe {
+        if caller_took_it {
             assert!(lane.take_probe(clock.now()));
         }
-        run(&lane, &clock, &["bad", "bad"], holds_probe).await.unwrap();
+        run(&lane, &clock, &["bad", "bad"]).await.unwrap();
         assert_eq!(
             lane.availability(clock.now(), TAG),
             Availability::Open { until: Some(clock.now() + secs(60)) },
-            "holds_probe {holds_probe}"
+            "caller_took_it {caller_took_it}"
         );
         assert_eq!(lane.concurrency(), 4);
         clock.advance(secs(60));
@@ -171,7 +147,7 @@ async fn an_all_malformed_probe_leaves_the_lane_open_for_a_later_probe() {
 async fn a_probe_with_one_good_reply_closes_the_breaker() {
     let clock = FakeClock::new();
     let lane = due_lane(&clock);
-    run(&lane, &clock, &["good", "bad"], false).await.unwrap();
+    run(&lane, &clock, &["good", "bad"]).await.unwrap();
     assert_eq!(lane.availability(clock.now(), TAG), Availability::Closed);
 }
 

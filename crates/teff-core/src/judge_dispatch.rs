@@ -71,19 +71,8 @@ pub async fn run_on_lane(
     now: &dyn Fn() -> Instant,
     key_tag: &str,
 ) -> Result<LaneRun, LaneFailure> {
-    run_on_lane_holding(lane, reqs, cfg, now, key_tag, false).await
-}
-
-/// [`run_on_lane`] for a caller that says with `holds_probe` that it took the probe with `take_probe`.
-pub async fn run_on_lane_holding(
-    lane: &Lane,
-    reqs: &[JudgeRequest<'_>],
-    cfg: &DispatchCfg,
-    now: &dyn Fn() -> Instant,
-    key_tag: &str,
-    holds_probe: bool,
-) -> Result<LaneRun, LaneFailure> {
-    let probe = lane.take_probe(now()) || (holds_probe && lane.probing());
+    // The caller may have taken the probe already.
+    let probe = lane.take_probe(now()) || lane.probing();
     let mut answered = false;
     let mut malformed = false;
     let concurrency = lane.concurrency();
