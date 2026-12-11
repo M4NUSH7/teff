@@ -25,8 +25,11 @@ use tokio::sync::mpsc;
 use crate::transcript::Line;
 
 pub mod agents;
+pub mod alt;
 pub mod app;
 pub mod attach;
+pub mod block;
+pub mod blocks;
 pub mod complete;
 pub mod context_grid;
 pub mod focus;
@@ -417,7 +420,7 @@ impl<B: Backend> Screen<B> {
                 let (wrapped, starts) = view::wrap_at(&line.spans, width);
                 let indent = wrapped[left].iter().flat_map(|s| s.text.chars()).take_while(|c| *c == ' ').count();
                 let spans = view::rest_from(&line.spans, starts[left], indent);
-                kept.push(Line { kind: line.kind, spans, agent: line.agent });
+                kept.push(Line { kind: line.kind, spans, agent: line.agent, slot: line.slot });
                 left = 0;
             }
         }

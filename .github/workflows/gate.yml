@@ -1,0 +1,205 @@
+# Checks of one pushed branch ci/<name>: the lint and test commands listed in .ci/wave.json, tests split over shards, plus a Windows job when the file asks for it.
+# Each job writes results/<job>.tsv (command, first exit, final exit, seconds) and uploads it as the artifact gate-<job>; a red test command is re-run once.
+name: Gate
+on:
+  push:
+    branches: ['ci/**']
+permissions:
+  contents: read
+concurrency:
+  group: gate-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_TERM_COLOR: always
+jobs:
+  plan:
+    # Public repository only: a private mirror of this tree starts no job.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+      tests: ${{ steps.plan.outputs.tests }}
+      windows: ${{ steps.plan.outputs.windows }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Plan
+        id: plan
+        shell: bash
+        run: |
+          jq -e . .ci/wave.json > /dev/null
+          tests=$(jq '.tests | length' .ci/wave.json)
+          want=$(jq '.shards // 1' .ci/wave.json)
+          count=$want
+          if [ "$count" -gt "$tests" ]; then count=$tests; fi
+          if [ "$tests" -gt 0 ] && [ "$count" -lt 1 ]; then count=1; fi
+          matrix=$(jq -cn --argjson n "$count" '[range(0; $n)]')
+          windows=$(jq -r '.windows // false' .ci/wave.json)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          echo "tests=$tests" >> "$GITHUB_OUTPUT"
+          echo "windows=$windows" >> "$GITHUB_OUTPUT"
+          echo "tests=$tests shards=$count windows=$windows"
+  lint:
+    if: ${{ !github.event.repository.private }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      JOB: lint
+      RERUN: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The hosted Linux disk filled and the linker died: drop toolchains this job never uses.
+      - name: Free disk space
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+      # rustup reads rust-toolchain.toml and installs the pinned channel and components.
+      - name: Toolchain
+        shell: bash
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux
+      - name: Commands
+        shell: bash
+        run: |
+          jq -r '.lint[]' .ci/wave.json > cmds.txt
+          set +e
+          mkdir -p results
+          out="results/$JOB.tsv"; : > "$out"; bad=0; n=0
+          while IFS= read -r cmd; do
+            [ -n "$cmd" ] || continue
+            n=$((n + 1)); start=$(date +%s)
+            echo "::group::$cmd"
+            bash -c "$cmd" < /dev/null 2>&1 | tee "results/$JOB.$n.log"; first=${PIPESTATUS[0]}; final=$first
+            if [ "$first" -ne 0 ] && [ "$RERUN" = 1 ]; then
+              case "$cmd" in "cargo check "*|"cargo clippy "*) ;; *) bash -c "$cmd" < /dev/null 2>&1 | tee "results/$JOB.$n.rerun.log"; final=${PIPESTATUS[0]} ;; esac
+            fi
+            echo "::endgroup::"
+            printf '%s\t%s\t%s\t%s\n' "$cmd" "$first" "$final" "$(( $(date +%s) - start ))" >> "$out"
+            [ "$final" -eq 0 ] || bad=1
+          done < cmds.txt
+          cat "$out"
+          exit $bad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-lint
+          path: results/
+          if-no-files-found: warn
+  test:
+    if: ${{ !github.event.repository.private && needs.plan.outputs.tests != '0' }}
+    needs: plan
+    name: test (${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      JOB: test-${{ matrix.shard }}
+      RERUN: '1'
+      SHARD: ${{ matrix.shard }}
+      SHARDS: ${{ needs.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Free disk space
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+      - name: Toolchain
+        shell: bash
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux
+      - name: Commands
+        shell: bash
+        # A build command (test helpers such as example binaries) runs in every shard; the other commands are dealt out round-robin.
+        run: |
+          jq -r --argjson s "$SHARD" --argjson n "$SHARDS" '.tests | to_entries[] | select(.key % $n == $s or (.value | startswith("cargo build "))) | .value' .ci/wave.json > cmds.txt
+          set +e
+          mkdir -p results
+          out="results/$JOB.tsv"; : > "$out"; bad=0; n=0
+          while IFS= read -r cmd; do
+            [ -n "$cmd" ] || continue
+            n=$((n + 1)); start=$(date +%s)
+            echo "::group::$cmd"
+            bash -c "$cmd" < /dev/null 2>&1 | tee "results/$JOB.$n.log"; first=${PIPESTATUS[0]}; final=$first
+            if [ "$first" -ne 0 ] && [ "$RERUN" = 1 ]; then
+              case "$cmd" in "cargo check "*|"cargo clippy "*) ;; *) bash -c "$cmd" < /dev/null 2>&1 | tee "results/$JOB.$n.rerun.log"; final=${PIPESTATUS[0]} ;; esac
+            fi
+            echo "::endgroup::"
+            printf '%s\t%s\t%s\t%s\n' "$cmd" "$first" "$final" "$(( $(date +%s) - start ))" >> "$out"
+            [ "$final" -eq 0 ] || bad=1
+          done < cmds.txt
+          cat "$out"
+          exit $bad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-test-${{ matrix.shard }}
+          path: results/
+          if-no-files-found: warn
+  windows:
+    if: ${{ !github.event.repository.private && needs.plan.outputs.windows == 'true' }}
+    needs: plan
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      JOB: windows
+      RERUN: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The Windows runner's TEMP is an 8.3 short path; tests compare canonical long paths.
+      - name: Long temp path
+        shell: bash
+        run: |
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Toolchain
+        shell: bash
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows
+      - name: Commands
+        shell: bash
+        run: |
+          { echo 'cargo check --workspace --all-targets'; jq -r '.tests[]' .ci/wave.json; } > cmds.txt
+          set +e
+          mkdir -p results
+          out="results/$JOB.tsv"; : > "$out"; bad=0; n=0
+          while IFS= read -r cmd; do
+            [ -n "$cmd" ] || continue
+            n=$((n + 1)); start=$(date +%s)
+            echo "::group::$cmd"
+            bash -c "$cmd" < /dev/null 2>&1 | tee "results/$JOB.$n.log"; first=${PIPESTATUS[0]}; final=$first
+            if [ "$first" -ne 0 ] && [ "$RERUN" = 1 ]; then
+              case "$cmd" in "cargo check "*|"cargo clippy "*) ;; *) bash -c "$cmd" < /dev/null 2>&1 | tee "results/$JOB.$n.rerun.log"; final=${PIPESTATUS[0]} ;; esac
+            fi
+            echo "::endgroup::"
+            printf '%s\t%s\t%s\t%s\n' "$cmd" "$first" "$final" "$(( $(date +%s) - start ))" >> "$out"
+            [ "$final" -eq 0 ] || bad=1
+          done < cmds.txt
+          cat "$out"
+          exit $bad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-windows
+          path: results/
+          if-no-files-found: warn
