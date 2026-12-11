@@ -10,14 +10,15 @@ use teff_core::commands::{
 };
 use teff_core::config::TeffHome;
 use teff_core::engine::{CommandCx, EngineBuilder};
+use teff_core::judge_transport::Source;
 use teff_core::protocol::{Event, Menu, MenuAct, MenuPrompt, MenuSearch, TextKind};
 use teff_provider::keys::{self, DEFAULT_KEY, Secret, valid_name};
 use tokio::sync::mpsc::Sender;
 use tokio::sync::mpsc::error::TrySendError;
 
 use crate::cmd::doctor::{DoctorContext, default_checks};
-use crate::cmd::judge_consent::run_with;
-use crate::cmd::setup::SetupContext;
+use crate::cmd::judge_consent::{consent_sources, run_with};
+use crate::cmd::setup::{SetupContext, SetupError};
 use crate::provider_cmd::{
     AsStore, Ctx, Deps, DialogRow, FormatArg, Keychain, OsKeychain, ProviderCommand, Ui, add_key,
     add_section, check_text, checked, dialog_rows, env_key_var, execute, is_default,
@@ -276,14 +277,45 @@ fn tag_of(deps: &Deps<'_>, id: &str, name: &str) -> String {
         .map_or_else(|| "-".to_string(), |key| keys::tag(&Secret::new(key)))
 }
 
-/// After a key is added: the consent question of each decision source that has a key (Google, Jev),
-/// said in the transcript; the answer in the dialog is No, `teff setup` records a yes.
-fn ask_consent(ctx: &Ctx, deps: &Deps<'_>) {
-    let asked = SetupContext::new(ctx.home.clone(), None)
-        .and_then(|setup| run_with(&setup, &ctx.launch, deps.ui, deps.env, &AsStore(deps.keychain)));
+/// After a key for `id`: the consent question of the decision sources that have a key, only when `id` is one of them.
+fn ask_consent(ctx: &Ctx, deps: &Deps<'_>, id: &str) {
+    let asked = SetupContext::new(ctx.home.clone(), None).and_then(|setup| {
+        if !is_consent_source(&setup, &ctx.launch, deps, id)? {
+            return Ok(());
+        }
+        run_with(&setup, &ctx.launch, deps.ui, deps.env, &AsStore(deps.keychain))
+    });
     if let Err(e) = asked {
         deps.ui.warn(&format!("the consent question was skipped: {e}"));
     }
+}
+
+/// Whether `id` is the provider of a decision source that has a key (Google, or the one Jev carries).
+fn is_consent_source(
+    setup: &SetupContext,
+    launch: &std::path::Path,
+    deps: &Deps<'_>,
+    id: &str,
+) -> Result<bool, SetupError> {
+    let project = teff_store::project::discover(launch)?;
+    let library = teff_store::Library::open(&setup.home)?;
+    let (settings, _) = teff_core::config::load_with_sources(&setup.home, &project, &library, launch)?;
+    let registry = teff_provider::Registry::load(
+        &setup.home.cache(),
+        &teff_core::providers::provider_settings(&settings.config),
+    )
+    .map_err(|e| SetupError::Message(e.to_string()))?;
+    let store = AsStore(deps.keychain);
+    let has_key = |pid: &str| {
+        registry
+            .provider(pid)
+            .is_some_and(|entry| keys::lookup_with(pid, &entry.key_env, deps.env, &store).is_some())
+    };
+    let sources = consent_sources(&settings, &registry, &has_key);
+    Ok(sources.iter().any(|(source, provider)| match provider {
+        Some(found) => found == id,
+        None => *source == Source::Google && id == "google",
+    }))
 }
 
 /// A key name for `wanted`: empty means `default` for a provider with no key yet.
@@ -624,7 +656,7 @@ impl Provider {
                 let quiet = Deps { ui: &Mute, keychain: deps.keychain, env: deps.env };
                 let found = runtime.block_on(checked(ctx, &quiet, &id));
                 deps.ui.say(&check_text(&found, stored));
-                ask_consent(ctx, deps);
+                ask_consent(ctx, deps, &id);
                 Ok(())
             })
             .await
@@ -697,7 +729,7 @@ impl Provider {
                     ),
                     menu_key("esc", "cancel"),
                 ],
-                footer: Some("the key is stored in the OS keychain and checked".into()),
+                footer: Some("the key is stored in the OS keychain; the active key is checked".into()),
                 selected: Some(row),
                 ..Menu::default()
             },
@@ -734,7 +766,12 @@ impl Provider {
                 let quiet = Deps { ui: &Mute, keychain: deps.keychain, env: deps.env };
                 let found = runtime.block_on(checked(ctx, &quiet, &target));
                 deps.ui.say(&check_text(&found, true));
-                ask_consent(ctx, deps);
+                if deps.keychain.active(&target) != stored_name {
+                    deps.ui.say(&format!(
+                        "Key {stored_name} is not checked: it is not the active key; next: press enter on it to switch, then c to check"
+                    ));
+                }
+                ask_consent(ctx, deps, &target);
                 Ok(())
             })
             .await
@@ -944,6 +981,7 @@ mod tests {
 
     use super::*;
 
+    /// The default key of a provider is stored under its id, a named one under `id:name`; the first key is the default.
     #[derive(Default)]
     struct FakeKeychain(Mutex<BTreeMap<String, String>>);
 
@@ -962,6 +1000,29 @@ mod tests {
 
         fn delete(&self, provider: &str) -> Result<bool, String> {
             Ok(self.0.lock().unwrap().remove(provider).is_some())
+        }
+
+        fn names(&self, provider: &str) -> Vec<String> {
+            let keys = self.0.lock().unwrap();
+            let prefix = format!("{provider}:");
+            let default = keys.contains_key(provider).then(|| DEFAULT_KEY.to_string());
+            default
+                .into_iter()
+                .chain(keys.keys().filter_map(|k| k.strip_prefix(&prefix)).map(str::to_string))
+                .collect()
+        }
+
+        fn get_named(&self, provider: &str, name: &str) -> Option<String> {
+            let account = if name == DEFAULT_KEY { provider.to_string() } else { format!("{provider}:{name}") };
+            self.0.lock().unwrap().get(&account).cloned()
+        }
+
+        fn set_named(&self, provider: &str, name: &str, key: &Secret) -> Result<Stored, String> {
+            if name == DEFAULT_KEY || self.get(provider).is_none() {
+                return self.set(provider, key);
+            }
+            self.0.lock().unwrap().insert(format!("{provider}:{name}"), key.expose().into());
+            Ok(Stored::Keychain)
         }
     }
 
@@ -1555,6 +1616,65 @@ key_env = \"OPENROUTER_API_KEY\"
         assert_eq!(out.iter().filter(|l| **l == google).count(), 1, "{out:?}");
         assert!(!out.iter().any(|l| l.contains("Decisions on Jev")), "{out:?}");
         assert!(!format!("{keyed:?}").contains(key), "the key never reaches the front end");
+        s.finish().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn second_key_is_not_checked() {
+        let mut s = Session::new(&[]).await;
+        let opened = s.command("provider", "add mine http://127.0.0.2:1/v1 chat_completions").await;
+        let row = rows_of(menu_of(&opened, "provider-add"))[0].0.clone();
+        let first = lines(&s.menu("provider-add", &row, "enter", Some(LONG_KEY)).await);
+        assert_eq!(first.iter().filter(|l| l.starts_with("Check")).count(), 1, "the first key is checked: {first:?}");
+        let other = "sk-another-key-9876543210zyxwABCD";
+        s.command("provider", "edit mine").await;
+        let named = s.menu("provider-edit", "mine default", "k", Some("work")).await;
+        menu_of(&named, "provider-key");
+        let out = lines(&s.menu("provider-key", "mine work", "enter", Some(other)).await);
+        assert!(out.iter().any(|l| l.starts_with("Key work saved for mine")), "{out:?}");
+        let sentence = "Key work is not checked: it is not the active key; next: press enter on it to switch, then c to check";
+        assert!(out.iter().any(|l| l == sentence), "{out:?}");
+        assert_eq!(out.iter().filter(|l| l.starts_with("Check")).count(), 1, "the check ran once, on the active key: {out:?}");
+        assert_eq!(s.keychain.active("mine"), DEFAULT_KEY);
+        assert_eq!(s.keychain.get_named("mine", "work").as_deref(), Some(other));
+        s.finish().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn unrelated_key_asks_no_consent() {
+        use teff_core::judge_privacy::consent_text;
+
+        let mut s = Session::new(&[]).await;
+        // a Google key whose consent is not given
+        s.keychain.set("google", &Secret::new("fixture-google-key-0001")).unwrap();
+        let opened = s.command("provider", "add mine http://127.0.0.2:1/v1 chat_completions").await;
+        let row = rows_of(menu_of(&opened, "provider-add"))[0].0.clone();
+        let added = lines(&s.menu("provider-add", &row, "enter", Some(LONG_KEY)).await);
+        assert!(!added.iter().any(|l| l == &consent_text(Source::Google, None) || l.contains("Decisions on")), "{added:?}");
+        s.command("provider", "edit mine").await;
+        let named = s.menu("provider-edit", "mine default", "k", Some("work")).await;
+        menu_of(&named, "provider-key");
+        let keyed = lines(&s.menu("provider-key", "mine work", "enter", Some(LONG_KEY)).await);
+        assert!(keyed.iter().any(|l| l.starts_with("Key work saved for mine")), "{keyed:?}");
+        assert!(!keyed.iter().any(|l| l == &consent_text(Source::Google, None) || l.contains("Decisions on")), "{keyed:?}");
+        s.finish().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn google_key_asks_consent() {
+        use teff_core::judge_privacy::consent_text;
+
+        let mut s = Session::new(&[]).await;
+        let config = std::fs::read_to_string(s.home_file()).unwrap_or_default();
+        // the address is a closed loopback port, so the check after the key never leaves the machine
+        std::fs::write(s.home_file(), format!("{config}\n[providers.google]\nbase_url = \"http://127.0.0.2:1/v1\"\n")).unwrap();
+        s.command("provider", "edit google").await;
+        let named = s.menu("provider-edit", "google #none", "k", Some("")).await;
+        menu_of(&named, "provider-key");
+        let keyed = lines(&s.menu("provider-key", "google default", "enter", Some("fixture-google-key-0001")).await);
+        assert!(keyed.iter().any(|l| l.starts_with("Key default saved for google")), "{keyed:?}");
+        let google = consent_text(Source::Google, None);
+        assert_eq!(keyed.iter().filter(|l| **l == google).count(), 1, "{keyed:?}");
         s.finish().await;
     }
 }

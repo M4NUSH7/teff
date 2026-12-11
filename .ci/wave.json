@@ -5,7 +5,8 @@
   ],
   "tests": [
     "cargo build -p teff-core --examples",
-    "cargo test -p teff-core --lib --test 44_04a_source_router --test 44_20_report_path --no-fail-fast",
+    "cargo test -p teff-core --lib --test 44_04a_source_router --test 44_20_report_path --test 44_21_w4_review_fixes --no-fail-fast",
+    "cargo test -p teff-provider --lib --no-fail-fast",
     "cargo test -p teff --bins --no-fail-fast"
   ],
   "shards": 4,

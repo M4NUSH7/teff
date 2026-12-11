@@ -81,14 +81,24 @@ impl ReviewerJudge {
             // An answer that could not be read leaves the question unsure.
             Ok(Err(UtilityError::Invalid { .. })) => Ok(ReviewReply { decoded: Decoded::Unknown, model }),
             Ok(Err(UtilityError::NoModel { .. })) => Err(self.no_model()),
-            Ok(Err(UtilityError::Provider(e) | UtilityError::FailedOver { error: e, .. })) => Err(match e {
-                ProviderError::Auth => JudgeError::Auth,
-                ProviderError::RateLimited { .. } | ProviderError::QuotaExhausted { .. } => JudgeError::RateLimited,
-                ProviderError::Server { .. } => JudgeError::Server,
-                ProviderError::Network { detail } if detail == "timeout" => JudgeError::Timeout,
-                _ => JudgeError::Unavailable("connection"),
-            }),
+            Ok(Err(UtilityError::Provider(e))) => Err(judge_error(e)),
+            Ok(Err(UtilityError::FailedOver { error, notices })) => {
+                for notice in &notices {
+                    (self.warning)(notice);
+                }
+                Err(judge_error(error))
+            }
         }
+    }
+}
+
+fn judge_error(e: ProviderError) -> JudgeError {
+    match e {
+        ProviderError::Auth => JudgeError::Auth,
+        ProviderError::RateLimited { .. } | ProviderError::QuotaExhausted { .. } => JudgeError::RateLimited,
+        ProviderError::Server { .. } => JudgeError::Server,
+        ProviderError::Network { detail } if detail == "timeout" => JudgeError::Timeout,
+        _ => JudgeError::Unavailable("connection"),
     }
 }
 

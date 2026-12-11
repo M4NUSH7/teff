@@ -534,6 +534,15 @@ impl Inner {
                 self.warn_once(session, turn, hint);
                 mechanical()
             }
+            Err(UtilityError::FailedOver { notices, .. }) => {
+                for notice in notices {
+                    let mut fact = Fact::new(FactKind::Hook);
+                    fact.tool = Some("memory".into());
+                    fact.detail = Some(serde_json::json!({"notice": notice}));
+                    self.facts.record(session, turn, fact);
+                }
+                mechanical()
+            }
             Err(_) => mechanical(),
         }
     }

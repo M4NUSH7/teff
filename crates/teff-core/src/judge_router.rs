@@ -139,6 +139,8 @@ pub struct SourceRouter {
 struct Attempt {
     results: Vec<Result<JudgeReply, JudgeError>>,
     blocked: Vec<usize>,
+    /// Whether a request left for the source; a call answered from the cache sent none.
+    sent: bool,
 }
 
 fn source_of_lane(info: &LaneInfo) -> Source {
@@ -337,7 +339,7 @@ impl SourceRouter {
                 }
             }
         }
-        Ok(Attempt { results, blocked })
+        Ok(Attempt { results, blocked, sent: !sent.is_empty() })
     }
 
     /// Per item, the cached probabilities of every question, or `None` when any is missing.
@@ -416,27 +418,41 @@ impl SourceRouter {
         let order = self.order(reqs[0].use_);
         let mut last_error = JudgeError::Unavailable("no source");
         let mut failed = None;
+        let mut down: Vec<Source> = Vec::new();
         for (position, info) in order.iter().enumerate() {
             let source = source_of_lane(info);
             if matches!(info.lane.availability((self.cfg.now)(), &info.key_tag), Availability::Open { .. }) {
-                last_error = error_of_reason(&info.lane.last_reason().unwrap_or_default());
+                let reason = info.lane.last_reason().unwrap_or_default();
+                last_error = error_of_reason(&reason);
+                failed = Some((source, reason));
+                down.push(source);
                 continue;
             }
             match self.attempt(info, reqs).await {
                 Err(fail) => {
                     last_error = error_of_failure(&fail);
                     failed = Some((source, fail.reason));
+                    down.push(source);
                 }
                 Ok(mut attempt) => {
                     if !attempt.blocked.is_empty() {
                         let next = order.get(position + 1).copied();
                         self.retry_blocked(next, reqs, &attempt.blocked, &mut attempt.results).await;
                     }
-                    self.announce(source, failed);
+                    if attempt.sent {
+                        self.announce(source, failed);
+                    }
                     return attempt.results;
                 }
             }
         }
+        let mut state = self.lock();
+        for source in down {
+            if !state.unavailable.contains(&source) {
+                state.unavailable.push(source);
+            }
+        }
+        drop(state);
         reqs.iter().map(|_| Err(last_error)).collect()
     }
 }
