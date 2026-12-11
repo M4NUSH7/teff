@@ -74,11 +74,16 @@ pub async fn added_tests(root: &Path, base: &str) -> Vec<String> {
 }
 
 /// `try_added_tests` without the paths that were untracked when the session's milestone began.
-pub async fn added_tests_for(root: &Path, base: &str, session: &str) -> Result<Vec<String>, String> {
+pub async fn try_added_tests_for(root: &Path, base: &str, session: &str) -> Result<Vec<String>, String> {
     let before = super::verify::load_untracked(root, session).unwrap_or_default();
     let mut tests = try_added_tests(root, base).await?;
     tests.retain(|path| !before.contains(path));
     Ok(tests)
+}
+
+/// `try_added_tests_for` with an empty list on a git error.
+pub async fn added_tests_for(root: &Path, base: &str, session: &str) -> Vec<String> {
+    try_added_tests_for(root, base, session).await.unwrap_or_default()
 }
 
 // [SOT:kernel:revert] Runs the first test command of the milestone on a detached worktree of `base` holding only the added tests.

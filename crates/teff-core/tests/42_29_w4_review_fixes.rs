@@ -15,7 +15,7 @@ use futures_util::future::BoxFuture;
 use loop_common::{Env, finish, run_turn, started};
 use serde_json::{Value, json};
 use teff_core::engine::{EngineError, Pipeline, Turn};
-use teff_core::kernel::revert::added_tests_for;
+use teff_core::kernel::revert::try_added_tests_for;
 use teff_core::kernel::types::{Finding, KernelState, Milestone, PauseReason, Severity, Size, VerifyOutcome};
 use teff_core::kernel::verify::run as verify_run;
 use teff_core::models::Models;
@@ -145,7 +145,7 @@ async fn renamed_file_finding_stays_open() {
 async fn added_tests_for_reports_a_git_error() {
     let env = Env::new();
     repo(&env.root);
-    let got = added_tests_for(&env.root, MISSING, "s1").await;
+    let got = try_added_tests_for(&env.root, MISSING, "s1").await;
     let Err(why) = got else { panic!("expected Err, got {got:?}") };
     assert!(why.starts_with("git status failed: "), "{why}");
 }
