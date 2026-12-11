@@ -27,7 +27,7 @@ pub use agents_cmd::AgentsCommand;
 pub use leases::Leases;
 pub(crate) use manager::inbox_text;
 pub use manager::{Manager, Pending, SpawnCx, WaitGuard};
-pub(crate) use runner::{Ledger, run_declared};
+pub(crate) use runner::{Ledger, run_declared, run_declared_at};
 pub use runner::SubagentRunner;
 pub use spawn_tool::SpawnTools;
 

@@ -87,12 +87,17 @@ impl WindowStore {
 
 /// The window the agent loop computes context use against (seam S5); the catalogue's while the kernel is off.
 pub fn effective_for(shared: &Shared, key: &ModelKey, entry: &ModelEntry) -> u64 {
+    effective_for_context(shared, key, entry.context)
+}
+
+/// `effective_for` from a catalogue window alone; 0 is an unknown window.
+pub fn effective_for_context(shared: &Shared, key: &ModelKey, context: u64) -> u64 {
     let kernel = &shared.settings.workflow.kernel;
     if !kernel.enabled {
-        return entry.context;
+        return context;
     }
     let learned = cache_dir(shared).and_then(|cache| WindowStore::open(&cache).0.get(key));
-    effective_window(entry.context, learned, kernel.window_assumed)
+    effective_window(context, learned, kernel.window_assumed)
 }
 
 /// The cache folder `windows.json` lives in.
