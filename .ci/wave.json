@@ -1,0 +1,14 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings -D clippy::todo -D clippy::unimplemented"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo test -p teff-core --lib --test 42_02c_kernel_driver --test 42_09_boundary_scheduler --test 42_12_context_too_long_recovery --test 42_13_keepalive_idle --test 42_16a_parallel_read_tools --test 42_22_loop_guard_wiring --test 42_23_stale_lease --no-fail-fast",
+    "cargo test -p teff-store --lib --test db --no-fail-fast",
+    "cargo test -p teff --test 42_14_run_resume --no-fail-fast"
+  ],
+  "shards": 4,
+  "windows": false
+}

@@ -351,7 +351,7 @@ impl ContextSource for JudgeContextSource {
         );
         let context = build(
             &inputs,
-            self.settings.config.local.judge_context_tokens as usize,
+            self.settings.config.judge.context_tokens as usize,
             &crate::tokens::count,
             &secrets,
         );

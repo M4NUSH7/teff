@@ -10,7 +10,6 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::transcript::{Lang, Style, Tok};
 use crate::tui::highlight;
 
-#[derive(Clone, Debug)]
 pub struct DiffInput {
     pub path: String,
     pub old: String,

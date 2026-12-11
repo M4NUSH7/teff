@@ -460,10 +460,6 @@ fn colours_are_named_in_the_theme_file_only() {
             theme_seen = true;
             continue;
         }
-        // The exit printer encodes every colour as SGR, so it names them all.
-        if name.ends_with("alt.rs") {
-            continue;
-        }
         assert!(!body.contains(colour.as_str()), "{colour} in {name}");
     }
     assert!(theme_seen);

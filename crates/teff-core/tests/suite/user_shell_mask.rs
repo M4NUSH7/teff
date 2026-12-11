@@ -23,7 +23,7 @@ fn lines_cmd(n: usize) -> String {
 
 fn config(env: &Env, extra: &str) {
     std::fs::create_dir_all(env.home()).unwrap();
-    std::fs::write(env.home().join("config.toml"), format!("[local]\n[plan]\nenforce = false\n{extra}")).unwrap();
+    std::fs::write(env.home().join("config.toml"), format!("[plan]\nenforce = false\n{extra}")).unwrap();
 }
 
 fn opened(env: &Env, replies: usize) -> (FrontEnd, teff_core::session::SessionHandle, ScriptedProvider) {

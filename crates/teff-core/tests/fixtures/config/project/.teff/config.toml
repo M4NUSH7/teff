@@ -6,9 +6,9 @@ output_style = "efficient"
 [subagents]
 max = 2
 
-[local]
-judge_timeout_ms = 6000
-judge_cooldown_s = 90
+[judge]
+timeout_ms = 6000
+cooldown_s = 90
 
 [routing.difficulty]
 files = 0.5

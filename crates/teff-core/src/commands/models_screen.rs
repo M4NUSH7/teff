@@ -473,7 +473,7 @@ impl Screen {
             Ok(s) => s,
             Err(e) => return complain(cx, &e),
         };
-        let local = &settings.config.local;
+        let judge = &settings.config.judge;
         let choice_row = |key: &str, name: &str, now: &str, prompt: &str, choices: &[&str]| {
             let mut row = menu_row(key, vec![name.to_string(), now.to_string()]);
             row.prompt = Some(MenuPrompt {
@@ -487,22 +487,22 @@ impl Screen {
         let yes = |on: bool, a: &'static str, b: &'static str| if on { a } else { b };
         let in_use = source_label(cx, &settings).unwrap_or_else(|| "none in use".into());
         let rows = vec![
-            choice_row("mode", "Mode", local.judge.as_str(), "Decision mode", &["auto", "remote", "off"]),
+            choice_row("mode", "Mode", judge.mode.as_str(), "Decision mode", &["auto", "remote", "off"]),
             choice_row(
                 "consent",
                 "Consent",
-                yes(local.judge_remote_ok, "yes", "no"),
+                yes(judge.any_consent(), "yes", "no"),
                 "Decision questions may leave this machine",
                 &["yes", "no"],
             ),
             choice_row(
                 "cascade",
                 "Reviewer cascade",
-                yes(local.judge_cascade, "on", "off"),
+                yes(judge.cascade, "on", "off"),
                 "Reviewer cascade",
                 &["on", "off"],
             ),
-            menu_row("source", vec!["Source".into(), format!("{} ({in_use})", local.judge_source)]),
+            menu_row("source", vec!["Source".into(), format!("{} ({in_use})", judge.jev_gateway)]),
         ];
         open_menu(
             cx,
@@ -531,36 +531,37 @@ impl Screen {
                 let command = cx.get::<Registry>().and_then(|r| r.find("providers-decisions"));
                 match command {
                     Some(command) => command.run("", cx).await,
-                    None => say(cx, "Choose the source with: teff config local.judge_source <id>"),
+                    None => say(cx, "Choose the source with: teff config judge.jev_gateway <id>"),
                 }
             }
             ("enter", Some(row @ ("mode" | "consent" | "cascade"))) => {
                 let Some(input) = act.input.as_deref().map(str::trim) else { return };
-                let (key, value, sentence) = match (row, input) {
+                let (keys, value, sentence): (&[&str], &str, String) = match (row, input) {
                     ("mode", v @ ("auto" | "remote" | "off")) => (
-                        "local.judge",
+                        &["judge.mode"],
                         v,
                         confirm::set("Decision mode", v, Scope::User),
                     ),
                     ("consent", "yes") => (
-                        "local.judge_remote_ok",
+                        &["judge.consent.google", "judge.consent.jev"],
                         "true",
                         format!("Decision questions may now leave this machine ({})", confirm::scope_phrase(Scope::User)),
                     ),
                     ("consent", "no") => (
-                        "local.judge_remote_ok",
+                        &["judge.consent.google", "judge.consent.jev"],
                         "false",
                         format!("Decision questions no longer leave this machine ({})", confirm::scope_phrase(Scope::User)),
                     ),
                     ("cascade", v @ ("on" | "off")) => (
-                        "local.judge_cascade",
+                        &["judge.cascade"],
                         if v == "on" { "true" } else { "false" },
                         format!("Turned the reviewer cascade {v} ({})", confirm::scope_phrase(Scope::User)),
                     ),
                     _ => return complain(cx, &format!("`{input}` is not one of the choices for {row}")),
                 };
-                match config::set(&self.home, cx.project(), key, value, Target::Global) {
-                    Ok(_) => {
+                let written = keys.iter().try_for_each(|key| config::set(&self.home, cx.project(), key, value, Target::Global).map(drop));
+                match written {
+                    Ok(()) => {
                         say(cx, &sentence);
                         applied(cx);
                     }
@@ -612,17 +613,17 @@ fn source_label(cx: &CommandCx<'_>, settings: &Settings) -> Option<String> {
 
 /// The Decision row: `Decision`, the mode and where it comes from, consent and the cascade.
 fn decision_cells(cx: &CommandCx<'_>, settings: &Settings, reviewer: Option<&str>) -> Vec<String> {
-    let local = &settings.config.local;
+    let judge = &settings.config.judge;
     let source = source_label(cx, settings);
-    let consent = local.judge_remote_ok;
-    let cascade = if local.judge_cascade {
+    let consent = judge.any_consent();
+    let cascade = if judge.cascade {
         format!("reviewer: {}", reviewer.unwrap_or("none"))
     } else {
         "reviewer: off".to_string()
     };
     let detail = format!("consent: {}; {cascade}", if consent { "yes" } else { "not given" });
     let name = || "Decision".to_string();
-    if local.judge.as_str() == "off" {
+    if judge.mode.as_str() == "off" {
         return vec![name(), "off".into(), detail];
     }
     if source.is_none() && !consent {

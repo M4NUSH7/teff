@@ -18,7 +18,7 @@ fn setup(home: &Path) {
     std::fs::create_dir_all(home).unwrap();
     std::fs::write(
         home.join("config.toml"),
-        "[local]\n[plan]\nenforce=false\n[permissions]\nmode='manual'\nask=[]\nallow=['spawn(*)','read(*)','search(*)','echo(*)','message(*)']\n",
+        "[plan]\nenforce=false\n[permissions]\nmode='manual'\nask=[]\nallow=['spawn(*)','read(*)','search(*)','echo(*)','message(*)']\n",
     )
     .unwrap();
 }

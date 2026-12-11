@@ -293,7 +293,7 @@ impl DecisionSource {
         let Some(chosen) = probed.chosen().cloned() else {
             return say(cx, &format!("Not saved: {}", probed.reason()));
         };
-        if let Err(e) = self.write("local.judge_source", id) {
+        if let Err(e) = self.write("judge.jev_gateway", id) {
             return complain(cx, &format!("Not saved: {e}"));
         }
         applied(cx);
@@ -312,7 +312,7 @@ impl DecisionSource {
 
     /// `a` and `/providers-decisions auto`.
     async fn use_auto(&self, cx: &mut CommandCx<'_>) {
-        if let Err(e) = self.write("local.judge_source", "auto") {
+        if let Err(e) = self.write("judge.jev_gateway", "auto") {
             return complain(cx, &format!("Not saved: {e}"));
         }
         applied(cx);
@@ -380,8 +380,8 @@ impl DecisionSource {
                 menu_row(id, vec![label(id, entry), key_cell, state_cell])
             })
             .collect();
-        let footer = if !settings.config.local.judge_remote_ok {
-            "cards stay on this machine; to allow remote decisions run: teff config local.judge_remote_ok true"
+        let footer = if !settings.config.judge.any_consent() {
+            "no source has your consent; to allow one run: teff config judge.consent.google true (or judge.consent.jev true)"
                 .to_string()
         } else if explicit {
             "in use: set in roles.judge".to_string()
@@ -831,9 +831,9 @@ mod tests {
         assert_eq!(rows[1].1, ["Vercel AI Gateway", "none", "no key"]);
         assert_eq!(rows[2].1, ["TypeSafe", "none", "no key"]);
         let footer = footer_of(menu);
-        assert!(footer.contains("cards stay on this machine"), "{footer}");
+        assert!(footer.contains("no source has your consent"), "{footer}");
         assert!(
-            footer.contains("teff config local.judge_remote_ok true"),
+            footer.contains("teff config judge.consent.google true"),
             "{footer}"
         );
         assert!(
@@ -850,11 +850,22 @@ mod tests {
         );
         assert_eq!(rows_of(menu_of(&probed))[0].1[2], "in use");
         assert_eq!(s.in_use().as_deref(), Some("openrouter/typesafe/jev-1.14"));
-        std::fs::write(s.config_file(), "[local]\njudge_remote_ok=true\n").unwrap();
+        std::fs::write(s.config_file(), "[judge.consent]\ngoogle=true\n").unwrap();
         let again = s.command("").await;
         assert_eq!(
             footer_of(menu_of(&again)),
             "in use: openrouter/typesafe/jev-1.14"
+        );
+        s.finish().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn decisions_footer_names_the_new_keys() {
+        let mut s = Session::new(&[], 200).await;
+        let opened = s.command("").await;
+        assert_eq!(
+            footer_of(menu_of(&opened)),
+            "no source has your consent; to allow one run: teff config judge.consent.google true (or judge.consent.jev true)"
         );
         s.finish().await;
     }
@@ -926,7 +937,7 @@ mod tests {
         s.command("").await;
         let out = s.menu("typesafe", "enter", None).await;
         assert!(lines(&out).contains(&"Not saved: auth".to_string()), "{:?}", lines(&out));
-        assert!(!s.config().contains("judge_source"), "{}", s.config());
+        assert!(!s.config().contains("jev_gateway"), "{}", s.config());
         assert!(s.in_use().is_none());
         s.finish().await;
     }
@@ -942,14 +953,14 @@ mod tests {
             lines(&out)
         );
         assert!(
-            s.config().contains("judge_source = \"typesafe\""),
+            s.config().contains("jev_gateway = \"typesafe\""),
             "{}",
             s.config()
         );
         assert_eq!(s.in_use().as_deref(), Some("typesafe/jev-latest"));
         let auto = s.menu("typesafe", "a", None).await;
         assert!(
-            s.config().contains("judge_source = \"auto\""),
+            s.config().contains("jev_gateway = \"auto\""),
             "{}",
             s.config()
         );
@@ -973,16 +984,16 @@ mod tests {
         assert!(s.requests().is_empty());
         let no_key = s.command("vercel").await;
         assert!(lines(&no_key).contains(&"Not saved: no key".to_string()));
-        assert!(!s.config().contains("judge_source"));
+        assert!(!s.config().contains("jev_gateway"));
         let good = s.command("typesafe").await;
         assert!(lines(&good).contains(&"Decisions now come from typesafe/jev-latest (saved to user config)".to_string()));
-        assert!(s.config().contains("judge_source = \"typesafe\""));
+        assert!(s.config().contains("jev_gateway = \"typesafe\""));
         s.status.store(401, Ordering::SeqCst);
         let failing = s.command("typesafe").await;
         assert!(lines(&failing).contains(&"Not saved: auth".to_string()));
         let auto = s.command("auto").await;
         assert!(
-            s.config().contains("judge_source = \"auto\""),
+            s.config().contains("jev_gateway = \"auto\""),
             "{:?}",
             lines(&auto)
         );
