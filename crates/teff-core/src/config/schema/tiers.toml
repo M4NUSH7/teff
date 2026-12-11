@@ -93,6 +93,13 @@ why = "Raise it if the screen flickers while you drag the window; lower it for a
 example = 'general.resize_settle_ms = 150'
 
 [[key]]
+path = "general.screen"
+tier = "advanced"
+help = "Run on the full-frame screen or keep the inline one"
+why = "Choose inline if you want the terminal's own scrollback, selection and search while teff runs."
+example = 'general.screen = "inline"'
+
+[[key]]
 path = "index.enabled"
 tier = "advanced"
 help = "Index the project's symbols and calls for code lookups"
