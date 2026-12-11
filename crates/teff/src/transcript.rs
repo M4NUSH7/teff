@@ -16,6 +16,13 @@ use crate::tui::{
 };
 use teff_core::protocol::ContextCategory;
 
+use crate::tui::block::SinkRef;
+
+pub mod diff_blocks;
+pub mod intro_blocks;
+pub mod md_blocks;
+pub mod shell_blocks;
+
 /// The code grammars with colouring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Lang {
@@ -209,6 +216,8 @@ pub struct Line {
     /// An agent message row: its first this-many columns are the orb gutter, the text after
     /// them sits on the `msg.agent.bg` shade (ADR 0008 A.3).
     pub agent: Option<usize>,
+    /// A marker for a block held by the builder's sink; `None` on every ordinary line.
+    pub slot: Option<u32>,
 }
 
 impl Line {
@@ -217,6 +226,7 @@ impl Line {
             kind,
             spans,
             agent: None,
+            slot: None,
         }
     }
 
@@ -542,6 +552,8 @@ pub struct Builder {
     messages: HashMap<i64, MessageInfo>,
     user_replies: HashSet<i64>,
     override_available: bool,
+    /// Block mode (the full-frame screen): finished blocks go here and lines stand in for them.
+    sink: Option<SinkRef>,
 }
 
 /// Columns a diff is laid out for until the front end says otherwise.
@@ -592,7 +604,25 @@ impl Builder {
             messages: HashMap::new(),
             user_replies: HashSet::new(),
             override_available: false,
+            sink: None,
         }
+    }
+
+    /// Turns block mode on and returns the sink the front end drains.
+    #[allow(dead_code, reason = "called by the full-screen loop (43-04)")]
+    pub fn enable_sink(&mut self) -> SinkRef {
+        self.sink.get_or_insert_with(SinkRef::default).clone()
+    }
+
+    /// The sink of block mode; call `enable_sink` first.
+    #[allow(dead_code, reason = "called by the full-screen loop (43-04)")]
+    pub fn sink(&self) -> SinkRef {
+        self.sink.clone().expect("enable_sink first")
+    }
+
+    /// Whether block mode is on.
+    pub fn has_sink(&self) -> bool {
+        self.sink.is_some()
     }
 
     /// What `agent` has shown so far, as the session would have drawn it (at most 2,000 lines).
@@ -804,6 +834,9 @@ impl Builder {
     /// A diff laid out for the current width; a clipped one is held for the front end to
     /// host when `host` is set.
     fn diff_block(&mut self, input: &DiffInput, host: bool) -> Vec<Line> {
+        if self.sink.is_some() {
+            return self.diff_slot(input);
+        }
         let view = DiffView::new(input, self.width);
         if host && view.clipped() {
             self.diff = Some(view);
@@ -971,6 +1004,7 @@ impl Builder {
                 vec![status_line(&pre, &body, LineKind::Status)]
             }
             Event::Text { kind, text, done } => self.text(*kind, text, *done),
+            Event::ContextReport { report } if self.sink.is_some() => self.context_slot(report),
             Event::ContextReport { report } => context_grid::lines(report, self.width),
             Event::Error { message } => vec![error_line(message)],
             Event::Denied { action, reason } => {
@@ -1133,6 +1167,13 @@ impl Builder {
 
     fn text(&mut self, kind: TextKind, text: &str, done: bool) -> Vec<Line> {
         let i = text_index(kind);
+        if self.sink.is_some() {
+            match kind {
+                TextKind::Finding | TextKind::Question => return self.md_text(kind, text, done),
+                TextKind::Shell | TextKind::ShellMasked | TextKind::Section => return self.shell_text(kind, text, done),
+                TextKind::Error | TextKind::Reasoning => {}
+            }
+        }
         if i < 2 {
             self.last = if done { None } else { Some(i) };
             let width = self.width.saturating_sub(self.text_indent);

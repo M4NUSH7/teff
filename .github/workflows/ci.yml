@@ -57,7 +57,7 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.os }}
+          shared-key: ${{ matrix.os }}
       - name: Lint
         shell: bash
         # --keep-going: one run lists the lint errors of every target, not only the first that fails.
