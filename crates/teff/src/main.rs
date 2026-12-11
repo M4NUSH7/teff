@@ -150,8 +150,12 @@ enum Command {
         /// Attach an image file (png, jpeg, gif or webp); repeatable
         #[arg(long = "image", value_name = "PATH")]
         images: Vec<PathBuf>,
+        /// Continue the project's latest unfinished kernel run; takes no prompt
+        #[arg(long)]
+        resume: bool,
         /// What to do
-        prompt: String,
+        #[arg(required_unless_present = "resume")]
+        prompt: Option<String>,
     },
     /// Reopen the project's latest session, or the one with this id
     Resume {
@@ -305,11 +309,16 @@ fn main() -> ExitCode {
         Some(Command::InitTeff { yes }) => cmd::init_teff::run(yes),
         Some(Command::Bench { fixtures, live, list_arms, yes, runs, allow_unpriced, arms, dry_run, max_tasks, resume, harness }) =>
             cmd::bench::run(cmd::bench::LiveArgs { fixtures, live, list_arms, yes, runs, allow_unpriced, arms, dry_run, max_tasks, resume, harness }),
-        Some(Command::Run { images, prompt }) => match launch_dir() {
-            Ok(dir) => match headless::prepare(&images, &prompt) {
+        Some(Command::Run { resume: true, prompt: Some(_), .. }) => {
+            eprintln!("error  --resume takes no prompt");
+            ExitCode::from(2)
+        }
+        Some(Command::Run { images, resume, prompt }) => match launch_dir() {
+            // Only `--resume` gets here without a prompt.
+            Ok(dir) => match headless::prepare(&images, prompt.as_deref().unwrap_or(teff_core::kernel::resume::RESUME_PROMPT)) {
                 Ok((prompt, images)) => ExitCode::from({
                     cmd::skills::warn_untrusted(&dir);
-                    u8::try_from(block_on(launch::headless(&dir, prompt, images, yolo))).unwrap_or(1)
+                    u8::try_from(block_on(launch::headless(&dir, prompt, images, yolo, resume))).unwrap_or(1)
                 }),
                 Err(e) => {
                     eprintln!("error  {e}");
