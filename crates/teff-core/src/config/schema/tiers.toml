@@ -625,6 +625,13 @@ why = "Set it to your formatter, check or notification script."
 example = 'hooks.run = "cargo fmt"'
 
 [[key]]
+path = "hooks.agent"
+tier = "advanced"
+help = "The agent the hook starts instead of a command"
+why = "Set it to run an agent at a turn end, checkpoint, compaction or session end."
+example = 'hooks.agent = "scribe"'
+
+[[key]]
 path = "hooks.timeout_ms"
 tier = "file"
 help = "How long the hook may take before it is stopped"
@@ -636,41 +643,6 @@ path = "hooks.fail_closed"
 tier = "advanced"
 help = "Block the action when the hook itself fails"
 why = "Turn it on when the hook is a safety check that must not be skipped."
-example = 'hooks.fail_closed = true'
-
-[[key]]
-path = "workflow.hooks.event"
-tier = "advanced"
-help = "The moment at which this workflow's command runs"
-why = "Pick the step the whole team should react to."
-example = 'hooks.event = "post_tool"'
-
-[[key]]
-path = "workflow.hooks.match"
-tier = "advanced"
-help = "Limits this workflow hook to certain tools or commands"
-why = "Set it so the shared hook fires only where it matters."
-example = 'hooks.match = "edit(*)"'
-
-[[key]]
-path = "workflow.hooks.run"
-tier = "advanced"
-help = "Command this workflow hook executes"
-why = "Set it to a script that everyone using the workflow should run."
-example = 'hooks.run = "cargo fmt --check"'
-
-[[key]]
-path = "workflow.hooks.timeout_ms"
-tier = "file"
-help = "Time limit for this workflow hook"
-why = "Raise it if the shared script is slow on some machines."
-example = 'hooks.timeout_ms = 20000'
-
-[[key]]
-path = "workflow.hooks.fail_closed"
-tier = "advanced"
-help = "Refuse the action if this workflow hook crashes or times out"
-why = "Turn it on for checks the project cannot do without."
 example = 'hooks.fail_closed = true'
 
 [[key]]

@@ -296,7 +296,7 @@ impl DecisionsClient {
                 200 => {}
                 _ => {
                     return Err(ProviderError::BadRequest {
-                        message: "decisions request refused".into(),
+                        message: "decisions request refused; next: check the judge model and base URL in the provider settings, then retry".into(),
                     });
                 }
             }
