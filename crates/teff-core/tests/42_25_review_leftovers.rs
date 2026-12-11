@@ -141,10 +141,10 @@ fn status_notes(events: &[Event], key: &str) -> Vec<String> {
 // ---------------------------------------------------------------------------------------
 // Behaviour 1: a `changed_since` error is a pause, never a silent skip.
 
-/// `git ls-files --others` (the second half of `changed_since`) opens `.git/info/exclude` and `git diff` never does; with that file a FIFO, `ls-files` waits there and a thread kills it, so `changed_since` fails after the diff succeeded.
+/// With `.git/info/exclude` a FIFO, both `git diff` and `git ls-files` (the second half of `changed_since`) wait in its open; a thread lets the diff read it empty and kills `ls-files`, so `changed_since` fails after the diff succeeded. Linux only: it reads the kernel wait channel.
 #[tokio::test]
 async fn changed_since_error_pauses() {
-    if !cfg!(unix) {
+    if !cfg!(target_os = "linux") {
         return;
     }
     let env = Env::new();
@@ -158,14 +158,19 @@ async fn changed_since_error_pauses() {
             let _ = std::fs::remove_file(&exclude);
             let made = Command::new("mkfifo").arg(&exclude).status().expect("mkfifo runs");
             assert!(made.success(), "mkfifo failed");
-            let tag = env_tag(&root);
+            let (tag, fifo) = (env_tag(&root), exclude.clone());
             std::thread::spawn(move || {
-                // Kill the blocked `ls-files` of this test's repository (its temp folder name is unique); bounded at 10 s.
+                // Processes of this test's repository only (its temp folder name is unique); bounded at about 10 s.
                 let started = std::time::Instant::now();
                 let mut shown = false;
                 for _ in 0..1000 {
                     let listing = Command::new("ps").args(["-eo", "pid=,wchan:32=,args="]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
-                    let pid = listing.lines().map(str::trim).find(|l| l.contains("ls-files") && l.contains(&tag)).and_then(|l| l.split_whitespace().next().map(str::to_string));
+                    let ours: Vec<&str> = listing.lines().map(str::trim).filter(|l| l.contains(&tag)).collect();
+                    // A diff waiting in the FIFO open gets a writer that closes at once: it reads an empty exclude file.
+                    if ours.iter().any(|l| l.contains(" diff ") && l.contains("wait_for_partner")) {
+                        drop(std::fs::OpenOptions::new().write(true).open(&fifo).expect("the FIFO opens for the waiting diff"));
+                    }
+                    let pid = ours.iter().find(|l| l.contains(" ls-files ")).and_then(|l| l.split_whitespace().next().map(str::to_string));
                     if let Some(pid) = pid {
                         let killed = Command::new("kill").args(["-9", &pid]).status();
                         eprintln!("diag: killed {pid} after {:?}: {killed:?}", started.elapsed());
