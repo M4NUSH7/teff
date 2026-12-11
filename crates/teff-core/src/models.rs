@@ -171,6 +171,8 @@ pub type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
 struct Inner {
     fallbacks: HashMap<Role, Fallback>,
     providers: HashMap<ModelKey, Arc<dyn Provider>>,
+    /// The vault key name each connected provider was built with; none without a vault.
+    used_keys: HashMap<ModelKey, String>,
     overrides: HashMap<Role, ModelKey>,
     efforts: HashMap<Role, Effort>,
     /// One chain per agent entry that sets its own `models`, by agent name.
@@ -301,7 +303,11 @@ impl RoleModels {
         if vault.set_active(&key.provider, &name).is_err() {
             return false;
         }
-        self.lock().providers.retain(|k, _| k.provider != key.provider);
+        {
+            let mut inner = self.lock();
+            inner.providers.retain(|k, _| k.provider != key.provider);
+            inner.used_keys.retain(|k, _| k.provider != key.provider);
+        }
         let text = format!(
             "keys: {} switched to key {name} ({}) after a rate limit; a key on another account bills that account",
             key.provider,
@@ -425,6 +431,9 @@ impl RoleModels {
         let provider = (self.connect)(entry, &model, secret)
             .map_err(|e| no_model(format!("cannot connect to {key}: {e}")))?;
         inner.providers.insert(key.clone(), provider.clone());
+        if let Some(vault) = &self.vault {
+            inner.used_keys.insert(key.clone(), vault.active(&key.provider));
+        }
         Ok((provider, model))
     }
 
@@ -509,6 +518,20 @@ impl Models for RoleModels {
         }
     }
 
+    fn key_in_use(&self, key: &ModelKey) -> Option<String> {
+        self.lock().used_keys.get(key).cloned()
+    }
+
+    fn report_used(&self, key: &ModelKey, used: Option<&str>, err: &ProviderError) {
+        // A request that used a key other than the active one has nothing to switch away from.
+        if let (Some(used), Some(vault)) = (used, &self.vault)
+            && used != vault.active(&key.provider)
+        {
+            return;
+        }
+        self.report(key, err)
+    }
+
     fn take_notices(&self) -> Vec<String> {
         std::mem::take(&mut *self.notices.lock().unwrap_or_else(|p| p.into_inner()))
     }
@@ -567,6 +590,7 @@ impl Models for RoleModels {
         // Connections are cheap to rebuild on the next pick, and only a new one sees a key
         // that `/provider` changed or cleared.
         inner.providers.clear();
+        inner.used_keys.clear();
         *self.registry.write().unwrap_or_else(|p| p.into_inner()) = Arc::new(registry);
         *self.settings.write().unwrap_or_else(|p| p.into_inner()) = settings;
     }

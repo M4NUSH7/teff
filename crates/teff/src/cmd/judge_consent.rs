@@ -1,8 +1,11 @@
 use std::path::Path;
 
 use teff_core::config;
+use teff_core::judge_privacy::consent_text;
 use teff_core::judge_transport::Source;
-use teff_provider::keys::{KeyStore, OsVault};
+use teff_provider::decisions::DecisionsData;
+use teff_provider::keys::{self, KeyStore, OsVault};
+use teff_provider::provider::is_decisions;
 
 use crate::cmd::setup::{Result, SetupContext, SetupError, SetupStep};
 use crate::provider_cmd::{Terminal, Ui};
@@ -21,133 +24,95 @@ impl SetupStep for StepJudgeConsent {
 }
 
 /// The decision sources that have a key, in the order Google, Jev; Jev carries the provider id it was found by.
-#[allow(dead_code)] // stub: the setup consent question calls it
 pub(crate) fn consent_sources(
-    _settings: &config::Settings,
-    _registry: &teff_provider::Registry,
-    _has_key: &dyn Fn(&str) -> bool,
+    settings: &config::Settings,
+    registry: &teff_provider::Registry,
+    has_key: &dyn Fn(&str) -> bool,
 ) -> Vec<(Source, Option<String>)> {
-    unimplemented!()
+    let keyed = |id: &str| registry.provider(id).is_some() && has_key(id);
+    let mut out = Vec::new();
+    if keyed("google") {
+        out.push((Source::Google, None));
+    }
+    let explicit = settings
+        .workflow
+        .judge_models()
+        .first()
+        .map(|model| model.provider.clone())
+        .filter(|provider| provider != "google");
+    let table = DecisionsData::default();
+    let jev = explicit
+        .or_else(|| {
+            let mut listed = table.sources.iter().map(|s| s.provider.as_str());
+            listed.find(|id| keyed(id)).map(str::to_string)
+        })
+        .or_else(|| {
+            registry
+                .providers()
+                .find(|entry| is_decisions(entry) && has_key(&entry.id))
+                .map(|entry| entry.id.clone())
+        });
+    if let Some(provider) = jev {
+        out.push((Source::Jev, Some(provider)));
+    }
+    out
+}
+
+/// `OpenRouter`, `Vercel AI Gateway`, `TypeSafe`, else the provider's own name.
+fn gateway_name(id: &str, registry: &teff_provider::Registry) -> String {
+    match id {
+        "openrouter" => "OpenRouter".into(),
+        "vercel" => "Vercel AI Gateway".into(),
+        "typesafe" => "TypeSafe".into(),
+        _ => registry
+            .provider(id)
+            .map_or_else(|| id.to_string(), |entry| entry.name.clone()),
+    }
 }
 
 /// One consent question per source in `consent_sources` that is not yet consented; keys are read through `env` and `store`; a yes is written with `Target::Global.set_all(...)`.
 pub(crate) fn run_with(
-    _ctx: &SetupContext,
-    _launch: &Path,
-    _ui: &dyn Ui,
-    _env: &dyn Fn(&str) -> Option<String>,
-    _store: &dyn KeyStore,
+    ctx: &SetupContext,
+    launch: &Path,
+    ui: &dyn Ui,
+    env: &dyn Fn(&str) -> Option<String>,
+    store: &dyn KeyStore,
 ) -> Result<()> {
-    unimplemented!()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::RefCell;
-
-    struct NoKeys;
-    impl KeyStore for NoKeys {
-        fn get(&self, _: &str) -> Option<String> {
-            None
+    let project = teff_store::project::discover(launch)?;
+    let library = teff_store::Library::open(&ctx.home)?;
+    let (settings, _) = config::load_with_sources(&ctx.home, &project, &library, launch)?;
+    let registry = teff_provider::Registry::load(
+        &ctx.home.cache(),
+        &teff_core::providers::provider_settings(&settings.config),
+    )
+    .map_err(|e| SetupError::Message(e.to_string()))?;
+    let has_key = |id: &str| {
+        registry.provider(id).is_some_and(|entry| {
+            keys::lookup_with(id, &entry.key_env, env, store).is_some()
+        })
+    };
+    for (source, provider) in consent_sources(&settings, &registry, &has_key) {
+        let remote = provider
+            .as_deref()
+            .or((source == Source::Google).then_some("google"))
+            .and_then(|id| registry.provider(id))
+            .is_none_or(|entry| !entry.local);
+        if settings.config.judge.consent_for(source) || !remote {
+            continue;
+        }
+        let gateway = provider.as_deref().map(|id| gateway_name(id, &registry));
+        ui.say(&consent_text(source, gateway.as_deref()));
+        if ctx.offline.is_some() || !ui.interactive() {
+            continue;
+        }
+        let label = match &gateway {
+            Some(name) => format!("Jev ({name})"),
+            None => "Gemini Decision (Google)".to_string(),
+        };
+        if ui.confirm(&format!("Allow cards to leave this machine for {label}?")) {
+            let key = format!("judge.consent.{}", source.as_str());
+            config::Target::Global.set_all(&ctx.home, &project, &[(key.as_str(), "true")])?;
         }
     }
-
-    struct Scripted {
-        interactive: bool,
-        answer: String,
-        output: RefCell<Vec<String>>,
-        prompts: RefCell<Vec<String>>,
-    }
-    impl Ui for Scripted {
-        fn interactive(&self) -> bool {
-            self.interactive
-        }
-        fn line(&self, prompt: &str) -> Option<String> {
-            self.prompts.borrow_mut().push(prompt.into());
-            Some(self.answer.clone())
-        }
-        fn secret(&self, _: &str) -> Option<String> {
-            panic!("no key prompt")
-        }
-        fn say(&self, text: &str) {
-            self.output.borrow_mut().push(text.into());
-        }
-    }
-
-    #[test]
-    fn consent_requires_explicit_yes_and_skips_local_or_empty_roles() {
-        for (role, local, interactive, offline, answer, writes, notices) in [
-            (true, false, true, false, "yes", true, 1),
-            (true, false, true, false, "no", false, 1),
-            (true, false, true, false, "", false, 1),
-            (true, false, false, false, "yes", false, 1),
-            (true, false, true, true, "yes", false, 1),
-            (true, true, true, false, "yes", false, 0),
-            (false, false, true, false, "yes", false, 0),
-        ] {
-            let temp = tempfile::tempdir().unwrap();
-            let home = config::TeffHome::at(temp.path().join("home"));
-            std::fs::create_dir_all(home.root()).unwrap();
-            let root = temp.path().join("project");
-            std::fs::create_dir_all(&root).unwrap();
-            let base = if local {
-                "http://127.0.0.1:1/v1"
-            } else {
-                "https://mock.invalid/v1"
-            };
-            let original =
-                format!("[providers.mock]\nbase_url='{base}'\nformat='chat_completions'\n");
-            std::fs::write(home.config_toml(), &original).unwrap();
-            if role {
-                std::fs::write(
-                    home.workflow_json(),
-                    r#"{"roles":{"judge":["mock/judge-model"]}}"#,
-                )
-                .unwrap();
-            }
-            let ctx = SetupContext::new(home.clone(), offline.then(|| temp.path().to_path_buf()))
-                .unwrap();
-            let ui = Scripted {
-                interactive,
-                answer: answer.into(),
-                output: RefCell::new(vec![]),
-                prompts: RefCell::new(vec![]),
-            };
-            run_with(&ctx, &root, &ui, &|_| None, &NoKeys).unwrap();
-            let config: config::Config =
-                toml::from_str(&std::fs::read_to_string(home.config_toml()).unwrap()).unwrap();
-            assert_eq!(config.judge.consent.google, writes);
-            assert_eq!(config.judge.consent.jev, writes);
-            if !writes {
-                assert_eq!(
-                    std::fs::read_to_string(home.config_toml()).unwrap(),
-                    original
-                );
-            }
-            assert_eq!(ui.output.borrow().len(), notices);
-            if notices == 1 {
-                let output = ui.output.borrow().join("\n");
-                for text in [
-                    "mock/judge-model",
-                    "question text",
-                    "evidence card",
-                    "harness context block",
-                    "Secrets",
-                    "paths outside",
-                    "judge.consent.google = false",
-                    "judge.consent.jev = false",
-                    "judge.mode = \"off\"",
-                ] {
-                    assert!(output.contains(text), "{output}");
-                }
-            }
-            let prompts = ui.prompts.borrow();
-            assert_eq!(
-                prompts.len(),
-                usize::from(notices == 1 && interactive && !offline)
-            );
-            assert!(prompts.iter().all(|prompt| prompt.ends_with("[y/N] ")));
-        }
-    }
+    Ok(())
 }

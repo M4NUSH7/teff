@@ -206,7 +206,7 @@ async fn batch_drains_notices_after_report() {
     start(&mut front).await;
     std::fs::write(env.root.join("tasks.txt"), "A\n---\nB").unwrap();
     front.ops.send(Op::SlashCommand { name: "batch".into(), args: "run tasks.txt".into() }).await.unwrap();
-    let seen = until(&mut front, |e| matches!(e, Event::Text { text, .. } if text.contains(" failed: "))).await;
+    let seen = until(&mut front, |e| matches!(e, Event::Error { message } if message.contains(" failed: "))).await;
     assert!(findings(&seen).contains(&notice()), "the notice is a finding: {seen:?}");
     assert!(f.models.take_notices().is_empty(), "nothing is left queued");
     assert_eq!(f.vault.active("fa"), "work");

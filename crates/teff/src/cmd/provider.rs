@@ -240,7 +240,7 @@ impl Keychain for OsKeychain {
     }
 }
 
-struct AsStore<'a>(&'a dyn Keychain);
+pub(crate) struct AsStore<'a>(pub(crate) &'a dyn Keychain);
 
 impl KeyStore for AsStore<'_> {
     fn get(&self, provider: &str) -> Option<String> {
@@ -2083,7 +2083,7 @@ mod tests {
 
         let out = ui.out.borrow().join("\n");
         assert!(!out.contains(KEY), "the key was printed:\n{out}");
-        assert!(out.contains(&keys::mask(KEY)), "list shows the mask:\n{out}");
+        assert!(out.contains(&keys::tag(&Secret::new(KEY))), "list shows the tag:\n{out}");
         assert!(out.contains("fail"), "{out}");
 
         // the same key from the environment

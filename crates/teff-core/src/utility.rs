@@ -44,6 +44,7 @@ pub async fn complete(
             return Err(ProviderError::QuotaExhausted { reset: Some(until) }.into());
         }
     };
+    let used = models.key_in_use(&picked.key);
     let req = ChatRequest {
         model: picked.key.model.clone(),
         system: vec![Part::Text(system.to_string())],
@@ -64,7 +65,11 @@ pub async fn complete(
     let turn = match turn {
         Ok(t) => t,
         Err(e) => {
-            models.report(&picked.key, &e);
+            models.report_used(&picked.key, used.as_deref(), &e);
+            let notices = models.take_notices();
+            if !notices.is_empty() {
+                return Err(UtilityError::FailedOver { error: e, notices });
+            }
             return Err(e.into());
         }
     };

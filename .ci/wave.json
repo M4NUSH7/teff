@@ -6,7 +6,8 @@
     "cargo clippy -p teff --all-targets -- -D warnings"
   ],
   "tests": [
-    "cargo accept -p teff --bin teff tests44::t44_10"
+    "cargo accept -p teff --bin teff tests44::t44_10",
+    "cargo accept -p teff --bin teff -- commands_bin:: provider_cmd:: tests44::t44_05b judge_consent"
   ],
   "shards": 4,
   "windows": false

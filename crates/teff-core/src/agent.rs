@@ -410,6 +410,7 @@ impl Agent {
                 return Err(EngineError::Internal("every model is rate limited".into()));
             }
         };
+        let used = self.shared.models.key_in_use(&picked.key);
         for guard in &self.shared.call_guards {
             guard.before_model_call(&self.spec.session, &picked, &self.shared.settings, io).await.map_err(EngineError::Internal)?;
         }
@@ -438,7 +439,7 @@ impl Agent {
         let stream = match sent {
             Ok(s) => s,
             Err(e) => {
-                let _ = self.provider_failure(io, &picked.key, &e, (0, started)).await;
+                let _ = self.provider_failure(io, &picked.key, used.as_deref(), &e, (0, started)).await;
                 return Err(e.into());
             }
         };
@@ -455,7 +456,7 @@ impl Agent {
             }
             Consumed::Cancelled(_) => Err(EngineError::Cancelled),
             Consumed::Error(e) => {
-                let _ = self.provider_failure(io, &picked.key, &e, (0, started)).await;
+                let _ = self.provider_failure(io, &picked.key, used.as_deref(), &e, (0, started)).await;
                 Err(e.into())
             }
         }
@@ -922,6 +923,7 @@ impl Agent {
                     continue;
                 }
             };
+            let used = self.shared.models.key_in_use(&picked.key);
             if self.shared.settings.workflow.kernel.enabled && self.spec.info.depth == 0 {
                 let model_changed =self.last_call.as_ref().is_some_and(|c| c.model != picked.key);
                 let cx = BoundaryCx { agent: &mut *self, io, turn: io.turn(), at_checkpoint: false, model_changed };
@@ -998,7 +1000,7 @@ impl Agent {
                         Some(Recovery::Pause) => return Next::Paused(PauseReason::ContextTooLong),
                         None => {}
                     }
-                    match self.provider_failure(io, &picked.key, &e, (retries, started)).await {
+                    match self.provider_failure(io, &picked.key, used.as_deref(), &e, (retries, started)).await {
                         Failure::Retry => {
                             retries += 1;
                             self.phase(io, ActivityPhase::Retrying, None).await;
@@ -1035,7 +1037,7 @@ impl Agent {
                         Some(Recovery::Pause) => return Next::Paused(PauseReason::ContextTooLong),
                         None => {}
                     }
-                    match self.provider_failure(io, &picked.key, &e, (retries, started)).await {
+                    match self.provider_failure(io, &picked.key, used.as_deref(), &e, (retries, started)).await {
                         Failure::Retry => {
                             retries += 1;
                             self.phase(io, ActivityPhase::Retrying, None).await;
@@ -1079,11 +1081,12 @@ impl Agent {
         &self,
         io: &TurnIo,
         key: &ModelKey,
+        used: Option<&str>,
         e: &ProviderError,
         (retries, started): (u32, Instant),
     ) -> Failure {
         if matches!(e, ProviderError::RateLimited { .. } | ProviderError::QuotaExhausted { .. }) {
-            self.shared.models.report(key, e);
+            self.shared.models.report_used(key, used, e);
             for text in self.shared.models.take_notices() {
                 io.emit(Event::Text { kind: TextKind::Finding, text, done: true }).await;
             }

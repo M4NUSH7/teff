@@ -572,6 +572,7 @@ pub struct SourceState {
 struct Inner {
     in_use: Option<Chosen>,
     last: Option<Resolution>,
+    router: Option<Arc<SourceRouter>>,
 }
 
 impl SourceState {
@@ -595,22 +596,22 @@ impl SourceState {
         self.lock().last = Some(resolution.clone());
     }
 
-    pub fn set_router(&self, _router: Option<Arc<SourceRouter>>) {
-        unimplemented!()
+    pub fn set_router(&self, router: Option<Arc<SourceRouter>>) {
+        self.lock().router = router;
     }
 
     pub fn router(&self) -> Option<Arc<SourceRouter>> {
-        unimplemented!()
+        self.lock().router.clone()
     }
 
     /// Empty without a router.
     pub fn report(&self) -> Vec<LaneReport> {
-        unimplemented!()
+        self.router().map(|r| r.report()).unwrap_or_default()
     }
 
     /// `None` without a router.
     pub fn serving(&self) -> Option<Source> {
-        unimplemented!()
+        self.router().and_then(|r| r.serving())
     }
 
     /// True once a background resolution was started or finished from the cache.
