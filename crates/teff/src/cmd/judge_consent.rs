@@ -1,6 +1,8 @@
 use std::path::Path;
 
 use teff_core::config;
+use teff_core::judge_transport::Source;
+use teff_provider::keys::{KeyStore, OsVault};
 
 use crate::cmd::setup::{Result, SetupContext, SetupError, SetupStep};
 use crate::provider_cmd::{Terminal, Ui};
@@ -14,48 +16,42 @@ impl SetupStep for StepJudgeConsent {
     }
     fn run(&self, ctx: &SetupContext) -> Result<()> {
         let launch = std::env::current_dir().map_err(|e| SetupError::Message(e.to_string()))?;
-        run_with(ctx, &launch, &Terminal)
+        run_with(ctx, &launch, &Terminal, &|name| std::env::var(name).ok(), &OsVault::default_location())
     }
 }
 
-fn run_with(ctx: &SetupContext, launch: &Path, ui: &dyn Ui) -> Result<()> {
-    let project = teff_store::project::discover(launch)?;
-    let library = teff_store::Library::open(&ctx.home)?;
-    let (settings, _) = config::load_with_sources(&ctx.home, &project, &library, launch)?;
-    let registry = teff_provider::Registry::load(
-        &ctx.home.cache(),
-        &teff_core::providers::provider_settings(&settings.config),
-    )
-    .map_err(|e| SetupError::Message(e.to_string()))?;
-    let destinations: Vec<_> = settings
-        .workflow
-        .judge_models()
-        .iter()
-        .filter(|model| {
-            registry
-                .provider(&model.provider)
-                .is_none_or(|entry| !entry.local)
-        })
-        .map(|model| format!("{}/{}", model.provider, model.model))
-        .collect();
-    if destinations.is_empty() {
-        return Ok(());
-    }
-    ui.say(&format!("Remote judge: {}. The question text, evidence card and a harness context block leave this machine. Secrets, paths outside the project and your judge.redact patterns are removed. Turn it off with judge.consent.google = false and judge.consent.jev = false, or judge.mode = \"off\".", destinations.join(", ")));
-    if ctx.offline.is_some() || !ui.interactive() {
-        return Ok(());
-    }
-    if ui.confirm("Allow cards to leave this machine for the remote judge?") {
-        let pairs = [("judge.consent.google", "true"), ("judge.consent.jev", "true")];
-        config::Target::Global.set_all(&ctx.home, &project, &pairs)?;
-    }
-    Ok(())
+/// The decision sources that have a key, in the order Google, Jev; Jev carries the provider id it was found by.
+#[allow(dead_code)] // stub: the setup consent question calls it
+pub(crate) fn consent_sources(
+    _settings: &config::Settings,
+    _registry: &teff_provider::Registry,
+    _has_key: &dyn Fn(&str) -> bool,
+) -> Vec<(Source, Option<String>)> {
+    unimplemented!()
+}
+
+/// One consent question per source in `consent_sources` that is not yet consented; keys are read through `env` and `store`; a yes is written with `Target::Global.set_all(...)`.
+pub(crate) fn run_with(
+    _ctx: &SetupContext,
+    _launch: &Path,
+    _ui: &dyn Ui,
+    _env: &dyn Fn(&str) -> Option<String>,
+    _store: &dyn KeyStore,
+) -> Result<()> {
+    unimplemented!()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    struct NoKeys;
+    impl KeyStore for NoKeys {
+        fn get(&self, _: &str) -> Option<String> {
+            None
+        }
+    }
 
     struct Scripted {
         interactive: bool,
@@ -118,7 +114,7 @@ mod tests {
                 output: RefCell::new(vec![]),
                 prompts: RefCell::new(vec![]),
             };
-            run_with(&ctx, &root, &ui).unwrap();
+            run_with(&ctx, &root, &ui, &|_| None, &NoKeys).unwrap();
             let config: config::Config =
                 toml::from_str(&std::fs::read_to_string(home.config_toml()).unwrap()).unwrap();
             assert_eq!(config.judge.consent.google, writes);

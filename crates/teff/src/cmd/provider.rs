@@ -165,6 +165,39 @@ pub trait Keychain {
     fn set(&self, provider: &str, key: &Secret) -> Result<Stored, String>;
     /// `false` when there was no entry.
     fn delete(&self, provider: &str) -> Result<bool, String>;
+
+    /// The key names of `provider` in insertion order.
+    #[allow(dead_code)] // stub: the providers dialog calls it
+    fn names(&self, _provider: &str) -> Vec<String> {
+        unimplemented!()
+    }
+
+    /// The name of the active key of `provider`.
+    #[allow(dead_code)] // stub: the providers dialog calls it
+    fn active(&self, _provider: &str) -> String {
+        unimplemented!()
+    }
+
+    #[allow(dead_code)] // stub: the providers dialog calls it
+    fn set_active(&self, _provider: &str, _name: &str) -> Result<(), String> {
+        unimplemented!()
+    }
+
+    #[allow(dead_code)] // stub: the providers dialog calls it
+    fn get_named(&self, _provider: &str, _name: &str) -> Option<String> {
+        unimplemented!()
+    }
+
+    #[allow(dead_code)] // stub: the providers dialog calls it
+    fn set_named(&self, _provider: &str, _name: &str, _key: &Secret) -> Result<Stored, String> {
+        unimplemented!()
+    }
+
+    /// `false` when there was no such key.
+    #[allow(dead_code)] // stub: the providers dialog calls it
+    fn delete_named(&self, _provider: &str, _name: &str) -> Result<bool, String> {
+        unimplemented!()
+    }
 }
 
 pub struct OsKeychain;
