@@ -207,7 +207,7 @@ impl Scan {
         let listed = std::fs::read_to_string(self.names_file())
             .ok()
             .and_then(|text| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&text).ok());
-        ids.extend(listed.into_iter().flat_map(|index| index.into_keys()));
+        ids.extend(listed.into_iter().flat_map(|index| index.into_iter().map(|(id, _)| id)));
         ids
     }
 
