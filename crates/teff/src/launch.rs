@@ -18,7 +18,6 @@ use teff_store::Db;
 use crate::cmd::resume::{self, Which};
 use crate::{commands_bin, commands_creds, commands_decision};
 use crate::headless;
-use crate::tui::block::Block;
 use crate::tui::{self, ShellInfo};
 
 /// The project's stored output style, else `general.output_style`.
@@ -51,14 +50,6 @@ fn migrate_keys(prepared: &Prepared) {
     }
 }
 
-/// The replayed blocks, or one note block that says why there are none; never a line on stderr.
-fn replay_or_note<E: std::fmt::Display>(loaded: Result<Vec<Block>, E>) -> Vec<Block> {
-    match loaded {
-        Ok(blocks) => blocks,
-        Err(e) => vec![tui::replay::note(format!("could not read the earlier transcript: {e}"))],
-    }
-}
-
 /// Opens the TUI for the project at `dir`, sending `prompt` first when there is one and
 /// resuming an earlier session when `resume` names one.
 pub async fn interactive(
@@ -87,11 +78,6 @@ pub async fn interactive(
         resize_settle_ms: prepared.settings.config.general.resize_settle_ms,
     };
     let clear_scrollback = prepared.settings.config.general.clear_scrollback;
-    let kind = tui::mode::effective(prepared.settings.config.general.screen, tui::term::ansi());
-    let replay = match (&resume, tui::mode::replay_wanted(kind, resume.is_some())) {
-        (Some(id), true) => replay_or_note(tui::replay::load(&prepared.folder.join("teff.db"), &id.0, &prepared.folder)),
-        _ => Vec::new(),
-    };
     let (home, launch) = (prepared.home.clone(), prepared.launch.clone());
     let options = SessionOptions {
         resume,
@@ -105,7 +91,7 @@ pub async fn interactive(
         })),
     };
     let (front, handle) = session::open(prepared, options).map_err(|e| e.to_string())?;
-    tui::run_with(front, info, dir, clear_scrollback, kind, replay)
+    tui::run(front, info, dir, clear_scrollback)
         .await
         .map_err(|e| e.to_string())?;
     handle.wait().await.map_err(|e| e.to_string())
@@ -169,7 +155,3 @@ async fn run_headless(dir: &Path, prompt: String, images: Vec<ImageInput>, yolo:
     handle.wait().await.map_err(|e| e.to_string())?;
     Ok(code)
 }
-
-#[cfg(test)]
-#[path = "tui/tests/f43_19_replay_note.rs"]
-mod f43_19_replay_note;

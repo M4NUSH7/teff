@@ -1,4 +1,4 @@
-//! The alternate screen: enter, leave, restore on a panic, and the exit print of the transcript.
+//! The alternate screen: enter, leave, restore on a panic, and the exit print of the transcript (43-03).
 
 #![allow(dead_code, reason = "called by the full-screen loop")]
 

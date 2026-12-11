@@ -1,4 +1,4 @@
-//! Copy mode: `ctrl+y` selects rows with the keyboard and copies them to the clipboard.
+//! Copy mode: `ctrl+y` selects rows with the keyboard and copies them to the clipboard (43-05b).
 
 #![allow(dead_code, reason = "the full-frame screen opens copy mode and sends it keys")]
 

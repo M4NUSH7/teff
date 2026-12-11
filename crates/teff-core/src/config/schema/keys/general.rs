@@ -10,7 +10,6 @@ pub fn rows() -> Vec<Key> {
         Key::config("general.clear_on_start", ValueKind::Bool, "Clear the screen before the welcome box").d_bool(true),
         Key::config("general.clear_scrollback", ValueKind::Bool, "Also erase the scrollback at launch; false keeps the earlier history").d_bool(true),
         Key::config("general.resize_settle_ms", ValueKind::Int { min: 0, max: 2000 }, "Milliseconds the size must be still before one redraw; 0 redraws at once").d_int(400),
-        Key::config("general.screen", ValueKind::Choice(&["full", "inline"]), "Which screen the session runs on: full frame or inline").d_text("full"),
         Key::config("index.enabled", ValueKind::Bool, "Build the code index (symbols and call graph) for the project").d_bool(true),
         Key::config("index.max_files", ValueKind::Int { min: 0, max: 1_000_000 }, "A folder without git above this many files is not indexed; 0 = no limit").d_int(20_000),
         Key::config("subagents.max", SUBAGENTS, "Most subagents running at once").d_int(3).locked(Strict::Lower),

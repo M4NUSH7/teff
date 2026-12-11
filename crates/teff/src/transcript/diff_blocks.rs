@@ -1,4 +1,4 @@
-//! A file diff in block mode: the two texts are the block, the stacked rows come at layout.
+//! A file diff in block mode: the two texts are the block, the stacked rows come at layout (43-09).
 
 use super::{Builder, Line, LineKind, diff_lines};
 use crate::diff::{DiffInput, DiffView};

@@ -402,14 +402,8 @@ async fn drive_state<B: Backend>(
     Ok(())
 }
 
-/// The launch erase, then the alternate-screen enter; returns what `alt::enter` returns.
-pub(crate) fn launch_prelude<W: Write>(out: &mut W, clear_on_start: bool, clear_scrollback: bool, ansi: bool) -> io::Result<bool> {
-    term::erase_for_launch(out, clear_on_start, clear_scrollback, ansi)?;
-    alt::enter(out, ansi)
-}
-
 /// Runs the full-frame screen on the real terminal until the session ends or the event channel closes.
-pub async fn run(front: FrontEnd, info: ShellInfo, dir: &Path, clear_scrollback: bool, replay: Vec<Block>) -> io::Result<()> {
+pub async fn run(front: FrontEnd, info: ShellInfo, dir: &Path, _clear_scrollback: bool, replay: Vec<Block>) -> io::Result<()> {
     let at = dir.to_path_buf();
     let welcome = tokio::task::spawn_blocking(move || super::welcome_for(&at))
         .await
@@ -421,7 +415,7 @@ pub async fn run(front: FrontEnd, info: ShellInfo, dir: &Path, clear_scrollback:
         alt::restore();
         term::restore();
     });
-    if !launch_prelude(&mut io::stdout(), info.clear_on_start, clear_scrollback, term::ansi())? {
+    if !alt::enter(&mut io::stdout(), term::ansi())? {
         return Err(io::Error::other(NEEDS_ANSI));
     }
     enable_raw_mode()?;
@@ -446,7 +440,3 @@ pub fn finish_to<W: Write>(out: &mut W, store: &mut Store, size: Size, color: bo
     alt::print_rows(out, store.rows(size.width), color)?;
     out.flush()
 }
-
-#[cfg(test)]
-#[path = "tests/f43_19_review_fixes.rs"]
-mod f43_19_review_fixes;

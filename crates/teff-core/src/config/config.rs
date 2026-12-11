@@ -160,15 +160,6 @@ pub enum OutputStyle {
     Descriptive,
 }
 
-/// Which screen the interactive session runs on: the full-frame screen or the inline one.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ScreenKind {
-    #[default]
-    Full,
-    Inline,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
@@ -180,8 +171,6 @@ pub struct General {
     pub clear_scrollback: bool,
     /// Milliseconds the terminal size must be still before one full redraw; 0 redraws at once.
     pub resize_settle_ms: u64,
-    /// `full` runs the full-frame screen, `inline` the one on the main screen.
-    pub screen: ScreenKind,
 }
 
 impl Default for General {
@@ -192,7 +181,6 @@ impl Default for General {
             clear_on_start: true,
             clear_scrollback: true,
             resize_settle_ms: 400,
-            screen: ScreenKind::Full,
         }
     }
 }

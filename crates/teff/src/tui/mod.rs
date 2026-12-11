@@ -19,7 +19,6 @@ use ratatui::layout::{Position, Rect, Size};
 use ratatui::text::{Line as RLine, Text};
 use ratatui::widgets::{Paragraph, Widget};
 use ratatui::{Terminal, TerminalOptions, Viewport};
-use teff_core::config::ScreenKind;
 use teff_core::protocol::{FrontEnd, OutputStyle};
 use tokio::sync::mpsc;
 
@@ -48,7 +47,6 @@ pub mod menu;
 pub mod menu_editor;
 pub mod menu_empty;
 pub mod menu_search;
-pub mod mode;
 pub mod orb;
 pub mod palette;
 pub mod phrases;
@@ -596,21 +594,6 @@ pub async fn run(front: FrontEnd, info: ShellInfo, dir: &Path, clear_scrollback:
     let _ = screen.finish();
     let _ = io::stdout().flush();
     result
-}
-
-/// Runs the screen `kind` names: `Full` takes the `replay` blocks, `Inline` drops them.
-pub async fn run_with(
-    front: FrontEnd,
-    info: ShellInfo,
-    dir: &Path,
-    clear_scrollback: bool,
-    kind: ScreenKind,
-    replay: Vec<block::Block>,
-) -> io::Result<()> {
-    match kind {
-        ScreenKind::Full => full::run(front, info, dir, clear_scrollback, replay).await,
-        ScreenKind::Inline => run(front, info, dir, clear_scrollback).await,
-    }
 }
 
 /// The event loop without a welcome box.

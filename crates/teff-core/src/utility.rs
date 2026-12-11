@@ -16,6 +16,8 @@ pub enum UtilityError {
     Provider(#[from] ProviderError),
     #[error("the model's answer was not usable: {detail}")]
     Invalid { detail: String },
+    #[error("{error}; {}", .notices.join("; "))]
+    FailedOver { error: ProviderError, notices: Vec<String> },
 }
 
 /// Where a call's usage is written: the caller's session and turn in `usage_log`.

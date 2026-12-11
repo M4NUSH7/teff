@@ -199,7 +199,6 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | general.clear_on_start | bool | true | true\|false | config.toml | no | no | Clear the screen before the welcome box |
 | general.clear_scrollback | bool | true | true\|false | config.toml | no | no | Also erase the scrollback at launch; false keeps the earlier history |
 | general.resize_settle_ms | int | 400 | 0-2000 | config.toml | no | no | Milliseconds the size must be still before one redraw; 0 redraws at once |
-| general.screen | enum | "full" | full\|inline | config.toml | no | no | Which screen the session runs on: full frame or inline |
 | index.enabled | bool | true | true\|false | config.toml | no | no | Build the code index (symbols and call graph) for the project |
 | index.max_files | int | 20000 | 0-1000000 | config.toml | no | no | A folder without git above this many files is not indexed; 0 = no limit |
 | subagents.max | int | 3 | 1-16 | config.toml | yes (lower) | no | Most subagents running at once |

@@ -1,4 +1,4 @@
-//! Scrolling of the transcript: a window over the store's rows that follows the end until a page key moves it.
+//! Scrolling of the transcript: a window over the store's rows that follows the end until a page key moves it (43-05a).
 
 #![allow(dead_code, reason = "the full-frame screen scrolls the transcript through these")]
 
