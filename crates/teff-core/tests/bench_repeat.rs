@@ -40,7 +40,7 @@ fn fixture(temp: &Path) -> (PathBuf, PathBuf, TeffHome) {
     home.ensure().unwrap();
     fs::write(
         home.config_toml(),
-        "[local]\njudge = 'auto'\njudge_remote_ok = false\n",
+        "[judge]\nmode = 'auto'\nconsent.google = false\nconsent.jev = false\n",
     )
     .unwrap();
     (tasks, temp.join("results/report.md"), home)
@@ -52,7 +52,7 @@ fn fixture(temp: &Path) -> (PathBuf, PathBuf, TeffHome) {
 fn grant_judge_consent(home: &TeffHome) {
     fs::write(
         home.config_toml(),
-        "[local]\njudge = 'auto'\njudge_remote_ok = true\n",
+        "[judge]\nmode = 'auto'\nconsent.google = true\nconsent.jev = true\n",
     )
     .unwrap();
     fs::write(
@@ -542,7 +542,8 @@ async fn remote_arm_requires_both_model_and_consent_and_checks_judge_price() {
     for (model, consent) in [(false, false), (false, true), (true, false), (true, true)] {
         let error = run(&tasks, &opts, |root| {
             let mut p = prepared(&home, root, true);
-            p.settings.config.local.judge_remote_ok = consent;
+            p.settings.config.judge.consent.google = consent;
+            p.settings.config.judge.consent.jev = consent;
             if model {
                 p.settings.workflow.roles.judge = vec!["fixture/judge".parse().unwrap()];
             }

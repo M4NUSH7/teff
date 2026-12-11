@@ -44,11 +44,11 @@ pub const HAND: &[(&str, &str, &str)] = &[
     ("workflow.effort.worker", "Worker effort", "effort thinking reasoning depth worker"),
     ("workflow.effort.reviewer", "Reviewer effort", "effort thinking reasoning depth reviewer"),
     ("workflow.effort.utility", "Utility effort", "effort thinking reasoning depth utility"),
-    ("local.judge", "Decision judge", "judge reviewer critic grader evaluator decision auto remote"),
-    ("local.judge_source", "Decision judge source", "judge reviewer critic grader decision provider endpoint"),
-    ("local.judge_remote_ok", "Decision judge may leave this machine", "judge remote privacy cards decision upload"),
-    ("local.judge_cascade", "Decision judge cascade", "judge cascade unsure reviewer decision fallback"),
-    ("local.judge_timeout_ms", "Decision judge timeout", "judge timeout wait slow decision milliseconds"),
+    ("judge.mode", "Decision judge", "judge reviewer critic grader evaluator decision auto remote"),
+    ("judge.jev_gateway", "Decision judge source", "judge reviewer critic grader decision provider endpoint"),
+    ("judge.consent.google", "Decision judge may leave this machine", "judge remote privacy cards decision upload"),
+    ("judge.cascade", "Decision judge cascade", "judge cascade unsure reviewer decision fallback"),
+    ("judge.timeout_ms", "Decision judge timeout", "judge timeout wait slow decision milliseconds"),
     ("providers.*.key_env", "API key source", "provider login token secret api key environment"),
     ("providers.*.rpm", "Provider request rate", "provider rate limit requests minute throttle"),
     ("providers.*.window", "Provider plan window", "provider plan window quota reset subscription"),
@@ -113,7 +113,7 @@ pub fn category_of(key: &str) -> &'static str {
         "output"
     } else if key.starts_with("workflow.roles.")
         || key.starts_with("workflow.effort.")
-        || key.starts_with("local.judge")
+        || key.starts_with("judge.")
         || head == "providers"
     {
         "models"

@@ -83,7 +83,7 @@ pub fn configure(home: &Path, enforce: bool, config_extra: &str, workflow: Optio
     std::fs::create_dir_all(home).unwrap();
     std::fs::write(
         home.join("config.toml"),
-        format!("[local]\n[plan]\nenforce={enforce}\n[permissions]\nmode='auto'\nask=[]\n{config_extra}"),
+        format!("[plan]\nenforce={enforce}\n[permissions]\nmode='auto'\nask=[]\n{config_extra}"),
     )
     .unwrap();
     if let Some(w) = workflow {

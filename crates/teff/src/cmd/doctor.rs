@@ -505,13 +505,13 @@ impl JudgeCheck {
         let Ok((config, workflow)) = load() else {
             return vec![CheckResult::fail(self.name(), "could not read global judge settings")];
         };
-        let local = &config.local;
+        let judge = &config.judge;
         let mut results = Vec::new();
-        let valid = match RegexRedactor::new(&local.judge_redact, &ctx.launch, vec![]) {
+        let valid = match RegexRedactor::new(&judge.redact, &ctx.launch, vec![]) {
             Ok(_) => true,
             Err(errors) => {
                 let error = &errors[0];
-                results.push(CheckResult::fail(self.name(), format!("invalid local.judge_redact pattern {}: {}; remote judge off", error.index + 1, error.message)));
+                results.push(CheckResult::fail(self.name(), format!("invalid judge.redact pattern {}: {}; remote judge off", error.index + 1, error.message)));
                 false
             }
         };
@@ -525,11 +525,11 @@ impl JudgeCheck {
                 results.push(CheckResult::warn(self.name(), format!("{}/{}: judge provider is not configured", model.provider, model.model)));
                 continue;
             };
-            if !local.judge_remote_ok && !entry.local {
+            if !judge.any_consent() && !entry.local {
                 results.push(CheckResult::warn(self.name(), format!("remote judge configured but not enabled; run teff setup ({}/{})", model.provider, model.model)));
                 continue;
             }
-            if valid && local.judge_remote_ok && !entry.local && !key(entry) {
+            if valid && judge.any_consent() && !entry.local && !key(entry) {
                 let variables: Vec<_> = entry.key_env.iter().filter(|name| {
                     let mut chars = name.chars();
                     chars.next().is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
@@ -538,20 +538,20 @@ impl JudgeCheck {
                 results.push(CheckResult::warn(self.name(), format!("{}/{}: key missing; checked variables [{}] and key store", model.provider, model.model, variables.join(", "))));
                 continue;
             }
-            if valid && local.judge_remote_ok && matches!(local.judge.as_str(), "auto" | "remote") && active.is_none() {
+            if valid && judge.any_consent() && matches!(judge.mode.as_str(), "auto" | "remote") && active.is_none() {
                 active = Some((model, entry.local));
             }
         }
-        if local.judge.as_str() == "remote" && workflow.judge_models().is_empty() {
+        if judge.mode.as_str() == "remote" && workflow.judge_models().is_empty() {
             results.push(CheckResult::warn(self.name(), "remote mode has no judge model; run teff setup"));
         }
         if let Some((model, is_local)) = active {
-            results.push(CheckResult::ok(self.name(), format!("{} (remote {}/{})", local.judge.as_str(), model.provider, model.model)));
+            results.push(CheckResult::ok(self.name(), format!("{} (remote {}/{})", judge.mode.as_str(), model.provider, model.model)));
             results.push(CheckResult::ok(self.name(), if is_local {
                 "served from a local endpoint on this machine".into()
             } else { format!("cards leave this machine for {}/{}", model.provider, model.model) }));
         } else {
-            results.push(CheckResult::ok(self.name(), format!("{}; no decision source is active, rules and fallbacks answer", local.judge.as_str())));
+            results.push(CheckResult::ok(self.name(), format!("{}; no decision source is active, rules and fallbacks answer", judge.mode.as_str())));
         }
         let history = || -> Result<Option<Vec<teff_core::gate::view::judge::StoredTier>>, String> {
             if !ctx.home.library().join("index.db").is_file() { return Ok(None); }
@@ -599,7 +599,7 @@ mod judge_tests {
         std::fs::create_dir_all(home.root()).unwrap();
         let launch = temp.path().join("project");
         std::fs::create_dir_all(&launch).unwrap();
-        std::fs::write(home.config_toml(), format!("[local]\njudge_remote_ok={consent}\njudge_redact={patterns}\n[providers.mock]\nbase_url='https://mock.invalid/v1'\nformat='chat_completions'\nkey_env='MOCK_JUDGE_KEY'\n")).unwrap();
+        std::fs::write(home.config_toml(), format!("[judge]\nredact={patterns}\n[judge.consent]\ngoogle={consent}\n[providers.mock]\nbase_url='https://mock.invalid/v1'\nformat='chat_completions'\nkey_env='MOCK_JUDGE_KEY'\n")).unwrap();
         std::fs::write(home.workflow_json(), r#"{"roles":{"judge":["mock/judge-model"]}}"#).unwrap();
         (temp, DoctorContext { home, launch, deep: false })
     }
@@ -624,7 +624,7 @@ mod judge_tests {
         assert_result(&results, CheckStatus::Warn, "remote judge configured but not enabled; run teff setup");
         let (_temp, ctx) = fixture(true, "['(']");
         let results = JudgeCheck.check_with(&ctx, &|_| panic!("invalid patterns disable remote"));
-        assert_result(&results, CheckStatus::Fail, "invalid local.judge_redact pattern 1");
+        assert_result(&results, CheckStatus::Fail, "invalid judge.redact pattern 1");
     }
 
     fn seed(ctx: &DoctorContext, remote: usize, unknown: usize, fallback: usize) {
@@ -660,7 +660,7 @@ mod judge_tests {
     fn judge_remote_without_model_warns_and_registration_is_present() {
         let (_temp, ctx) = fixture(true, "[]");
         std::fs::write(ctx.home.workflow_json(), "{}").unwrap();
-        std::fs::write(ctx.home.config_toml(), "[local]\njudge='remote'\n").unwrap();
+        std::fs::write(ctx.home.config_toml(), "[judge]\nmode='remote'\n").unwrap();
         assert_result(&JudgeCheck.check_with(&ctx, &|_| false), CheckStatus::Warn, "remote mode has no judge model");
         assert_eq!(default_checks().iter().filter(|check| check.name() == "judge").count(), 1);
     }

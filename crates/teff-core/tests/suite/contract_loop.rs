@@ -26,7 +26,7 @@ fn configure(env: &Env, extra: &str) {
     std::fs::create_dir_all(env.home()).unwrap();
     std::fs::write(
         env.home().join("config.toml"),
-        format!("[local]\n[plan]\nenforce=false\n[permissions]\nmode='manual'\nask=[]\nallow=['read(*)','search(*)','echo(*)']\n{extra}"),
+        format!("[plan]\nenforce=false\n[permissions]\nmode='manual'\nask=[]\nallow=['read(*)','search(*)','echo(*)']\n{extra}"),
     )
     .unwrap();
 }

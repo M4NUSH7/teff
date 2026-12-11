@@ -482,7 +482,7 @@ fn a_shipped_preset_loads_and_its_values_apply_under_the_files() {
     // A workflow key and a config.toml key each reach the file they belong to, from the preset layer.
     assert_eq!(got(&l, "workflow.review.diff_check"), (text("block"), LayerKind::Preset));
     assert_eq!(got(&l, "workflow.git.protect_default").0, Value::Boolean(true));
-    assert_eq!(got(&l, "local.judge"), (text("off"), LayerKind::Preset));
+    assert_eq!(got(&l, "judge.mode"), (text("off"), LayerKind::Preset));
     assert!(l.get("workflow.workflow").is_none(), "no doubled prefix");
     // A file layer wins over the preset.
     env.project_toml("preset = \"strict\"\n\n[review]\ndiff_check = \"warn\"\n");

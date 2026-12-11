@@ -80,7 +80,7 @@ impl Chosen {
 pub enum Why {
     /// A non-empty `workflow.roles.judge` list wins: nothing is probed.
     Explicit,
-    /// `local.judge_source` names one source: no fall through.
+    /// `judge.jev_gateway` names one source: no fall through.
     Pinned,
     Auto,
 }
@@ -192,9 +192,9 @@ pub fn key_tag(keys: &[&str]) -> String {
         .collect()
 }
 
-/// The table source `local.judge_source` pins; `auto` or an id the table lacks is no pin.
+/// The table source `judge.jev_gateway` pins; `auto` or an id the table lacks is no pin.
 pub fn pin_from(settings: &Settings, data: &DecisionsData) -> Option<String> {
-    data.source(settings.config.local.judge_source.trim())
+    data.source(settings.config.judge.jev_gateway.trim())
         .map(|s| s.provider.clone())
 }
 
@@ -393,7 +393,7 @@ pub async fn probe_sources(i: &Inputs<'_>) -> Resolution {
         return hit;
     }
     let why = if i.pin.is_some() { Why::Pinned } else { Why::Auto };
-    let timeout = Duration::from_millis(i.settings.config.local.judge_timeout_ms);
+    let timeout = Duration::from_millis(i.settings.config.judge.timeout_ms);
     let client = DecisionsClient::new(timeout).ok();
     let mut tried: Vec<Tried> = Vec::new();
     let mut chosen: Option<(Chosen, String)> = None;
@@ -543,7 +543,7 @@ pub fn use_resolution(
     }
 }
 
-/// `local.judge`, `local.judge_remote_ok` and the judge role of the files on disk now.
+/// `judge.mode`, `judge.consent` and the judge role of the files on disk now.
 pub fn load_settings(home: &TeffHome, project: &ProjectRef, launch: &Path) -> Option<Settings> {
     let library = config::Library::open(home).ok()?;
     config::load_with_sources(home, project, &library, launch)
@@ -553,10 +553,10 @@ pub fn load_settings(home: &TeffHome, project: &ProjectRef, launch: &Path) -> Op
 
 /// A background resolution may run: no explicit judge list, the judge not off, and consent given.
 pub fn eligible(settings: &Settings) -> bool {
-    let local = &settings.config.local;
+    let judge = &settings.config.judge;
     settings.workflow.judge_models().is_empty()
-        && local.judge != JudgeMode::Off
-        && local.judge_remote_ok
+        && judge.mode != JudgeMode::Off
+        && judge.any_consent()
 }
 
 /// What the session knows about the decision source; the command reads it.

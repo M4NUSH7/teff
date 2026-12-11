@@ -117,7 +117,7 @@ fn fixture(temp: &Path) -> (PathBuf, PathBuf, TeffHome) {
     fs::write(tasks.join("tiny.toml"), "name = 'tiny'\nproject = 'tiny'\nprompt = 'Answer PASS.'\ncheck = 'echo checked'\n").unwrap();
     let home = TeffHome::at(temp.join("home"));
     home.ensure().unwrap();
-    fs::write(home.config_toml(), "[local]\njudge = 'auto'\njudge_remote_ok = false\n").unwrap();
+    fs::write(home.config_toml(), "[judge]\nmode = 'auto'\nconsent.google = false\nconsent.jev = false\n").unwrap();
     (tasks, temp.join("results/report.md"), home)
 }
 

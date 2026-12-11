@@ -118,7 +118,7 @@ async fn disabled_kernel_returns_catalogue() {
     std::fs::create_dir_all(&root).unwrap();
     let home = test_home(&root);
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(home.join("config.toml"), "[local]\njudge='off'\n[plan]\nenforce=false\n").unwrap();
+    std::fs::write(home.join("config.toml"), "[judge]\nmode='off'\n[plan]\nenforce=false\n").unwrap();
     let entry = StaticModels::new(Arc::new(ScriptedProvider::new(vec![]))).with_window(0).pick(Role::Worker).unwrap().entry;
     assert_eq!(entry.context, 0);
     let answer = Arc::new(Mutex::new(None));

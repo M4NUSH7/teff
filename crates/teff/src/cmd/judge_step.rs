@@ -24,7 +24,7 @@ impl SetupStep for StepJudge {
 
 fn run_with(ctx: &SetupContext, launch: &Path, ui: &dyn Ui) -> Result<()> {
     let result = offer(ctx, launch, ui);
-    ui.say("Remote judge consent is unchanged; this step never enables local.judge_remote_ok.");
+    ui.say("Judge consent is unchanged; this step never enables judge.consent.google or judge.consent.jev.");
     result
 }
 
@@ -126,6 +126,26 @@ mod tests {
     }
 
     #[test]
+    fn judge_step_text_names_the_new_keys() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = config::TeffHome::at(tmp.path().join("home"));
+        let root = tmp.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(home.root()).unwrap();
+        let ctx = SetupContext::new(home, None).unwrap();
+        let ui = Scripted {
+            interactive: false,
+            output: RefCell::new(vec![]),
+            answer: String::new(),
+        };
+        run_with(&ctx, &root, &ui).unwrap();
+        assert_eq!(
+            ui.output.borrow().last().unwrap(),
+            "Judge consent is unchanged; this step never enables judge.consent.google or judge.consent.jev."
+        );
+    }
+
+    #[test]
     fn scripted_choice_writes_the_role_and_noninteractive_changes_nothing() {
         let tmp = tempfile::tempdir().unwrap();
         let home = config::TeffHome::at(tmp.path().join("home"));
@@ -186,8 +206,8 @@ mod tests {
             !config::load(&home, &project, &library)
                 .unwrap()
                 .config
-                .local
-                .judge_remote_ok
+                .judge
+                .any_consent()
         );
         assert!(
             ui.output

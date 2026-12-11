@@ -514,8 +514,8 @@ fn start_prices(p: &Prepared, arms: &[Arm], allow_unpriced: bool) -> Result<(f64
     if wf.models_for(Role::Worker).is_err() && wf.models_for(Role::Implementor).is_err() {
         return Err(BenchError::Invalid("live benchmark needs a configured worker or implementor model".into()));
     }
-    if arms.contains(&Arm::JudgeRemote) && (wf.judge_models().is_empty() || !p.settings.config.local.judge_remote_ok) {
-        return Err(BenchError::Invalid("judge-remote requires a configured roles.judge model and local.judge_remote_ok consent".into()));
+    if arms.contains(&Arm::JudgeRemote) && (wf.judge_models().is_empty() || !p.settings.config.judge.any_consent()) {
+        return Err(BenchError::Invalid("judge-remote requires a configured roles.judge model and judge.consent.google or judge.consent.jev".into()));
     }
     let registry = Registry::load(&p.home.cache(), &crate::providers::provider_settings(&p.settings.config))
         .map_err(|e| BenchError::Invalid(e.to_string()))?;
@@ -523,9 +523,9 @@ fn start_prices(p: &Prepared, arms: &[Arm], allow_unpriced: bool) -> Result<(f64
     let mut missing = Vec::new();
     let mut models: Vec<_> = [Role::Orchestrator, Role::Worker, Role::Implementor, Role::Reviewer, Role::Utility]
         .into_iter().filter_map(|role| wf.models_for(role).ok()).flatten().collect();
-    let local = &p.settings.config.local;
+    let judge = &p.settings.config.judge;
     if arms.iter().any(|arm| *arm == Arm::JudgeRemote || (*arm != Arm::JudgeOff
-        && local.judge_remote_ok && matches!(local.judge, JudgeMode::Auto | JudgeMode::Remote))) {
+        && judge.any_consent() && matches!(judge.mode, JudgeMode::Auto | JudgeMode::Remote))) {
         models.extend(wf.judge_models());
     }
     for model in models {
@@ -568,12 +568,12 @@ async fn run_one(task: &LiveTask, arm: Arm, run: u32, root: &Path, mut p: Prepar
     arm.patch_harness(&mut p.settings.config.harness);
     arm.patch_config(&mut p.settings.config);
     match arm {
-        Arm::JudgeOff => p.settings.config.local.judge = JudgeMode::Off,
-        Arm::JudgeRemote => p.settings.config.local.judge = JudgeMode::Remote,
+        Arm::JudgeOff => p.settings.config.judge.mode = JudgeMode::Off,
+        Arm::JudgeRemote => p.settings.config.judge.mode = JudgeMode::Remote,
         _ => {}
     }
     let builder = if matches!(arm, Arm::JudgeOff | Arm::JudgeRemote) {
-        let mode = p.settings.config.local.judge;
+        let mode = p.settings.config.judge.mode;
         Some(Box::new(move |b: &mut crate::engine::EngineBuilder| {
             if let Some(builder) = builder { builder(b); }
             if let (Some(ask), Some(consent)) = (b.get::<teff_gate::ask::Asker>(), b.get::<crate::judge_privacy::ConsentGate>()) {

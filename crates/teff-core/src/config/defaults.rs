@@ -28,17 +28,21 @@ max = 3
 
 # [providers.<id>]              # base_url, format, key_env, window, headers, models
 
-[local]
-# judge = "auto"                # typed judge: "auto" or "remote" (both need judge_remote_ok), "off"
-# judge_remote_ok = false       # true lets cards leave this machine for the judge model in roles.judge
-# judge_redact = []             # regular expressions removed from cards before they leave
-# judge_timeout_ms = 4000       # 500-30000
-# judge_cooldown_s = 60         # 0-3600, pause after a remote failure
-# judge_context_tokens = 1500   # 200-4000, harness context block size
-# judge_unsure_low = 0.30       # 0-1, a yes/no answer at or below this P(true) is no
-# judge_unsure_high = 0.90      # 0-1, at or above this is yes; between is unsure
-# judge_cascade = true          # an unsure answer goes to the reviewer model
-# judge_source = "auto"         # "auto", "openrouter", "vercel" or "typesafe"
+[judge]
+# mode = "auto"                 # decision layer: "auto" or "remote" (both need consent), "off"
+# source = "auto"               # "auto", "google" or "jev"
+# jev_gateway = "auto"          # "auto", "openrouter", "vercel" or "typesafe"
+# consent.google = false        # true lets cards leave this machine for Gemini Decision
+# consent.jev = false           # true lets cards leave this machine for Jev
+# redact = []                   # regular expressions removed from cards before they leave
+# timeout_ms = 2000             # 500-30000, one decision request
+# batch_timeout_ms = 10000      # 1000-120000, one batch request
+# cooldown_s = 60               # 0-3600, pause after a source fails
+# concurrency = 8               # 1-32, requests of one call sent at once
+# context_tokens = 1500         # 200-4000, harness context block size
+# unsure_low = 0.30             # 0-1, a yes/no answer at or below this P(true) is no
+# unsure_high = 0.90            # 0-1, at or above this is yes; between is unsure
+# cascade = true                # an unsure answer goes to the reviewer model
 
 [context]
 compact_at = 0.6                # share of the context window

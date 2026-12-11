@@ -33,7 +33,7 @@ fn no_arguments_prints_every_leaf_with_a_source() {
     for table in [
         "general.",
         "subagents.",
-        "local.",
+        "judge.",
         "context.",
         "routing.difficulty.",
         "workflow.roles.",
@@ -206,7 +206,7 @@ fn values_are_read_as_the_type_the_key_accepts() {
     set_global(&env, "general.update_check", "false").unwrap();
     set_global(&env, "context.compact_at", "0.5").unwrap();
     set_global(&env, "context.memory_budget", "2000").unwrap();
-    set_global(&env, "local.judge", "remote").unwrap();
+    set_global(&env, "judge.mode", "remote").unwrap();
     // A numeric-looking string for a string key stays a string.
     set_global(&env, "providers.custom.window", "5").unwrap();
     set_global(&env, "providers.custom.base_url", "https://example.com/v1").unwrap();
@@ -216,7 +216,7 @@ fn values_are_read_as_the_type_the_key_accepts() {
     assert!(!s.config.general.update_check);
     assert_eq!(s.config.context.compact_at, 0.5);
     assert_eq!(s.config.context.memory_budget, 2000);
-    assert_eq!(format!("{:?}", s.config.local.judge), "Remote");
+    assert_eq!(format!("{:?}", s.config.judge.mode), "Remote");
     assert_eq!(s.config.providers["custom"].window.as_deref(), Some("5"));
     assert_eq!(
         s.config.providers["custom"].base_url.as_deref(),
@@ -233,7 +233,7 @@ fn an_invalid_value_is_refused_and_the_file_is_left_alone() {
     let before = std::fs::read_to_string(env.home.config_toml()).unwrap();
     for (key, value) in [
         ("general.output_style", "loud"),
-        ("local.judge", "turbo"),
+        ("judge.mode", "turbo"),
         ("plan.judge_wait_ms", "99999"),
         ("context.memory_budget", "lots"),
         ("subagents.max", "-1"),
@@ -292,7 +292,7 @@ fn the_trusted_surface_is_named_once() {
     for key in ["hooks", "hooks.0.run", "mcp.x", "permissions.allow", "workflow.checks", "workflow.hooks.a", "workflow.mcp"] {
         assert!(is_trusted_surface(key), "{key}");
     }
-    for key in ["local.judge_timeout_ms", "workflow.roles.worker", "workflow", "general.output_style", ""] {
+    for key in ["judge.timeout_ms", "workflow.roles.worker", "workflow", "general.output_style", ""] {
         assert!(!is_trusted_surface(key), "{key}");
     }
 }

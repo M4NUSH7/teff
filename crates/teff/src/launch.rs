@@ -1,12 +1,16 @@
 //! The glue between the engine and the two front ends: prepare the launch directory, ask
 //! about project trust, open a session, hand its `FrontEnd` to the TUI or the printer.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use teff_core::commands::stored_style;
 use teff_core::config::TrustState;
 use teff_core::protocol::{ImageInput, OutputStyle, PermissionMode};
 use teff_core::session::{self, Approvals, Prepared, SessionOptions};
+use teff_provider::catalogue;
+use teff_provider::key_migrate::migrate_default_key;
+use teff_provider::keys::{KeyVault, OsVault};
 
 use crate::cmd::resume::{self, Which};
 use crate::{commands_bin, commands_creds, commands_decision};
@@ -17,6 +21,30 @@ use crate::tui::{self, ShellInfo};
 fn style_for(prepared: &Prepared) -> OutputStyle {
     stored_style(&prepared.library, &prepared.project.id)
         .unwrap_or_else(|| session::style_of(prepared.settings.config.general.output_style))
+}
+
+/// Moves keys stored under a bare provider id to `<id>:default`; reports on stderr, never stops the launch.
+fn migrate_keys(prepared: &Prepared) {
+    let vault = OsVault::new(prepared.home.credentials_json());
+    let mut ids: Vec<String> = catalogue::embedded().providers.iter().map(|p| p.id.clone()).collect();
+    ids.extend(prepared.settings.config.providers.keys().cloned());
+    ids.extend(vault.stored_ids());
+    let mut seen = BTreeSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
+    let marker = prepared.home.root().join("key-migration.json");
+    let report = match migrate_default_key(&vault, &ids, &marker) {
+        Ok(report) => report,
+        Err(e) => return eprintln!("keys: {e}"),
+    };
+    if !report.moved.is_empty() {
+        eprintln!("keys: moved {} stored key(s) to the name \"default\"", report.moved.len());
+    }
+    for id in &report.conflicts {
+        eprintln!("keys: {id} has an old key and a \"default\" key that differ; the old key was left in place");
+    }
+    for (id, reason) in &report.failed {
+        eprintln!("keys: could not move the key of {id}: {reason}; it stays where it was");
+    }
 }
 
 /// Opens the TUI for the project at `dir`, sending `prompt` first when there is one and
@@ -37,6 +65,7 @@ pub async fn interactive(
     {
         prepared.approve_trust().map_err(|e| e.to_string())?;
     }
+    migrate_keys(&prepared);
     let style = style_for(&prepared);
     let info = ShellInfo {
         subagents_max: prepared.settings.config.subagents.max,
@@ -83,6 +112,7 @@ async fn run_headless(dir: &Path, prompt: String, images: Vec<ImageInput>, yolo:
     for warning in &prepared.settings.warnings {
         eprintln!("warning  {warning}");
     }
+    migrate_keys(&prepared);
     let style = style_for(&prepared);
     let options = SessionOptions {
         approvals: Approvals::DenyAll,
