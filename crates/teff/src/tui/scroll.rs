@@ -1,6 +1,6 @@
 //! Scrolling of the transcript: a window over the store's rows that follows the end until a page key moves it (43-05a).
 
-#![allow(dead_code, reason = "the frame loop reads these from unit 43-04")]
+#![allow(dead_code, reason = "the full-frame screen scrolls the transcript through these")]
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::text::Line as RLine;
