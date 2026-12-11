@@ -13,6 +13,7 @@ use teff_store::{Db, new_id, now_ms};
 use tokio::sync::mpsc::Sender;
 
 use super::Outcome;
+use crate::judge_router::RequestLog;
 use crate::judge_transport::{Source, source_of};
 
 thread_local! {
@@ -106,10 +107,10 @@ impl DecisionSink {
                 .submit(move |tx| teff_store::rows::insert_error(tx, &row));
         }
     }
-    pub(crate) fn set_events(&self, events: Sender<Event>) {
+    pub fn set_events(&self, events: Sender<Event>) {
         *self.events.lock().unwrap_or_else(|p| p.into_inner()) = Some(events);
     }
-    pub(crate) async fn show_warnings(&self) {
+    pub async fn show_warnings(&self) {
         let events = self
             .events
             .lock()
@@ -127,6 +128,14 @@ impl DecisionSink {
                 })
                 .await;
         }
+    }
+}
+impl DecisionSink {
+    pub fn notice(&self, _text: &str) {
+        unimplemented!("44-04b: DecisionSink::notice")
+    }
+    pub fn request_log(&self) -> Arc<dyn RequestLog> {
+        unimplemented!("44-04b: DecisionSink::request_log")
     }
 }
 impl AnswerSink for DecisionSink {
