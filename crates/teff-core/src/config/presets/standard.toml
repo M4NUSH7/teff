@@ -38,9 +38,8 @@ provider = "auto"
 when = "per_wave"
 enforce = "warn"
 
-[config.local]
-judge = "auto"
-judge_remote_ok = false
+[config.judge]
+mode = "auto"
 
 [config.plan]
 enforce = true

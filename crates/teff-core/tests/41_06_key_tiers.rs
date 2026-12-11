@@ -16,7 +16,7 @@ const EVERYDAY: [&str; 12] = [
     "workflow.effort.reviewer",
     "workflow.effort.utility",
     "workflow.budget.session_usd",
-    "local.judge",
+    "judge.mode",
     "workflow.preset",
     "workflow.git.commit",
     "general.output_style",

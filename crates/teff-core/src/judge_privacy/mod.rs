@@ -141,13 +141,13 @@ impl ConsentGate {
         let settings = config::Library::open(&self.home).ok().and_then(|library| {
             config::load_with_sources(&self.home, &self.project, &library, &self.launch).ok()
         });
-        // [SOT:judge:cascade] `local.judge_cascade` is read from the settings this refresh already loaded.
+        // [SOT:judge:cascade] `judge.cascade` is read from the settings this refresh already loaded.
         if let Some((settings, _)) = &settings {
-            self.ask.set_cascade(settings.config.local.judge_cascade);
+            self.ask.set_cascade(settings.config.judge.cascade);
         }
         let (mode, consent) = settings.map_or((JudgeMode::Off, false), |(settings, _)| {
-            let local = settings.config.local;
-            (local.judge, local.judge_remote_ok)
+            let judge = settings.config.judge;
+            (judge.mode, judge.any_consent())
         });
         self.consent.store(consent, Ordering::Relaxed);
         self.ask.set_mode(if self.valid {
@@ -174,8 +174,8 @@ impl Hook for ConsentGate {
 }
 
 pub fn install(b: &mut EngineBuilder, p: &Prepared, ask: &Arc<Asker>, sink: &Arc<DecisionSink>) {
-    let local = &p.settings.config.local;
-    let valid = match RegexRedactor::new(&local.judge_redact, &p.project.root, vec![]) {
+    let judge = &p.settings.config.judge;
+    let valid = match RegexRedactor::new(&judge.redact, &p.project.root, vec![]) {
         Ok(redactor) => {
             let redactor = Arc::new(redactor);
             ask.set_redactor(redactor.clone());
@@ -194,11 +194,11 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared, ask: &Arc<Asker>, sink: &Arc
         Err(errors) => {
             let error = &errors[0];
             sink.initial_warning(format!(
-                "judge: invalid local.judge_redact pattern {}: {}; remote judge off",
+                "judge: invalid judge.redact pattern {}: {}; remote judge off",
                 error.index + 1,
                 error.message
             ));
-            ask.set_mode(invalid_pattern_mode(local.judge));
+            ask.set_mode(invalid_pattern_mode(judge.mode));
             false
         }
     };
@@ -208,7 +208,7 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared, ask: &Arc<Asker>, sink: &Arc
         launch: p.launch.clone(),
         ask: ask.clone(),
         valid,
-        consent: AtomicBool::new(local.judge_remote_ok),
+        consent: AtomicBool::new(judge.any_consent()),
     });
     b.hook(gate.clone());
     b.put(gate);

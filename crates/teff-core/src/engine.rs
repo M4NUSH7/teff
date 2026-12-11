@@ -271,6 +271,11 @@ impl TurnIo {
         self.turn
     }
 
+    /// A clone of the session events sender, for tasks that outlive a call.
+    pub fn events_tx(&self) -> Sender<Event> {
+        self.events.clone()
+    }
+
     /// Images belong only to this turn; detached subagents start with none.
     pub fn take_images(&self) -> Vec<Image> {
         std::mem::take(&mut *self.images.lock().unwrap_or_else(|p| p.into_inner()))
@@ -998,6 +1003,9 @@ pub(crate) struct Runtime {
     ending: Vec<JoinHandle<()>>,
     /// Tasks started with a session that hold the database; cancelled, then joined, before the session reports it ended.
     background: Vec<(JoinHandle<()>, Option<Arc<AtomicBool>>)>,
+    /// What the idle arm of the loop remembers between ticks; `idle::on_tick` reads it once it has a body.
+    #[allow(dead_code)]
+    pub(crate) idle: crate::kernel::idle::IdleState,
 }
 
 pub(crate) type TurnTask = JoinHandle<SessionState>;
@@ -1024,6 +1032,7 @@ pub(crate) async fn run(launch: Launch, mut ops: Receiver<Op>, events: Sender<Ev
         pending_modes: HashMap::new(),
         ending: Vec::new(),
         background: Vec::new(),
+        idle: crate::kernel::idle::IdleState::default(),
     };
 
     if let Some(mailbox) = rt.shared().get::<crate::mailbox::Mailbox>() {
@@ -1044,6 +1053,9 @@ pub(crate) async fn run(launch: Launch, mut ops: Receiver<Op>, events: Sender<Ev
     let mut ops_open = true;
     let mut failure: Option<EngineError> = None;
     let mut expiry = rt.expiry_interval();
+    let idle_on = rt.shared().settings.workflow.kernel.enabled;
+    let mut idle_tick = tokio::time::interval(std::time::Duration::from_secs(30));
+    idle_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     loop {
         let link = host.cur().link();
@@ -1112,6 +1124,7 @@ pub(crate) async fn run(launch: Launch, mut ops: Receiver<Op>, events: Sender<Ev
                 rt.finish_stop(&mut host, done).await;
             }
             _ = expiry.tick() => rt.expire(&mut host).await,
+            _ = idle_tick.tick(), if idle_on && host.cur().running.is_none() => crate::kernel::idle::on_tick(&mut rt, &mut host).await,
             op = ops.recv(), if ops_open => match rt.route_op(op) {
                 None => {
                     ops_open = false;
@@ -1492,7 +1505,7 @@ impl Runtime {
         self.ending.push(tokio::spawn(async move { end_session(&shared, &old).await }));
     }
 
-    async fn compact(&mut self, st: &mut SessionState, link: &SlotIo) {
+    pub(crate) async fn compact(&mut self, st: &mut SessionState, link: &SlotIo) {
         let Some(compactor) = self.built.compactor.clone() else {
             self.emit(Event::Error { message: "no compactor installed".into() }).await;
             return;

@@ -40,7 +40,7 @@ const KEYS: [&str; 26] = [
     "plan.roles.worker",
     "plan.roles.reviewer",
     "plan.roles.utility",
-    "local.judge",
+    "judge.mode",
     "general.output_style",
     "context.shell_output_max",
     "context.compact_at",

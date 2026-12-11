@@ -285,7 +285,7 @@ async fn a_pace_wait_past_the_ask_timeout_returns_a_timeout_without_sending() {
     }]}))
     .unwrap();
     let mut config = Config::default();
-    config.local.judge_timeout_ms = 200;
+    config.judge.timeout_ms = 200;
     config.providers.entry("w10pace".into()).or_default().rpm = Some(1);
     let settings = Settings {
         config,

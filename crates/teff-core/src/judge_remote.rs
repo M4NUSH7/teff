@@ -136,18 +136,18 @@ impl RemoteJudge {
     }
 
     fn with_models(s: &Settings, handle: Handle, models: Vec<Model>) -> Self {
-        let local = &s.config.local;
-        let (band, band_fallback) = unsure_band(local.judge_unsure_low, local.judge_unsure_high);
+        let judge = &s.config.judge;
+        let (band, band_fallback) = unsure_band(judge.unsure_low, judge.unsure_high);
         Self {
             models,
             handle,
-            cooldown: Duration::from_secs(local.judge_cooldown_s.min(600)),
-            timeout: Duration::from_millis(local.judge_timeout_ms),
+            cooldown: Duration::from_secs(judge.cooldown_s.min(600)),
+            timeout: Duration::from_millis(judge.timeout_ms),
             band,
             band_fallback,
             limits: Limits {
                 max_questions: 12,
-                max_card_tokens: 800 + local.judge_context_tokens as usize,
+                max_card_tokens: 800 + judge.context_tokens as usize,
             },
             warned: AtomicBool::new(false),
             band_warned: AtomicBool::new(false),
@@ -271,7 +271,7 @@ impl RemoteJudge {
     }
 }
 
-/// [SOT:judge:unsure] The yes/no band from `local.judge_unsure_low` and `_high`; reversed or outside 0-1 gives the defaults and `true`.
+/// [SOT:judge:unsure] The yes/no band from `judge.unsure_low` and `judge.unsure_high`; reversed or outside 0-1 gives the defaults and `true`.
 pub fn unsure_band(low: f64, high: f64) -> ((f32, f32), bool) {
     if (0.0..=1.0).contains(&low) && (0.0..=1.0).contains(&high) && low <= high {
         ((low as f32, high as f32), false)
