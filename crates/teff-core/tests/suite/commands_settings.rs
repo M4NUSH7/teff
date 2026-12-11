@@ -75,8 +75,8 @@ async fn the_screen_opens_with_a_search_box_a_title_line_and_its_keys() {
     );
     // an empty query lists the index order: the models category first, then by key
     let rows = keys_of(menu);
-    assert_eq!(rows[0], "judge.mode");
-    assert_eq!(selected_of(menu).as_deref(), Some("judge.mode"));
+    assert_eq!(rows[0], "judge.batch_timeout_ms");
+    assert_eq!(selected_of(menu).as_deref(), Some("judge.batch_timeout_ms"));
     // a default row is dim and says so
     let row = row_of(menu, "context.compact_at");
     assert!(row.dim);
@@ -112,9 +112,9 @@ async fn typing_narrows_and_ranks_and_a_keyword_finds_a_setting_its_title_lacks(
     let judge = search(&mut front, "judge").await;
     let menu = menu_event(&judge, "config").unwrap();
     let keys = keys_of(menu);
-    assert_eq!(keys[0], "judge.mode");
+    assert_eq!(keys[0], "judge.batch_timeout_ms");
     assert!(keys.len() < all.len() && !keys.iter().any(|k| k == "context.compact_at"), "{keys:?}");
-    assert_eq!(selected_of(menu).as_deref(), Some("judge.mode"), "the selection starts again");
+    assert_eq!(selected_of(menu).as_deref(), Some("judge.batch_timeout_ms"), "the selection starts again");
     assert_eq!(query_of(menu), "judge");
 
     // `reviewer`: the title word first, the judge rows through their keywords after it
