@@ -354,22 +354,30 @@ pub async fn run(t: &mut Turn<'_>, st: &mut KernelState, milestone: &Milestone, 
             }
         };
         let before = load_untracked(&root, &session).unwrap_or_default();
-        if let Ok(changed) = git.changed_since(base).await {
-            for (status, path) in changed {
-                let shown = diff.contains(&format!("+++ b/{path}"));
-                if status != 'A' || shown || before.contains(&path) || path.starts_with(".teff/") {
-                    continue;
-                }
-                if let Some(added) = added_file_diff(&root, &path) {
-                    diff.push_str(&added);
-                }
+        let changed = match git.changed_since(base).await {
+            Ok(changed) => changed,
+            Err(e) => {
+                let text = format!("verify: git status failed: {e}");
+                let _ = t.io().emit(Event::StatusNote { key: "verify".into(), text }).await;
+                return VerifyOutcome::Pause { reason: PauseReason::Failure, open: std::mem::take(&mut side.open) };
+            }
+        };
+        for (status, path) in changed {
+            let shown = diff.contains(&format!("+++ b/{path}"));
+            if status != 'A' || shown || before.contains(&path) || path.starts_with(".teff/") {
+                continue;
+            }
+            if let Some(added) = added_file_diff(&root, &path) {
+                diff.push_str(&added);
             }
         }
     }
     let (fresh, hashes) = hunks_to_review(&diff, &side.hunks);
     if !side.hunks.is_empty() {
         let changed = hunk_files(&fresh);
-        let (gone, keep): (Vec<Finding>, Vec<Finding>) = side.open.drain(..).partition(|finding| changed.contains(&finding.file));
+        let present = hunk_files(&hunks_to_review(&diff, &[]).0);
+        let (gone, keep): (Vec<Finding>, Vec<Finding>) =
+            side.open.drain(..).partition(|finding| changed.contains(&finding.file) || !present.contains(&finding.file));
         for finding in gone {
             let key = finding_key(&finding.file, &finding.claim);
             side.seen.retain(|seen| *seen != key);

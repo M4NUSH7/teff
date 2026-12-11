@@ -24,6 +24,8 @@ use crate::engine::EngineBuilder;
 use crate::gate::DecisionSink;
 use crate::hooks::{Hook, HookEvent, HookKind, HookReply};
 use crate::judge_remote::RemoteJudge;
+use crate::judge_router::{LaneReport, SourceRouter};
+use crate::judge_transport::Source;
 use crate::session::Prepared;
 
 pub const CACHE_FILE: &str = "decision-source.json";
@@ -591,6 +593,24 @@ impl SourceState {
 
     pub fn record(&self, resolution: &Resolution) {
         self.lock().last = Some(resolution.clone());
+    }
+
+    pub fn set_router(&self, _router: Option<Arc<SourceRouter>>) {
+        unimplemented!()
+    }
+
+    pub fn router(&self) -> Option<Arc<SourceRouter>> {
+        unimplemented!()
+    }
+
+    /// Empty without a router.
+    pub fn report(&self) -> Vec<LaneReport> {
+        unimplemented!()
+    }
+
+    /// `None` without a router.
+    pub fn serving(&self) -> Option<Source> {
+        unimplemented!()
     }
 
     /// True once a background resolution was started or finished from the cache.
