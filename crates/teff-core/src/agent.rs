@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use futures_util::StreamExt;
+use futures_util::future::join_all;
 use serde_json::{Value, json};
 use teff_provider::fallback::ModelKey;
 use teff_provider::{
@@ -130,6 +131,8 @@ pub struct Agent {
     config_error: Option<String>,
     /// Set only while `workflow.kernel.enabled` is true.
     loop_guard: Option<crate::kernel::loop_guard::LoopGuard>,
+    /// Held while the user is asked, so calls that run together never show two prompts.
+    approval_lock: tokio::sync::Mutex<()>,
     /// Set by a loop step; the next request carries it in the `Reminder` section, once.
     loop_reminder: Option<String>,
     /// The overflow count of the current context-too-long episode.
@@ -267,6 +270,7 @@ impl Agent {
                 let kernel = &shared_settings.workflow.kernel;
                 kernel.enabled.then(|| crate::kernel::loop_guard::LoopGuard::new(kernel.loop_repeat, kernel.loop_idle_turns))
             },
+            approval_lock: tokio::sync::Mutex::new(()),
             loop_reminder: None,
             recover: Recover::default(),
             boundary_scheduled: false,
@@ -320,6 +324,10 @@ impl Agent {
     /// The loop guard slot, for the kernel to take the guard out and put it back.
     pub fn loop_guard_mut(&mut self) -> &mut Option<crate::kernel::loop_guard::LoopGuard> {
         &mut self.loop_guard
+    }
+
+    pub(crate) fn shared(&self) -> &Arc<Shared> {
+        &self.shared
     }
 
     /// Whether a soft compaction waits for the next boundary.
@@ -639,64 +647,75 @@ impl Agent {
             let mut plan_end = None;
             let mut halted: Option<crate::contract::Halt> = None;
             let mut batch: Vec<(String, Value)> = Vec::new();
-            for (id, name, input) in reply.calls {
-                if halted.is_some() {
-                    results.push(Part::ToolResult {
-                        id,
-                        content: "not run: stopped after unapproved deviations".into(),
-                        is_error: true,
-                    });
-                    continue;
-                }
-                let limit = self.tools.iter()
-                    .find(|t| t.def().name == self.failed_tool)
-                    .and_then(|t| t.repeat_limit())
-                    .unwrap_or(MAX_REPEAT_FAILURES);
-                if self.repeat_failures == limit {
+            // [SOT:kernel:parallel-reads] Calls run range by range; a range runs together and is handled in call order.
+            let kernel = &self.shared.settings.workflow.kernel;
+            let cap = if kernel.enabled { kernel.parallel_reads as usize } else { 1 };
+            let shareable: Vec<bool> = reply.calls.iter()
+                .map(|(id, name, input)| cap > 1 && reply.calls.len() > 1 && self.may_share_range(io, id, name, input))
+                .collect();
+            let ranges = crate::kernel::parallel::groups(&shareable, cap);
+            let mut calls = reply.calls.into_iter();
+            for range in ranges {
+                let members = calls.by_ref().take(range.len());
+                let skip = if halted.is_some() {
+                    Some("not run: stopped after unapproved deviations")
+                } else if self.repeat_failures == self.failure_limit() {
                     // Pair every pending call so a subsequent turn can reuse this history.
-                    results.push(Part::ToolResult {
-                        id,
-                        content: "not run: repeated tool failures".into(),
-                        is_error: true,
-                    });
+                    Some("not run: repeated tool failures")
+                } else {
+                    None
+                };
+                if let Some(why) = skip {
+                    results.extend(members.map(|(id, _, _)| Part::ToolResult { id, content: why.into(), is_error: true }));
                     continue;
                 }
                 if cancelled || io.cancelled() {
                     cancelled = true;
-                    results.push(cancelled_result(&id));
+                    results.extend(members.map(|(id, _, _)| cancelled_result(&id)));
                     continue;
                 }
-                if self.loop_guard.is_some() {
-                    batch.push((name.clone(), input.clone()));
+                let mut names = Vec::with_capacity(range.len());
+                let mut running = Vec::with_capacity(range.len());
+                for (id, name, input) in members {
+                    if self.loop_guard.is_some() {
+                        batch.push((name.clone(), input.clone()));
+                    }
+                    names.push(name.clone());
+                    running.push(self.exec_call(io, &msg_id, id, name, input));
                 }
-                let done = self.exec_call(io, &msg_id, id, name.clone(), input).await;
+                let finished = join_all(running).await;
                 halted = self.halt_verdict();
-                outcome.tool_calls += 1;
-                self.stats.tool_calls += 1;
-                self.hook_ctx.extend(done.hook_ctx);
-                if let Some(out) = &done.output {
-                    if matches!(&out.compression, Some(c) if c.method == Method::Pointer) {
-                        self.stats.duplicate_reads += 1;
+                for (name, done) in names.into_iter().zip(finished) {
+                    outcome.tool_calls += 1;
+                    self.stats.tool_calls += 1;
+                    self.hook_ctx.extend(done.hook_ctx);
+                    if let Some(out) = &done.output {
+                        if matches!(&out.compression, Some(c) if c.method == Method::Pointer) {
+                            self.stats.duplicate_reads += 1;
+                        }
+                        if name == "edit" && out.status == ToolStatus::Failed {
+                            self.stats.failed_edits += 1;
+                        }
+                        if name == "plan" {
+                            plan_end = Some(out.end_run);
+                        }
                     }
-                    if name == "edit" && out.status == ToolStatus::Failed {
-                        self.stats.failed_edits += 1;
+                    // The counter stays at the limit once reached, whatever the rest of the range did.
+                    if self.repeat_failures != self.failure_limit() {
+                        if matches!(&done.part, Part::ToolResult { is_error: true, .. }) {
+                            self.repeat_failures = if self.failed_tool == name {
+                                self.repeat_failures + 1
+                            } else {
+                                1
+                            };
+                            self.failed_tool = name;
+                        } else if name == self.failed_tool || done.mutating {
+                            self.repeat_failures = 0;
+                            self.failed_tool.clear();
+                        }
                     }
-                    if name == "plan" {
-                        plan_end = Some(out.end_run);
-                    }
+                    results.push(done.part);
                 }
-                if matches!(&done.part, Part::ToolResult { is_error: true, .. }) {
-                    self.repeat_failures = if self.failed_tool == name {
-                        self.repeat_failures + 1
-                    } else {
-                        1
-                    };
-                    self.failed_tool = name;
-                } else if name == self.failed_tool || done.mutating {
-                    self.repeat_failures = 0;
-                    self.failed_tool.clear();
-                }
-                results.push(done.part);
             }
             // The last plan result of the batch decides; a later taskless plan reopens the run.
             if let Some(end) = plan_end {
@@ -734,10 +753,7 @@ impl Agent {
                 outcome.cancelled = true;
                 break;
             }
-            let limit = self.tools.iter()
-                .find(|t| t.def().name == self.failed_tool)
-                .and_then(|t| t.repeat_limit())
-                .unwrap_or(MAX_REPEAT_FAILURES);
+            let limit = self.failure_limit();
             if self.repeat_failures == limit {
                 let target = format!("{} failed {limit} times in a row", self.failed_tool);
                 let line = format!("stopped: {target}");
@@ -1341,6 +1357,25 @@ impl Agent {
         Some(id)
     }
 
+    /// How many failures in a row of the last failed tool end the run.
+    fn failure_limit(&self) -> u32 {
+        self.tools.iter()
+            .find(|t| t.def().name == self.failed_tool)
+            .and_then(|t| t.repeat_limit())
+            .unwrap_or(MAX_REPEAT_FAILURES)
+    }
+
+    /// True for a call of a known read-only tool that asks for no approval.
+    fn may_share_range(&self, io: &TurnIo, id: &str, name: &str, input: &Value) -> bool {
+        let Some(tool) = self.tools.iter().find(|t| t.def().name == name) else {
+            return false;
+        };
+        tool.def().read_only
+            && input.is_object()
+            && tool.actions(input, &self.tool_cx(io, &CallId(id.to_string())))
+                .is_ok_and(|actions| actions.iter().all(|a| a.ask.is_none()))
+    }
+
     /// The gate's stop or kill verdict for this agent, once.
     fn halt_verdict(&self) -> Option<crate::contract::Halt> {
         let id = self.spec.agent.clone().unwrap_or_else(|| crate::protocol::AgentId(MAIN_AGENT.into()));
@@ -1487,7 +1522,7 @@ impl Agent {
         let main = self.bind_main_contract(turn, &mut cx);
         let mut gate_cx = cx.clone();
         gate_cx.agent = main.clone().or_else(|| cx.agent.clone());
-        let ask = IoAsk { io, call: call.clone() };
+        let ask = IoAsk { io, call: call.clone(), lock: &self.approval_lock };
         let said = said_of(&input);
         let target = tool.target(&input);
         if pre.decision == Some(HookDecision::Deny) {
@@ -1589,9 +1624,16 @@ impl Agent {
                     return self.denied(io, msg_id, &id, &name, &target, &input, started, reason, ctx).await;
                 }
                 let action = actions.iter().map(|a| a.display.as_str()).collect::<Vec<_>>().join("; ");
+                let prompting = self.approval_lock.lock().await;
                 let wait = keepalive::watch(&self.shared, &self.spec.session, io.events_tx());
-                let decision = io.ask(Some(call.clone()), action, reason).await;
+                // A call that waited for another prompt shows none after an interrupt.
+                let decision = if io.cancelled() {
+                    ApprovalDecision::Deny
+                } else {
+                    io.ask(Some(call.clone()), action, reason).await
+                };
                 drop(wait);
+                drop(prompting);
                 if io.cancelled() {
                     let text = "cancelled by user".to_string();
                     self.log_call(turn, msg_id, &name, &input, None, ToolStatus::Cancelled, None, started.elapsed(), &text);
@@ -1864,6 +1906,7 @@ const MAIN_AGENT: &str = "orchestrator-main";
 struct IoAsk<'a> {
     io: &'a TurnIo,
     call: CallId,
+    lock: &'a tokio::sync::Mutex<()>,
 }
 
 impl crate::contract::UserAsk for IoAsk<'_> {
@@ -1872,7 +1915,12 @@ impl crate::contract::UserAsk for IoAsk<'_> {
             if self.io.approvals() == Approvals::DenyAll {
                 return Err("no one to approve (headless)".into());
             }
+            let prompting = self.lock.lock().await;
+            if self.io.cancelled() {
+                return Err("cancelled".into());
+            }
             let decision = self.io.ask(Some(self.call.clone()), action, why).await;
+            drop(prompting);
             if self.io.cancelled() {
                 return Err("cancelled".into());
             }

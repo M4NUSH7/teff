@@ -1,22 +1,26 @@
 //! Loop detection: the same call again and again, or turns that change nothing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
 use teff_gate::ask::{Asker, Use};
 use teff_gate::card::CardBuilder;
 use teff_gate::protocol::{Decoded, Kind, Question};
-use teff_provider::{ChatRequest, Part};
+use teff_provider::{ChatRequest, Message, Part, Role as MsgRole};
 
 use crate::agent::Agent;
-use crate::engine::{Turn, TurnIo};
+use crate::engine::{Shared, Turn, TurnIo};
 use crate::facts::{Fact, FactKind};
 use crate::gate::GateBridge;
 use crate::protocol::Event;
 
+use super::plan_file;
+use super::types::KernelState;
+
 const QUESTION: &str = "Is this step done, or is the loop still making progress?";
 const CARD_TOKENS: usize = 800;
+const PROMPT_CHARS: usize = 200;
 
 /// A loop the guard noticed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,9 +45,56 @@ pub enum LoopStep {
     Remind(String),
 }
 
-/// Feeds the batch and its results to the guard (which decides what is new) and maps the action `decide` takes to a step.
-pub async fn after_batch(_agent: &mut Agent, _io: &TurnIo, _turn: u32, _calls: &[(String, Value)], _results: &[Part]) -> LoopStep {
-    LoopStep::Continue
+// [SOT:kernel:loop-wiring] Feeds a batch and its results to the guard; the first loop it reports is judged and acted on.
+pub async fn after_batch(agent: &mut Agent, io: &TurnIo, turn: u32, calls: &[(String, Value)], results: &[Part]) -> LoopStep {
+    let Some(mut guard) = agent.loop_guard_mut().take() else {
+        return LoopStep::Continue;
+    };
+    let mut repeat = None;
+    for (tool, args) in calls {
+        let seen = guard.observe_call(tool, args);
+        repeat = repeat.or(seen);
+    }
+    let new_result = guard.observe_results(results);
+    let idle = guard.observe_turn(false, new_result);
+    let Some(kind) = repeat.or(idle) else {
+        *agent.loop_guard_mut() = Some(guard);
+        return LoopStep::Continue;
+    };
+    let shared = Arc::clone(agent.shared());
+    let step = step_text(agent, &shared);
+    let action = decide(&Turn::new(turn, agent, io, &shared), &kind, &step).await;
+    guard.act(action.clone());
+    *agent.loop_guard_mut() = Some(guard);
+    match action {
+        LoopAction::EndTurn => LoopStep::EndTurn(format!("stopped: {}", note(&kind, &LoopAction::EndTurn))),
+        LoopAction::Remind(text) => LoopStep::Remind(text),
+        LoopAction::Drop(_) => LoopStep::Continue,
+    }
+}
+
+/// The first open milestone of the kernel plan, else the start of the last user prompt.
+fn step_text(agent: &Agent, shared: &Shared) -> String {
+    open_step(shared, &agent.session().0).unwrap_or_else(|| prompt_head(agent.context().history()))
+}
+
+fn open_step(shared: &Shared, session: &str) -> Option<String> {
+    let path = KernelState::load(&shared.db, session).ok()??.plan_path?;
+    let text = std::fs::read_to_string(shared.root.join(path)).ok()?;
+    plan_file::parse(&text).ok()?.into_iter().find(|m| !m.done).map(|m| m.title)
+}
+
+fn prompt_head(history: &[Message]) -> String {
+    history
+        .iter()
+        .rev()
+        .filter(|m| matches!(m.role, MsgRole::User))
+        .map(|m| m.parts.iter().filter_map(|p| match p { Part::Text(t) => Some(t.as_str()), _ => None }).collect::<String>())
+        .find(|text| !text.is_empty() && text != crate::output::CONTINUE_TEXT)
+        .unwrap_or_default()
+        .chars()
+        .take(PROMPT_CHARS)
+        .collect()
 }
 
 // [SOT:kernel:loop-guard] Counts repeated calls and idle turns; one action resets both counters.
@@ -54,11 +105,23 @@ pub struct LoopGuard {
     calls: HashMap<String, u32>,
     idle: u32,
     pending_drop: Option<String>,
+    results: HashSet<String>,
 }
 
 impl LoopGuard {
     pub fn new(repeat: u32, idle_turns: u32) -> LoopGuard {
-        LoopGuard { repeat, idle_turns, calls: HashMap::new(), idle: 0, pending_drop: None }
+        LoopGuard { repeat, idle_turns, calls: HashMap::new(), idle: 0, pending_drop: None, results: HashSet::new() }
+    }
+
+    /// Whether a result has content not seen before; every result of the batch is remembered.
+    fn observe_results(&mut self, results: &[Part]) -> bool {
+        let mut new = false;
+        for part in results {
+            if let Part::ToolResult { content, .. } = part {
+                new |= self.results.insert(crate::sha::sha256_hex(content.as_bytes()));
+            }
+        }
+        new
     }
 
     /// `Some(Repeat)` when the same tool and arguments were seen `repeat` times in a row.

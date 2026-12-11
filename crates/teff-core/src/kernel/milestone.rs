@@ -82,6 +82,7 @@ pub fn start_in(t: &mut Turn<'_>, brief: &str) -> Result<(), String> {
 pub async fn work(t: &mut Turn<'_>, st: &mut KernelState, _milestone: &Milestone, feedback: Option<&str>) -> Result<WorkDone, String> {
     st.acquire_lease("writer")?;
     let db = t.db().clone();
+    super::lease::record(&db, &st.session, "writer")?;
     st.save(&db)?;
     let root = t.shared().root.clone();
     let git = teff_store::project::discover(&root)
@@ -112,6 +113,11 @@ pub async fn work(t: &mut Turn<'_>, st: &mut KernelState, _milestone: &Milestone
         None => written_from_history(t.agent().context().history().get(seen..).unwrap_or_default()),
     };
     st.release_lease();
+    super::lease::clear(&db, &st.session)?;
+    // A pause saved during the run is not in `st`; take it so this save keeps it.
+    if st.paused.is_none() {
+        st.paused = KernelState::load(&db, &st.session)?.and_then(|stored| stored.paused);
+    }
     st.save(&db)?;
     let outcome = outcome.map_err(|e| e.to_string())?;
     if matches!(&outcome.stop, StopReason::Other(reason) if reason == "error") {

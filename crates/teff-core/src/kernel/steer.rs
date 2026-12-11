@@ -49,9 +49,12 @@ pub fn line(band: Band) -> Option<String> {
     Some(text.into())
 }
 
-/// `Err("paused: <reason>")` when the kernel is on and the session must not make a model call.
-pub fn probe_guard(_db: &Db, _settings: &Settings, _session: &SessionId) -> Result<(), String> {
-    Ok(())
+// [SOT:kernel:probe-guard] `Err("paused: <reason>")` while the kernel is on and the session must not make a model call; writes nothing.
+pub fn probe_guard(db: &Db, settings: &Settings, session: &SessionId) -> Result<(), String> {
+    match pause_requested(db, settings, session) {
+        Some(reason) => Err(format!("paused: {}", reason.as_str())),
+        None => Ok(()),
+    }
 }
 
 /// The line for the session's spend; `None` when the kernel is off or the budget cannot be read.
