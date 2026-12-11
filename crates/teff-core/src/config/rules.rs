@@ -77,6 +77,8 @@ pub(crate) const HOOK_EVENTS: ValueKind = ValueKind::Choice(&[
     "pre_compact",
     "turn_end",
     "session_end",
+    "checkpoint",
+    "memory_write",
 ]);
 pub(crate) const HOOK_TIMEOUT: ValueKind = ValueKind::DurationMs { min: 1, max: 600_000 };
 pub(crate) const ORCHESTRATOR_TTL: ValueKind = ValueKind::DurationMs { min: 60_000, max: 86_400_000 };

@@ -81,7 +81,7 @@ fn scenario_examples_load() {
                 ("workflow.deviation.require_reason", text("block")),
                 ("judge.mode", text("off")),
                 ("workflow.git.sign_commits", Value::Boolean(true)),
-                ("workflow.hooks", guards),
+                ("hooks", guards),
                 ("judge.consent.google", Value::Boolean(false)),
                 ("judge.consent.jev", Value::Boolean(false)),
             ],
@@ -94,7 +94,7 @@ fn scenario_examples_load() {
                 ("judge.consent.jev", "true"),
                 ("workflow.git.sign_commits", "false"),
                 (
-                    "workflow.hooks",
+                    "hooks",
                     "[{event = 'pre_tool', run = 'git diff --check', fail_closed = false}]",
                 ),
             ],

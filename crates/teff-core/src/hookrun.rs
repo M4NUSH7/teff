@@ -39,6 +39,8 @@ pub struct HookStatus {
 struct Entry {
     cfg: config::Hook,
     status: HookStatus,
+    /// False for a hook dropped at load: it stays a status row and never runs.
+    live: bool,
 }
 
 pub struct HookRunner {
@@ -50,32 +52,44 @@ pub struct HookRunner {
 
 impl HookRunner {
     pub fn from_prepared(p: &Prepared, db: Option<Arc<Db>>) -> Self {
-        let mut hooks = p.settings.config.hooks.clone();
-        hooks.extend(p.settings.workflow.hooks.clone());
-        Self::new(hooks, p.project.root.clone(), db)
+        Self::new(p.settings.config.hooks.clone(), p.project.root.clone(), db)
     }
 
     pub fn new(hooks: Vec<config::Hook>, root: PathBuf, db: Option<Arc<Db>>) -> Self {
+        let mut dropped = Vec::new();
         let entries = hooks
             .into_iter()
             .map(|cfg| {
+                let problem = cfg.problem();
+                let name = match &cfg.agent {
+                    Some(agent) => format!("agent:{agent}"),
+                    None => cfg.run.clone(),
+                };
                 let status = HookStatus {
-                    name: cfg.run.clone(),
+                    name,
                     event: kind_of(cfg.event),
                     at: 0,
                     ms: 0,
-                    ok: true,
-                    detail: None,
+                    ok: problem.is_none(),
+                    detail: problem.clone(),
                 };
-                Entry { cfg, status }
+                if let Some(why) = problem {
+                    dropped.push((format!("invalid:{}:{}", status.name, cfg.event.as_str()), format!("hook `{}` on {} is dropped: {why}", status.name, cfg.event.as_str())));
+                }
+                let live = status.ok;
+                Entry { cfg, status, live }
             })
             .collect();
-        HookRunner {
+        let runner = HookRunner {
             entries: Mutex::new(entries),
             root,
             db,
             warned: Mutex::default(),
+        };
+        for (key, message) in dropped {
+            runner.warn_once(key, message);
         }
+        runner
     }
 
     pub fn last(&self) -> Vec<HookStatus> {
@@ -120,7 +134,7 @@ impl Hook for HookRunner {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .iter()
-            .any(|e| entry_wants(&e.cfg, kind, tool))
+            .any(|e| e.live && entry_wants(&e.cfg, kind, tool))
     }
 
     fn run<'a>(&'a self, ev: &'a HookEvent) -> BoxFuture<'a, HookReply> {
@@ -142,7 +156,7 @@ impl HookRunner {
             .unwrap_or_else(|p| p.into_inner())
             .iter()
             .enumerate()
-            .filter(|(_, e)| entry_wants(&e.cfg, kind, tool))
+            .filter(|(_, e)| e.live && e.cfg.agent.is_none() && entry_wants(&e.cfg, kind, tool))
             .map(|(i, _)| i)
             .collect();
         let mut out = HookReply::default();
@@ -402,6 +416,9 @@ fn entry_wants(cfg: &config::Hook, kind: HookKind, tool: Option<&str>) -> bool {
     if kind_of(cfg.event) != kind {
         return false;
     }
+    if cfg.agent.is_some() && !kind.is_boundary() {
+        return false;
+    }
     if let Some(pat) = &cfg.matcher {
         match kind {
             HookKind::PreTool | HookKind::PostTool => return glob(pat, tool.unwrap_or("")),
@@ -429,6 +446,8 @@ fn kind_of(e: config::HookEvent) -> HookKind {
         config::HookEvent::PreCompact => HookKind::PreCompact,
         config::HookEvent::TurnEnd => HookKind::TurnEnd,
         config::HookEvent::SessionEnd => HookKind::SessionEnd,
+        config::HookEvent::Checkpoint => HookKind::Checkpoint,
+        config::HookEvent::MemoryWrite => HookKind::MemoryWrite,
     }
 }
 
