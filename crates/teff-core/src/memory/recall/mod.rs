@@ -117,10 +117,37 @@ const DEFAULT_LIMIT: usize = 10;
 /// Most words one query carries.
 const MAX_WORDS: usize = 32;
 
+/// How the words of a query combine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MatchMode {
+    /// Any word.
+    #[default]
+    Or,
+    /// All words first, any word when no row holds all.
+    AndThenOr,
+}
+
+/// How `query_with` matches: the word mode, stemming and the score floor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MatchOpts {
+    pub mode: MatchMode,
+    pub stem: bool,
+    pub floor: bool,
+}
+
+impl MatchOpts {
+    /// The options of the harness recall path.
+    pub fn recall() -> Self {
+        Self { mode: MatchMode::AndThenOr, stem: true, floor: true }
+    }
+}
+
 // [SOT:mem:recall] S1: the recall index; `query` ranks with bm25 over `recall_fts` using `memory.recall.weights`.
 pub struct RecallIndex {
     db: Arc<Db>,
     weights: RecallWeights,
+    #[allow(dead_code)] // stub: 47-02a reads the floor in query_with
+    floor: f64,
 }
 
 /// A non-negative finite weight, else the default.
@@ -240,12 +267,24 @@ fn to_hits(found: Vec<HitRow>, as_of: Option<i64>) -> Vec<Hit> {
 
 impl RecallIndex {
     pub fn new(db: Arc<Db>, weights: RecallWeights) -> Self {
-        Self { db, weights }
+        Self { db, weights, floor: 0.0 }
     }
 
     /// The same index with other bm25 weights.
     pub fn reweighted(&self, weights: RecallWeights) -> Self {
-        Self { db: self.db.clone(), weights }
+        Self { db: self.db.clone(), weights, floor: self.floor }
+    }
+
+    /// The same index with a score floor: with `MatchOpts::floor` a hit needs `-bm25 >= floor`.
+    pub fn with_floor(mut self, floor: f64) -> Self {
+        self.floor = floor;
+        self
+    }
+
+    /// Ranked hits matched as `opts` say; `query` is the default options.
+    pub fn query_with(&self, q: &Query, opts: &MatchOpts) -> Result<Vec<Hit>> {
+        let _ = (q, opts);
+        unimplemented!("47-02a: query_with")
     }
 
     pub fn upsert(&self, r: &RecallRow) -> Result<()> {
