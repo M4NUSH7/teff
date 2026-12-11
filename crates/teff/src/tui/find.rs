@@ -85,11 +85,16 @@ impl Find {
         self.go_to(&hits, store, width, height, scroll);
     }
 
-    /// Pins the window so the matching row sits on its third row, never past the clamp.
+    /// Pins the window so the matching row sits on its third row; a match in the last screen follows the end.
     fn go_to(&self, hits: &[usize], store: &mut Store, width: u16, height: u16, scroll: &mut ScrollState) {
         let row = hits[self.at];
         let count = store.count(width);
-        let top = row.saturating_sub(2).min(count.saturating_sub(usize::from(height)));
+        let last = count.saturating_sub(usize::from(height));
+        let top = row.saturating_sub(2).min(last);
+        if top == last {
+            scroll.top = None;
+            return;
+        }
         let block = store.block_of_row(width, top).unwrap_or(0);
         scroll.top = Some((block, top - store.row_of_block(width, block)));
     }

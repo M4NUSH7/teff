@@ -51,6 +51,7 @@ impl Copy {
         if !self.open {
             return Keyed::Pass;
         }
+        self.error = None;
         let count = store.count(width);
         let page = usize::from(height).saturating_sub(1);
         match key.code {
@@ -125,8 +126,12 @@ impl Copy {
             None
         };
         if let Some(top) = top {
-            let block = store.block_of_row(width, top).unwrap_or(0);
-            scroll.top = Some((block, top - store.row_of_block(width, block)));
+            if top >= count.saturating_sub(h) {
+                scroll.top = None;
+            } else {
+                let block = store.block_of_row(width, top).unwrap_or(0);
+                scroll.top = Some((block, top - store.row_of_block(width, block)));
+            }
         }
     }
 

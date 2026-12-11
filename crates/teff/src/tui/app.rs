@@ -341,6 +341,8 @@ impl App {
         self.diff = None;
         self.turn = None;
         self.turn_running = false;
+        self.plan = None;
+        self.changed.clear();
     }
 
     /// The active model's short name (after its provider): the latest `Usage.model`, else

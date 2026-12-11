@@ -90,17 +90,23 @@ impl DialogStack {
     }
 }
 
-/// `text` cut into lines of at most `width` columns at spaces; a word longer than that stays whole.
+/// `text` cut at spaces into lines of at most `width` columns, keeping its indent; a blank row is one empty line.
 fn wrap(text: &str, width: usize) -> Vec<String> {
+    let body = text.trim_start();
+    let indent = &text[..text.len() - body.len()];
     let mut out: Vec<String> = Vec::new();
-    for word in text.split_whitespace() {
+    for word in body.split_whitespace() {
         match out.last_mut() {
             Some(line) if RSpan::raw(&*line).width() + 1 + RSpan::raw(word).width() <= width => {
                 line.push(' ');
                 line.push_str(word);
             }
-            _ => out.push(word.to_string()),
+            Some(_) => out.push(word.to_string()),
+            None => out.push(format!("{indent}{word}")),
         }
+    }
+    if out.is_empty() {
+        out.push(String::new());
     }
     out
 }
