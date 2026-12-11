@@ -13,6 +13,13 @@ fn invalid(error: impl std::fmt::Display) -> MemoryError {
     MemoryError::Invalid(format!("markdown source: {error}"))
 }
 
+/// The anchor of a heading: lower-case words joined with `-`, `section` when nothing is left.
+#[allow(dead_code)] // stub: 47-02b calls it, 47-06a uses it
+pub(crate) fn section_slug(heading: &str) -> String {
+    let _ = heading;
+    unimplemented!("47-02b: section_slug")
+}
+
 fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     let mut lines = text.lines();
     if lines.next()?.trim() != "---" {
