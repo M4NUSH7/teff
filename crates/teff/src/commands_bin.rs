@@ -763,11 +763,10 @@ impl Provider {
                     .set_named(&target, &stored_name, &Secret::new(key))
                     .map_err(|e| format!("{e}; store the key in an environment variable instead"))?;
                 deps.ui.say(&format!("Key {stored_name} saved for {target} ({tag}), {}", stored.describe()));
-                if deps.keychain.active(&target) == stored_name {
-                    let quiet = Deps { ui: &Mute, keychain: deps.keychain, env: deps.env };
-                    let found = runtime.block_on(checked(ctx, &quiet, &target));
-                    deps.ui.say(&check_text(&found, true));
-                } else {
+                let quiet = Deps { ui: &Mute, keychain: deps.keychain, env: deps.env };
+                let found = runtime.block_on(checked(ctx, &quiet, &target));
+                deps.ui.say(&check_text(&found, true));
+                if deps.keychain.active(&target) != stored_name {
                     deps.ui.say(&format!(
                         "Key {stored_name} is not checked: it is not the active key; next: press enter on it to switch, then c to check"
                     ));
@@ -1628,10 +1627,14 @@ key_env = \"OPENROUTER_API_KEY\"
         let first = lines(&s.menu("provider-add", &row, "enter", Some(LONG_KEY)).await);
         assert_eq!(first.iter().filter(|l| l.starts_with("Check")).count(), 1, "the first key is checked: {first:?}");
         let other = "sk-another-key-9876543210zyxwABCD";
+        s.command("provider", "edit mine").await;
+        let named = s.menu("provider-edit", "mine default", "k", Some("work")).await;
+        menu_of(&named, "provider-key");
         let out = lines(&s.menu("provider-key", "mine work", "enter", Some(other)).await);
+        assert!(out.iter().any(|l| l.starts_with("Key work saved for mine")), "{out:?}");
         let sentence = "Key work is not checked: it is not the active key; next: press enter on it to switch, then c to check";
         assert!(out.iter().any(|l| l == sentence), "{out:?}");
-        assert!(!out.iter().any(|l| l.starts_with("Check")), "no probe ran: {out:?}");
+        assert_eq!(out.iter().filter(|l| l.starts_with("Check")).count(), 1, "the check ran once, on the active key: {out:?}");
         assert_eq!(s.keychain.active("mine"), DEFAULT_KEY);
         assert_eq!(s.keychain.get_named("mine", "work").as_deref(), Some(other));
         s.finish().await;
@@ -1648,7 +1651,11 @@ key_env = \"OPENROUTER_API_KEY\"
         let row = rows_of(menu_of(&opened, "provider-add"))[0].0.clone();
         let added = lines(&s.menu("provider-add", &row, "enter", Some(LONG_KEY)).await);
         assert!(!added.iter().any(|l| l == &consent_text(Source::Google, None) || l.contains("Decisions on")), "{added:?}");
+        s.command("provider", "edit mine").await;
+        let named = s.menu("provider-edit", "mine default", "k", Some("work")).await;
+        menu_of(&named, "provider-key");
         let keyed = lines(&s.menu("provider-key", "mine work", "enter", Some(LONG_KEY)).await);
+        assert!(keyed.iter().any(|l| l.starts_with("Key work saved for mine")), "{keyed:?}");
         assert!(!keyed.iter().any(|l| l == &consent_text(Source::Google, None) || l.contains("Decisions on")), "{keyed:?}");
         s.finish().await;
     }
@@ -1662,7 +1669,10 @@ key_env = \"OPENROUTER_API_KEY\"
         // the address is a closed loopback port, so the check after the key never leaves the machine
         std::fs::write(s.home_file(), format!("{config}\n[providers.google]\nbase_url = \"http://127.0.0.2:1/v1\"\n")).unwrap();
         s.command("provider", "edit google").await;
+        let named = s.menu("provider-edit", "google #none", "k", Some("")).await;
+        menu_of(&named, "provider-key");
         let keyed = lines(&s.menu("provider-key", "google default", "enter", Some("fixture-google-key-0001")).await);
+        assert!(keyed.iter().any(|l| l.starts_with("Key default saved for google")), "{keyed:?}");
         let google = consent_text(Source::Google, None);
         assert_eq!(keyed.iter().filter(|l| **l == google).count(), 1, "{keyed:?}");
         s.finish().await;

@@ -130,9 +130,11 @@ impl RequestLog for NoLog {
     fn record(&self, _source: Source, _status: RequestStatus, _questions: u32) {}
 }
 
+type CacheMap = HashMap<(Source, String, String, String), Vec<f32>>;
+
 /// A cache over a map; a hit is what `put` stored for the same source, model, question and card.
 #[derive(Default)]
-struct MapCache(Mutex<HashMap<(Source, String, String, String), Vec<f32>>>);
+struct MapCache(Mutex<CacheMap>);
 
 impl MapCache {
     fn put(&self, source: Source, model: &str, card: &Card, question: &Question, probabilities: Vec<f32>) {
