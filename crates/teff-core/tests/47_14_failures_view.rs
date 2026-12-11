@@ -92,7 +92,7 @@ fn fact(db: &Db, id: &str, session: &str, turn: u32, kind: &str, paths: &[&str],
     db.write(move |tx| {
         tx.execute(
             "INSERT INTO turn_facts (id, session_id, turn, seq, kind, tool, paths, error, detail, created_at)
-             VALUES (?1, ?2, ?3, 1, ?4, 'edit', ?5, ?6, ?7, ?8)",
+             VALUES (?1, ?2, ?3, (SELECT coalesce(max(seq), 0) + 1 FROM turn_facts WHERE session_id = ?2 AND turn = ?3), ?4, 'edit', ?5, ?6, ?7, ?8)",
             args,
         )?;
         Ok(())
