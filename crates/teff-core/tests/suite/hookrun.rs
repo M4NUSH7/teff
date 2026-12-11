@@ -24,6 +24,7 @@ fn entry(event: CfgEvent, matcher: Option<&str>, file: &str, timeout_ms: u64) ->
         run: fixture(file).to_string_lossy().into_owned(),
         timeout_ms,
         fail_closed: false,
+        agent: None,
     }
 }
 
