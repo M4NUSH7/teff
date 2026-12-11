@@ -45,7 +45,7 @@ pub const HAND: &[(&str, &str, &str)] = &[
     ("workflow.effort.reviewer", "Reviewer effort", "effort thinking reasoning depth reviewer"),
     ("workflow.effort.utility", "Utility effort", "effort thinking reasoning depth utility"),
     ("judge.mode", "Decision judge", "judge reviewer critic grader evaluator decision auto remote"),
-    ("judge.jev_gateway", "Decision judge gateway", "judge reviewer critic grader decision provider endpoint"),
+    ("judge.jev_gateway", "Decision judge source", "judge reviewer critic grader decision provider endpoint"),
     ("judge.consent.google", "Decision judge may leave this machine", "judge remote privacy cards decision upload"),
     ("judge.cascade", "Decision judge cascade", "judge cascade unsure reviewer decision fallback"),
     ("judge.timeout_ms", "Decision judge timeout", "judge timeout wait slow decision milliseconds"),

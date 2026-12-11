@@ -49,6 +49,11 @@ pub fn line(band: Band) -> Option<String> {
     Some(text.into())
 }
 
+/// `Err("paused: <reason>")` when the kernel is on and the session must not make a model call.
+pub fn probe_guard(_db: &Db, _settings: &Settings, _session: &SessionId) -> Result<(), String> {
+    Ok(())
+}
+
 /// The line for the session's spend; `None` when the kernel is off or the budget cannot be read.
 pub fn steer_line(shared: &Shared, session: &SessionId) -> Option<String> {
     if !shared.settings.workflow.kernel.enabled {

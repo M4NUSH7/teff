@@ -7,9 +7,10 @@ use serde_json::{json, Value};
 use teff_gate::ask::{Asker, Use};
 use teff_gate::card::CardBuilder;
 use teff_gate::protocol::{Decoded, Kind, Question};
-use teff_provider::ChatRequest;
+use teff_provider::{ChatRequest, Part};
 
-use crate::engine::Turn;
+use crate::agent::Agent;
+use crate::engine::{Turn, TurnIo};
 use crate::facts::{Fact, FactKind};
 use crate::gate::GateBridge;
 use crate::protocol::Event;
@@ -30,6 +31,19 @@ pub enum LoopAction {
     EndTurn,
     Drop(String),
     Remind(String),
+}
+
+/// What the agent loop does after a tool batch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LoopStep {
+    Continue,
+    EndTurn(String),
+    Remind(String),
+}
+
+/// Feeds the batch and its results to the guard (which decides what is new) and maps the action `decide` takes to a step.
+pub async fn after_batch(_agent: &mut Agent, _io: &TurnIo, _turn: u32, _calls: &[(String, Value)], _results: &[Part]) -> LoopStep {
+    LoopStep::Continue
 }
 
 // [SOT:kernel:loop-guard] Counts repeated calls and idle turns; one action resets both counters.

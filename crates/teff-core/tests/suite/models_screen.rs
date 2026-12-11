@@ -459,7 +459,7 @@ async fn enter_on_the_decision_row_opens_the_submenu() {
     assert_eq!(table[0], ("mode", &["Mode".to_string(), "auto".to_string()][..]));
     assert_eq!(table[1], ("consent", &["Consent".to_string(), "no".to_string()][..]));
     assert_eq!(table[2], ("cascade", &["Reviewer cascade".to_string(), "on".to_string()][..]));
-    assert_eq!(table[3], ("source", &["Gateway".to_string(), "auto (none in use)".to_string()][..]));
+    assert_eq!(table[3], ("source", &["Source".to_string(), "auto (none in use)".to_string()][..]));
     let choices = |i: usize| rows[i].prompt.as_ref().map(|p| p.choices.clone());
     assert_eq!(choices(0), Some(vec!["auto".into(), "remote".into(), "off".into()]));
     assert_eq!(choices(1), Some(vec!["yes".into(), "no".into()]));
