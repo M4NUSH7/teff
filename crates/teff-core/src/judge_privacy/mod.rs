@@ -7,11 +7,12 @@ use regex::{Captures, Regex, RegexBuilder};
 use teff_gate::ask::{Asker, JudgeStatus};
 use teff_gate::judge::{JudgeMode, Redactor};
 
-use crate::config::{self, ProjectRef, TeffHome};
+use crate::config::{self, JudgeConsent, ProjectRef, TeffHome};
 use crate::engine::EngineBuilder;
 use crate::gate::DecisionSink;
 use crate::hooks::{Hook, HookEvent, HookKind, HookReply};
 use crate::judge_context::{drop_outside_root, redact_secrets};
+use crate::judge_transport::Source;
 use crate::session::Prepared;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,12 +130,78 @@ pub struct ConsentGate {
     launch: PathBuf,
     ask: Arc<Asker>,
     valid: bool,
-    consent: AtomicBool,
+    consent: Arc<ConsentFlags>,
+}
+
+struct ConsentFlags {
+    google: AtomicBool,
+    jev: AtomicBool,
+}
+
+impl ConsentFlags {
+    fn new(consent: JudgeConsent) -> Self {
+        Self {
+            google: AtomicBool::new(consent.google),
+            jev: AtomicBool::new(consent.jev),
+        }
+    }
+
+    fn get(&self, source: Source) -> bool {
+        match source {
+            Source::Google => self.google.load(Ordering::Relaxed),
+            Source::Jev => self.jev.load(Ordering::Relaxed),
+        }
+    }
+
+    fn set(&self, consent: JudgeConsent) {
+        self.google.store(consent.google, Ordering::Relaxed);
+        self.jev.store(consent.jev, Ordering::Relaxed);
+    }
+}
+
+// [SOT:judge:consenting] The only way a lane list is built: a source without consent gets no lane.
+pub fn consenting(consent: &dyn Fn(Source) -> bool, configured: &[Source]) -> Vec<Source> {
+    configured
+        .iter()
+        .copied()
+        .filter(|source| consent(*source))
+        .collect()
+}
+
+// [SOT:judge:consent-text] The vendors that would receive a card, named in the consent prompt.
+pub fn consent_text(source: Source, gateway: Option<&str>) -> String {
+    match source {
+        Source::Google => "Decisions on Google send the card text (redacted) and a context block to Google's Gemini Decision API. With a free-tier Google key, Google may use these inputs to improve its products; with a paid-tier key it does not. teff cannot see which tier a key has.".into(),
+        Source::Jev => {
+            let via = match gateway {
+                Some(name) if name != "TypeSafe" => format!("{name} and to "),
+                _ => String::new(),
+            };
+            format!(
+                "Decisions on Jev send the card text (redacted) and a context block to {via}TypeSafe, which runs the Jev model."
+            )
+        }
+    }
 }
 
 impl ConsentGate {
     pub fn consent(&self) -> bool {
-        self.consent.load(Ordering::Relaxed)
+        self.consent_any()
+    }
+
+    // [SOT:judge:consent-source] One flag per source, read live at each prompt.
+    pub fn consent_for(&self, source: Source) -> bool {
+        self.consent.get(source)
+    }
+
+    pub fn consent_any(&self) -> bool {
+        self.consent_for(Source::Google) || self.consent_for(Source::Jev)
+    }
+
+    /// A closure over the live flags, so a consent change applies without rebuilding the router.
+    pub fn checker(&self) -> Arc<dyn Fn(Source) -> bool + Send + Sync> {
+        let flags = self.consent.clone();
+        Arc::new(move |source| flags.get(source))
     }
 
     pub fn refresh(&self) {
@@ -145,13 +212,16 @@ impl ConsentGate {
         if let Some((settings, _)) = &settings {
             self.ask.set_cascade(settings.config.judge.cascade);
         }
-        let (mode, consent) = settings.map_or((JudgeMode::Off, false), |(settings, _)| {
-            let judge = settings.config.judge;
-            (judge.mode, judge.any_consent())
-        });
-        self.consent.store(consent, Ordering::Relaxed);
+        let (mode, consent) = settings.map_or(
+            (JudgeMode::Off, JudgeConsent::default()),
+            |(settings, _)| {
+                let judge = settings.config.judge;
+                (judge.mode, judge.consent)
+            },
+        );
+        self.consent.set(consent);
         self.ask.set_mode(if self.valid {
-            mode.with_remote_consent(consent)
+            mode.with_remote_consent(self.consent_any())
         } else {
             invalid_pattern_mode(mode)
         });
@@ -208,7 +278,7 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared, ask: &Arc<Asker>, sink: &Arc
         launch: p.launch.clone(),
         ask: ask.clone(),
         valid,
-        consent: AtomicBool::new(judge.any_consent()),
+        consent: Arc::new(ConsentFlags::new(judge.consent)),
     });
     b.hook(gate.clone());
     b.put(gate);
