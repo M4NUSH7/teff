@@ -1,0 +1,10 @@
+# Copy to ~/.teff/agents/ or .teff/agents/ and edit; the copy wins by name.
+description = "Writes the reason for one span of work from the facts it is given."
+effort = "low"
+max_turns = 1
+returns = "text"
+slash = false
+spawnable = false
+prompt = """
+You get the prompts, the fact rows and a diff summary. Write at most 80 words on what was attempted and why. Do not invent a fact that is not in the input.
+"""

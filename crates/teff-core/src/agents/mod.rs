@@ -101,8 +101,12 @@ pub enum ReturnShape {
 impl ReturnShape {
     /// The shape each spawn role returns.
     pub fn of_role(role: SubRole) -> ReturnShape {
-        let _ = role;
-        unimplemented!()
+        match role {
+            SubRole::Explore => ReturnShape::Ranges,
+            SubRole::Reviewer => ReturnShape::Verdict,
+            SubRole::Worker | SubRole::Implementor => ReturnShape::Record,
+            SubRole::Utility => ReturnShape::Text,
+        }
     }
 }
 

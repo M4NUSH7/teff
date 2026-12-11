@@ -240,7 +240,7 @@ fn the_schema_table_lists_every_key_plain_and_as_markdown() {
 #[test]
 fn every_preset_validates_against_the_registry() {
     let all = presets::all().unwrap();
-    assert_eq!(all.iter().map(|p| p.name).collect::<Vec<_>>(), ["none", "standard", "solo", "strict", "docs"]);
+    assert_eq!(all.iter().map(|p| p.name.to_string()).collect::<Vec<_>>(), ["none", "standard", "solo", "strict", "docs"]);
     assert_eq!(presets::names(), ["none", "standard", "solo", "strict", "docs"]);
     for p in &all {
         assert!(!p.values().is_empty(), "{} sets nothing", p.name);

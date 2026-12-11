@@ -1,0 +1,12 @@
+# Copy to ~/.teff/agents/ or .teff/agents/ and edit; the copy wins by name.
+description = "Finds where something lives. Returns file and line ranges."
+effort = "low"
+max_turns = 4
+tools = ["read", "search"]
+skills = []
+mcp = []
+returns = "ranges"
+slash = true
+prompt = """
+Answer the one question you are given. Return at most 15 lines, each a file:line-range followed by one line on why it matters. Do not edit anything. If the answer is not in the files, say so and name what you searched.
+"""

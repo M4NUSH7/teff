@@ -1,6 +1,6 @@
 //! Typed returns: the JSON a subagent replies with, checked per role.
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::SubRole;
 use crate::agents::ReturnShape;
@@ -15,37 +15,58 @@ const SEVERITIES: [&str; 3] = ["blocker", "major", "minor"];
 /// The exact field list the brief and the retry prompt give a subagent.
 // [SOT:agents:return-fields] the fields each role's return must carry
 pub fn schema_text(role: SubRole) -> &'static str {
-    match role {
-        SubRole::Explore => {
+    shape_text(ReturnShape::of_role(role))
+}
+
+/// The field list the brief and the retry prompt give for `shape`.
+pub fn shape_text(shape: ReturnShape) -> &'static str {
+    match shape {
+        ReturnShape::Ranges => {
             "files (array of strings), snippets (array of objects with location as file:line and text), summary (string, at most 150 words); at most 15 lines in total"
         }
-        SubRole::Worker | SubRole::Implementor => {
+        ReturnShape::Record => {
             "files_changed (array of strings), check_output (string: the check output, or why you could not run it), summary (string, at most 100 words)"
         }
-        SubRole::Reviewer => {
+        ReturnShape::Verdict => {
             "approved (true or false), issues (array of objects with severity as blocker, major or minor, location as file:line, and text)"
         }
-        SubRole::Utility => "plain text, at most 150 words, no JSON",
+        ReturnShape::Text => "plain text, at most 150 words, no JSON",
     }
 }
 
 /// The reply as the shape's return, or the one-line reason it is not one.
 // [SOT:agents:returns-shape] Validates a sub-agent reply against the `returns` shape of its agent.
 pub fn validate_shape(shape: ReturnShape, reply: &str) -> Result<Value, String> {
-    let _ = (shape, reply);
-    unimplemented!()
-}
-
-/// The field list the brief and the retry prompt give for `shape`.
-pub fn shape_text(shape: ReturnShape) -> &'static str {
-    let _ = shape;
-    unimplemented!()
+    let value = if shape == ReturnShape::Text {
+        let text = unwrap_fence(reply);
+        if text.is_empty() {
+            return Err("the reply is empty".into());
+        }
+        if serde_json::from_str::<Value>(text).is_ok_and(|v| v.is_object()) {
+            return Err("the reply is a JSON object; plain text expected".into());
+        }
+        json!({ "summary": text })
+    } else {
+        let value: Value =
+            serde_json::from_str(unwrap_fence(reply)).map_err(|e| format!("not a JSON object: {e}"))?;
+        let object = value.as_object().ok_or("not a JSON object")?;
+        match shape {
+            ReturnShape::Ranges => explore(object)?,
+            ReturnShape::Record => worker(object)?,
+            _ => reviewer(object)?,
+        }
+        value
+    };
+    let tokens = count(&value.to_string());
+    if tokens > RETURN_TOKENS {
+        return Err(format!("the return is {tokens} tokens; the limit is {RETURN_TOKENS}"));
+    }
+    Ok(value)
 }
 
 /// The summary of a dropped return: the reason and what was expected.
 pub fn dropped_summary(shape: ReturnShape, reason: &str) -> String {
-    let _ = (shape, reason);
-    unimplemented!()
+    format!("return dropped: {reason}; expected: {}", shape_text(shape))
 }
 
 /// A reply with a fenced block unwrapped.
@@ -58,20 +79,7 @@ fn unwrap_fence(text: &str) -> &str {
 
 /// The reply as the role's return, or the one-line reason it is not one.
 pub fn validate(role: SubRole, reply: &str) -> Result<Value, String> {
-    let value: Value =
-        serde_json::from_str(unwrap_fence(reply)).map_err(|e| format!("not a JSON object: {e}"))?;
-    let object = value.as_object().ok_or("not a JSON object")?;
-    match role {
-        SubRole::Explore => explore(object)?,
-        SubRole::Worker | SubRole::Implementor => worker(object)?,
-        SubRole::Reviewer => reviewer(object)?,
-        SubRole::Utility => {}
-    }
-    let tokens = count(&value.to_string());
-    if tokens > RETURN_TOKENS {
-        return Err(format!("the return is {tokens} tokens; the limit is {RETURN_TOKENS}"));
-    }
-    Ok(value)
+    validate_shape(ReturnShape::of_role(role), reply)
 }
 
 /// The line that stands for a valid return in `SubagentStopped` and the inbox.
