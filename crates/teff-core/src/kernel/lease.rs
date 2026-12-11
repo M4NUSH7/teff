@@ -48,8 +48,8 @@ pub fn pid_alive(pid: u32) -> bool {
 #[cfg(windows)]
 pub fn pid_alive(pid: u32) -> bool {
     let output = std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]).output();
-    // The pid is matched as a whole quoted CSV field.
-    matches!(output, Ok(out) if out.status.success() && String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\"")))
+    // Only a successful run without the pid as a whole quoted CSV field proves the process is gone.
+    !matches!(output, Ok(out) if out.status.success() && !String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\"")))
 }
 
 // [SOT:kernel:lease-record] Releases a lease whose process is gone and returns the line that says so.
