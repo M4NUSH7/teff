@@ -34,7 +34,7 @@ fn yolo_is_a_global_flag() {
 #[test]
 fn run_takes_a_prompt() {
     match parse(&["run", "list the files"]).command {
-        Some(Command::Run { prompt, .. }) => assert_eq!(prompt, "list the files"),
+        Some(Command::Run { prompt, .. }) => assert_eq!(prompt.as_deref(), Some("list the files")),
         _ => panic!("not a run command"),
     }
 }
@@ -42,8 +42,8 @@ fn run_takes_a_prompt() {
 #[test]
 fn run_takes_repeated_images_and_no_other_command_does() {
     match parse(&["run", "--image", "a.png", "--image", "b.png", "look"]).command {
-        Some(Command::Run { images, prompt }) => {
-            assert_eq!((images.len(), prompt.as_str()), (2, "look"));
+        Some(Command::Run { images, prompt, .. }) => {
+            assert_eq!((images.len(), prompt.as_deref()), (2, Some("look")));
         }
         _ => panic!("not a run command"),
     }
