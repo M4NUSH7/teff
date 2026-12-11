@@ -86,10 +86,7 @@ pub fn set(
     let new_text = match (key.strip_prefix("workflow."), format) {
         (Some(rel), layers::Format::Json) => set_json(&workflow_path, key, rel, value)?,
         (Some(rel), layers::Format::Toml) => set_workflow_toml(&workflow_path, key, rel, value)?,
-        (None, _) => {
-            let text = read_optional(&config_path)?.unwrap_or_default();
-            set_toml(home, &project.root, &config_path, &text, key, value)?
-        }
+        (None, _) => set_toml(home, &project.root, &config_path, key, value)?,
     };
     let path = if key.starts_with("workflow.") {
         workflow_path
@@ -101,29 +98,11 @@ pub fn set(
     Ok(path)
 }
 
-impl Target {
-    /// [`set`] for several `config.toml` keys: one read and one write, and a refused value writes nothing.
-    pub fn set_all(self, home: &TeffHome, project: &ProjectRef, pairs: &[(&str, &str)]) -> Result<PathBuf> {
-        let dir = match self {
-            Target::Global => home.root().to_path_buf(),
-            Target::Project => project.root.join(".teff"),
-        };
-        let path = merge::normalise_path(&dir.join("config.toml"));
-        let mut text = read_optional(&path)?.unwrap_or_default();
-        for (key, value) in pairs {
-            text = set_toml(home, &project.root, &path, &text, key, value)?;
-        }
-        std::fs::create_dir_all(&dir).map_err(io("create", &dir))?;
-        std::fs::write(&path, text).map_err(io("write", &path))?;
-        Ok(path)
-    }
-}
-
-/// `text` (the content of `path`) with `key` set, checked as a load would.
-fn set_toml(home: &TeffHome, root: &Path, path: &Path, text: &str, key: &str, value: &str) -> Result<String> {
+fn set_toml(home: &TeffHome, root: &Path, path: &Path, key: &str, value: &str) -> Result<String> {
+    let text = read_optional(path)?.unwrap_or_default();
     let doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| {
         let at = e.span().map_or(0, |s| s.start);
-        merge::parse_error(path, text, at, e.message())
+        merge::parse_error(path, &text, at, e.message())
     })?;
     let segs: Vec<&str> = key.split('.').collect();
     let mut candidates = Vec::new();

@@ -12,7 +12,6 @@ use teff_core::protocol::{
 use super::ShellInfo;
 use super::agents::AgentList;
 use super::attach::{self, AttachError, ClipboardFn};
-use super::block::PlanNote;
 use super::complete;
 use super::focus::{self, Focus};
 use super::input::Input;
@@ -146,18 +145,6 @@ pub struct App {
     pub current_orchestrator: Option<AgentId>,
     /// Lines of an orchestrator's buffer already shown, so a switch replays only what is new.
     replayed: HashMap<String, usize>,
-    /// Turns started in this shell (`Event::TurnStarted`), for the header.
-    #[allow(dead_code, reason = "the header of the full frame reads it")]
-    pub turns: u32,
-    /// When the app was created, for the sidebar's elapsed time.
-    #[allow(dead_code, reason = "the sidebar of the full frame reads it")]
-    pub since: Instant,
-    /// The plan the agent last stated (`Event::Plan`), for the sidebar.
-    #[allow(dead_code, reason = "the sidebar of the full frame reads it")]
-    pub plan: Option<PlanNote>,
-    /// The paths changed so far, in first-change order (`Event::Diff`), for the sidebar.
-    #[allow(dead_code, reason = "the sidebar of the full frame reads it")]
-    pub changed: Vec<String>,
 }
 
 impl App {
@@ -204,23 +191,7 @@ impl App {
             current_orchestrator: None,
             replayed: HashMap::new(),
             notes: std::collections::BTreeMap::new(),
-            turns: 0,
-            since: Instant::now(),
-            plan: None,
-            changed: Vec::new(),
         }
-    }
-
-    /// The project's name, empty until `SessionStarted`.
-    #[allow(dead_code, reason = "the header of the full frame reads it")]
-    pub fn project(&self) -> &str {
-        &self.project
-    }
-
-    /// The git branch, when one is known.
-    #[allow(dead_code, reason = "the header of the full frame reads it")]
-    pub fn branch(&self) -> Option<&str> {
-        self.branch.as_deref()
     }
 
     /// The welcome box printed at the first `SessionStarted` and again for a fresh session.
@@ -341,8 +312,6 @@ impl App {
         self.diff = None;
         self.turn = None;
         self.turn_running = false;
-        self.plan = None;
-        self.changed.clear();
     }
 
     /// The active model's short name (after its provider): the latest `Usage.model`, else
@@ -465,7 +434,6 @@ impl App {
                 }
             }
             Event::TurnStarted { .. } => {
-                self.turns = self.turns.saturating_add(1);
                 self.turn_running = true;
                 self.start_indicator();
             }
@@ -588,14 +556,6 @@ impl App {
             }
             Event::ToolFinished { call, .. } => {
                 self.calls.remove(call);
-            }
-            Event::Plan { understanding, steps, .. } => {
-                self.plan = Some(PlanNote { understanding: understanding.clone(), steps: steps.clone() });
-            }
-            Event::Diff { path, .. } => {
-                if !self.changed.contains(path) {
-                    self.changed.push(path.clone());
-                }
             }
             Event::SessionEnded => {
                 self.ended = true;

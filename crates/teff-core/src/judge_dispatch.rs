@@ -73,8 +73,6 @@ pub async fn run_on_lane(
 ) -> Result<LaneRun, LaneFailure> {
     // The caller may have taken the probe already.
     let probe = lane.take_probe(now()) || lane.probing();
-    let mut answered = false;
-    let mut malformed = false;
     let concurrency = lane.concurrency();
     let aborted = AtomicBool::new(false);
     let mut items: Vec<ItemOutcome> = reqs.iter().map(unanswered).collect();
@@ -104,7 +102,6 @@ pub async fn run_on_lane(
                     }
                     model = Some(reply.model);
                     usage = add_usage(usage, reply.usage);
-                    answered = true;
                     continue;
                 }
                 Err(error) => error,
@@ -122,13 +119,10 @@ pub async fn run_on_lane(
                 },
                 Verdict::Blocked => match halve(group.clone()) {
                     Some((left, right)) => pending.extend([left, right]),
-                    None => {
-                        items[group.start] = ItemOutcome::Blocked;
-                        answered = true;
-                    }
+                    None => items[group.start] = ItemOutcome::Blocked,
                 },
                 // The items of the group keep their all-`None` answers.
-                Verdict::Malformed => malformed = true,
+                Verdict::Malformed => {}
                 Verdict::KeyRejected => {
                     lane.reject_key(key_tag);
                     failure = Some(("key rejected".to_string(), Verdict::KeyRejected));
@@ -165,12 +159,7 @@ pub async fn run_on_lane(
         });
     }
     if probe {
-        // A probe that got only malformed replies reopens the lane.
-        if malformed && !answered {
-            lane.open(now(), cfg.cooldown, "malformed");
-        } else {
-            lane.close();
-        }
+        lane.close();
     }
     let model = model.unwrap_or_else(|| lane.transport().model().to_string());
     Ok(LaneRun {
