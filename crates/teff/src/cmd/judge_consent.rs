@@ -41,18 +41,13 @@ fn run_with(ctx: &SetupContext, launch: &Path, ui: &dyn Ui) -> Result<()> {
     if destinations.is_empty() {
         return Ok(());
     }
-    ui.say(&format!("Remote judge: {}. The question text, evidence card and a harness context block leave this machine. Secrets, paths outside the project and your local.judge_redact patterns are removed. Turn it off with local.judge_remote_ok = false, or local.judge = \"off\".", destinations.join(", ")));
+    ui.say(&format!("Remote judge: {}. The question text, evidence card and a harness context block leave this machine. Secrets, paths outside the project and your judge.redact patterns are removed. Turn it off with judge.consent.google = false and judge.consent.jev = false, or judge.mode = \"off\".", destinations.join(", ")));
     if ctx.offline.is_some() || !ui.interactive() {
         return Ok(());
     }
     if ui.confirm("Allow cards to leave this machine for the remote judge?") {
-        config::set(
-            &ctx.home,
-            &project,
-            "local.judge_remote_ok",
-            "true",
-            config::Target::Global,
-        )?;
+        let pairs = [("judge.consent.google", "true"), ("judge.consent.jev", "true")];
+        config::Target::Global.set_all(&ctx.home, &project, &pairs)?;
     }
     Ok(())
 }
@@ -126,7 +121,8 @@ mod tests {
             run_with(&ctx, &root, &ui).unwrap();
             let config: config::Config =
                 toml::from_str(&std::fs::read_to_string(home.config_toml()).unwrap()).unwrap();
-            assert_eq!(config.local.judge_remote_ok, writes);
+            assert_eq!(config.judge.consent.google, writes);
+            assert_eq!(config.judge.consent.jev, writes);
             if !writes {
                 assert_eq!(
                     std::fs::read_to_string(home.config_toml()).unwrap(),
@@ -143,8 +139,9 @@ mod tests {
                     "harness context block",
                     "Secrets",
                     "paths outside",
-                    "local.judge_remote_ok = false",
-                    "local.judge = \"off\"",
+                    "judge.consent.google = false",
+                    "judge.consent.jev = false",
+                    "judge.mode = \"off\"",
                 ] {
                     assert!(output.contains(text), "{output}");
                 }

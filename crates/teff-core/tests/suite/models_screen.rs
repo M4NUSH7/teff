@@ -402,7 +402,7 @@ async fn the_decision_row_reads_the_source_the_mode_the_consent_and_the_cascade(
     assert_eq!(decision(&open(&mut front).await), ["Decision", "off", "no source: press Enter to choose"]);
 
     // consent given but no source yet
-    set_file(&env, "local.judge_remote_ok", "true", Target::Global);
+    set_file(&env, "judge.consent.google", "true", Target::Global);
     set_file(&env, "workflow.roles.default", r#"["scripted/scripted-1"]"#, Target::Global);
     assert_eq!(
         decision(&open(&mut front).await),
@@ -417,7 +417,7 @@ async fn the_decision_row_reads_the_source_the_mode_the_consent_and_the_cascade(
     );
 
     // consent not given, with the source still known
-    set_file(&env, "local.judge_remote_ok", "false", Target::Global);
+    set_file(&env, "judge.consent.google", "false", Target::Global);
     assert_eq!(
         decision(&open(&mut front).await),
         ["Decision", "off: no consent", "consent: not given; reviewer: scripted/scripted-1"]
@@ -425,7 +425,7 @@ async fn the_decision_row_reads_the_source_the_mode_the_consent_and_the_cascade(
 
     // an explicit list shows its first model
     state.set_in_use(None);
-    set_file(&env, "local.judge_remote_ok", "true", Target::Global);
+    set_file(&env, "judge.consent.google", "true", Target::Global);
     set_file(&env, "workflow.roles.judge", r#"["vercel/judge-1","vercel/judge-2"]"#, Target::Global);
     set_file(&env, "workflow.roles.reviewer", r#"["a/reviewer"]"#, Target::Global);
     assert_eq!(
@@ -434,11 +434,11 @@ async fn the_decision_row_reads_the_source_the_mode_the_consent_and_the_cascade(
     );
 
     // the cascade off
-    set_file(&env, "local.judge_cascade", "false", Target::Global);
+    set_file(&env, "judge.cascade", "false", Target::Global);
     assert_eq!(decision(&open(&mut front).await)[2], "consent: yes; reviewer: off");
 
     // the mode off wins over everything else
-    set_file(&env, "local.judge", "off", Target::Global);
+    set_file(&env, "judge.mode", "off", Target::Global);
     assert_eq!(decision(&open(&mut front).await)[1], "off");
     finish(front, handle).await;
 }
@@ -459,7 +459,7 @@ async fn enter_on_the_decision_row_opens_the_submenu() {
     assert_eq!(table[0], ("mode", &["Mode".to_string(), "auto".to_string()][..]));
     assert_eq!(table[1], ("consent", &["Consent".to_string(), "no".to_string()][..]));
     assert_eq!(table[2], ("cascade", &["Reviewer cascade".to_string(), "on".to_string()][..]));
-    assert_eq!(table[3], ("source", &["Source".to_string(), "auto (none in use)".to_string()][..]));
+    assert_eq!(table[3], ("source", &["Gateway".to_string(), "auto (none in use)".to_string()][..]));
     let choices = |i: usize| rows[i].prompt.as_ref().map(|p| p.choices.clone());
     assert_eq!(choices(0), Some(vec!["auto".into(), "remote".into(), "off".into()]));
     assert_eq!(choices(1), Some(vec!["yes".into(), "no".into()]));
@@ -484,29 +484,31 @@ async fn each_editable_decision_row_writes_the_user_file() {
 
     let done = menu_action(&mut front, "models.decision", Some("mode"), "enter", Some("remote")).await;
     assert_eq!(findings(&done)[0], "Set Decision mode to remote (saved to user)");
-    assert_eq!(value("local.judge").as_deref(), Some("\"remote\""));
+    assert_eq!(value("judge.mode").as_deref(), Some("\"remote\""));
     assert!(user_dir(&env).join("config.toml").exists());
     assert_eq!(rows_of(&done, "models.decision")[0].1, ["Mode", "remote"]);
 
     let done = menu_action(&mut front, "models.decision", Some("consent"), "enter", Some("yes")).await;
     assert_eq!(findings(&done)[0], "Decision questions may now leave this machine (saved to user)");
-    assert_eq!(value("local.judge_remote_ok").as_deref(), Some("true"));
+    assert_eq!(value("judge.consent.google").as_deref(), Some("true"));
+    assert_eq!(value("judge.consent.jev").as_deref(), Some("true"));
     assert_eq!(rows_of(&done, "models.decision")[1].1, ["Consent", "yes"]);
 
     let done = menu_action(&mut front, "models.decision", Some("consent"), "enter", Some("no")).await;
     assert_eq!(findings(&done)[0], "Decision questions no longer leave this machine (saved to user)");
-    assert_eq!(value("local.judge_remote_ok").as_deref(), Some("false"));
+    assert_eq!(value("judge.consent.google").as_deref(), Some("false"));
+    assert_eq!(value("judge.consent.jev").as_deref(), Some("false"));
 
     let done = menu_action(&mut front, "models.decision", Some("cascade"), "enter", Some("off")).await;
     assert_eq!(findings(&done)[0], "Turned the reviewer cascade off (saved to user)");
-    assert_eq!(value("local.judge_cascade").as_deref(), Some("false"));
+    assert_eq!(value("judge.cascade").as_deref(), Some("false"));
     let done = menu_action(&mut front, "models.decision", Some("cascade"), "enter", Some("on")).await;
     assert_eq!(findings(&done)[0], "Turned the reviewer cascade on (saved to user)");
-    assert_eq!(value("local.judge_cascade").as_deref(), Some("true"));
+    assert_eq!(value("judge.cascade").as_deref(), Some("true"));
 
     let refused = menu_action(&mut front, "models.decision", Some("mode"), "enter", Some("sometimes")).await;
     assert_eq!(errors(&refused).len(), 1, "{refused:?}");
-    assert_eq!(value("local.judge").as_deref(), Some("\"remote\""));
+    assert_eq!(value("judge.mode").as_deref(), Some("\"remote\""));
     finish(front, handle).await;
 }
 
@@ -533,7 +535,7 @@ async fn the_source_row_runs_providers_decisions_or_names_the_cli() {
     open(&mut front).await;
     menu_action(&mut front, "models", Some("decision"), "enter", None).await;
     let missing = menu_action(&mut front, "models.decision", Some("source"), "enter", None).await;
-    assert_eq!(findings(&missing), ["Choose the source with: teff config local.judge_source <id>"]);
+    assert_eq!(findings(&missing), ["Choose the source with: teff config judge.jev_gateway <id>"]);
     assert!(missing.iter().any(|e| matches!(e, Event::MenuClosed { menu } if menu == "models.decision")));
     finish(front, handle).await;
 
