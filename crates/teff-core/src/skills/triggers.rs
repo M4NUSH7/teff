@@ -52,7 +52,7 @@ impl SkillTriggers {
                 hit = true;
                 hits.push((skill.name.clone(), path.clone()));
             }
-            let by_stage = stage_open && skill.stages.iter().any(|s| *s == state.stage);
+            let by_stage = stage_open && skill.stages.contains(&state.stage);
             if hit || by_stage {
                 stage_hit |= by_stage;
                 due.push(skill.name.clone());
