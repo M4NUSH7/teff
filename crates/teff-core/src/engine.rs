@@ -1003,8 +1003,7 @@ pub(crate) struct Runtime {
     ending: Vec<JoinHandle<()>>,
     /// Tasks started with a session that hold the database; cancelled, then joined, before the session reports it ended.
     background: Vec<(JoinHandle<()>, Option<Arc<AtomicBool>>)>,
-    /// What the idle arm of the loop remembers between ticks; `idle::on_tick` reads it once it has a body.
-    #[allow(dead_code)]
+    /// The current idle period: when it began, its turn and session, and whether it was compacted.
     pub(crate) idle: crate::kernel::idle::IdleState,
 }
 
@@ -1056,6 +1055,8 @@ pub(crate) async fn run(launch: Launch, mut ops: Receiver<Op>, events: Sender<Ev
     let idle_on = rt.shared().settings.workflow.kernel.enabled;
     let mut idle_tick = tokio::time::interval(std::time::Duration::from_secs(30));
     idle_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // What the idle arm received while it compacted; the op arm takes it before the channel.
+    let mut early: Option<Option<Op>> = None;
 
     loop {
         let link = host.cur().link();
@@ -1124,8 +1125,10 @@ pub(crate) async fn run(launch: Launch, mut ops: Receiver<Op>, events: Sender<Ev
                 rt.finish_stop(&mut host, done).await;
             }
             _ = expiry.tick() => rt.expire(&mut host).await,
-            _ = idle_tick.tick(), if idle_on && host.cur().running.is_none() => crate::kernel::idle::on_tick(&mut rt, &mut host).await,
-            op = ops.recv(), if ops_open => match rt.route_op(op) {
+            _ = idle_tick.tick(), if idle_on && early.is_none() && host.cur().running.is_none() => {
+                early = crate::kernel::idle::on_tick(&mut rt, &mut host, &mut ops).await;
+            }
+            op = next_op(&mut early, &mut ops), if ops_open => match rt.route_op(op) {
                 None => {
                     ops_open = false;
                     shutdown = true;
@@ -1275,6 +1278,14 @@ pub(crate) async fn run(launch: Launch, mut ops: Receiver<Op>, events: Sender<Ev
             Err(e)
         }
         None => Ok(()),
+    }
+}
+
+/// The op the idle arm handed back, else the next one from the channel.
+async fn next_op(early: &mut Option<Option<Op>>, ops: &mut Receiver<Op>) -> Option<Op> {
+    match early.take() {
+        Some(op) => op,
+        None => ops.recv().await,
     }
 }
 

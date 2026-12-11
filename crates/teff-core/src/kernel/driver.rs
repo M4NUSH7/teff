@@ -16,6 +16,7 @@ use crate::protocol::{Event, Role};
 use crate::workflow::{WorkflowState, parse_tasks};
 
 use super::boundary::{self, BoundaryCx, BoundaryOutcome};
+use super::resume::RESUME_PROMPT;
 use super::size::{Signal, initial_size, promote};
 use super::types::{
     CheckOutcome, CheckpointRecord, Finding, KernelState, Milestone, Outcome, PauseReason, Size, Stage, VerifyOutcome, WorkDone,
@@ -458,8 +459,12 @@ impl Pipeline for KernelPipeline {
     fn turn<'a>(&'a self, t: &'a mut Turn<'_>, prompt: String) -> BoxFuture<'a, Result<(), EngineError>> {
         Box::pin(async move {
             let saved = KernelState::load(t.db(), &t.session().0).map_err(EngineError::Internal)?;
-            // A run with every milestone checkpointed has nothing to resume, so the prompt starts a new one.
-            let open = saved.filter(|st| st.stage != Stage::Done && (st.milestones == 0 || st.milestone < st.milestones));
+            // Only an unfinished run that is paused, or asked for by `--resume` (which clears the pause first), is resumed.
+            let open = saved.filter(|st| {
+                st.stage != Stage::Done
+                    && (st.milestones == 0 || st.milestone < st.milestones)
+                    && (st.paused.is_some() || prompt == RESUME_PROMPT)
+            });
             drive(&RealStages, t, &prompt, open).await;
             Ok(())
         })

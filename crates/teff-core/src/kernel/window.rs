@@ -102,10 +102,16 @@ fn cache_dir(shared: &Shared) -> Option<PathBuf> {
 
 /// Stores the input of a successful call for a model whose catalogue window is 0; a failed write is dropped.
 pub fn learn_success_for(shared: &Shared, key: &ModelKey, entry: &ModelEntry, input_tokens: u64) {
-    if !shared.settings.workflow.kernel.enabled || entry.context > 0 {
+    let kernel = &shared.settings.workflow.kernel;
+    if !kernel.enabled || entry.context > 0 {
         return;
     }
     if let Some(cache) = cache_dir(shared) {
-        let _ = WindowStore::open(&cache).0.learn_success(key, input_tokens);
+        let mut store = WindowStore::open(&cache).0;
+        // A first success at or below the assumed window must not shrink it.
+        if store.get(key).is_none() && input_tokens <= kernel.window_assumed {
+            return;
+        }
+        let _ = store.learn_success(key, input_tokens);
     }
 }

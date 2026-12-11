@@ -36,9 +36,10 @@ pub fn clear(db: &Db, session: &str) -> Result<(), String> {
 /// Whether the process `pid` is running.
 #[cfg(not(windows))]
 pub fn pid_alive(pid: u32) -> bool {
-    // A `kill` that cannot be started proves nothing, so the process counts as running.
-    let status = std::process::Command::new("kill")
-        .args(["-0", &pid.to_string()])
+    // `ps` also sees other users' processes; a `ps` that cannot be started proves nothing, so the process counts as running.
+    let status = std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "pid="])
+        .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status();
     !matches!(status, Ok(status) if !status.success())

@@ -433,7 +433,9 @@ impl Agent {
         let min = policy.min_prefix_tokens.unwrap_or_else(|| teff_provider::cache::min_prefix(&picked.entry));
         self.cache_misses.before(&req, self.context.epoch(), mode, &policy, min);
         let started = Instant::now();
-        let stream = match picked.provider.stream(&req).await {
+        let sent = picked.provider.stream(&req).await;
+        self.loop_reminder = None;
+        let stream = match sent {
             Ok(s) => s,
             Err(e) => {
                 let _ = self.provider_failure(io, &picked.key, &e, (0, started)).await;
@@ -777,7 +779,8 @@ impl Agent {
                 outcome.text = line;
                 break;
             }
-            if self.shared.settings.workflow.kernel.enabled {
+            // Only the session's own agent: others share its message log and must not rebuild from it.
+            if self.shared.settings.workflow.kernel.enabled && self.spec.info.depth == 0 {
                 let cx = BoundaryCx { agent: &mut *self, io, turn, at_checkpoint: false, model_changed: false };
                 if let BoundaryOutcome::Pause(reason) = boundary::apply(cx).await {
                     let _ = KernelState::mark_paused(&self.shared.db, &self.spec.session.0, reason);
@@ -872,8 +875,9 @@ impl Agent {
         {
             sections.entry(DynamicSection::Reminder).or_default().push(line);
         }
-        if let Some(text) = self.loop_reminder.take() {
-            sections.entry(DynamicSection::Reminder).or_default().push(text);
+        // Kept until a reply is consumed, so a retried request carries it too.
+        if let Some(text) = &self.loop_reminder {
+            sections.entry(DynamicSection::Reminder).or_default().push(text.clone());
         }
         sections.entry(DynamicSection::Clock).or_default().push(format!(
             "date {} · context {}%",
@@ -918,8 +922,8 @@ impl Agent {
                     continue;
                 }
             };
-            if self.shared.settings.workflow.kernel.enabled {
-                let model_changed = self.last_call.as_ref().is_some_and(|c| c.model != picked.key);
+            if self.shared.settings.workflow.kernel.enabled && self.spec.info.depth == 0 {
+                let model_changed =self.last_call.as_ref().is_some_and(|c| c.model != picked.key);
                 let cx = BoundaryCx { agent: &mut *self, io, turn: io.turn(), at_checkpoint: false, model_changed };
                 if let BoundaryOutcome::Pause(reason) = boundary::apply(cx).await {
                     let _ = KernelState::mark_paused(&self.shared.db, &self.spec.session.0, reason);
@@ -976,7 +980,8 @@ impl Agent {
                 guard.shape_request(&mut req);
             }
             let mode = self.shared.models.cache_mode(&picked.key, &picked.entry);
-            if self.shared.settings.workflow.kernel.enabled {
+            // One slot per session: only the session's own agent fills it.
+            if self.shared.settings.workflow.kernel.enabled && self.spec.info.depth == 0 {
                 keepalive::remember(&self.shared, &picked.provider, &req, keepalive::KeepPlan::for_cache(mode, req.cache_ttl));
             }
             let min = policy
@@ -1006,6 +1011,7 @@ impl Agent {
             match self.consume(io, stream, started).await {
                 Consumed::Done(mut reply) => {
                     self.recover.on_success();
+                    self.loop_reminder = None;
                     reply.key = picked.key;
                     reply.entry = picked.entry;
                     reply.retries = retries;
@@ -1042,9 +1048,9 @@ impl Agent {
         }
     }
 
-    /// The kernel's answer to a context-too-long reply; `None` (the caller reports the error) unless the kernel is on and `e` is that error.
+    /// The kernel's answer to a context-too-long reply; `None` (the caller reports the error) unless the kernel is on, this is the session's own agent and `e` is that error.
     async fn recover_overflow(&mut self, io: &TurnIo, key: &ModelKey, e: &ProviderError) -> Option<Recovery> {
-        if !self.shared.settings.workflow.kernel.enabled || !matches!(e, ProviderError::ContextTooLong) {
+        if !self.shared.settings.workflow.kernel.enabled || self.spec.info.depth > 0 || !matches!(e, ProviderError::ContextTooLong) {
             return None;
         }
         let sent_tokens = self.context.breakdown().rows.iter().map(|(_, n)| n).sum();
