@@ -332,8 +332,7 @@ fn workflow_keys_are_addressed_with_a_prefix_and_written_as_pretty_json_in_key_o
         at("version") < at("roles")
             && at("roles") < at("effort")
             && at("effort") < at("git")
-            && at("git") < at("budget")
-            && at("budget") < at("hooks"),
+            && at("git") < at("budget"),
         "key order preserved: {text}"
     );
     let git = &text[at("git")..at("output_style")];

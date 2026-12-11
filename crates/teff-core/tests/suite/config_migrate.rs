@@ -152,7 +152,9 @@ fn mailbox_scalars_stay_scalars_beside_the_agent_tables() {
     assert_eq!(agents["audit"].as_bool(), Some(false));
     assert!(agents["orchestrator"]["models"].is_array());
     assert!(agents["orchestrator"]["mcp"].is_array());
-    assert_eq!(t["hooks"].as_array().map(Vec::len), Some(2));
+    assert!(!t.contains_key("hooks"), "{}", plan.converted.toml);
+    let note = "hooks was not carried over: hooks are read from config.toml now; move these 2 entries there as [[hooks]] tables";
+    assert!(plan.converted.notes.iter().any(|n| n == note), "{:?}", plan.converted.notes);
 }
 
 #[test]

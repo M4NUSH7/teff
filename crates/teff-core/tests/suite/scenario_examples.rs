@@ -81,7 +81,7 @@ fn scenario_examples_load() {
                 ("workflow.deviation.require_reason", text("block")),
                 ("judge.mode", text("off")),
                 ("workflow.git.sign_commits", Value::Boolean(true)),
-                ("hooks", guards),
+                ("hooks", guards.clone()),
                 ("judge.consent.google", Value::Boolean(false)),
                 ("judge.consent.jev", Value::Boolean(false)),
             ],
@@ -93,10 +93,6 @@ fn scenario_examples_load() {
                 ("judge.consent.google", "true"),
                 ("judge.consent.jev", "true"),
                 ("workflow.git.sign_commits", "false"),
-                (
-                    "hooks",
-                    "[{event = 'pre_tool', run = 'git diff --check', fail_closed = false}]",
-                ),
             ],
         },
         Scenario {
@@ -259,6 +255,22 @@ fn scenario_examples_load() {
                 "{}: {message}",
                 source.display()
             );
+        }
+        if scenario.name == "regulated" {
+            // Config hooks concatenate: a session hook cannot remove the global guards.
+            let session_hook = "[{event = 'pre_tool', run = 'git diff --check', fail_closed = false}]";
+            let overrides = [("hooks".to_string(), session_hook.to_string())];
+            let layered = load_layers_trusted(&home, &project, &overrides, Registry::shared())
+                .unwrap_or_else(|error| panic!("{}: {error}", source.display()));
+            let (actual, _) = layered.get("hooks").expect("hooks stay set");
+            let actual = actual.as_array().expect("hooks is a list");
+            for guard in guards.as_array().unwrap() {
+                assert!(
+                    actual.contains(guard),
+                    "{}: guard hook {guard} missing from {actual:?}",
+                    source.display()
+                );
+            }
         }
     }
 }
