@@ -319,6 +319,8 @@ fn context_grid_keeps_one_hundred_cells() {
         let mut screen = H43::new(width, rows);
         screen.event(&Event::ContextReport { report: report() });
         screen.draw();
+        screen.key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
+        screen.draw();
         let grid = cells(&screen);
         assert_eq!(grid.iter().sum::<usize>(), 100, "{width}x{rows}: {grid:?}");
     }
@@ -327,6 +329,8 @@ fn context_grid_keeps_one_hundred_cells() {
     screen.draw();
     for (width, rows) in [WIDTHS[1], WIDTHS[2], WIDTHS[3]] {
         screen.resize(width, rows);
+        screen.draw();
+        screen.key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
         screen.draw();
         let grid = cells(&screen);
         assert_eq!(grid.iter().sum::<usize>(), 100, "after a resize to {width}x{rows}: {grid:?}");
