@@ -218,7 +218,7 @@ fn every_numeric_enum_and_boolean_leaf_has_a_rule() {
             assert!(rules::rule(&leaf.key).is_some(), "{}", leaf.key);
         }
     }
-    for key in ["hooks.event", "hooks.timeout_ms", "judge.timeout_ms", "providers.p.format", "mcp.servers.docs.default", "permissions.mode", "judge.mode", "workflow.git.commit", "workflow.git.dirty_tree"] {
+    for key in ["hooks.event", "hooks.timeout_ms", "workflow.hooks.event", "workflow.hooks.timeout_ms", "judge.timeout_ms", "providers.p.format", "mcp.servers.docs.default", "permissions.mode", "judge.mode", "workflow.git.commit", "workflow.git.dirty_tree"] {
         assert!(rules::rule(key).is_some(), "{key}");
     }
     assert!(missing.is_empty(), "no rule for {missing:?}");

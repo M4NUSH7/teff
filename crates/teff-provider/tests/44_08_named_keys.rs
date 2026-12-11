@@ -186,7 +186,7 @@ fn invalid_name_empty_key_and_cap() {
     let scratch = Scratch::new();
     let vault = vault(&scratch, &FakeKeychain::default());
     assert_eq!(vault.set_named("p", "a b", &secret(K1)).unwrap_err(), "invalid key name");
-    assert_eq!(vault.set_named("p", "work", &secret("  ")).unwrap_err(), "the key is empty; next: enter the key again, or set it in an environment variable");
+    assert_eq!(vault.set_named("p", "work", &secret("  ")).unwrap_err(), "the key is empty");
     for i in 0..16 {
         vault.set_named("p", &format!("k{i}"), &secret(K1)).unwrap();
     }

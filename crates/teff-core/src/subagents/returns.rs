@@ -3,7 +3,6 @@
 use serde_json::{Map, Value};
 
 use super::SubRole;
-use crate::agents::ReturnShape;
 use crate::tokens::count;
 
 /// A return is at most this many tokens.
@@ -25,27 +24,7 @@ pub fn schema_text(role: SubRole) -> &'static str {
         SubRole::Reviewer => {
             "approved (true or false), issues (array of objects with severity as blocker, major or minor, location as file:line, and text)"
         }
-        SubRole::Utility => "plain text, at most 150 words, no JSON",
     }
-}
-
-/// The reply as the shape's return, or the one-line reason it is not one.
-// [SOT:agents:returns-shape] Validates a sub-agent reply against the `returns` shape of its agent.
-pub fn validate_shape(shape: ReturnShape, reply: &str) -> Result<Value, String> {
-    let _ = (shape, reply);
-    unimplemented!()
-}
-
-/// The field list the brief and the retry prompt give for `shape`.
-pub fn shape_text(shape: ReturnShape) -> &'static str {
-    let _ = shape;
-    unimplemented!()
-}
-
-/// The summary of a dropped return: the reason and what was expected.
-pub fn dropped_summary(shape: ReturnShape, reason: &str) -> String {
-    let _ = (shape, reason);
-    unimplemented!()
 }
 
 /// A reply with a fenced block unwrapped.
@@ -65,7 +44,6 @@ pub fn validate(role: SubRole, reply: &str) -> Result<Value, String> {
         SubRole::Explore => explore(object)?,
         SubRole::Worker | SubRole::Implementor => worker(object)?,
         SubRole::Reviewer => reviewer(object)?,
-        SubRole::Utility => {}
     }
     let tokens = count(&value.to_string());
     if tokens > RETURN_TOKENS {

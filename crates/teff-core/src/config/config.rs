@@ -607,8 +607,6 @@ pub enum HookEvent {
     PreCompact,
     TurnEnd,
     SessionEnd,
-    Checkpoint,
-    MemoryWrite,
 }
 
 impl HookEvent {
@@ -625,8 +623,6 @@ impl HookEvent {
             Self::PreCompact => "pre_compact",
             Self::TurnEnd => "turn_end",
             Self::SessionEnd => "session_end",
-            Self::Checkpoint => "checkpoint",
-            Self::MemoryWrite => "memory_write",
         }
     }
 }
@@ -643,17 +639,6 @@ pub struct Hook {
     /// On `pre_tool` and `pre_git`, a timeout, crash, bad exit or bad JSON denies instead of allowing.
     #[serde(default)]
     pub fail_closed: bool,
-    /// An agent to start instead of a command; boundary events only.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<String>,
-}
-
-impl Hook {
-    /// Why the hook is invalid at load, if it is.
-    // [SOT:hooks:agent] The load rules of an agent hook.
-    pub fn problem(&self) -> Option<String> {
-        unimplemented!()
-    }
 }
 
 fn default_hook_timeout() -> u64 {

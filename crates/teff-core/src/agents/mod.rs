@@ -8,9 +8,7 @@ use crate::protocol::Role;
 use crate::subagents::SubRole;
 
 mod access;
-pub mod bundled;
 mod ceiling;
-pub mod files;
 mod resolve;
 
 pub use access::{Access, Network};
@@ -83,26 +81,7 @@ impl From<SubRole> for Base {
             SubRole::Worker => Base::Worker,
             SubRole::Implementor => Base::Implementor,
             SubRole::Reviewer => Base::Reviewer,
-            SubRole::Utility => Base::Utility,
         }
-    }
-}
-
-/// How a sub-agent's reply is shaped; the harness checks the reply against it before the lead sees it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ReturnShape {
-    Ranges,
-    Verdict,
-    Record,
-    Text,
-}
-
-impl ReturnShape {
-    /// The shape each spawn role returns.
-    pub fn of_role(role: SubRole) -> ReturnShape {
-        let _ = role;
-        unimplemented!()
     }
 }
 
@@ -128,16 +107,6 @@ pub struct AgentDef {
     pub deviation: Option<DeviationOverride>,
     pub may_spawn: Option<Vec<String>>,
     pub id_prefix: Option<char>,
-    /// Set by the agent file parser; a table never carries these four.
-    #[serde(skip)]
-    pub returns: Option<ReturnShape>,
-    #[serde(skip)]
-    pub slash: Option<bool>,
-    #[serde(skip)]
-    pub spawnable: Option<bool>,
-    /// Inline prompt text of an agent file (`prompt`); `prompt` above stays the prompt file path.
-    #[serde(skip)]
-    pub prompt_text: Option<String>,
 }
 
 /// An agent after layering, defaults from its base and the ceiling clamp.
@@ -158,13 +127,6 @@ pub struct EffectiveAgent {
     pub deviation: Option<DeviationOverride>,
     pub may_spawn: Vec<String>,
     pub id_prefix: char,
-    pub returns: ReturnShape,
-    /// Whether the agent has a `/name` command.
-    pub slash: bool,
-    /// Whether the lead may start the agent with the spawn tool.
-    pub spawnable: bool,
-    /// Inline prompt text that wins over the role file body.
-    pub prompt_text: Option<String>,
 }
 
 /// Why an agent name did not resolve.

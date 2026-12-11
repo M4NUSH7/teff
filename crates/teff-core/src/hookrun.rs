@@ -429,8 +429,6 @@ fn kind_of(e: config::HookEvent) -> HookKind {
         config::HookEvent::PreCompact => HookKind::PreCompact,
         config::HookEvent::TurnEnd => HookKind::TurnEnd,
         config::HookEvent::SessionEnd => HookKind::SessionEnd,
-        config::HookEvent::Checkpoint => HookKind::Checkpoint,
-        config::HookEvent::MemoryWrite => HookKind::MemoryWrite,
     }
 }
 

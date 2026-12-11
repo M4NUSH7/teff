@@ -92,6 +92,8 @@ fn arrays_replace_except_the_three_that_concatenate() {
     );
     let runs: Vec<&str> = s.config.hooks.iter().map(|h| h.run.as_str()).collect();
     assert_eq!(runs, ["~/.teff/hooks/guard.sh", ".teff/hooks/guard.sh"]);
+    let runs: Vec<&str> = s.workflow.hooks.iter().map(|h| h.run.as_str()).collect();
+    assert_eq!(runs, ["~/.teff/hooks/after.sh", ".teff/hooks/after.sh"]);
 }
 
 #[test]
@@ -104,6 +106,7 @@ fn hook_fields_keep_their_values_and_the_documented_default_timeout() {
         s.config.hooks[1].timeout_ms, 5000,
         "plan section 13: default 5 s"
     );
+    assert_eq!(s.workflow.hooks[0].matcher, None);
 }
 
 #[test]
@@ -134,6 +137,10 @@ fn every_merged_leaf_reports_its_source_file() {
     assert_eq!(
         leaf(&all, "permissions.deny").source,
         format!("{g_cfg} + {p_cfg}")
+    );
+    assert_eq!(
+        leaf(&all, "workflow.hooks").source,
+        format!("{g_wf} + {p_wf}")
     );
 
     // Nothing is left without a source.

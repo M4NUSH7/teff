@@ -94,6 +94,8 @@ fn until_approved_the_surface_is_removed_and_the_rest_applies() {
     assert!(s.config.mcp.servers.is_empty());
     assert_eq!(s.workflow.checks.test, None);
     assert!(s.workflow.mcp.is_empty());
+    let runs: Vec<&str> = s.workflow.hooks.iter().map(|h| h.run.as_str()).collect();
+    assert_eq!(runs, ["~/.teff/hooks/after.sh"]);
     let project_cfg = env
         .root()
         .join(".teff")

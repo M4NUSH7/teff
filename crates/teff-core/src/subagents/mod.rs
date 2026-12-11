@@ -38,8 +38,6 @@ pub enum SubRole {
     Worker,
     Implementor,
     Reviewer,
-    /// A one-shot text agent started by the harness or the user; never spawned by the lead.
-    Utility,
 }
 
 impl SubRole {
@@ -49,7 +47,6 @@ impl SubRole {
             SubRole::Worker => "worker",
             SubRole::Implementor => "implementor",
             SubRole::Reviewer => "reviewer",
-            SubRole::Utility => "utility",
         }
     }
 
@@ -65,7 +62,6 @@ impl SubRole {
             SubRole::Explore | SubRole::Worker => Role::Worker,
             SubRole::Implementor => Role::Implementor,
             SubRole::Reviewer => Role::Reviewer,
-            SubRole::Utility => Role::Utility,
         }
     }
 

@@ -20,7 +20,6 @@ pub mod schema;
 mod trust;
 pub mod vars;
 mod workflow;
-pub mod workflow_file;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
