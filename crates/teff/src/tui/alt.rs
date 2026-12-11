@@ -18,14 +18,16 @@ pub const LEAVE: &[u8] = b"\x1b[?1049l";
 /// Set by `enter`, cleared by the `leave` that writes.
 static ENTERED: AtomicBool = AtomicBool::new(false);
 
-// [SOT:tui:alt] writes ENTER once and marks the screen entered; false when `ansi` is false
+// [SOT:tui:alt] marks the screen entered, then writes ENTER once; false when `ansi` is false
 pub fn enter(out: &mut impl Write, ansi: bool) -> io::Result<bool> {
     if !ansi {
         return Ok(false);
     }
-    out.write_all(ENTER)?;
-    out.flush()?;
-    ENTERED.store(true, Ordering::SeqCst);
+    // Marked first: a failed write or flush may still have switched screens.
+    if !ENTERED.swap(true, Ordering::SeqCst) {
+        out.write_all(ENTER)?;
+        out.flush()?;
+    }
     Ok(true)
 }
 
@@ -54,12 +56,14 @@ pub fn restore() {
 // [SOT:tui:exit-print] the rows to the normal screen, in order, with SGR only and no cursor movement
 pub fn print_rows(out: &mut impl Write, rows: &[RLine<'static>], color: bool) -> io::Result<()> {
     for row in rows {
+        let mut previous = None;
         for span in &row.spans {
-            if color {
-                let seq = sgr(&span.style);
-                if !seq.is_empty() {
-                    out.write_all(seq.as_bytes())?;
+            if color && previous != Some(span.style) {
+                if previous.is_some() {
+                    out.write_all(b"\x1b[0m")?;
                 }
+                out.write_all(sgr(&span.style).as_bytes())?;
+                previous = Some(span.style);
             }
             out.write_all(span.content.as_bytes())?;
         }

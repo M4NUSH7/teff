@@ -724,13 +724,30 @@ impl Builder {
             AgentView { builder, lines: Vec::new() }
         });
         view.builder.set_style(style);
+        view.builder.sink.clone_from(&self.sink);
         let mut lines = view.builder.push(event);
         if let Some(clipped) = view.builder.take_diff() {
             lines.extend(diff_lines(&clipped));
         }
+        let old = view.lines.len();
         view.lines.extend(lines.iter().cloned());
         let extra = view.lines.len().saturating_sub(AGENT_LINES);
-        view.lines.drain(..extra);
+        let focused = self.focus.as_deref() == Some(agent.0.as_str());
+        if let Some(sink) = &self.sink {
+            let mut sink = sink.borrow_mut();
+            lines.iter().filter_map(|l| l.slot).for_each(|id| sink.hold(id));
+            for (i, line) in view.lines.drain(..extra).enumerate() {
+                let Some(id) = line.slot else { continue };
+                // A new line of the focused agent is still on its way to the screen.
+                if focused && i >= old {
+                    sink.release(id);
+                } else {
+                    sink.discard(id);
+                }
+            }
+        } else {
+            view.lines.drain(..extra);
+        }
         if let Event::Usage { input, output, cache_read, cache_write, cost_usd, .. } = event {
             let t = &mut self.totals;
             t.input += input;
@@ -739,7 +756,7 @@ impl Builder {
             t.cache_write += cache_write;
             t.cost_usd += cost_usd;
         }
-        if self.focus.as_deref() == Some(agent.0.as_str()) {
+        if focused {
             return lines;
         }
         match event {
