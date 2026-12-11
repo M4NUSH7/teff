@@ -2062,7 +2062,7 @@ mod tests {
         add_section(&ctx, &bare, "moonshotai", None, None).unwrap();
         assert_eq!(
             add_key(&ctx, &bare, "moonshotai", Some("  ")).unwrap_err(),
-            "no key entered; next: run teff provider add moonshotai again and enter the key, or set MOONSHOTAI_API_KEY in your environment"
+            "no key entered; next: run teff provider add moonshotai again and enter the key, or set MOONSHOT_API_KEY in your environment"
         );
     }
 
