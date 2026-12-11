@@ -78,6 +78,15 @@ pub async fn interactive(
         resize_settle_ms: prepared.settings.config.general.resize_settle_ms,
     };
     let clear_scrollback = prepared.settings.config.general.clear_scrollback;
+    let kind = tui::mode::effective(prepared.settings.config.general.screen, tui::term::ansi());
+    let replay = match (&resume, tui::mode::replay_wanted(kind, resume.is_some())) {
+        (Some(id), true) => tui::replay::load(&prepared.folder.join("teff.db"), &id.0, &prepared.folder)
+            .unwrap_or_else(|e| {
+                eprintln!("warning  could not read the earlier transcript: {e}");
+                Vec::new()
+            }),
+        _ => Vec::new(),
+    };
     let (home, launch) = (prepared.home.clone(), prepared.launch.clone());
     let options = SessionOptions {
         resume,
@@ -91,7 +100,7 @@ pub async fn interactive(
         })),
     };
     let (front, handle) = session::open(prepared, options).map_err(|e| e.to_string())?;
-    tui::run(front, info, dir, clear_scrollback)
+    tui::run_with(front, info, dir, clear_scrollback, kind, replay)
         .await
         .map_err(|e| e.to_string())?;
     handle.wait().await.map_err(|e| e.to_string())
