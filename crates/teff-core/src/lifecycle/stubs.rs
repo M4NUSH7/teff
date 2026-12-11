@@ -25,6 +25,22 @@ pub fn rule_stale(turn_age: u32, len: usize, cfg: &StubCfg) -> bool {
     turn_age > cfg.after_turns && len > cfg.min_len
 }
 
+/// The argument a stub names its call by.
+pub(super) fn call_target(args: &serde_json::Value) -> String {
+    ["path", "file", "command", "text"]
+        .iter()
+        .find_map(|key| args[*key].as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| args.to_string())
+}
+
+/// The one-line replacement for a tool result stored as blob `sha`.
+pub(super) fn stub_text(tool: &str, target: &str, content: &str, sha: &str) -> String {
+    let first = content.lines().next().unwrap_or("").chars().take(120).collect::<String>();
+    let target = target.split_whitespace().collect::<Vec<_>>().join(" ");
+    format!("[stub: {tool} {target} - {first}; full result: blob {sha}]")
+}
+
 pub(crate) async fn replace(
     shared: &Shared,
     history: &mut [Message],
@@ -52,12 +68,7 @@ pub(crate) async fn replace(
     let mut calls = HashMap::new();
     for part in history.iter().flat_map(|m| &m.parts) {
         if let Part::ToolCall { id, name, args } = part {
-            let target = ["path", "file", "command", "text"]
-                .iter()
-                .find_map(|key| args[*key].as_str())
-                .map(str::to_string)
-                .unwrap_or_else(|| args.to_string());
-            calls.insert(id.clone(), (name.clone(), target));
+            calls.insert(id.clone(), (name.clone(), call_target(args)));
         }
     }
     let mut count = 0;
@@ -110,15 +121,7 @@ pub(crate) async fn replace(
                 continue;
             }
             let sha = teff_store::blobs::put(&shared.db, &shared.folder, content.as_bytes())?;
-            let first = content
-                .lines()
-                .next()
-                .unwrap_or("")
-                .chars()
-                .take(120)
-                .collect::<String>();
-            let target = target.split_whitespace().collect::<Vec<_>>().join(" ");
-            *content = format!("[stub: {tool} {target} - {first}; full result: blob {sha}]");
+            *content = stub_text(tool, target, content, &sha);
             count += 1;
         }
     }

@@ -233,28 +233,7 @@ pub(crate) fn key_env_message(id: &str, value: &str) -> String {
 pub(crate) fn prune(value: &mut Value, prefix: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     prune_into(value, prefix, &mut out);
-    if prefix.is_empty() {
-        compact_order(value, &mut out);
-    }
     out
-}
-
-/// `context.compact_hard` is not below `context.compact_at`; a key the file leaves out counts as its default.
-fn compact_order(value: &mut Value, out: &mut Vec<(String, String)>) {
-    let Some(Value::Object(context)) = value.get_mut("context") else { return };
-    let default = super::Context::default();
-    let share = |key: &str, other: f64| context.get(key).and_then(Value::as_f64).unwrap_or(other);
-    let at = share("compact_at", default.compact_at);
-    let hard = share("compact_hard", default.compact_hard);
-    if hard >= at {
-        return;
-    }
-    let message = format!("context.compact_hard ({hard}) must not be below context.compact_at ({at})");
-    for key in ["compact_at", "compact_hard"] {
-        if context.shift_remove(key).is_some() {
-            out.push((format!("context.{key}"), message.clone()));
-        }
-    }
 }
 
 fn prune_into(value: &mut Value, path: &str, out: &mut Vec<(String, String)>) {

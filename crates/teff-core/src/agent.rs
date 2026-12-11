@@ -123,6 +123,8 @@ pub struct Agent {
     limits: Limits,
     /// A malformed `agents.<role>` entry of this agent: it does not run until the entry is fixed.
     config_error: Option<String>,
+    /// Set only while `workflow.kernel.enabled` is true.
+    loop_guard: Option<crate::kernel::loop_guard::LoopGuard>,
 }
 
 /// What one agent entry caps: model calls per run, and the spend over the agent's life.
@@ -222,6 +224,7 @@ impl Agent {
         prefix.tools = tool_specs(&tools);
         let mut context = Context::new(prefix);
         context.set_harness(shared.harness.clone());
+        let shared_settings = shared.settings.clone();
         Agent {
             spec,
             shared,
@@ -247,6 +250,10 @@ impl Agent {
             access,
             limits,
             config_error,
+            loop_guard: {
+                let kernel = &shared_settings.workflow.kernel;
+                kernel.enabled.then(|| crate::kernel::loop_guard::LoopGuard::new(kernel.loop_repeat, kernel.loop_idle_turns))
+            },
         }
     }
 
@@ -482,6 +489,12 @@ impl Agent {
 {line}", outcome.text) };
                 break;
             }
+            if self.shared.settings.workflow.kernel.enabled
+                && let Some(reason) = crate::kernel::steer::pause_requested(&self.shared.db, &self.shared.settings, &self.spec.session)
+            {
+                outcome.stop = StopReason::Other(format!("paused: {}", reason.as_str()));
+                break;
+            }
             let queued = if image_message.is_none() { self.inbox.take() } else { Vec::new() };
             if !queued.is_empty() {
                 // The reply answers new user input, so its calls run.
@@ -616,6 +629,9 @@ impl Agent {
                     results.push(cancelled_result(&id));
                     continue;
                 }
+                if let Some(guard) = self.loop_guard.as_mut() {
+                    let _ = guard.observe_call(&name, &input);
+                }
                 let done = self.exec_call(io, &msg_id, id, name.clone(), input).await;
                 halted = self.halt_verdict();
                 outcome.tool_calls += 1;
@@ -649,6 +665,7 @@ impl Agent {
             if let Some(end) = plan_end {
                 end_next = end;
             }
+            let new_result = !results.is_empty();
             self.push_message(
                 turn,
                 Message {
@@ -656,6 +673,9 @@ impl Agent {
                     parts: results,
                 },
             )?;
+            if let Some(guard) = self.loop_guard.as_mut() {
+                let _ = guard.observe_turn(false, new_result);
+            }
             if let Some(halt) = halted {
                 self.apply_halt(io, turn, &halt).await;
                 if self.spec.agent.is_some() {
@@ -779,6 +799,11 @@ impl Agent {
         if self.reminder_now {
             sections.entry(DynamicSection::Reminder).or_default().push(REMINDER.into());
         }
+        if self.shared.settings.workflow.kernel.enabled
+            && let Some(line) = crate::kernel::steer::steer_line(&self.shared, &self.spec.session)
+        {
+            sections.entry(DynamicSection::Reminder).or_default().push(line);
+        }
         sections.entry(DynamicSection::Clock).or_default().push(format!(
             "date {} · context {}%",
             date_utc(SystemTime::now()),
@@ -867,6 +892,9 @@ impl Agent {
                 }
             }
             crate::cache::shape(&mut req, &policy, &picked.entry);
+            if let Some(guard) = self.loop_guard.as_mut() {
+                guard.shape_request(&mut req);
+            }
             let mode = self.shared.models.cache_mode(&picked.key, &picked.entry);
             let min = policy
                 .min_prefix_tokens

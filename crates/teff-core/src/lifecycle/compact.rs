@@ -1,13 +1,16 @@
 use super::{LifecycleError, handoff, stubs, write_handoff};
 use crate::engine::{Compactor, EngineError, Turn, wait_cancel};
-use crate::facts::{Fact, FactKind};
+use crate::facts::{Fact, FactKind, codec};
 use crate::hooks::HookEvent;
+use crate::kernel::milestone::BRIEF_MARK;
 use crate::protocol::Event;
 use futures_util::future::BoxFuture;
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 use teff_provider::{Message, Part, Role as MsgRole};
+use teff_store::Db;
+use crate::protocol::SessionId;
 use tokio::time::Instant;
 
 const SUMMARY_PREFIX: &str = "earlier in this session (summaries):";
@@ -35,6 +38,9 @@ impl Lifecycle {
         let number = t.number();
         let role = t.agent().role();
         let before = t.agent().context_used();
+        if shared.settings.workflow.kernel.enabled {
+            return rewrite_from_log(t).await;
+        }
         if !shared.harness.get().compaction {
             let file = write_handoff(&shared, &session, None).await?;
             let handoff = std::fs::read_to_string(&file)?;
@@ -213,6 +219,60 @@ impl Lifecycle {
     }
 }
 
+/// Kernel mode: the history is rebuilt from the log with the softest cut that fits.
+async fn rewrite_from_log(t: &mut Turn<'_>) -> Result<(), LifecycleError> {
+    let shared = t.shared().clone();
+    let session = t.session().clone();
+    let number = t.number();
+    let role = t.agent().role();
+    let before = t.agent().context_used();
+    let mut cancel = t.io().cancel_rx();
+    let event = HookEvent::PreCompact { session: session.clone(), context_used: before };
+    tokio::select! {
+        _ = tokio::time::timeout(COMPILER_WAIT, shared.hooks.fire(&event)) => {}
+        () = wait_cancel(&mut cancel) => return Err(LifecycleError::Invalid("cancelled".into())),
+    }
+    let window = t
+        .agent()
+        .last_call()
+        .map(|c| c.window)
+        .or_else(|| shared.models.pick(t.agent().role()).ok().map(|p| p.entry.context))
+        .unwrap_or(0);
+    let hard_limit = shared.settings.config.context.compact_hard;
+    for (name, cut) in [("soft", Cut::soft()), ("hard", Cut::hard()), ("harder", Cut::harder(3))] {
+        let (history, stubbed) =
+            rebuild(&shared.db, &session, &cut).map_err(LifecycleError::Invalid)?;
+        let mut estimate = t.agent().context().clone();
+        estimate.replace_history(history.clone());
+        let tokens: u64 = estimate.breakdown().rows.iter().map(|(_, n)| n).sum();
+        let after = if window == 0 { 0.0 } else { tokens as f64 / window as f64 };
+        if after >= hard_limit {
+            continue;
+        }
+        // Only the cut that is used stores its blobs, so every stub in the history resolves.
+        for original in &stubbed {
+            teff_store::blobs::put(&shared.db, &shared.folder, original.as_bytes())?;
+        }
+        t.agent().context_mut().replace_history(history);
+        let mut fact = Fact::new(FactKind::Turn);
+        fact.detail = Some(
+            json!({"compaction":{"before":before,"after":after,"stubs":stubbed.len(),"summarised_turns":0,"cut":name}}),
+        );
+        shared.facts.record(&session, number, fact);
+        t.io()
+            .emit(Event::Status {
+                role,
+                task: None,
+                verb: "compacted".into(),
+                target: format!("{:.0}% -> {:.0}%", before * 100.0, after * 100.0),
+                reason: None,
+            })
+            .await;
+        return Ok(());
+    }
+    Err(LifecycleError::Invalid("cannot fit".into()))
+}
+
 fn text(message: &Message) -> String {
     message
         .parts
@@ -244,4 +304,158 @@ impl Compactor for Lifecycle {
                 .map_err(|e| EngineError::Internal(e.to_string()))
         })
     }
+}
+
+/// How much of the log a rebuild keeps whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cut {
+    pub keep_recent_turns: u32,
+    pub stub_min_len: usize,
+}
+
+impl Cut {
+    /// Keeps 6 turns whole and stubs results over 1000 characters.
+    pub fn soft() -> Cut {
+        Cut { keep_recent_turns: 6, stub_min_len: 1000 }
+    }
+
+    /// Keeps 2 turns whole and stubs results over 300 characters.
+    pub fn hard() -> Cut {
+        Cut { keep_recent_turns: 2, stub_min_len: 300 }
+    }
+
+    /// Keeps 1 turn whole and stubs results over 100 characters; `n` is only for the log line.
+    pub fn harder(_n: u32) -> Cut {
+        Cut { keep_recent_turns: 1, stub_min_len: 100 }
+    }
+}
+
+// [SOT:kernel:rebuild] The history built from the `messages` rows of the session alone, old tool results as named stubs.
+pub fn rebuild_history(db: &Db, session: &SessionId, cut: &Cut) -> Result<Vec<Message>, String> {
+    rebuild(db, session, cut).map(|(history, _)| history)
+}
+
+/// The rebuilt history and the full text of every result it replaced with a stub.
+fn rebuild(db: &Db, session: &SessionId, cut: &Cut) -> Result<(Vec<Message>, Vec<String>), String> {
+    db.flush().map_err(|e| e.to_string())?;
+    let rows = db
+        .read(|c| teff_store::rows::messages(c, &session.0))
+        .map_err(|e| e.to_string())?;
+    let mut turns: Vec<i64> = Vec::new();
+    // The project folder, where image blobs live, is the folder of the database.
+    let folder = db.path().parent().ok_or("the database has no folder")?;
+    let mut log = Vec::with_capacity(rows.len());
+    for row in rows {
+        turns.push(row.turn);
+        let role = match row.role.as_str() {
+            "user" => MsgRole::User,
+            "assistant" => MsgRole::Assistant,
+            "tool" => MsgRole::Tool,
+            _ => continue,
+        };
+        let parts = match (row.blocks, row.content) {
+            (Some(blocks), _) => codec::from_blocks(&blocks, folder)
+                .map_err(|e| format!("message {} cannot be read: {e}", row.id))?,
+            (None, Some(text)) => vec![Part::Text(text)],
+            (None, None) => continue,
+        };
+        let mut parts = parts;
+        // The latest brief row starts the log: earlier rows are not replayed.
+        if role == MsgRole::User
+            && let Some(Part::Text(first)) = parts.first_mut()
+            && let Some(rest) = first.strip_prefix(BRIEF_MARK)
+        {
+            *first = rest.to_string();
+            log.clear();
+            turns.clear();
+            turns.push(row.turn);
+        }
+        log.push((row.turn, Message { role, parts }));
+    }
+    turns.dedup();
+    let older = turns.len().saturating_sub(cut.keep_recent_turns as usize);
+    let recent_from = turns.get(older).copied().unwrap_or(i64::MAX);
+
+    let mut history = Vec::with_capacity(log.len());
+    let mut stubbed = Vec::new();
+    // Calls of the last assistant message that still await their result: id to name and target.
+    let mut open: HashMap<String, (String, String)> = HashMap::new();
+    for (i, (turn, logged)) in log.iter().enumerate() {
+        let mut message = logged.clone();
+        match message.role {
+            MsgRole::Assistant => {
+                let answered: HashSet<&str> = log[i + 1..]
+                    .iter()
+                    .take_while(|(_, m)| m.role == MsgRole::Tool)
+                    .flat_map(|(_, m)| &m.parts)
+                    .filter_map(|part| match part {
+                        Part::ToolResult { id, .. } => Some(id.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                open.clear();
+                message.parts.retain(|part| {
+                    let Part::ToolCall { id, name, args } = part else {
+                        return true;
+                    };
+                    let paired = answered.contains(id.as_str());
+                    if paired {
+                        open.insert(id.clone(), (name.clone(), stubs::call_target(args)));
+                    }
+                    paired
+                });
+                let lost_a_call = message.parts.len() < logged.parts.len();
+                if lost_a_call && message.parts.iter().all(|p| matches!(p, Part::Thinking { .. })) {
+                    continue;
+                }
+            }
+            MsgRole::Tool => message.parts.retain_mut(|part| {
+                let Part::ToolResult { id, content, .. } = part else {
+                    return true;
+                };
+                let Some((tool, target)) = open.remove(id) else {
+                    return false;
+                };
+                if *turn < recent_from && content.len() > cut.stub_min_len {
+                    let sha = crate::sha::sha256_hex(content.as_bytes());
+                    let stub = stubs::stub_text(&tool, &target, content, &sha);
+                    stubbed.push(std::mem::replace(content, stub));
+                }
+                true
+            }),
+            MsgRole::User => open.clear(),
+        }
+        if !message.parts.is_empty() {
+            history.push(message);
+        }
+    }
+    check_roles(&history)?;
+    Ok((history, stubbed))
+}
+
+// [SOT:kernel:roles] `Err` when a tool result sits outside a `Tool` message or a user message holds stub text.
+pub fn check_roles(messages: &[Message]) -> Result<(), String> {
+    for (i, message) in messages.iter().enumerate() {
+        for part in &message.parts {
+            match part {
+                Part::ToolResult { .. } if message.role != MsgRole::Tool => {
+                    return Err(format!("message {i}: a tool result outside a tool message"));
+                }
+                Part::Text(text) if message.role == MsgRole::User && holds_stub(text) => {
+                    return Err(format!("message {i}: stub text in a user message"));
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+fn holds_stub(text: &str) -> bool {
+    const BLOB: &str = "; full result: blob ";
+    text.match_indices(BLOB).any(|(at, _)| {
+        let rest = &text[at + BLOB.len()..];
+        let hex = rest.bytes().take_while(u8::is_ascii_hexdigit).count();
+        hex > 0 && rest[hex..].starts_with(']') && text[..at].contains("[stub: ")
+    })
 }

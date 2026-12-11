@@ -340,6 +340,8 @@ pub(crate) struct DeclaredRun {
     pub failed: Vec<(String, String)>,
     /// Why the run stopped early: a command was refused, or the turn was cancelled.
     pub refused: Option<String>,
+    /// Every command that ran, with exit code, hash and output.
+    pub ran: Vec<crate::gate::runner::Detailed>,
 }
 
 impl DeclaredRun {
@@ -495,11 +497,13 @@ async fn run_each(
             reason: None,
         };
         io.emit(status).await;
-        let run = crate::gate::runner::run(command, &root, io).await;
+        let ran = crate::gate::runner::run_detailed(command, &root, io).await;
         if io.cancelled() {
             log_declared(t, &input, ToolStatus::Cancelled, approval.as_str(), "cancelled", None, started);
             return Err("cancelled".into());
         }
+        let run = ran.run.clone();
+        done.ran.push(ran);
         let (status, exit_code, content, error) = if run.ok {
             done.ok.push(original.to_string());
             (ToolStatus::Ok, Some(0), run.tail.clone(), None)

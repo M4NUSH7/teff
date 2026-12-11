@@ -10,8 +10,8 @@ use super::merge::{self, Parsed};
 use super::rules;
 use super::layers;
 use super::{
-    Config, ConfigError, ModelOverride, Provider, Result, Settings, Sources, Workflow, config, io,
-    leaves, read_optional, to_json, visible_leaves, workflow,
+    Config, ConfigError, ModelOverride, Provider, Result, Settings, Sources, Workflow, compact_order,
+    config, io, leaves, read_optional, to_json, visible_leaves, workflow,
 };
 
 /// Which file `set` writes.
@@ -86,7 +86,7 @@ pub fn set(
     let new_text = match (key.strip_prefix("workflow."), format) {
         (Some(rel), layers::Format::Json) => set_json(&workflow_path, key, rel, value)?,
         (Some(rel), layers::Format::Toml) => set_workflow_toml(&workflow_path, key, rel, value)?,
-        (None, _) => set_toml(&config_path, key, value)?,
+        (None, _) => set_toml(home, &project.root, &config_path, key, value)?,
     };
     let path = if key.starts_with("workflow.") {
         workflow_path
@@ -98,7 +98,7 @@ pub fn set(
     Ok(path)
 }
 
-fn set_toml(path: &Path, key: &str, value: &str) -> Result<String> {
+fn set_toml(home: &TeffHome, root: &Path, path: &Path, key: &str, value: &str) -> Result<String> {
     let text = read_optional(path)?.unwrap_or_default();
     let doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| {
         let at = e.span().map_or(0, |s| s.start);
@@ -110,6 +110,14 @@ fn set_toml(path: &Path, key: &str, value: &str) -> Result<String> {
         candidates.push(v);
     }
     candidates.push(toml_edit::Value::from(value));
+    // A compaction share is checked against the other one as the layers merge it.
+    let merged = match key {
+        "context.compact_at" | "context.compact_hard" => {
+            let session = layers::session_overrides();
+            Some(layers::resolve(home, root, session, layers::builtin_registry(), false)?.config)
+        }
+        _ => None,
+    };
     try_candidates(path, key, candidates, |v| {
         let mut d = doc.clone();
         insert_toml(d.as_table_mut(), &segs, v).map_err(|message| ConfigError::Invalid {
@@ -117,7 +125,12 @@ fn set_toml(path: &Path, key: &str, value: &str) -> Result<String> {
             message,
         })?;
         let out = d.to_string();
-        Ok((config::parse(path, &out)?, out))
+        let mut parsed = config::parse(path, &out)?;
+        if let (Some(mut pair), Some(new)) = (merged.clone(), merge::get_path(&parsed.value, key)) {
+            merge::set_path(&mut pair, key, new.clone());
+            parsed.refused.extend(compact_order(&pair).map(|message| (key.to_string(), message)));
+        }
+        Ok((parsed, out))
     })
 }
 

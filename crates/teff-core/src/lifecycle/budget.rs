@@ -125,6 +125,15 @@ fn snapshot(db: &Db, session: &SessionId, initial: f64) -> Result<BudgetState, L
     })
 }
 
+fn record(db: &Db, session: &SessionId, kind: &str, limit: f64, spent: f64) -> Result<(), LifecycleError> {
+    let (session, kind, id) = (session.0.clone(), kind.to_string(), new_id());
+    db.write(move |tx| {
+        tx.execute("INSERT INTO budget_ledger (id,session_id,kind,amount_usd,spent_usd,created_at) VALUES (?1,?2,?3,?4,?5,?6)", (id, session, kind, limit, spent, now_ms()))?;
+        Ok(())
+    })?;
+    Ok(())
+}
+
 pub struct BudgetGuard {
     db: Arc<Db>,
     initial: f64,
@@ -138,22 +147,7 @@ impl BudgetGuard {
         }
     }
 
-    fn record(
-        &self,
-        session: &SessionId,
-        kind: &str,
-        limit: f64,
-        spent: f64,
-    ) -> Result<(), LifecycleError> {
-        let (session, kind, id) = (session.0.clone(), kind.to_string(), new_id());
-        self.db.write(move |tx| {
-            tx.execute("INSERT INTO budget_ledger (id,session_id,kind,amount_usd,spent_usd,created_at) VALUES (?1,?2,?3,?4,?5,?6)", (id, session, kind, limit, spent, now_ms()))?;
-            Ok(())
-        })?;
-        Ok(())
-    }
-
-    async fn check(&self, session: &SessionId, io: &TurnIo) -> Result<(), LifecycleError> {
+    async fn check(&self, session: &SessionId, io: &TurnIo, kernel: bool) -> Result<(), LifecycleError> {
         if self.initial <= 0.0 {
             return Ok(());
         }
@@ -162,22 +156,29 @@ impl BudgetGuard {
         let mut limit = budget.limit_usd.expect("positive budget");
         let recorded: bool = self.db.read(|c| Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM budget_ledger WHERE session_id=?1 AND kind IN ('limit','extend'))", [&session.0], |r| r.get(0))?))?;
         if !recorded {
-            self.record(session, "limit", limit, budget.spent_usd)?;
+            record(&self.db, session, "limit", limit, budget.spent_usd)?;
         }
         if budget.spent_usd < limit {
             return Ok(());
         }
         if !budget.paused {
-            self.record(session, "pause", limit, budget.spent_usd)?;
+            record(&self.db, session, "pause", limit, budget.spent_usd)?;
         }
-        io.emit(Event::Paused {
-            reason: format!(
-                "budget ${limit:.2} reached (${:.2} spent)",
-                budget.spent_usd
-            ),
-            until: None,
-        })
-        .await;
+        // In kernel mode only the call that makes the pause says so.
+        if !kernel || !budget.paused {
+            io.emit(Event::Paused {
+                reason: format!(
+                    "budget ${limit:.2} reached (${:.2} spent)",
+                    budget.spent_usd
+                ),
+                until: None,
+            })
+            .await;
+        }
+        // [SOT:kernel:pause] The kernel never asks: the pause row ends the run at the next tool boundary.
+        if kernel {
+            return Ok(());
+        }
         let decision = io
             .approve(
                 format!("continue for another ${:.2}", self.initial),
@@ -188,8 +189,8 @@ impl BudgetGuard {
             return Err(LifecycleError::Invalid("budget reached".into()));
         }
         limit += self.initial;
-        self.record(session, "extend", limit, budget.spent_usd)?;
-        self.record(session, "resume", limit, budget.spent_usd)?;
+        record(&self.db, session, "extend", limit, budget.spent_usd)?;
+        record(&self.db, session, "resume", limit, budget.spent_usd)?;
         io.emit(Event::Resumed).await;
         Ok(())
     }
@@ -223,7 +224,7 @@ impl CallGuard for BudgetGuard {
                     return Err(format!("unpriced model {} blocked by budget.unpriced", model.key));
                 }
             }
-            self.before_call(session, io).await
+            self.check(session, io, settings.workflow.kernel.enabled).await.map_err(|e| e.to_string())
         })
     }
 
@@ -232,6 +233,26 @@ impl CallGuard for BudgetGuard {
         session: &'a SessionId,
         io: &'a TurnIo,
     ) -> BoxFuture<'a, Result<(), String>> {
-        Box::pin(async move { self.check(session, io).await.map_err(|e| e.to_string()) })
+        // No settings here, so this path keeps the asking stop.
+        Box::pin(async move { self.check(session, io, false).await.map_err(|e| e.to_string()) })
     }
+}
+
+/// Writes an `extend` row (limit plus `amount_usd`) and a `resume` row, so the ledger is not paused.
+pub fn extend_and_resume(db: &Db, session: &SessionId, amount_usd: f64) -> Result<(), LifecycleError> {
+    extend_from(db, session, amount_usd, None)
+}
+
+fn extend_from(db: &Db, session: &SessionId, amount_usd: f64, initial: Option<f64>) -> Result<(), LifecycleError> {
+    let spent = family_spend(db, session)?.usd;
+    let root = family_root(db, session)?;
+    let current: Option<f64> = db.read(|c| Ok(c.query_row("SELECT amount_usd FROM budget_ledger WHERE session_id=?1 AND kind IN ('limit','extend') ORDER BY created_at DESC,rowid DESC LIMIT 1", [&root.0], |r| r.get(0)).optional()?))?;
+    let limit = current.or(initial).ok_or_else(|| LifecycleError::Invalid("no budget limit to extend".into()))? + amount_usd;
+    record(db, &root, "extend", limit, spent)?;
+    record(db, &root, "resume", limit, spent)
+}
+
+/// `extend_and_resume`, falling back to `initial_usd` when no limit row exists.
+pub fn extend_and_resume_with(db: &Db, session: &SessionId, amount_usd: f64, initial_usd: f64) -> Result<(), LifecycleError> {
+    extend_from(db, session, amount_usd, Some(initial_usd))
 }

@@ -165,6 +165,8 @@ pub fn allowed(args: &[&str]) -> bool {
         // [SOT:gate:basediff] read-only shapes the review gate's diff check runs
         ["diff", "--name-only", sha] => (7..=64).contains(&sha.len()) && sha.bytes().all(|b| b.is_ascii_hexdigit()),
         ["ls-files", "--others", "--exclude-standard"] => true,
+        // [SOT:git:diff-since] the kernel's diff and name-status against a base commit or branch
+        ["diff", "--no-color", "--no-ext-diff", "--unified=3", base] | ["diff", "--name-status", "-z", base] => commit_id(base) || branch_name(base),
         _ => false,
     }
 }
@@ -239,6 +241,8 @@ pub fn allowed_admin(args: &[&str]) -> bool {
         ["worktree", "list", "--porcelain"] => true,
         // `prune` removes a failed unit's worktree even when it holds changes
         ["worktree", "remove", "--force", path] => worktree_path(path),
+        // A detached worktree of a commit, for the revert run
+        ["worktree", "add", "--detach", path, sha] => worktree_path(path) && commit_id(sha),
         ["rev-list", "--left-right", "--count", range] => {
             range.split_once("...").is_some_and(|(a, b)| branch_name(a) && branch_name(b))
         }
@@ -450,6 +454,42 @@ impl Git {
         }
         let sha = self.run(&["rev-parse", "--verify", "HEAD"]).await?;
         Ok(sha.trim().to_string())
+    }
+
+    /// The unified diff of the working tree against `base` (a commit id or a branch).
+    pub async fn diff_since(&self, base: &str) -> Result<String, GitError> {
+        self.run(&["diff", "--no-color", "--no-ext-diff", "--unified=3", base]).await
+    }
+
+    /// The files that differ from `base` as `(status letter, path)`; a rename or copy is its new path.
+    pub async fn changed_since(&self, base: &str) -> Result<Vec<(char, String)>, GitError> {
+        let out = self.run(&["diff", "--name-status", "-z", base]).await?;
+        let mut parts = out.split('\0').filter(|s| !s.is_empty());
+        let mut changed = Vec::new();
+        while let Some(status) = parts.next() {
+            let letter = status.chars().next().unwrap_or('?');
+            let first = parts.next().ok_or_else(|| GitError::Failed("invalid git name-status record".into()))?;
+            let path = if matches!(letter, 'R' | 'C') {
+                parts.next().ok_or_else(|| GitError::Failed("missing rename target".into()))?
+            } else {
+                first
+            };
+            changed.push((letter, path.to_string()));
+        }
+        // A file the writer created and never staged is not in the diff: it counts as added.
+        let untracked = self.run(&["ls-files", "--others", "--exclude-standard"]).await?;
+        for path in untracked.lines().map(str::trim).filter(|p| !p.is_empty()) {
+            if !changed.iter().any(|(_, p)| p == path) {
+                changed.push(('A', path.to_string()));
+            }
+        }
+        Ok(changed)
+    }
+
+    /// A worktree of `sha` at `path` on a detached HEAD; remove it with `worktree remove --force`.
+    pub async fn detached_worktree(&self, path: &Path, sha: &str) -> Result<(), GitError> {
+        let path = path.to_string_lossy();
+        self.run_admin(&["worktree", "add", "--detach", &path, sha]).await.map(|_| ())
     }
 
     pub async fn push(&self, branch: &str) -> Result<(), GitError> {

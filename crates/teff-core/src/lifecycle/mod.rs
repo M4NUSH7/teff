@@ -3,7 +3,7 @@ mod compact;
 mod handoff;
 pub mod stubs;
 
-pub use compact::Lifecycle;
+pub use compact::{Cut, Lifecycle, check_roles, rebuild_history};
 pub use handoff::{HandoffWriter, append_fresh, render, write_handoff};
 
 use crate::engine::EngineBuilder;

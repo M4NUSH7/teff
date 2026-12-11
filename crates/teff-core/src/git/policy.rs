@@ -385,6 +385,42 @@ impl GitPolicy {
         }
     }
 
+    // [SOT:git:checkpoint] Commits `paths` through the same subject, `pre_git`, signing and `commits` row path as a task commit; the new HEAD sha.
+    pub async fn checkpoint(&self, t: &Turn<'_>, plan: &Plan, paths: &[String], title: &str, _kind: &str) -> Result<Option<String>, String> {
+        let config = &t.settings().workflow.git;
+        if !config.enabled || config.commit != "per_task" {
+            return Ok(None);
+        }
+        let kind = {
+            let known = self
+                .plans
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get(&Self::key(t))
+                .map(|s| s.kind.clone());
+            match known {
+                Some(kind) => kind,
+                None => {
+                    let gate = t.get::<GateBridge>();
+                    kind::decide(gate.as_ref().map(|g| g.asker().as_ref()), plan)
+                }
+            }
+        };
+        match self.commit_in(&self.git, t, plan, paths, title, &kind).await {
+            Ok(Committed::Yes) => {
+                let sha = self
+                    .git
+                    .run(&["rev-parse", "--verify", "HEAD"])
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(Some(sha.trim().to_string()))
+            }
+            Ok(Committed::No) => Ok(None),
+            Ok(Committed::Denied(reason)) => Err(reason),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
     /// Records the `--no-ff` merge commit of a unit branch (22/06) in `commits`, as `commit_in` records its own commits; `git` is the checkout the merge was made in.
     pub async fn record_merge(&self, t: &Turn<'_>, git: &Git, parent: Option<String>, unit_branch: &str, paths: &[String]) -> Result<(), super::GitError> {
         let sha = git.run(&["rev-parse", "--verify", "HEAD"]).await?.trim().to_string();

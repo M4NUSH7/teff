@@ -211,8 +211,8 @@ pub fn load_with_session(
 ) -> Result<(Settings, Sources)> {
     let trust = trust_state(library, project)?;
     let filter = matches!(trust, TrustState::NeedsApproval { .. });
-    let resolved = layers::resolve(home, &project.root, session, layers::builtin_registry(), filter)?;
-    let origins = resolved.origins();
+    let mut resolved = layers::resolve(home, &project.root, session, layers::builtin_registry(), filter)?;
+    let mut origins = resolved.origins();
     let mut warnings = resolved.layered.warnings.clone();
     let notes: Vec<String> = {
         let mut seen = NOTED.lock().unwrap_or_else(|p| p.into_inner());
@@ -233,6 +233,16 @@ pub fn load_with_session(
     }
 
     let mut sources = resolved.sources;
+    if let Some(message) = compact_order(&resolved.config) {
+        let default = to_json(&Context::default());
+        for key in ["compact_at", "compact_hard"] {
+            let path = format!("context.{key}");
+            merge::set_path(&mut resolved.config, &path, default[key].clone());
+            sources.remove(&path);
+            origins.remove(&path);
+        }
+        warnings.push(format!("{message}; both are ignored and the defaults apply"));
+    }
     let mut config: Config = from_merged(resolved.config)?;
     let mut workflow: Workflow = from_merged(workflow::to_typed(&resolved.workflow))?;
 
@@ -258,6 +268,15 @@ pub fn load_with_session(
     let agent_warnings = crate::agents::check(&settings);
     settings.warnings.extend(agent_warnings);
     Ok((settings, Sources { files: sources, origins, notes }))
+}
+
+/// The message when the merged `context.compact_hard` is below `context.compact_at`; an unset key counts as its default.
+fn compact_order(config: &Value) -> Option<String> {
+    let default = Context::default();
+    let share = |key: &str, other: f64| merge::get_path(config, key).and_then(Value::as_f64).unwrap_or(other);
+    let at = share("context.compact_at", default.compact_at);
+    let hard = share("context.compact_hard", default.compact_hard);
+    (hard < at).then(|| format!("context.compact_hard ({hard}) must not be below context.compact_at ({at})"))
 }
 
 fn from_merged<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
