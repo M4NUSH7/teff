@@ -283,14 +283,6 @@ impl Compiler {
                         skip(item, &mut skipped_decision, &mut skipped_at);
                     }
                 }
-                Err(UtilityError::FailedOver { notices, .. }) => {
-                    // The key switched: this cluster waits for the next trigger and the notices show as warnings.
-                    report.warnings.extend(notices);
-                    report.skipped += 1;
-                    for item in &cluster {
-                        skip(item, &mut skipped_decision, &mut skipped_at);
-                    }
-                }
                 Err(UtilityError::NoModel { hint, .. }) => return Err(CompileError::NoModel(hint)),
                 Err(e) => return Err(CompileError::Model(e.to_string())),
             }
@@ -583,18 +575,6 @@ impl Models for Counted<'_> {
 
     fn report(&self, key: &ModelKey, err: &ProviderError) {
         self.inner.report(key, err);
-    }
-
-    fn key_in_use(&self, key: &ModelKey) -> Option<String> {
-        self.inner.key_in_use(key)
-    }
-
-    fn report_used(&self, key: &ModelKey, used: Option<&str>, err: &ProviderError) {
-        self.inner.report_used(key, used, err);
-    }
-
-    fn take_notices(&self) -> Vec<String> {
-        self.inner.take_notices()
     }
 
     fn price(&self, key: &ModelKey, usage: &Usage) -> Option<f64> {
