@@ -116,6 +116,10 @@ pub trait Models: Send + Sync {
     fn take_picker_notices(&self) -> Vec<String> {
         Vec::new()
     }
+    /// Notice lines a key failover queued, drained once.
+    fn take_notices(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// The prompt-caching policy of a role for the next request; asked on every call.
     fn cache_policy(&self, role: Role) -> CachePolicy {
         CachePolicy::builtin(config_role(role))
@@ -246,6 +250,12 @@ impl RoleModels {
     pub fn with_modellist(self, user: std::path::PathBuf, project: std::path::PathBuf) -> Self {
         self.modellist.lock().unwrap_or_else(|p| p.into_inner()).files = Some((user, project));
         self
+    }
+
+    /// The vault a key failover switches the active key in.
+    pub fn with_key_vault(self, vault: Arc<dyn teff_provider::keys::KeyVault + Send + Sync>) -> Self {
+        let _ = vault;
+        unimplemented!()
     }
 
     /// The providers of the registry now in force.
