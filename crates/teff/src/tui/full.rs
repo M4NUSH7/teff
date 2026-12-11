@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{Event as CtEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::terminal::enable_raw_mode;
 use ratatui::backend::{Backend, CrosstermBackend};
-use ratatui::layout::{Rect, Size};
+use ratatui::layout::{Position, Rect, Size};
 use ratatui::{Terminal, TerminalOptions, Viewport};
 use teff_core::protocol::{Event, FrontEnd, Op, PermissionMode};
 use tokio::sync::mpsc;
@@ -254,11 +254,13 @@ impl<B: Backend> FullScreen<B> {
             })
             .map(|_| ())
             .map_err(io_err);
+        // a height shrink pushes the rows above a low cursor into the scrollback, so the hidden cursor goes home
+        let homed = self.backend.set_cursor_position(Position::ORIGIN).map_err(io_err);
         held.release();
         let flushed = self.backend.flush().map_err(io_err);
         drop(held);
         self.backend.2.set(before);
-        drawn.and(flushed)
+        drawn.and(homed).and(flushed)
     }
 
     /// Ends the screen: the cursor is left to the exit print.
