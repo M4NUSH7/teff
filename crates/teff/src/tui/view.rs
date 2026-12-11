@@ -716,10 +716,29 @@ pub struct Plan {
     /// The live rows of the stream: none while a popup is open.
     live: Vec<RLine<'static>>,
     rows: u16,
+    /// The mode line under the input; the full frame moves its figures elsewhere.
+    mode_row: bool,
 }
 
 impl Plan {
     pub fn new(app: &App, width: u16, rows: u16, now: Instant) -> Self {
+        Self::build(app, width, rows, now, true)
+    }
+
+    /// The chrome of the full-frame screen for a transcript area of `height` rows: the popup, indicator,
+    /// strip, input box and agent rows of `new`, without the mode line.
+    #[allow(dead_code, reason = "the full frame of phase 43 builds it")]
+    pub fn new_full(app: &App, width: u16, height: u16, now: Instant) -> Self {
+        Self::build(app, width, height, now, false)
+    }
+
+    /// Drops the live rows of the stream: the running tool calls and the open text.
+    #[allow(dead_code, reason = "the full frame of phase 43 calls it while scrolled")]
+    pub fn hide_live(&mut self) {
+        self.live.clear();
+    }
+
+    fn build(app: &App, width: u16, rows: u16, now: Instant, mode_row: bool) -> Self {
         let w = usize::from(width);
         let mut plan = Plan {
             popup: None,
@@ -729,6 +748,7 @@ impl Plan {
             agents: agent_rows(app, w, now),
             live: Vec::new(),
             rows,
+            mode_row,
         };
         let room = room_for(plan.chrome_height(), rows);
         let density = Density::of(width, rows);
@@ -748,7 +768,7 @@ impl Plan {
         u16::from(self.indicator.is_some())
             + u16::from(self.strip.is_some())
             + self.box_h
-            + 1
+            + u16::from(self.mode_row)
             + rows(self.agents.len())
     }
 
@@ -836,7 +856,13 @@ pub fn draw_plan(frame: &mut Frame, app: &App, plan: Plan, tail: &[RLine<'static
         frame.render_widget(Paragraph::new(Text::from(rows)), area);
         return;
     }
-    let Plan { popup, indicator, strip, box_h, agents, live, .. } = plan;
+    draw_plan_in(frame, area, app, plan, tail, None);
+}
+
+/// [`draw_plan`] over `area` instead of the whole frame, with no size notice; the input frame is
+/// titled `title` unless the shell look gives it a label.
+pub fn draw_plan_in(frame: &mut Frame, area: Rect, app: &App, plan: Plan, tail: &[RLine<'static>], title: Option<&str>) {
+    let Plan { popup, indicator, strip, box_h, agents, live, mode_row, .. } = plan;
 
     // a short terminal clips the popup, the indicator, the strip, the agents rows and the mode line
     // before the input box, which keeps its frame and at least one text row
@@ -847,7 +873,7 @@ pub fn draw_plan(frame: &mut Frame, app: &App, plan: Plan, tail: &[RLine<'static
         h
     };
     let box_h = give(box_h);
-    let mode_h = give(1);
+    let mode_h = give(u16::from(mode_row));
     let agents_h = give(agents.len() as u16);
     let strip_h = give(u16::from(strip.is_some()));
     let indicator_h = give(u16::from(indicator.is_some()));
@@ -891,6 +917,8 @@ pub fn draw_plan(frame: &mut Frame, app: &App, plan: Plan, tail: &[RLine<'static
         .border_style(palette::style(look.border));
     if let Some(label) = look.label {
         block = block.title(label);
+    } else if let Some(title) = title {
+        block = block.title(title.to_owned());
     }
     let inner = block.inner(box_area);
     frame.render_widget(block, box_area);
@@ -902,7 +930,9 @@ pub fn draw_plan(frame: &mut Frame, app: &App, plan: Plan, tail: &[RLine<'static
         inner.height,
     );
     render_input(frame, app, inner);
-    frame.render_widget(Paragraph::new(to_rline(&mode_line(app, width))), mode_area);
+    if mode_row {
+        frame.render_widget(Paragraph::new(to_rline(&mode_line(app, width))), mode_area);
+    }
     if agents_area.height > 0 {
         let rows: Vec<RLine<'static>> = agents.iter().map(|r| to_rline(r)).collect();
         frame.render_widget(Paragraph::new(Text::from(rows)), agents_area);

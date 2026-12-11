@@ -1,0 +1,114 @@
+//! The block types of the full-frame screen: the transcript as data, never rows. No variant holds a width.
+
+#![allow(dead_code, reason = "the types later units of phase 43 read")]
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use ratatui::text::Line as RLine;
+use teff_core::protocol::ContextReport;
+
+use crate::diff::DiffInput;
+use crate::transcript::{Line, LineKind};
+use crate::tui::welcome::Welcome;
+
+// [SOT:tui:block] one transcript entry as data; layout turns it into rows at the width of a frame
+#[derive(Clone, Debug)]
+pub enum Block {
+    Lines(Vec<Line>),
+    Markdown { src: String, kind: LineKind, gutter: Gutter },
+    CodeHeader { info: String, gutter: Gutter },
+    Shell { text: String, hidden: bool },
+    Section { title: String },
+    Diff { input: DiffInput },
+    Welcome(Welcome),
+    Context(ContextReport),
+}
+
+/// How the first columns of an agent message are drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gutter {
+    Orb,
+    Blank,
+    None,
+}
+
+/// Blocks waiting for their marker line to reach `ingest`.
+#[derive(Default)]
+pub struct Sink {
+    next: u32,
+    slots: HashMap<u32, Block>,
+}
+
+pub type SinkRef = Rc<RefCell<Sink>>;
+
+impl Sink {
+    /// Keeps `block` and returns the marker line that stands for it (`slot` is its id).
+    pub fn put(&mut self, kind: LineKind, block: Block) -> Line {
+        let id = self.next;
+        self.next += 1;
+        self.slots.insert(id, block);
+        let mut marker = Line::new(kind, Vec::new());
+        marker.slot = Some(id);
+        marker
+    }
+
+    /// The block of marker `id`, once.
+    pub fn take(&mut self, id: u32) -> Option<Block> {
+        self.slots.remove(&id)
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+}
+
+/// How the sidebar is shown: not at all, beside the transcript, or over it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SidebarMode {
+    Hidden,
+    Column,
+    Overlay,
+}
+
+/// What the footer row shows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FooterState {
+    Keys,
+    Scrolled,
+    Custom(RLine<'static>),
+}
+
+/// The answer of a screen component to a key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Keyed {
+    Pass,
+    Taken,
+    Do(Action),
+}
+
+/// What a key asks the loop to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Slash(String),
+    Find,
+    CopyMode,
+    ToggleSidebar,
+    Top,
+    Bottom,
+    Mode,
+}
+
+/// The plan the agent last stated, for the sidebar.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlanNote {
+    pub understanding: String,
+    pub steps: Vec<String>,
+}
