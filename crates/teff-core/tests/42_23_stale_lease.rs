@@ -167,8 +167,7 @@ async fn worked(script: ScriptedProvider, seen: Arc<Mutex<Vec<usize>>>) -> WorkR
     let events = run_turn(&mut front, "go").await;
     finish(front, handle).await;
     assert!(kit::errors(&events).is_empty(), "{events:?}");
-    let run = out.lock().unwrap().take().expect("the job ran");
-    run
+    out.lock().unwrap().take().expect("the job ran")
 }
 
 #[tokio::test]
