@@ -54,6 +54,8 @@ pub struct Workflow {
     pub repo: RepoCfg,
     /// `[ci]`: the CI provider (22/05).
     pub ci: CiCfg,
+    /// `[kernel]`: the run kernel (phase 42).
+    pub kernel: super::KernelCfg,
 }
 
 impl Default for Workflow {
@@ -80,6 +82,7 @@ impl Default for Workflow {
             waves: WavesCfg::default(),
             repo: RepoCfg::default(),
             ci: CiCfg::default(),
+            kernel: super::KernelCfg::default(),
         }
     }
 }

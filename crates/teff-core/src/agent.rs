@@ -1059,9 +1059,10 @@ impl Agent {
     async fn record_usage(&mut self, io: &TurnIo, reply: &Reply) {
         let turn = io.turn();
         let usage = reply.usage.clone().unwrap_or_default();
+        let window = crate::kernel::window::effective_for(&self.shared, &reply.key, &reply.entry);
         self.last_call = Some(LastCall {
             model: reply.key.clone(),
-            window: reply.entry.context,
+            window,
             usage: usage.clone(),
         });
         let input_side = usage.input + usage.cache_read + usage.cache_write;
@@ -1104,7 +1105,6 @@ impl Agent {
                 .cost_usd
                 .or_else(|| self.shared.models.price(&reply.key, u))
                 .unwrap_or(0.0);
-            let window = reply.entry.context;
             self.context_used = if window > 0 { (input_side as f64 / window as f64) as f32 } else { 0.0 };
             io.emit(Event::Usage {
                 input: u.input,

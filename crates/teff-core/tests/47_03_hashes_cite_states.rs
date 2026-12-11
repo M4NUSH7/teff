@@ -123,7 +123,7 @@ fn migration_adds_columns_and_keeps_old_rows() {
     }
     let db = Arc::new(Db::open(&path).unwrap());
     let version: i64 = db.read(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?)).unwrap();
-    assert_eq!(version, 26);
+    assert!(version >= 26, "0026 applied, got {version}");
     assert_eq!(columns(&db), 3, "why, norm_sha and file_sha exist");
     let nulls: i64 = db
         .read(|c| {

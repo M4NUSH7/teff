@@ -86,6 +86,7 @@ pub const HAND: &[(&str, &str, &str)] = &[
     ("hooks.timeout_ms", "Hook timeout", "hook timeout stopped slow milliseconds"),
     ("hooks.fail_closed", "Hook fails closed", "hook fail closed deny crash timeout block"),
     ("context.compact_at", "Compact at", "compact context window share history summary"),
+    ("context.compact_hard", "Hard compact at", "compact hard context window share log"),
     ("context.memory_budget", "Memory budget", "memory budget tokens injected turn recall"),
     ("context.shell_output_max", "Shell output limit", "shell bang bash terminal output characters limit"),
     ("context.stub_after_turns", "Stub tool results after", "stub turns tool results old context"),

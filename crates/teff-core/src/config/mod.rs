@@ -10,6 +10,7 @@ mod config;
 mod defaults;
 mod edit;
 mod instructions;
+mod kernel;
 pub mod layers;
 mod merge;
 pub mod migrate;
@@ -36,6 +37,7 @@ pub use config::{
 pub use defaults::{DEFAULT_CONFIG_TOML, DEFAULT_WORKFLOW_JSON, write_defaults};
 pub use edit::{Target, set, show, show_origin};
 pub use instructions::{Instructions, Loaded, find_instructions};
+pub use kernel::KernelCfg;
 pub use output::{OutputCfg, MaxOutput};
 pub use teff_store::{Library, ProjectRef, TeffHome};
 pub use trust::{TRUST_PIN, TrustState, approve, is_trusted_surface, trust_hash, trust_state};

@@ -174,6 +174,19 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | workflow.ci.command.run | string | "" |  | workflow.toml | no | yes | Command whose exit code is the CI result |
 | workflow.ci.command.trigger | string | "" |  | workflow.toml | no | yes | Command that starts a run and prints its id |
 | workflow.ci.command.status | string | "" |  | workflow.toml | no | yes | Command that checks a run: exit 0 passed, 1 failed, 2 pending |
+| workflow.kernel.enabled | bool | false | true\|false | workflow.toml | no | no | Run requests through the kernel: size, plan file, check, verify, checkpoint |
+| workflow.kernel.plan_at | float | 0.65 | 0-1 | workflow.toml | no | no | P(needs a plan) from which a request is sized Large and planned into a file |
+| workflow.kernel.check_rounds | int | 3 | 1-20 | workflow.toml | no | no | Most check rounds of a milestone before the run pauses |
+| workflow.kernel.verify_rounds | int | 3 | 1-20 | workflow.toml | no | no | Most verify rounds of a milestone before the run pauses |
+| workflow.kernel.loop_repeat | int | 3 | 2-20 | workflow.toml | no | no | The same tool call this many times in a row counts as a loop |
+| workflow.kernel.loop_idle_turns | int | 4 | 2-50 | workflow.toml | no | no | Turns without a write or a new result before the run is steered |
+| workflow.kernel.window_assumed | int | 64000 | 1000-10000000 | workflow.toml | no | no | Context window in tokens assumed for a model whose catalogue entry has none |
+| workflow.kernel.keepalive | bool | true | true\|false | workflow.toml | no | no | Ping a short prompt cache while the run waits so it does not expire |
+| workflow.kernel.keepalive_max | int | 6 | 0-100 | workflow.toml | no | no | Most keepalive pings in one wait |
+| workflow.kernel.idle_compact | bool | true | true\|false | workflow.toml | no | no | Compact the history while idle, just before the cache expires |
+| workflow.kernel.idle_min_use | float | 0.3 | 0-1 | workflow.toml | no | no | Share of the window in use from which idle compaction runs |
+| workflow.kernel.parallel_reads | int | 8 | 1-64 | workflow.toml | no | no | Most read-only tool calls run at once |
+| workflow.kernel.evidence_blob_kib | int | 64 | 1-4096 | workflow.toml | no | no | KiB of the end of a command's output kept in an evidence row |
 <!-- schema:end -->
 
 ## config.toml
@@ -233,6 +246,7 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | judge.jev.unsure_high | float |  | 0-1 | config.toml | no | no | The yes bound for Jev answers; unset uses judge.unsure_high |
 | judge.cascade | bool | true | true\|false | config.toml | no | no | An unsure judge answer goes to the reviewer model for that question |
 | context.compact_at | float | 0.6 | 0-1 | config.toml | no | no | Share of the context window at which history is compacted |
+| context.compact_hard | float | 0.9 | 0-1 | config.toml | no | no | Share of the context window at which the kernel compacts hard from the log |
 | context.memory_budget | int | 1500 | 0-100000 | config.toml | no | no | Tokens of memory injected per turn |
 | context.shell_output_max | int | 4000 | 200-1000000 | config.toml | no | no | Characters of shell output kept; the rest goes to blobs |
 | context.stub_after_turns | int | 10 | 2-100 | config.toml | no | no | Turns after which a long tool result is stubbed by rule |

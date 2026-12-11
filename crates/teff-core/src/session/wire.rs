@@ -32,6 +32,7 @@ pub(crate) fn assemble(b: &mut EngineBuilder, p: &Prepared) {
     crate::gate::install(b, p);
     crate::memory::install(b, p);
     crate::workflow::install(b, p);
+    crate::kernel::install(b, p);
     crate::git::install(b, p);
     crate::mailbox::install(b, p);
     crate::user_shell::install(b, p);

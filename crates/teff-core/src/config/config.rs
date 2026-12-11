@@ -357,6 +357,8 @@ pub struct SourceBand {
 pub struct Context {
     /// Share of the context window.
     pub compact_at: f64,
+    /// Share of the window at which the kernel compacts from the log, hard.
+    pub compact_hard: f64,
     /// Tokens of memory per turn.
     pub memory_budget: u32,
     /// Characters kept; the rest goes to blobs.
@@ -369,6 +371,7 @@ impl Default for Context {
     fn default() -> Self {
         Self {
             compact_at: 0.6,
+            compact_hard: 0.90,
             memory_budget: 1500,
             shell_output_max: 4000,
             stub_after_turns: 10,

@@ -7,6 +7,8 @@ use crate::tokens::count;
 
 /// A return is at most this many tokens.
 pub const RETURN_TOKENS: usize = 1000;
+// [SOT:kernel:scout] Lines an explore return may carry in total.
+pub const SCOUT_LINES: usize = 15;
 const SEVERITIES: [&str; 3] = ["blocker", "major", "minor"];
 
 /// The exact field list the brief and the retry prompt give a subagent.
@@ -14,7 +16,7 @@ const SEVERITIES: [&str; 3] = ["blocker", "major", "minor"];
 pub fn schema_text(role: SubRole) -> &'static str {
     match role {
         SubRole::Explore => {
-            "files (array of strings), snippets (array of objects with location as file:line and text), summary (string, at most 150 words)"
+            "files (array of strings), snippets (array of objects with location as file:line and text), summary (string, at most 150 words); at most 15 lines in total"
         }
         SubRole::Worker | SubRole::Implementor => {
             "files_changed (array of strings), check_output (string: the check output, or why you could not run it), summary (string, at most 100 words)"
@@ -117,6 +119,7 @@ fn explore(o: &Map<String, Value>) -> Result<(), String> {
         Some(_) => return Err("`snippets` must be an array".into()),
         None => return Err("missing `snippets`".into()),
     };
+    let mut lines = 0;
     for (i, s) in snippets.iter().enumerate() {
         let s = s.as_object().ok_or(format!("snippets[{i}] must be an object"))?;
         only(s, &["location", "text"]).map_err(|e| format!("snippets[{i}]: {e}"))?;
@@ -124,9 +127,15 @@ fn explore(o: &Map<String, Value>) -> Result<(), String> {
         if !location(at) {
             return Err(format!("snippets[{i}].location `{at}` is not file:line"));
         }
-        string_field(s, "text").map_err(|e| format!("snippets[{i}]: {e}"))?;
+        let text = string_field(s, "text").map_err(|e| format!("snippets[{i}]: {e}"))?;
+        lines += text.lines().count();
     }
-    words(o, "summary", 150)
+    words(o, "summary", 150)?;
+    lines += string_field(o, "summary")?.lines().count();
+    if lines > SCOUT_LINES {
+        return Err(format!("return has {lines} lines; the limit is {SCOUT_LINES}"));
+    }
+    Ok(())
 }
 
 fn worker(o: &Map<String, Value>) -> Result<(), String> {

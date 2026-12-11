@@ -1,0 +1,2 @@
+-- 0027_kernel_state: the run kernel's saved state, one row per session. Times are Unix milliseconds.
+CREATE TABLE kernel_state (session_id TEXT PRIMARY KEY, size TEXT NOT NULL, stage TEXT NOT NULL, milestone INTEGER NOT NULL, milestones INTEGER NOT NULL, check_round INTEGER NOT NULL, verify_round INTEGER NOT NULL, budget_spent_usd REAL NOT NULL, lease TEXT, paused TEXT, plan_path TEXT, last_checkpoint TEXT, seq INTEGER NOT NULL, updated_at INTEGER NOT NULL);

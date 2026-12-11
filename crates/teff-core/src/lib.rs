@@ -38,6 +38,7 @@ pub mod judge_remote;
 pub mod judge_record;
 pub mod judge_source;
 pub mod judge_transport;
+pub mod kernel;
 pub mod learned;
 pub mod lifecycle;
 pub mod mailbox;

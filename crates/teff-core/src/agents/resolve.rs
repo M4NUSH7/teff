@@ -10,6 +10,8 @@ use crate::skills::RoleDefs;
 
 /// The most turns an entry may ask for (plan section 6).
 const MAX_TURNS: u32 = 500;
+// [SOT:kernel:scout] Default turns of an explore agent.
+const SCOUT_TURNS: u32 = 4;
 
 fn invalid(name: &str, message: impl Into<String>) -> AgentError {
     AgentError::Invalid { name: name.to_string(), message: message.into() }
@@ -69,7 +71,7 @@ fn defaults(name: &str, base: Base, wf: &Workflow) -> EffectiveAgent {
         prompt: None,
         skills,
         access: default_access(name, base, wf),
-        max_turns: MAX_MODEL_CALLS,
+        max_turns: if base == Base::Explore { SCOUT_TURNS } else { MAX_MODEL_CALLS },
         budget_usd: None,
         budget_tokens: None,
         deviation: None,

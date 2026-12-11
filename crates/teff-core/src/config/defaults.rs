@@ -42,6 +42,7 @@ max = 3
 
 [context]
 compact_at = 0.6                # share of the context window
+compact_hard = 0.9              # share for a hard compaction, not below compact_at
 memory_budget = 1500            # tokens of memory per turn
 shell_output_max = 4000         # characters kept; the rest goes to blobs
 stub_after_turns = 10           # 2-100, long tool results older than this are stubbed by rule

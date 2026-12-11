@@ -23,6 +23,7 @@ pub mod waves;
 pub mod git;
 pub mod repo;
 pub mod ci;
+pub mod kernel;
 
 /// Every area's rows in registry order.
 pub fn all_rows() -> Vec<Key> {
@@ -48,5 +49,6 @@ pub fn all_rows() -> Vec<Key> {
     rows.extend(git::rows());
     rows.extend(repo::rows());
     rows.extend(ci::rows());
+    rows.extend(kernel::rows());
     rows
 }

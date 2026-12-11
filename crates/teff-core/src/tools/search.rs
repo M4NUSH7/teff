@@ -3,6 +3,8 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures_util::future::BoxFuture;
 use ignore::overrides::OverrideBuilder;
@@ -24,6 +26,8 @@ const MAX_MAX: usize = 500;
 const LINE_CHARS: usize = 300;
 /// Files larger than this are skipped.
 const MAX_FILE: u64 = 10 * 1024 * 1024;
+// [SOT:kernel:parallel-walk] Worker threads of the search walk.
+const SEARCH_THREADS: usize = 4;
 
 /// One matching line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -236,31 +240,74 @@ impl Job {
     /// The first `max` hits in path order, and how many more there were.
     fn run(self) -> Result<(Vec<Hit>, usize), String> {
         let files = self.files()?;
+        let n = files.len();
+        let threads = SEARCH_THREADS
+            .min(std::thread::available_parallelism().map_or(1, std::num::NonZero::get))
+            .min(n);
+        let slots: Vec<Mutex<Option<_>>> = (0..n).map(|_| Mutex::new(None)).collect();
+        let next = AtomicUsize::new(0);
+        let work = || {
+            loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                if i >= n {
+                    break;
+                }
+                if *self.cancel.borrow() {
+                    break;
+                }
+                let (rel, abs) = &files[i];
+                let mut found: Vec<Hit> = Vec::new();
+                let mut past = 0;
+                'file: {
+                    let Ok(meta) = std::fs::metadata(abs) else { break 'file };
+                    if meta.len() > MAX_FILE {
+                        break 'file;
+                    }
+                    let Ok(bytes) = std::fs::read(abs) else { break 'file };
+                    if bytes[..bytes.len().min(8192)].contains(&0) {
+                        break 'file;
+                    }
+                    let text = String::from_utf8_lossy(&bytes);
+                    for (i, line) in text.lines().enumerate() {
+                        if !self.re.is_match(line) {
+                            continue;
+                        }
+                        if found.len() < self.max {
+                            found.push(Hit {
+                                path: rel.clone(),
+                                line: (i + 1) as u32,
+                                text: cut_line(line),
+                            });
+                        } else {
+                            past += 1;
+                        }
+                    }
+                }
+                if let Ok(mut slot) = slots[i].lock() {
+                    *slot = Some((found, past));
+                }
+            }
+        };
+        if threads <= 1 || n < 32 {
+            work();
+        } else {
+            std::thread::scope(|scope| {
+                for _ in 0..threads {
+                    scope.spawn(work);
+                }
+            });
+        }
+        if *self.cancel.borrow() {
+            return Err("cancelled".into());
+        }
         let mut hits: Vec<Hit> = Vec::new();
         let mut more = 0;
-        for (rel, abs) in files {
-            if *self.cancel.borrow() {
-                return Err("cancelled".into());
-            }
-            let Ok(meta) = std::fs::metadata(&abs) else { continue };
-            if meta.len() > MAX_FILE {
-                continue;
-            }
-            let Ok(bytes) = std::fs::read(&abs) else { continue };
-            if bytes[..bytes.len().min(8192)].contains(&0) {
-                continue;
-            }
-            let text = String::from_utf8_lossy(&bytes);
-            for (i, line) in text.lines().enumerate() {
-                if !self.re.is_match(line) {
-                    continue;
-                }
+        for slot in slots {
+            let (found, past) = slot.into_inner().unwrap_or_default().unwrap_or_default();
+            more += past;
+            for hit in found {
                 if hits.len() < self.max {
-                    hits.push(Hit {
-                        path: rel.clone(),
-                        line: (i + 1) as u32,
-                        text: cut_line(line),
-                    });
+                    hits.push(hit);
                 } else {
                     more += 1;
                 }

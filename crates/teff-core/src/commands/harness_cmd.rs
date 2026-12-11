@@ -20,7 +20,7 @@ use crate::protocol::{Event, Menu, MenuAct, MenuPrompt};
 pub const HARNESS_MENU: &str = "harness";
 
 /// The rows, in menu order: the session controls, the prompt blocks, then the tuning keys.
-const KEYS: [&str; 25] = [
+const KEYS: [&str; 26] = [
     "harness.rtk",
     "harness.cut",
     "harness.read_trim",
@@ -44,6 +44,7 @@ const KEYS: [&str; 25] = [
     "general.output_style",
     "context.shell_output_max",
     "context.compact_at",
+    "context.compact_hard",
     "context.memory_budget",
     "context.stub_after_turns",
 ];
