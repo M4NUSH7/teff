@@ -56,7 +56,7 @@ fn groups_cover_every_index_once() {
     let mut rng = Lcg(42);
     for case in 0..200 {
         let len = (rng.next() % 30) as usize;
-        let read_only: Vec<bool> = (0..len).map(|_| rng.next() % 4 != 0).collect();
+        let read_only: Vec<bool> = (0..len).map(|_| !rng.next().is_multiple_of(4)).collect();
         let cap = (rng.next() % 6) as usize;
         let ranges = groups(&read_only, cap);
         let mut next = 0;

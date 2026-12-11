@@ -1,5 +1,6 @@
 //! The kernel driver: the stages of a run in the order its size gives, the state saved at every boundary.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use futures_util::future::BoxFuture;
@@ -103,6 +104,26 @@ async fn snapshot(root: &Path) -> (String, Vec<String>) {
     let head = git.run(&["rev-parse", "--verify", "HEAD"]).await;
     let base = head.map(|sha| sha.trim().to_string()).unwrap_or_else(|_| EMPTY_TREE.to_string());
     (base, git.dirty().await.unwrap_or_default())
+}
+
+/// Distinct paths written since the milestone began: the working tree in a repository, else the `write` calls in the context.
+async fn written_since(t: &mut Turn<'_>, dirty_before: &[String]) -> usize {
+    if let Some(git) = open_git(&t.shared().root) {
+        let now = git.dirty().await.unwrap_or_default();
+        return now.iter().filter(|p| !dirty_before.contains(*p) && !p.starts_with(".teff/")).count();
+    }
+    let paths: BTreeSet<&str> = t
+        .agent()
+        .context()
+        .history()
+        .iter()
+        .flat_map(|m| &m.parts)
+        .filter_map(|part| match part {
+            Part::ToolCall { name, args, .. } if name == "write" => args.get("path").and_then(|v| v.as_str()),
+            _ => None,
+        })
+        .collect();
+    paths.len()
 }
 
 /// The one milestone of a `Small` or `Medium` run.
@@ -284,7 +305,7 @@ impl Run<'_, '_, '_> {
         Ok(resume.filter(|_| begun).map(str::to_string))
     }
 
-    async fn work(&mut self, current: &Milestone, feedback: Option<&str>, files: &mut usize) -> Result<(), Outcome> {
+    async fn work(&mut self, current: &Milestone, feedback: Option<&str>, dirty_before: &[String], files: &mut usize) -> Result<(), Outcome> {
         self.status(Stage::Work, Some(&current.id)).await;
         let done = {
             let mut cx = StageCx { t: &mut *self.t, st: &mut self.st };
@@ -294,7 +315,8 @@ impl Run<'_, '_, '_> {
             Ok(done) => done,
             Err(why) => return Err(self.failed(Stage::Work, why).await),
         };
-        *files += done.files_written;
+        // Not a sum over calls: a retry that rewrites the same file is not a second file.
+        *files = (*files).max(done.files_written).max(written_since(self.t, dirty_before).await);
         let declared = !check::commands_for(Size::Medium, current, &self.t.settings().workflow.checks).is_empty();
         let signal = Signal { files_written: *files, declared_checks: *files > 0 && declared, plan_needed: false };
         self.st.size = promote(self.st.size, &signal);
@@ -368,7 +390,7 @@ impl Run<'_, '_, '_> {
         while let Some(current) = all.get(self.st.milestone as usize) {
             let mut feedback = self.begin(&mut note, &all, &records, current, resume.take()).await?;
             let verdict = loop {
-                self.work(current, feedback.as_deref(), &mut files).await?;
+                self.work(current, feedback.as_deref(), &note.dirty, &mut files).await?;
                 if let Some(tail) = self.check(current).await? {
                     feedback = Some(tail);
                     continue;
