@@ -305,8 +305,12 @@ fn welcome_is_one_frame_at_every_width() {
 
 #[test]
 fn context_grid_keeps_one_hundred_cells() {
-    let cells = |shown: &[String]| -> Vec<usize> {
-        let header = shown.iter().position(|row| row.starts_with("Context")).expect("the context header");
+    let cells = |screen: &H43| -> Vec<usize> {
+        let shown: Vec<String> = screen.rows().into_iter().map(|row| row.trim_end().to_owned()).collect();
+        let header = shown
+            .iter()
+            .position(|row| row.starts_with("Context"))
+            .unwrap_or_else(|| panic!("the context header: {shown:?}"));
         shown[header + 1..header + 11]
             .iter()
             .map(|row| row.chars().take(20).filter(|c| *c != ' ').count())
@@ -316,7 +320,7 @@ fn context_grid_keeps_one_hundred_cells() {
         let mut screen = H43::new(width, rows);
         screen.event(&Event::ContextReport { report: report() });
         screen.draw();
-        let grid = cells(&stream(&screen));
+        let grid = cells(&screen);
         assert_eq!(grid, [10; 10], "{width}x{rows}");
         assert_eq!(grid.iter().sum::<usize>(), 100);
     }
@@ -326,7 +330,7 @@ fn context_grid_keeps_one_hundred_cells() {
     for (width, rows) in [WIDTHS[1], WIDTHS[2], WIDTHS[3]] {
         screen.resize(width, rows);
         screen.draw();
-        let grid = cells(&stream(&screen));
+        let grid = cells(&screen);
         assert_eq!(grid, [10; 10], "after a resize to {width}x{rows}");
     }
 }
@@ -564,10 +568,11 @@ fn agent_rows_and_strip_fit_the_width() {
         });
         screen.draw();
         let shown = stream(&screen);
-        assert!(shown.iter().any(|row| row.contains("worker-1")), "{width}x{rows}: the worker row: {shown:?}");
-        assert!(shown.iter().any(|row| row.contains("reviewer-1")), "{width}x{rows}: the reviewer row: {shown:?}");
-        assert!(shown.iter().any(|row| row.contains("1 working")), "{width}x{rows}: the strip: {shown:?}");
-        assert!(shown.iter().any(|row| row.contains("2 working")), "{width}x{rows}: the strip: {shown:?}");
+        let agent_row = |label: &str| shown.iter().any(|row| row.starts_with(label) && row.contains("started"));
+        assert!(agent_row("worker"), "{width}x{rows}: the worker row: {shown:?}");
+        assert!(agent_row("review"), "{width}x{rows}: the reviewer row: {shown:?}");
+        assert!(shown.iter().any(|row| row.contains("1 working O-S1")), "{width}x{rows}: the strip: {shown:?}");
+        assert!(shown.iter().any(|row| row.contains("2 working O-S2")), "{width}x{rows}: the strip: {shown:?}");
         let column = usize::from(cols(&screen));
         for row in &shown {
             assert!(row.chars().count() <= column, "{width}x{rows}: {row:?} passes the column");
