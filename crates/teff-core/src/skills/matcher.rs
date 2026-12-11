@@ -60,6 +60,12 @@ impl SkillMatcher {
         SkillMatcher { skills: skills.into(), asker, log, armed }
     }
 
+    /// Attaches the touched-path and stage triggers whose due skills load at a turn start.
+    pub fn with_triggers(self, triggers: Arc<super::triggers::SkillTriggers>) -> Self {
+        let _ = triggers;
+        unimplemented!()
+    }
+
     /// The section for this turn; `None` when no skill applies.
     pub async fn build(&self, t: &TurnInfo) -> Option<String> {
         let skills = self.skills.get();

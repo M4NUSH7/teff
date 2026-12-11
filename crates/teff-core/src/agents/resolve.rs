@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use super::ceiling::{ceiling, clamp_list, clamp_network};
-use super::{Access, AgentDef, AgentError, Base, EffectiveAgent, Network};
+use super::{Access, AgentDef, AgentError, Base, EffectiveAgent, Network, ReturnShape};
 use crate::agent::MAX_MODEL_CALLS;
 use crate::config::{Role as ConfigRole, Settings, Workflow};
 use crate::skills::RoleDefs;
@@ -80,6 +80,15 @@ fn defaults(name: &str, base: Base, wf: &Workflow) -> EffectiveAgent {
             _ => Vec::new(),
         },
         id_prefix: base.initial(),
+        returns: match base {
+            Base::Explore => ReturnShape::Ranges,
+            Base::Reviewer => ReturnShape::Verdict,
+            Base::Worker | Base::Implementor => ReturnShape::Record,
+            Base::Orchestrator | Base::Utility => ReturnShape::Text,
+        },
+        slash: false,
+        spawnable: true,
+        prompt_text: None,
     }
 }
 

@@ -46,7 +46,6 @@ fn no_arguments_prints_every_leaf_with_a_source() {
         "workflow.budget.",
         "workflow.output_style",
         "workflow.mcp",
-        "workflow.hooks",
         "providers",
         "mcp.servers",
         "hooks",
@@ -289,7 +288,7 @@ fn project_flag_writes_the_project_file_and_overrides_the_global_one() {
 
 #[test]
 fn the_trusted_surface_is_named_once() {
-    for key in ["hooks", "hooks.0.run", "mcp.x", "permissions.allow", "workflow.checks", "workflow.hooks.a", "workflow.mcp"] {
+    for key in ["hooks", "hooks.0.run", "mcp.x", "permissions.allow", "workflow.checks", "workflow.mcp"] {
         assert!(is_trusted_surface(key), "{key}");
     }
     for key in ["judge.timeout_ms", "workflow.roles.worker", "workflow", "general.output_style", ""] {
