@@ -153,7 +153,7 @@ async fn decided(ask: Option<kit::Ask>, kinds: Vec<LoopKind>, step: &str) -> Vec
         }
         None => {
             std::fs::create_dir_all(env.home()).unwrap();
-            std::fs::write(env.home().join("config.toml"), "[local]\njudge='off'\n[plan]\nenforce=false\n").unwrap();
+            std::fs::write(env.home().join("config.toml"), "[judge]\nmode='off'\n[plan]\nenforce=false\n").unwrap();
             engine_with(&env.root, ScriptedProvider::new(vec![]), Approvals::DenyAll, move |b| {
                 b.pipeline(pipeline);
             })

@@ -198,7 +198,7 @@ async fn the_events_channel_closes_after_shutdown_when_a_subagent_ran() {
     std::fs::create_dir_all(temp.path().join("home")).unwrap();
     std::fs::write(
         temp.path().join("home/config.toml"),
-        "[local]\n[plan]\nenforce=false\n[permissions]\nmode='manual'\nask=[]\nallow=['spawn(*)','read(*)','search(*)']\n",
+        "[plan]\nenforce=false\n[permissions]\nmode='manual'\nask=[]\nallow=['spawn(*)','read(*)','search(*)']\n",
     ).unwrap();
     let script = Arc::new(ScriptedProvider::new(vec![
         tool_reply("", &[("spawn-1", "spawn", json!({"agents": [{"role": "reviewer", "goal": "Review the fixture", "context": []}]}))]),

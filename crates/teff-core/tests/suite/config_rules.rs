@@ -163,9 +163,9 @@ fn out_of_range_values_are_refused_by_set() {
     assert!(err.to_string().contains("routing.difficulty.files must be between 0 and 1"), "{err}");
     for (key, value) in [
         ("context.compact_at", "1.5"),
-        ("local.judge_timeout_ms", "-1"),
+        ("judge.timeout_ms", "-1"),
         ("subagents.max", "0"),
-        ("local.judge", "big"),
+        ("judge.mode", "big"),
         ("general.update_check", "maybe"),
         ("workflow.gate.pass", "2"),
         ("workflow.effort.worker", "extreme"),
@@ -218,7 +218,7 @@ fn every_numeric_enum_and_boolean_leaf_has_a_rule() {
             assert!(rules::rule(&leaf.key).is_some(), "{}", leaf.key);
         }
     }
-    for key in ["hooks.event", "hooks.timeout_ms", "workflow.hooks.event", "workflow.hooks.timeout_ms", "local.judge_timeout_ms", "providers.p.format", "mcp.servers.docs.default", "permissions.mode", "local.judge", "workflow.git.commit", "workflow.git.dirty_tree"] {
+    for key in ["hooks.event", "hooks.timeout_ms", "workflow.hooks.event", "workflow.hooks.timeout_ms", "judge.timeout_ms", "providers.p.format", "mcp.servers.docs.default", "permissions.mode", "judge.mode", "workflow.git.commit", "workflow.git.dirty_tree"] {
         assert!(rules::rule(key).is_some(), "{key}");
     }
     assert!(missing.is_empty(), "no rule for {missing:?}");

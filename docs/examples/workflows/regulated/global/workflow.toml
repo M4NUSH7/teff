@@ -5,7 +5,7 @@ version = 2
 preset = "strict"
 
 [policy]
-lock = ["deviation.require_reason", "deviation.on_unapproved", "deviation.stop_after", "local.judge", "local.judge_remote_ok", "git.sign_commits", "hooks.fail_closed"]
+lock = ["deviation.require_reason", "deviation.on_unapproved", "deviation.stop_after", "judge.mode", "judge.consent.google", "judge.consent.jev", "git.sign_commits", "hooks.fail_closed"]
 
 [git]
 sign_commits = true

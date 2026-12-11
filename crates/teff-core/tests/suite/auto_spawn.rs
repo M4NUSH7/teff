@@ -41,7 +41,7 @@ async fn a_headless_auto_session_runs_a_subagent() {
     std::fs::create_dir_all(env.home()).unwrap();
     std::fs::write(
         env.home().join("config.toml"),
-        "[local]\n[plan]\nenforce=false\n[permissions]\nmode='auto'\n",
+        "[plan]\nenforce=false\n[permissions]\nmode='auto'\n",
     )
     .unwrap();
     let orch = ScriptedProvider::new(vec![kit::spawn_call("s1", vec![kit::agent("explore", "look around")]), text_reply("done")]);

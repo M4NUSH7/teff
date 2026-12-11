@@ -93,7 +93,7 @@ fn no_title_or_keyword_names_an_agent_tool_model_or_vendor() {
 
 #[test]
 fn the_required_associations_hold() {
-    for key in ["workflow.roles.judge", "local.judge"] {
+    for key in ["workflow.roles.judge", "judge.mode"] {
         has(&entry(key), &["reviewer", "critic", "grader", "evaluator", "decision"]);
     }
     has(&entry("providers.*.key_env"), &["provider", "login", "token", "secret", "api"]);
@@ -129,7 +129,7 @@ fn title_works_for_a_wildcard_key_and_for_a_concrete_key_under_it() {
 #[test]
 fn the_categories_follow_the_key() {
     let of = category_of;
-    for key in ["workflow.roles.worker", "workflow.effort.reviewer", "local.judge", "local.judge_source", "providers.*.key_env"] {
+    for key in ["workflow.roles.worker", "workflow.effort.reviewer", "judge.mode", "judge.jev_gateway", "providers.*.key_env"] {
         assert_eq!(of(key), "models", "{key}");
     }
     assert_eq!(of("harness.rtk"), "harness");

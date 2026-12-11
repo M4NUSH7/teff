@@ -1,12 +1,19 @@
 //! The glue between the engine and the two front ends: prepare the launch directory, ask
 //! about project trust, open a session, hand its `FrontEnd` to the TUI or the printer.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use teff_core::commands::stored_style;
 use teff_core::config::TrustState;
-use teff_core::protocol::{ImageInput, OutputStyle, PermissionMode};
+use teff_core::kernel::resume as kernel_resume;
+use teff_core::kernel::types::KernelState;
+use teff_core::protocol::{ImageInput, OutputStyle, PermissionMode, SessionId};
 use teff_core::session::{self, Approvals, Prepared, SessionOptions};
+use teff_provider::catalogue;
+use teff_provider::key_migrate::migrate_default_key;
+use teff_provider::keys::{KeyVault, OsVault};
+use teff_store::Db;
 
 use crate::cmd::resume::{self, Which};
 use crate::{commands_bin, commands_creds, commands_decision};
@@ -17,6 +24,30 @@ use crate::tui::{self, ShellInfo};
 fn style_for(prepared: &Prepared) -> OutputStyle {
     stored_style(&prepared.library, &prepared.project.id)
         .unwrap_or_else(|| session::style_of(prepared.settings.config.general.output_style))
+}
+
+/// Moves keys stored under a bare provider id to `<id>:default`; reports on stderr, never stops the launch.
+fn migrate_keys(prepared: &Prepared) {
+    let vault = OsVault::new(prepared.home.credentials_json());
+    let mut ids: Vec<String> = catalogue::embedded().providers.iter().map(|p| p.id.clone()).collect();
+    ids.extend(prepared.settings.config.providers.keys().cloned());
+    ids.extend(vault.stored_ids());
+    let mut seen = BTreeSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
+    let marker = prepared.home.root().join("key-migration.json");
+    let report = match migrate_default_key(&vault, &ids, &marker) {
+        Ok(report) => report,
+        Err(e) => return eprintln!("keys: {e}"),
+    };
+    if !report.moved.is_empty() {
+        eprintln!("keys: moved {} stored key(s) to the name \"default\"", report.moved.len());
+    }
+    for id in &report.conflicts {
+        eprintln!("keys: {id} has an old key and a \"default\" key that differ; the old key was left in place");
+    }
+    for (id, reason) in &report.failed {
+        eprintln!("keys: could not move the key of {id}: {reason}; it stays where it was");
+    }
 }
 
 /// Opens the TUI for the project at `dir`, sending `prompt` first when there is one and
@@ -37,6 +68,7 @@ pub async fn interactive(
     {
         prepared.approve_trust().map_err(|e| e.to_string())?;
     }
+    migrate_keys(&prepared);
     let style = style_for(&prepared);
     let info = ShellInfo {
         subagents_max: prepared.settings.config.subagents.max,
@@ -67,9 +99,9 @@ pub async fn interactive(
 
 /// Runs `prompt` to completion in the project at `dir` and prints the transcript. An
 /// untrusted `.teff/` surface stays removed and its warning goes to stderr. Returns the
-/// process exit code.
-pub async fn headless(dir: &Path, prompt: String, images: Vec<ImageInput>, yolo: bool) -> i32 {
-    match run_headless(dir, prompt, images, yolo).await {
+/// process exit code. With `resume` the prompt continues the latest unfinished kernel run.
+pub async fn headless(dir: &Path, prompt: String, images: Vec<ImageInput>, yolo: bool, resume: bool) -> i32 {
+    match run_headless(dir, prompt, images, yolo, resume).await {
         Ok(code) => code,
         Err(e) => {
             eprintln!("error  {e}");
@@ -78,19 +110,46 @@ pub async fn headless(dir: &Path, prompt: String, images: Vec<ImageInput>, yolo:
     }
 }
 
-async fn run_headless(dir: &Path, prompt: String, images: Vec<ImageInput>, yolo: bool) -> Result<i32, String> {
+/// The project store and the run `--resume` continues; `Err` is the line to print before exit 2.
+fn resumable(prepared: &Prepared) -> Result<(Db, KernelState), String> {
+    if !prepared.settings.workflow.kernel.enabled {
+        return Err("kernel is off (workflow.kernel.enabled); nothing to resume".into());
+    }
+    let fail = |e: String| format!("error  {e}");
+    let db = Db::open(&prepared.folder.join("teff.db")).map_err(|e| fail(e.to_string()))?;
+    // With every milestone checkpointed the pipeline would take `continue` as a new request.
+    match kernel_resume::latest(&db).map_err(fail)? {
+        Some(state) if state.milestones == 0 || state.milestone < state.milestones => Ok((db, state)),
+        _ => Err("nothing to resume".into()),
+    }
+}
+
+async fn run_headless(dir: &Path, prompt: String, images: Vec<ImageInput>, yolo: bool, resume: bool) -> Result<i32, String> {
     let prepared = session::prepare(dir).map_err(|e| e.to_string())?;
     for warning in &prepared.settings.warnings {
         eprintln!("warning  {warning}");
     }
+    let found = match resume.then(|| resumable(&prepared)).transpose() {
+        Ok(found) => found,
+        Err(line) => {
+            eprintln!("{line}");
+            return Ok(2);
+        }
+    };
+    migrate_keys(&prepared);
     let style = style_for(&prepared);
+    let settings = prepared.settings.clone();
     let options = SessionOptions {
+        resume: found.as_ref().map(|(_, state)| SessionId(state.session.clone())),
         approvals: Approvals::DenyAll,
         mode: yolo.then_some(PermissionMode::Yolo),
         style: Some(style),
         ..Default::default()
     };
     let (front, handle) = session::open(prepared, options).map_err(|e| e.to_string())?;
+    if let Some((db, state)) = found {
+        kernel_resume::prepare(&db, &settings, state)?;
+    }
     let require = yolo.then_some(PermissionMode::Yolo);
     let code = headless::run(front, prompt, images, &mut std::io::stdout(), style, require).await;
     handle.wait().await.map_err(|e| e.to_string())?;

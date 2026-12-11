@@ -1,4 +1,4 @@
-//! Ordered choice locks (25/04): local.judge, workflow.deviation.on_unapproved and workflow.git.sign_commits.
+//! Ordered choice locks (25/04): judge.mode, workflow.deviation.on_unapproved and workflow.git.sign_commits.
 
 use crate::config_common;
 
@@ -25,13 +25,13 @@ fn declare(entry: &str) -> String {
 
 fn judge() -> Case {
     Case {
-        entry: "local.judge",
+        entry: "judge.mode",
         locked: "auto",
         global: |env, v| {
-            env.write_home("config.toml", &format!("[local]\njudge = \"{v}\"\n"));
-            env.global_toml(&declare("local.judge"))
+            env.write_home("config.toml", &format!("[judge]\nmode = \"{v}\"\n"));
+            env.global_toml(&declare("judge.mode"))
         },
-        project: |env, v| env.write_project(".teff/config.toml", &format!("[local]\njudge = \"{v}\"\n")),
+        project: |env, v| env.write_project(".teff/config.toml", &format!("[judge]\nmode = \"{v}\"\n")),
     }
 }
 
@@ -74,8 +74,7 @@ fn loads(case: &Case, value: &str) {
     (case.global)(&env, case.locked);
     (case.project)(&env, value);
     let layered = env.layers(&[], &Registry::builtin()).unwrap_or_else(|e| panic!("{} = {value} must load: {e}", case.entry));
-    // `laya` loads with its deprecation warning and no other.
-    assert!(layered.warnings.iter().all(|w| w.contains("deprecated")), "{:?}", layered.warnings);
+    assert!(layered.warnings.is_empty(), "{:?}", layered.warnings);
 }
 
 #[test]
@@ -86,30 +85,16 @@ fn a_judge_lock_refuses_a_looser_mode_and_accepts_the_same_or_stricter() {
     }
     let env = Env::new();
     let (_, msg) = refused(&env, &case, "remote");
-    assert!(msg.contains("local.judge") && msg.contains("is looser than"), "{msg}");
-}
-
-#[test]
-fn laya_is_the_same_rank_as_auto_in_both_directions() {
-    let case = judge();
-    loads(&case, "laya");
-    // A lock of laya refuses remote and accepts auto.
-    let env = Env::new();
-    env.write_home("config.toml", "[local]\njudge = \"laya\"\n");
-    env.global_toml(&declare("local.judge"));
-    env.write_project(".teff/config.toml", "[local]\njudge = \"auto\"\n");
-    env.layers(&[], &Registry::builtin()).unwrap();
-    env.write_project(".teff/config.toml", "[local]\njudge = \"remote\"\n");
-    assert!(env.layers(&[], &Registry::builtin()).is_err());
+    assert!(msg.contains("judge.mode") && msg.contains("is looser than"), "{msg}");
 }
 
 #[test]
 fn a_judge_lock_of_off_refuses_every_other_mode() {
-    for value in ["remote", "auto", "laya"] {
+    for value in ["remote", "auto"] {
         let env = Env::new();
-        env.write_home("config.toml", "[local]\njudge = \"off\"\n");
-        env.global_toml(&declare("local.judge"));
-        let project = env.write_project(".teff/config.toml", &format!("[local]\njudge = \"{value}\"\n"));
+        env.write_home("config.toml", "[judge]\nmode = \"off\"\n");
+        env.global_toml(&declare("judge.mode"));
+        let project = env.write_project(".teff/config.toml", &format!("[judge]\nmode = \"{value}\"\n"));
         let ConfigError::At { file, msg, .. } = env.layers(&[], &Registry::builtin()).unwrap_err() else { panic!("no position") };
         assert_eq!(canon(&file), canon(&project), "{msg}");
         assert!(msg.contains("locked in"), "{msg}");
