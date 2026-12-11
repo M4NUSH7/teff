@@ -19,7 +19,7 @@ use tokio::sync::mpsc;
 use super::app::App;
 use super::block::{Action, Block, FooterState, Keyed, SidebarMode};
 use super::blocks::{self, Store};
-use super::dialog::{self, DialogStack};
+use super::dialog::{self, Dialog, DialogStack};
 use super::find::{self, Find};
 use super::frame::{self, FrameParts, Geometry};
 use super::scroll::ScrollState;
@@ -56,6 +56,13 @@ fn stream_rows(app: &App, rect: Rect, now: Instant) -> u16 {
     rect.height.saturating_sub(chrome)
 }
 
+/// The width and rows of the stream on a terminal of `size`, which a key or a paste moves through.
+fn stream_size(app: &App, mode: SidebarMode, size: Size, now: Instant) -> (u16, u16) {
+    let area = Rect::new(0, 0, size.width, size.height);
+    frame::geometry(area, mode)
+        .map_or((size.width, size.height), |g| (g.transcript.width, stream_rows(app, g.transcript, now)))
+}
+
 impl FullState {
     pub fn new() -> FullState {
         FullState::default()
@@ -78,9 +85,7 @@ impl FullState {
         if key.kind == KeyEventKind::Release {
             return Vec::new();
         }
-        let area = Rect::new(0, 0, size.width, size.height);
-        let (width, height) = frame::geometry(area, self.sidebar.mode(size.width))
-            .map_or((size.width, size.height), |g| (g.transcript.width, stream_rows(app, g.transcript, now)));
+        let (width, height) = stream_size(app, self.sidebar.mode(size.width), size, now);
         let keyed = match self.dialogs.on_key(key) {
             Keyed::Pass => self.screen_key(app, key, width, height),
             keyed => keyed,
@@ -93,6 +98,30 @@ impl FullState {
                 self.take_lines(app, out.lines);
                 out.ops
             }
+        }
+    }
+
+    /// Routes a paste: into the open palette or find query, else into the app; a notice and copy mode drop it.
+    pub fn paste(&mut self, app: &mut App, text: &str, size: Size, now: Instant) {
+        let (width, height) = stream_size(app, self.sidebar.mode(size.width), size, now);
+        let typed = text
+            .chars()
+            .filter(|c| !c.is_control())
+            .map(|c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        match self.dialogs.top_mut() {
+            Some(Dialog::Palette(palette)) => {
+                for key in typed {
+                    palette.on_key(key);
+                }
+            }
+            Some(Dialog::Notice { .. }) => {}
+            None if self.find.is_open() => {
+                for key in typed {
+                    self.find.on_key(key, &mut self.store, width, height, &mut self.scroll);
+                }
+            }
+            None if self.copy.is_open() => {}
+            None => app.on_paste(text),
         }
     }
 
@@ -301,7 +330,12 @@ async fn drive_state<B: Backend>(
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     if let Some(prompt) = info.initial_prompt {
         let out = app.submit(prompt);
-        state.take_lines(&mut app, out.lines);
+        // on a resume the echo is the newest message, so it waits behind the replayed history
+        if replay.is_empty() {
+            state.take_lines(&mut app, out.lines);
+        } else {
+            replay.push(Block::Lines(out.lines));
+        }
         for op in out.ops {
             if front.ops.send(op).await.is_err() {
                 app.ended = true;
@@ -312,6 +346,7 @@ async fn drive_state<B: Backend>(
     while !app.ended {
         let mut event = None;
         let mut pressed = None;
+        let mut pasted = None;
         let mut redraw = true;
         tokio::select! {
             ev = front.events.recv() => {
@@ -322,7 +357,7 @@ async fn drive_state<B: Backend>(
                 let Some(ct) = ct else { break };
                 match ct {
                     CtEvent::Key(key) => pressed = Some(key),
-                    CtEvent::Paste(text) => app.on_paste(&text),
+                    CtEvent::Paste(text) => pasted = Some(text),
                     // the size is read below, so the event only has to wake the loop
                     CtEvent::Resize(w, h) => term::trace(|| format!("resize event {w}x{h}")),
                     _ => redraw = false,
@@ -339,6 +374,9 @@ async fn drive_state<B: Backend>(
             state.event(&mut app, &ev, &mut replay);
             event = front.events.try_recv().ok();
         }
+        if let Some(text) = pasted {
+            state.paste(&mut app, &text, size, Instant::now());
+        }
         if let Some(key) = pressed {
             for op in state.key(&mut app, key, size, Instant::now()) {
                 if front.ops.send(op).await.is_err() {
@@ -349,6 +387,10 @@ async fn drive_state<B: Backend>(
         if !app.ended && (redraw || resized) {
             screen.draw_at(size, &app, state, Instant::now())?;
         }
+    }
+    // a loop that ends before the first `SessionStarted` still owes the exit print the history
+    for block in replay.drain(..) {
+        state.store.push(block);
     }
     let mut rest = app.commit_diff();
     rest.extend(app.builder.flush());

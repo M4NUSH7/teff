@@ -1,6 +1,6 @@
 //! The transcript of a resumed session, rebuilt from the project store as blocks.
 
-#![allow(dead_code, reason = "the full-frame launcher of 43-13 calls the replay")]
+#![allow(dead_code, reason = "the full-frame launcher calls the replay")]
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -40,6 +40,8 @@ pub fn load(db_path: &Path, session: &str, folder: &Path) -> Result<Vec<Block>, 
         let parts = match m.blocks.as_deref() {
             Some(json) => match codec::from_blocks(json, folder) {
                 Ok(parts) => parts,
+                // a user row with its text intact is shown from that text
+                Err(_) if m.role == "user" && m.content.as_deref().is_some_and(|t| !t.is_empty()) => Vec::new(),
                 Err(_) => {
                     blocks.push(note(format!("[message {} could not be read]", m.id)));
                     continue;

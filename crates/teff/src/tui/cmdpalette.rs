@@ -1,8 +1,8 @@
 //! The command palette: a filtered list of the primary commands and the screen's own actions.
 
-#![allow(dead_code, reason = "the screen of unit 43-04 opens the palette and runs its keys")]
+#![allow(dead_code, reason = "the full-frame screen opens the palette and runs its keys")]
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::text::{Line as RLine, Span as RSpan};
 use teff_core::protocol::{CommandInfo, CommandKind};
 
@@ -170,7 +170,11 @@ impl PaletteState {
 
     /// Enter runs the selected item and Esc closes; typing filters and the arrows move.
     pub fn on_key(&mut self, key: KeyEvent) -> PaletteKey {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
         match key.code {
+            // ctrl or alt alone is a chord; ctrl with alt is AltGr, which types a character
+            KeyCode::Char(_) if ctrl != alt => PaletteKey::Stay,
             KeyCode::Char(c) if !c.is_control() => {
                 self.query.push(c);
                 self.selected = 0;
@@ -179,6 +183,7 @@ impl PaletteState {
             }
             KeyCode::Backspace => {
                 self.query.pop();
+                self.selected = 0;
                 self.refresh();
                 PaletteKey::Stay
             }

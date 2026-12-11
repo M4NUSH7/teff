@@ -609,13 +609,11 @@ impl Builder {
     }
 
     /// Turns block mode on and returns the sink the front end drains.
-    #[allow(dead_code, reason = "called by the full-screen loop (43-04)")]
     pub fn enable_sink(&mut self) -> SinkRef {
         self.sink.get_or_insert_with(SinkRef::default).clone()
     }
 
     /// The sink of block mode; call `enable_sink` first.
-    #[allow(dead_code, reason = "called by the full-screen loop (43-04)")]
     pub fn sink(&self) -> SinkRef {
         self.sink.clone().expect("enable_sink first")
     }
