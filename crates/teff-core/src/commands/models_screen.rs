@@ -502,7 +502,7 @@ impl Screen {
                 "Reviewer cascade",
                 &["on", "off"],
             ),
-            menu_row("source", vec!["Source".into(), format!("{} ({in_use})", judge.jev_gateway)]),
+            menu_row("source", vec!["Gateway".into(), format!("{} ({in_use})", judge.jev_gateway)]),
         ];
         open_menu(
             cx,
@@ -559,9 +559,10 @@ impl Screen {
                     ),
                     _ => return complain(cx, &format!("`{input}` is not one of the choices for {row}")),
                 };
-                let written = keys.iter().try_for_each(|key| config::set(&self.home, cx.project(), key, value, Target::Global).map(drop));
+                let pairs: Vec<(&str, &str)> = keys.iter().map(|key| (*key, value)).collect();
+                let written = Target::Global.set_all(&self.home, cx.project(), &pairs);
                 match written {
-                    Ok(()) => {
+                    Ok(_) => {
                         say(cx, &sentence);
                         applied(cx);
                     }

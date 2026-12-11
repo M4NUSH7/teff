@@ -46,9 +46,8 @@ fn run_with(ctx: &SetupContext, launch: &Path, ui: &dyn Ui) -> Result<()> {
         return Ok(());
     }
     if ui.confirm("Allow cards to leave this machine for the remote judge?") {
-        for key in ["judge.consent.google", "judge.consent.jev"] {
-            config::set(&ctx.home, &project, key, "true", config::Target::Global)?;
-        }
+        let pairs = [("judge.consent.google", "true"), ("judge.consent.jev", "true")];
+        config::Target::Global.set_all(&ctx.home, &project, &pairs)?;
     }
     Ok(())
 }
