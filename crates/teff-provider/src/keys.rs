@@ -489,7 +489,7 @@ impl KeyVault for OsVault {
         }
         let key = key.expose().trim();
         if key.is_empty() {
-            return Err("the key is empty".to_string());
+            return Err("the key is empty; next: enter the key again, or set it in an environment variable".to_string());
         }
         let mut index = self.read_index()?;
         let listed = index

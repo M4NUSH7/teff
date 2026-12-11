@@ -44,7 +44,12 @@ pub fn convert(path: &Path, json_text: &str) -> Result<Converted> {
     let parsed = workflow::parse(path, json_text)?;
     let mut notes = Vec::new();
     for key in &parsed.unknown {
-        notes.push(format!("unknown key {key} was not carried over"));
+        if key == "hooks" {
+            let n = hooks_count(json_text);
+            notes.push(format!("hooks was not carried over: hooks are read from config.toml now; move these {n} entries there as [[hooks]] tables"));
+        } else {
+            notes.push(format!("unknown key {key} was not carried over"));
+        }
     }
     for (key, message) in &parsed.refused {
         notes.push(format!("{key} was not carried over ({message}); the default applies"));
@@ -64,6 +69,11 @@ pub fn convert(path: &Path, json_text: &str) -> Result<Converted> {
     let toml = format!("{HEADER}version = 2\npreset = \"none\"\n\n{body}");
     verify(path, &original.value, &toml)?;
     Ok(Converted { toml, notes })
+}
+
+/// How many entries the v1 file's `hooks` array holds.
+fn hooks_count(json_text: &str) -> usize {
+    serde_json::from_str::<Value>(json_text).ok().and_then(|v| v.get("hooks").and_then(Value::as_array).map(Vec::len)).unwrap_or(0)
 }
 
 /// The TOML must read back as the same workflow settings and the `none` preset.

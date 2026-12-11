@@ -74,7 +74,7 @@ pub fn write(cache_dir: &Path, id: &str, file: &ListFile) -> std::io::Result<()>
     if !safe_id(id) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "provider id is not a file name",
+            "provider id is not a file name; next: use an id of letters, digits, - and _",
         ));
     }
     let target = path(cache_dir, id);
