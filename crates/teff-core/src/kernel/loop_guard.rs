@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use teff_gate::ask::{Asker, Use};
 use teff_gate::card::CardBuilder;
 use teff_gate::protocol::{Decoded, Kind, Question};
-use teff_provider::{ChatRequest, Message, MsgRole, Part};
+use teff_provider::{ChatRequest, Message, Part, Role as MsgRole};
 
 use crate::agent::Agent;
 use crate::engine::{Shared, Turn, TurnIo};

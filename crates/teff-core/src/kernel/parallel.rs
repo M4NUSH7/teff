@@ -2,7 +2,14 @@
 
 use std::ops::Range;
 
-/// Consecutive ranges over every call: read-only runs cut at `cap`, every other call alone.
-pub fn groups(_read_only: &[bool], _cap: usize) -> Vec<Range<usize>> {
-    unimplemented!()
+// [SOT:kernel:parallel-reads] Consecutive ranges over every call: read-only runs cut at `cap`, every other call alone.
+pub fn groups(read_only: &[bool], cap: usize) -> Vec<Range<usize>> {
+    let mut ranges: Vec<Range<usize>> = Vec::new();
+    for (i, &read) in read_only.iter().enumerate() {
+        match ranges.last_mut() {
+            Some(last) if read && read_only[last.start] && last.len() < cap => last.end = i + 1,
+            _ => ranges.push(i..i + 1),
+        }
+    }
+    ranges
 }
