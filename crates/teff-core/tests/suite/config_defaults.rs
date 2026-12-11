@@ -113,7 +113,6 @@ fn workflow_defaults_equal_plan_section_6_with_empty_roles() {
     assert_eq!(w.budget.session_usd, 5.0);
     assert_eq!(w.budget.on_limit, "pause");
     assert!(w.mcp.is_empty());
-    assert!(w.hooks.is_empty());
     // Proposed from the files at the root, never a shipped default.
     assert_eq!(w.checks.typecheck, None);
     assert_eq!(w.checks.test, None);

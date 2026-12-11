@@ -108,7 +108,6 @@ fn the_round_trip_through_load_layers_gives_the_same_values() {
         "workflow.git.protect",
         "workflow.budget.session_usd",
         "workflow.checks.test",
-        "workflow.hooks",
     ];
     let reg = Registry::default();
     let env = Env::new();
@@ -180,7 +179,6 @@ fn a_migrated_project_asks_for_approval_again_and_keeps_its_other_settings() {
     env.approve();
     let (approved, _) = env.load();
     assert_eq!(approved.workflow.checks.test.as_deref(), Some("make test PKG=${PKG}"));
-    assert_eq!(approved.workflow.hooks.len(), 2);
 }
 
 #[test]

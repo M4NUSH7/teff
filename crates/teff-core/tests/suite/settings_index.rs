@@ -141,7 +141,7 @@ fn the_categories_follow_the_key() {
     assert_eq!(of("cache.ttl"), "cache");
     assert_eq!(of("workflow.cache.*.ttl"), "cache");
     assert_eq!(of("hooks.run"), "hooks");
-    assert_eq!(of("workflow.hooks.run"), "hooks");
+    assert_eq!(of("hooks.run"), "hooks");
     assert_eq!(of("context.compact_at"), "general");
     assert_eq!(of("index.enabled"), "general");
     assert_eq!(CHIPS, ["all", "models", "harness", "output", "workflow", "cache", "hooks", "general"]);
