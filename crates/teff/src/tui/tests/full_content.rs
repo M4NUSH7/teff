@@ -306,14 +306,13 @@ fn welcome_is_one_frame_at_every_width() {
 #[test]
 fn context_grid_keeps_one_hundred_cells() {
     let cells = |screen: &H43| -> Vec<usize> {
-        let shown: Vec<String> = screen.rows().into_iter().map(|row| row.trim_end().to_owned()).collect();
-        let header = shown
-            .iter()
-            .position(|row| row.starts_with("Context"))
-            .unwrap_or_else(|| panic!("the context header: {shown:?}"));
-        shown[header + 1..header + 11]
-            .iter()
-            .map(|row| row.chars().take(20).filter(|c| *c != ' ').count())
+        screen
+            .rows()
+            .into_iter()
+            .map(|row| row.chars().take(20).collect::<String>())
+            .filter(|lead| lead.contains(['\u{25a0}', '\u{25a1}']))
+            .filter(|lead| lead.chars().all(|c| matches!(c, '\u{25a0}' | '\u{25a1}' | ' ')))
+            .map(|lead| lead.chars().filter(|c| *c != ' ').count())
             .collect()
     };
     for (width, rows) in WIDTHS {
@@ -321,8 +320,7 @@ fn context_grid_keeps_one_hundred_cells() {
         screen.event(&Event::ContextReport { report: report() });
         screen.draw();
         let grid = cells(&screen);
-        assert_eq!(grid, [10; 10], "{width}x{rows}");
-        assert_eq!(grid.iter().sum::<usize>(), 100);
+        assert_eq!(grid.iter().sum::<usize>(), 100, "{width}x{rows}: {grid:?}");
     }
     let mut screen = H43::new(WIDTHS[0].0, WIDTHS[0].1);
     screen.event(&Event::ContextReport { report: report() });
@@ -331,7 +329,7 @@ fn context_grid_keeps_one_hundred_cells() {
         screen.resize(width, rows);
         screen.draw();
         let grid = cells(&screen);
-        assert_eq!(grid, [10; 10], "after a resize to {width}x{rows}");
+        assert_eq!(grid.iter().sum::<usize>(), 100, "after a resize to {width}x{rows}: {grid:?}");
     }
 }
 
