@@ -145,8 +145,8 @@ fn work_job<'a, 'b>(t: &'a mut Turn<'b>, _param: &'a ()) -> BoxFuture<'a, WorkRu
     })
 }
 
-/// Runs `work` in a kernel-mode session over `script`; `seen` gets the number of lease rows at every tool call.
-async fn worked(script: ScriptedProvider, seen: Arc<Mutex<Vec<usize>>>) -> WorkRun {
+/// Runs `work` in a kernel-mode session over `script`; `seen` gets the number of lease rows at every tool call; `fails` expects a model error.
+async fn worked(script: ScriptedProvider, seen: Arc<Mutex<Vec<usize>>>, fails: bool) -> WorkRun {
     let env = Env::new();
     kit::configure(&env.home(), "auto", "", Some(json!({"kernel": {"enabled": true}})));
     let out = Arc::new(Mutex::new(None));
@@ -166,22 +166,21 @@ async fn worked(script: ScriptedProvider, seen: Arc<Mutex<Vec<usize>>>) -> WorkR
     started(&mut front).await;
     let events = run_turn(&mut front, "go").await;
     finish(front, handle).await;
-    assert!(kit::errors(&events).is_empty(), "{events:?}");
-    let run = out.lock().unwrap().take().expect("the job ran");
-    run
+    assert_eq!(!kit::errors(&events).is_empty(), fails, "{events:?}");
+    out.lock().unwrap().take().expect("the job ran")
 }
 
 #[tokio::test]
 async fn work_records_and_clears() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let script = ScriptedProvider::new(vec![tool_reply("", &[("c1", "echo", json!({"text": "hi"}))]), text_reply("done")]);
-    let run = worked(script, seen.clone()).await;
+    let run = worked(script, seen.clone(), false).await;
     assert!(run.result.is_ok(), "{:?}", run.result);
     assert_eq!(*seen.lock().unwrap(), [1], "during the model call the lease row exists");
     assert_eq!(run.rows_after, 0, "the row is gone after the run");
 
     let failing = ScriptedProvider::steps(vec![Step::Fail(ProviderError::BadRequest { message: "the model is down".into() })]);
-    let run = worked(failing, Arc::new(Mutex::new(Vec::new()))).await;
+    let run = worked(failing, Arc::new(Mutex::new(Vec::new())), true).await;
     assert!(run.result.is_err(), "a model failure is an Err of work: {:?}", run.result);
     assert_eq!(run.rows_after, 0, "the row is gone after an error too");
 }
