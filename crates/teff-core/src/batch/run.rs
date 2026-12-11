@@ -400,8 +400,6 @@ fn reply_of(turn: teff_provider::Turn) -> BatchReply {
 // Sequential runner: one streamed request per item, the shared prefix cached.
 pub async fn drive_sequential(cx: Ctx, provider: Arc<dyn Provider>, job: Job, reqs: Vec<BatchRequest>, registration: Registration) {
     let key = key_of(&job);
-    // The provider is fixed for the run, so the key it was connected with is read once, before any request.
-    let used = cx.models.key_in_use(&key);
     let mut totals = Totals::default();
     let mut stop: Option<String> = None;
     for (idx, req) in reqs.iter().enumerate() {
@@ -417,10 +415,7 @@ pub async fn drive_sequential(cx: Ctx, provider: Arc<dyn Provider>, job: Job, re
         let stored = match turn {
             Ok(turn) => store_ok(&cx, &job, idx as i64, &reply_of(turn), latency).map(|t| totals.add(t)),
             Err(e) => {
-                cx.models.report_used(&key, used.as_deref(), &e);
-                for text in cx.models.take_notices() {
-                    cx.note(text).await;
-                }
+                cx.models.report(&key, &e);
                 if matches!(e, ProviderError::QuotaExhausted { .. } | ProviderError::Auth | ProviderError::RateLimited { .. }) {
                     stop = Some(e.to_string());
                     break;
