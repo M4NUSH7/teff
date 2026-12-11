@@ -394,6 +394,10 @@ pub struct MemoryConfig {
     pub compile: CompileConfig,
     /// `[memory.archive]`: the N-day archive (24/10).
     pub archive: ArchiveConfig,
+    /// Check each answer's claims against the packets the turn recalled (47-13).
+    pub support_check: bool,
+    /// `[memory.failures]`: the failures view (47-14).
+    pub failures: FailuresConfig,
 }
 
 impl Default for MemoryConfig {
@@ -404,7 +408,23 @@ impl Default for MemoryConfig {
             sources: SourcesConfig::default(),
             compile: CompileConfig::default(),
             archive: ArchiveConfig::default(),
+            support_check: false,
+            failures: FailuresConfig::default(),
         }
+    }
+}
+
+/// `[memory.failures]`: how far back the failures view looks.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FailuresConfig {
+    /// Failures older than this many days are left out.
+    pub days: u32,
+}
+
+impl Default for FailuresConfig {
+    fn default() -> Self {
+        Self { days: 30 }
     }
 }
 
@@ -475,10 +495,18 @@ impl Default for SourcesConfig {
 }
 
 /// `[memory.recall]`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RecallConfig {
     pub weights: RecallWeights,
+    /// A hit counts only when its bm25 score is at least this (47-02a).
+    pub floor: f64,
+}
+
+impl Default for RecallConfig {
+    fn default() -> Self {
+        Self { weights: RecallWeights::default(), floor: 1.0 }
+    }
 }
 
 /// `[memory.recall.weights]`: bm25 column weights of `recall_fts`, in column order.

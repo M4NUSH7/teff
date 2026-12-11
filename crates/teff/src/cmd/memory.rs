@@ -204,7 +204,8 @@ fn eval_in(set: Option<PathBuf>, json: bool, home: &TeffHome, launch: &Path) -> 
     let questions = EvalSet::parse(&text).map_err(|e| EvalStop::Set(e.at(&label)))?;
     let db = Arc::new(Db::open(&prepared.folder.join("teff.db")).map_err(|e| other(e.to_string()))?);
     // scored on the recall index (spec 24/02 item 7); a failed search is the error, never scored
-    let index = RecallIndex::new(db, prepared.settings.config.memory.recall.weights);
+    let index = RecallIndex::new(db, prepared.settings.config.memory.recall.weights)
+        .with_floor(prepared.settings.config.memory.recall.floor);
     let report = score_on_index(&questions, &index).map_err(|e| other(format!("search failed: {e}")))?;
     if json {
         serde_json::to_string(&report).map(|s| s + "

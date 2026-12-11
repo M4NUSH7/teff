@@ -492,13 +492,6 @@ impl KeyVault for OsVault {
             return Err("the key is empty; next: enter the key again, or set it in an environment variable".to_string());
         }
         let mut index = self.read_index()?;
-        // An unindexed `default` key counts as listed, so a new name is added beside it.
-        if !index.contains_key(provider) && self.get_named(provider, DEFAULT_KEY).is_some() {
-            index.insert(
-                provider.to_string(),
-                ProviderNames { active: DEFAULT_KEY.to_string(), names: vec![DEFAULT_KEY.to_string()] },
-            );
-        }
         let listed = index
             .entry(provider.to_string())
             .or_insert_with(|| ProviderNames { active: DEFAULT_KEY.to_string(), names: Vec::new() });
@@ -531,11 +524,7 @@ impl KeyVault for OsVault {
 
     fn names(&self, provider: &str) -> Vec<String> {
         let listed = self.read_index().ok().and_then(|mut i| i.remove(provider));
-        match listed {
-            Some(l) => l.names,
-            None if self.get_named(provider, DEFAULT_KEY).is_some() => vec![DEFAULT_KEY.to_string()],
-            None => Vec::new(),
-        }
+        listed.map(|l| l.names).unwrap_or_default()
     }
 
     fn active(&self, provider: &str) -> String {
@@ -763,20 +752,6 @@ mod tests {
         assert!(!scratch.file().exists());
         assert_eq!(keychain.get("openrouter:default").as_deref(), Some(KEY));
         assert_eq!(KeyStore::get(&vault, "openrouter").as_deref(), Some(KEY));
-    }
-
-    #[test]
-    fn unindexed_default_is_listed_and_kept() {
-        let scratch = Scratch::new();
-        let (vault, keychain) = vault(&scratch, false);
-        keychain.set("p:default", KEY).unwrap();
-        assert!(!vault.names_file().exists());
-        assert_eq!(vault.names("p"), ["default"]);
-        vault.set_named("p", "work", &Secret::new("sk-work-0123456789abcdef")).unwrap();
-        assert_eq!(vault.get_named("p", "default").as_deref(), Some(KEY));
-        assert_eq!(vault.get_named("p", "work").as_deref(), Some("sk-work-0123456789abcdef"));
-        assert_eq!(vault.names("p"), ["default", "work"]);
-        assert_eq!(vault.active("p"), "default");
     }
 
     #[test]
