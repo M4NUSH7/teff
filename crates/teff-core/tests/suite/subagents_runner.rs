@@ -199,7 +199,7 @@ async fn a_reviewer_that_returns_nothing_valid_fails_the_task() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(text.contains("task T1 failed, the reviewer erred twice"), "{text}");
-    assert!(text.contains("the reviewer returned nothing valid: invalid return"), "{text}");
+    assert!(text.contains("the reviewer returned nothing valid: return dropped"), "{text}");
 }
 
 #[tokio::test]
@@ -237,7 +237,7 @@ async fn a_bad_reviewer_return_after_a_low_yes_says_so() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(text.contains("the gate has doubts about task T1"), "the low yes warned: {text}");
-    assert!(text.contains("the reviewer returned nothing valid: invalid return"), "{text}");
+    assert!(text.contains("the reviewer returned nothing valid: return dropped"), "{text}");
 }
 
 struct Many {

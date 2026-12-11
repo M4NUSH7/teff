@@ -799,10 +799,7 @@ impl Manager {
                 Ok(ret) => return Exec { ok: true, interrupted: false, summary: returns::summary(&ret), ret: Some(ret) },
                 Err(e) if !retried => {
                     retried = true;
-                    prompt = format!(
-                        "your reply was not valid: {e}; reply with the JSON only, with exactly these fields: {}",
-                        returns::shape_text(shape)
-                    );
+                    prompt = returns::retry_prompt(shape, &e);
                 }
                 Err(e) => return Exec::failed(returns::dropped_summary(shape, &e)),
             }

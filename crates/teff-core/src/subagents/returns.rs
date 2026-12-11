@@ -69,6 +69,17 @@ pub fn dropped_summary(shape: ReturnShape, reason: &str) -> String {
     format!("return dropped: {reason}; expected: {}", shape_text(shape))
 }
 
+/// The prompt that asks a subagent once more for a valid return.
+pub fn retry_prompt(shape: ReturnShape, reason: &str) -> String {
+    if shape == ReturnShape::Text {
+        return format!("your reply was not valid: {reason}; reply with {} only", shape_text(shape));
+    }
+    format!(
+        "your reply was not valid: {reason}; reply with the JSON only, with exactly these fields: {}",
+        shape_text(shape)
+    )
+}
+
 /// A reply with a fenced block unwrapped.
 fn unwrap_fence(text: &str) -> &str {
     let t = text.trim();

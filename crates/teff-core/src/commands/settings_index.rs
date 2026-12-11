@@ -72,6 +72,7 @@ pub const HAND: &[(&str, &str, &str)] = &[
     ("general.clear_on_start", "Clear screen at start", "clear screen start launch history scrollback"),
     ("general.clear_scrollback", "Clear scrollback at start", "clear scrollback history launch erase terminal"),
     ("general.resize_settle_ms", "Resize settle time", "resize redraw window size flicker settle"),
+    ("general.screen", "Screen", "screen alternate inline full frame"),
     ("index.enabled", "Code index", "index code symbols graph search project"),
     ("index.max_files", "Code index file limit", "index files limit large folder skip"),
     ("subagents.max", "Most subagents at once", "subagents parallel concurrent workers limit"),

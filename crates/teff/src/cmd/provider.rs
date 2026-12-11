@@ -487,7 +487,7 @@ pub fn add_key(
         None => Err(format!(
             "no key entered; next: run teff provider add {} again and enter the key, or set {} in your environment",
             entry.id,
-            default_key_var(&entry.id)
+            entry.key_env.first().cloned().unwrap_or_else(|| default_key_var(&entry.id))
         )),
     }
 }
@@ -2064,6 +2064,20 @@ mod tests {
             add_key(&ctx, &bare, "moonshotai", Some("  ")).unwrap_err(),
             "no key entered; next: run teff provider add moonshotai again and enter the key, or set MOONSHOTAI_API_KEY in your environment"
         );
+    }
+
+    #[test]
+    fn add_key_refusal_names_the_providers_own_key_variable() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx(&dir);
+        set_global(&ctx, "providers.corp.base_url", "https://corp.invalid/v1").unwrap();
+        set_global(&ctx, "providers.corp.format", "chat_completions").unwrap();
+        set_global(&ctx, "providers.corp.key_env", "MY_CORP_TOKEN").unwrap();
+        let keychain = FakeKeychain::default();
+        let ui = Scripted::new(false, &[], &[]);
+        let deps = Deps { ui: &ui, keychain: &keychain, env: &|_| None };
+        let err = add_key(&ctx, &deps, "corp", None).unwrap_err();
+        assert!(err.contains("set MY_CORP_TOKEN in your environment"), "{err}");
     }
 
     #[test]
