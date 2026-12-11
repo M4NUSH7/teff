@@ -5,7 +5,7 @@
   ],
   "tests": [
     "cargo build -p teff-core --examples",
-    "cargo test -p teff-core --lib --test 42_02c_kernel_driver --test 42_09_boundary_scheduler --test 42_12_context_too_long_recovery --test 42_13_keepalive_idle --test 42_16a_parallel_read_tools --test 42_22_loop_guard_wiring --test 42_23_pause_kept --test 42_23_stale_lease --test 42_26_review_fixes --no-fail-fast",
+    "cargo test -p teff-core --lib --test 42_02c_kernel_driver --test 42_09_boundary_scheduler --test 42_12_context_too_long_recovery --test 42_13_keepalive_idle --test 42_16a_parallel_read_tools --test 42_22_loop_guard_wiring --test 42_23_pause_kept --test 42_23_stale_lease --test 42_26_review_fixes --test 42_28_start_note_race --no-fail-fast",
     "cargo test -p teff-store --lib --test db --no-fail-fast",
     "cargo test -p teff --bins --test 42_14_run_resume --test upgrade_010 --no-fail-fast"
   ],
