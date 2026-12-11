@@ -1,0 +1,11 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings -D clippy::todo -D clippy::unimplemented"
+  ],
+  "tests": [
+    "cargo test -p teff --bins --no-fail-fast"
+  ],
+  "shards": 4,
+  "windows": false
+}
