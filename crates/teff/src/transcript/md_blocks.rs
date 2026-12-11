@@ -5,8 +5,8 @@
 use teff_core::protocol::TextKind;
 
 use super::{
-    Builder, CodeFence, DEFAULT_WIDTH, Lang, Line, LineKind, MarkdownStream, Span, Style, closing, fence_start,
-    markdown_lines, may_close, text_index,
+    Builder, CodeFence, Lang, Line, LineKind, MarkdownStream, Span, Style, closing, fence_start, markdown_lines,
+    may_close, text_index,
 };
 use crate::tui::block::{Block, Gutter};
 use crate::tui::highlight::Stream;
@@ -76,8 +76,7 @@ impl MarkdownStream {
 
     fn prose_pieces(&mut self, out: &mut Vec<Piece>) {
         let source = std::mem::take(&mut self.prose);
-        // Whether prose renders to any row does not depend on the width.
-        if !markdown::render_at(&source, DEFAULT_WIDTH).is_empty() {
+        if !source.trim().is_empty() {
             self.begin_pieces(out);
             out.push(Piece::Prose(source));
         }
