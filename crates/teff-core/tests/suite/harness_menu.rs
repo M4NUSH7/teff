@@ -51,7 +51,7 @@ async fn the_panel_lists_every_control_and_tuning_key_with_value_and_origin() {
     start(&mut front).await;
     let opened = command(&mut front, "harness", "").await;
     let Some(Event::Menu { rows, keys, .. }) = menu_event(&opened, "harness") else { panic!("{opened:?}") };
-    assert_eq!(rows.len(), 25, "7 controls, 6 prompt blocks, plan, judge, style, context");
+    assert_eq!(rows.len(), 26, "7 controls, 6 prompt blocks, plan, judge, style, context");
     for want in [
         "harness.rtk", "harness.cut", "harness.read_trim", "harness.search_shape", "harness.stubs",
         "harness.compaction", "harness.memory_inject", "harness.prompt.sot", "harness.prompt.turn_state",

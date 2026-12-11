@@ -85,6 +85,12 @@ pub struct LiveRow {
     pub ttft_ms: Vec<u64>,
     pub roles: Vec<RoleUsage>,
     pub judge_tiers: JudgeCounts,
+    /// The `Tools` row of the `/context` report, in tokens.
+    pub tool_schema_tokens: u64,
+    /// The fixed prefix of the `/context` report, in tokens.
+    pub prefix_tokens: u64,
+    /// The billed input of the first model request, in tokens.
+    pub first_turn_tokens: u64,
     /// Why the run failed; `None` when no failure text was reported.
     pub failure: Option<String>,
 }
@@ -116,7 +122,8 @@ impl LiveRow {
             continued: 0, duplicate_reads: 0, failed_edits: 0, cut_replies: 0, cache_misses: 0, prefix_changes: 0,
             cache_write: 0, cost_usd: 0.0, tool_bytes: 0, seconds, laya_questions: 0,
             laya_unknown: 0, laya_use_counts: Vec::new(), unpriced_calls: 0,
-            ttft_ms: Vec::new(), roles: Vec::new(), judge_tiers: JudgeCounts::default(), failure: None }
+            ttft_ms: Vec::new(), roles: Vec::new(), judge_tiers: JudgeCounts::default(), failure: None,
+            tool_schema_tokens: 0, prefix_tokens: 0, first_turn_tokens: 0 }
     }
 }
 
@@ -149,13 +156,13 @@ impl crate::hooks::Hook for JudgeArmHook {
 }
 
 /// The temporary copy and, once prepared, the library entry the run created for it.
-struct ProjectCopy(PathBuf, Option<(TeffHome, String)>);
+pub(crate) struct ProjectCopy(pub(crate) PathBuf, Option<(TeffHome, String)>);
 impl ProjectCopy {
     fn register(&mut self, p: &Prepared) {
         self.1 = Some((p.home.clone(), p.project.id.clone()));
     }
 
-    async fn new(projects: &Path, task: &LiveTask) -> Result<Self, BenchError> {
+    pub(crate) async fn new(projects: &Path, task: &LiveTask) -> Result<Self, BenchError> {
         let rel = Path::new(&task.project);
         if rel.as_os_str().is_empty() || rel.components().any(|c| !matches!(c, Component::Normal(_))) {
             return Err(BenchError::Invalid(format!("invalid project: {}", task.project)));
@@ -237,7 +244,7 @@ fn copy_dir(source: &Path, dest: &Path, depth: usize) -> Result<(), BenchError> 
     Ok(())
 }
 
-async fn command_ok(mut cmd: Command, cwd: &Path) -> Result<bool, BenchError> {
+pub(crate) async fn command_ok(mut cmd: Command, cwd: &Path) -> Result<bool, BenchError> {
     cmd.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit());
     let owner = ProcessOwner::new("live-benchmark")?;
     let mut child = owner.spawn(cmd)?;
@@ -250,7 +257,7 @@ async fn command_ok(mut cmd: Command, cwd: &Path) -> Result<bool, BenchError> {
     }
 }
 
-fn check_command(check: &str, answer_file: &Path) -> Command {
+pub(crate) fn check_command(check: &str, answer_file: &Path) -> Command {
     #[cfg(windows)]
     let mut cmd = {
         let mut c = Command::new("powershell.exe");
@@ -559,6 +566,7 @@ async fn run_one(task: &LiveTask, arm: Arm, run: u32, root: &Path, mut p: Prepar
     p.home = p.home.without_user_home();
     arm.patch(&mut p.settings.workflow);
     arm.patch_harness(&mut p.settings.config.harness);
+    arm.patch_config(&mut p.settings.config);
     match arm {
         Arm::JudgeOff => p.settings.config.local.judge = JudgeMode::Off,
         Arm::JudgeRemote => p.settings.config.local.judge = JudgeMode::Remote,
@@ -588,15 +596,18 @@ async fn run_one(task: &LiveTask, arm: Arm, run: u32, root: &Path, mut p: Prepar
     let mut failure: Option<String> = None;
     let mut turn_error = None;
     let mut cut_replies = 0;
+    let mut payload = (0_u64, 0_u64);
     let turn = tokio::time::timeout(TURN_TIMEOUT, async {
         let mut auto = false;
         let mut sent = false;
+        let mut asked_context = false;
         while let Some(event) = front.events.recv().await {
             match event {
                 Event::SessionStarted { session, mode, .. } => {
                     id = Some(session);
                     auto = mode == PermissionMode::Auto;
                 }
+                Event::ContextReport { report } => payload = crate::bench_payload::from_report(&report),
                 Event::ModeChanged { mode } => auto = mode == PermissionMode::Auto,
                 Event::Text { text, .. } => {
                     if answer.len() + text.len() <= 1_000_000 { answer.push_str(&text); }
@@ -614,6 +625,11 @@ async fn run_one(task: &LiveTask, arm: Arm, run: u32, root: &Path, mut p: Prepar
                 Event::Status { verb, .. } if verb == "cut" => cut_replies += 1,
                 Event::SessionEnded => { session_ended = true; break; }
                 _ => {}
+            }
+            if id.is_some() && auto && !asked_context {
+                front.ops.send(Op::SlashCommand { name: "context".into(), args: String::new() }).await
+                    .map_err(|_| BenchError::Invalid("session closed before context".into()))?;
+                asked_context = true;
             }
             if id.is_some() && auto && !sent {
                 front.ops.send(Op::UserPrompt { text: task.prompt.clone(), images: Vec::new() }).await
@@ -654,6 +670,7 @@ async fn run_one(task: &LiveTask, arm: Arm, run: u32, root: &Path, mut p: Prepar
         Ok(Ok(_)) => {}
     }
     let mut row = LiveRow::empty(&task.name, arm, run, 0.0);
+    (row.tool_schema_tokens, row.prefix_tokens) = payload;
     row.cut_replies = cut_replies;
     for (_, counts) in judge_tier_counts() {
         row.judge_tiers.remote += counts.remote;
@@ -690,6 +707,9 @@ async fn run_one(task: &LiveTask, arm: Arm, run: u32, root: &Path, mut p: Prepar
     db.flush()?;
     let sources = [Source { project: task.project.clone(), db: db.clone(), settings: None }];
     let calls = stats::calls(&sources, &Query { scope: Scope::Session(id.clone()), window: Window::All, now: std::time::SystemTime::now() }, &CallFilter::All, usize::MAX)?;
+    let first_turn: Vec<(i64, u64)> = calls.iter()
+        .map(|call| (call.at_ms, (call.input.max(0) + call.cache_read.max(0) + call.cache_write.max(0)) as u64)).collect();
+    row.first_turn_tokens = crate::bench_payload::first_turn(&first_turn);
     for call in calls {
         row.model_calls += 1 + call.retries.max(0) as u64;
         row.input += call.input.max(0) as u64;
@@ -811,6 +831,8 @@ fn write_results_for_runs(out: &Path, metadata: &str, rows: &[LiveRow], runs: u3
     let samples: Vec<crate::bench_summary::Sample> = rows.iter().map(crate::bench_summary::Sample::from).collect();
     let block = crate::bench_summary::render(&samples);
     if !block.is_empty() { text.push('\n'); text.push_str(&block); }
+    let payload = crate::bench_payload::render(rows);
+    if !payload.is_empty() { text.push('\n'); text.push_str(&payload); }
     // [SOT:bench:efficiency] Sum output-efficiency counters over scored runs only.
     text.push_str("\nOutput efficiency (scored runs)\n\n| Arm | Output | Reasoning | Narration chars | Stripped chars | Continued | Cut replies | Model calls | Tool calls | Cache misses | Prefix changes | Duplicate reads | Failed edits |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n");
     for arm in Arm::EVERY {

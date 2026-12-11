@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{Harness, MaxOutput, Workflow};
+use crate::config::{Config, Harness, MaxOutput, Workflow};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Arm {
@@ -19,11 +19,13 @@ pub enum Arm {
     EffortLow,
     JudgeOff,
     JudgeRemote,
+    SaversOff,
+    CodeOff,
 }
 
 impl Arm {
     pub const ALL: [Self; 2] = [Self::Baseline, Self::NoCompression];
-    pub const EVERY: [Self; 10] = [
+    pub const EVERY: [Self; 12] = [
         Self::Baseline,
         Self::NoCompression,
         Self::KeepNarration,
@@ -34,6 +36,8 @@ impl Arm {
         Self::EffortLow,
         Self::JudgeOff,
         Self::JudgeRemote,
+        Self::SaversOff,
+        Self::CodeOff,
     ];
     pub const OUTPUT: [Self; 7] = [
         Self::Baseline,
@@ -57,6 +61,8 @@ impl Arm {
             Self::EffortLow => "effort-low",
             Self::JudgeOff => "judge-off",
             Self::JudgeRemote => "judge-remote",
+            Self::SaversOff => "savers-off",
+            Self::CodeOff => "code-off",
         }
     }
 
@@ -72,6 +78,8 @@ impl Arm {
             Self::EffortLow => "EffortLow",
             Self::JudgeOff => "JudgeOff",
             Self::JudgeRemote => "JudgeRemote",
+            Self::SaversOff => "SaversOff",
+            Self::CodeOff => "CodeOff",
         }
     }
 
@@ -80,6 +88,7 @@ impl Arm {
             Self::Baseline => None,
             Self::NoCompression => Some(Component::ToolGuidance),
             Self::EffortLow => Some(Component::Prompt),
+            Self::SaversOff | Self::CodeOff => Some(Component::ToolGuidance),
             _ => Some(Component::Guardrails),
         }
     }
@@ -100,11 +109,17 @@ impl Arm {
             Self::EffortLow => "Set all five role reasoning levels to low.",
             Self::JudgeOff => "Disable every judge tier.",
             Self::JudgeRemote => "Require the remote judge model and consent.",
+            Self::SaversOff => {
+                "Overlay: all seven harness savers off (rtk, cut, read_trim, search_shape, stubs, compaction, memory_inject)."
+            }
+            Self::CodeOff => {
+                "Overlay: index.enabled=false, so the code tool and its two shapers are not offered."
+            }
         }
     }
 
     pub fn compression(self) -> bool {
-        self != Self::NoCompression
+        !matches!(self, Self::NoCompression | Self::SaversOff)
     }
 
     /// The harness settings overlay for this arm; unrelated controls keep their values.
@@ -114,6 +129,18 @@ impl Arm {
         harness.cut = enabled;
         harness.read_trim = enabled;
         harness.search_shape = enabled;
+        if self == Self::SaversOff {
+            harness.stubs = false;
+            harness.compaction = false;
+            harness.memory_inject = false;
+        }
+    }
+
+    /// The config overlay for this arm; only `code-off` changes the config.
+    pub fn patch_config(self, config: &mut Config) {
+        if self == Self::CodeOff {
+            config.index.enabled = false;
+        }
     }
 
     // [SOT:bench:arms] Patch only the workflow fields measured by this arm.
@@ -152,7 +179,12 @@ impl Arm {
                 wf.effort.reviewer = "low".into();
                 wf.effort.utility = "low".into();
             }
-            Self::Baseline | Self::NoCompression | Self::JudgeOff | Self::JudgeRemote => {}
+            Self::Baseline
+            | Self::NoCompression
+            | Self::JudgeOff
+            | Self::JudgeRemote
+            | Self::SaversOff
+            | Self::CodeOff => {}
         }
     }
 }
@@ -256,7 +288,7 @@ pub fn checklist() -> Vec<ChecklistRow> {
         },
         ChecklistRow {
             component: ToolGuidance,
-            arms: vec![NoCompression],
+            arms: vec![NoCompression, SaversOff, CodeOff],
             note: "result shaping and compression; tool descriptions are not varied",
         },
         ChecklistRow {

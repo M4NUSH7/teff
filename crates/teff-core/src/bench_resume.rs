@@ -71,6 +71,12 @@ pub struct RowRecord {
     pub roles: Vec<RoleUsage>,
     #[serde(default)]
     pub judge_tiers: JudgeCounts,
+    #[serde(default)]
+    pub tool_schema_tokens: u64,
+    #[serde(default)]
+    pub prefix_tokens: u64,
+    #[serde(default)]
+    pub first_turn_tokens: u64,
     pub failure: Option<String>,
 }
 
@@ -105,6 +111,8 @@ impl From<&LiveRow> for RowRecord {
             }).collect(),
             unpriced_calls: r.unpriced_calls, failure: r.failure.clone(),
             ttft_ms: r.ttft_ms.clone(), roles: r.roles.clone(), judge_tiers: r.judge_tiers.clone(),
+            tool_schema_tokens: r.tool_schema_tokens, prefix_tokens: r.prefix_tokens,
+            first_turn_tokens: r.first_turn_tokens,
         }
     }
 }
@@ -132,6 +140,8 @@ impl From<RowRecord> for LiveRow {
             })).collect(),
             unpriced_calls: r.unpriced_calls, failure: r.failure,
             ttft_ms: r.ttft_ms, roles: r.roles, judge_tiers: r.judge_tiers,
+            tool_schema_tokens: r.tool_schema_tokens, prefix_tokens: r.prefix_tokens,
+            first_turn_tokens: r.first_turn_tokens,
         }
     }
 }

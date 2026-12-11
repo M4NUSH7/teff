@@ -41,7 +41,10 @@ impl ToolProvider for CodeTools {
 }
 
 /// The wiring line: the `code` tool, the outline read shaper and the collapse search shaper.
-pub fn install(b: &mut EngineBuilder, _p: &Prepared) {
+pub fn install(b: &mut EngineBuilder, p: &Prepared) {
+    if !p.settings.config.index.enabled {
+        return;
+    }
     let builtin = b.get::<BuiltinTools>();
     let tools = Arc::new(CodeTools::new(builtin.clone()));
     b.put(tools.clone());

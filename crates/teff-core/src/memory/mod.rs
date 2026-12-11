@@ -16,6 +16,7 @@ use crate::sot::SotState;
 
 pub mod archive;
 pub mod c2;
+pub mod c2_questions;
 pub mod check;
 pub mod dig;
 pub mod hash;

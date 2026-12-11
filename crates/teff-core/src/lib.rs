@@ -12,6 +12,8 @@ pub mod bench_record;
 pub mod bench_resume;
 pub mod bench_arms;
 pub mod bench_summary;
+pub mod bench_payload;
+pub mod bench_extern;
 pub mod cache;
 pub mod ci;
 pub mod code_tool;

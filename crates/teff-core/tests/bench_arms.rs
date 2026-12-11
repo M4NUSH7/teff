@@ -32,6 +32,11 @@ const NEW_FIELDS: [&str; 11] = [
     "prefix_changes",
 ];
 
+// The two new arms are looked up by id so this file builds before the arms exist.
+fn new_arm(id: &str) -> Arm {
+    id.parse::<Arm>().unwrap_or_else(|e| panic!("{e}"))
+}
+
 #[test]
 fn arm_tables_preserve_defaults_and_round_trip_all_ids() {
     let expected = [
@@ -45,8 +50,10 @@ fn arm_tables_preserve_defaults_and_round_trip_all_ids() {
         Arm::EffortLow,
         Arm::JudgeOff,
         Arm::JudgeRemote,
+        new_arm("savers-off"),
+        new_arm("code-off"),
     ];
-    assert_eq!(Arm::EVERY, expected);
+    assert_eq!(Arm::EVERY[..], expected[..]);
     assert_eq!(Arm::ALL, expected[..2]);
     assert_eq!(
         Arm::OUTPUT,
@@ -66,7 +73,7 @@ fn arm_tables_preserve_defaults_and_round_trip_all_ids() {
             .into_iter()
             .collect::<BTreeSet<_>>()
             .len(),
-        10
+        12
     );
     for arm in Arm::EVERY {
         assert_eq!(arm.id().parse::<Arm>().unwrap(), arm);
@@ -174,7 +181,7 @@ fn patches_change_exactly_the_contract_fields_and_values() {
 #[test]
 fn switches_only_disable_the_original_target() {
     for arm in Arm::EVERY {
-        assert_eq!(arm.compression(), arm != Arm::NoCompression);
+        assert_eq!(arm.compression(), arm != Arm::NoCompression && arm.id() != "savers-off");
     }
 }
 
@@ -195,7 +202,10 @@ fn checklist_covers_eight_components_and_each_nonbaseline_arm_once() {
             ],
         ),
         (Component::Memory, vec![]),
-        (Component::ToolGuidance, vec![Arm::NoCompression]),
+        (
+            Component::ToolGuidance,
+            vec![Arm::NoCompression, new_arm("savers-off"), new_arm("code-off")],
+        ),
         (Component::Subagents, vec![]),
         (Component::Skills, vec![]),
         (Component::Scripts, vec![]),
@@ -214,7 +224,7 @@ fn checklist_covers_eight_components_and_each_nonbaseline_arm_once() {
             assigned.push(*arm);
         }
     }
-    assert_eq!(assigned.len(), 9);
+    assert_eq!(assigned.len(), 11);
     assert_eq!(Arm::Baseline.component(), None);
     for arm in Arm::EVERY.into_iter().skip(1) {
         assert!(assigned.contains(&arm));
@@ -438,7 +448,7 @@ fn report_orders_every_arm_and_excludes_unscored_efficiency() {
     write_results(&out, "fixture", &rows[..1]).unwrap();
     let sparse = std::fs::read_to_string(&out).unwrap();
     let (_, deltas) = sparse.split_once("Deltas against Baseline").unwrap();
-    assert!(deltas.contains("| JudgeRemote | 0 | 0 | n/a | n/a | n/a | n/a | n/a |"));
+    assert!(deltas.contains("| CodeOff | 0 | 0 | n/a | n/a | n/a | n/a | n/a |"));
     assert!(!deltas.contains("| NoCompression |"));
 }
 

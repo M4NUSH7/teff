@@ -12,6 +12,7 @@ pub mod memory;
 pub mod memory_archive;
 pub mod memory_dig;
 pub mod memory_find;
+pub mod memory_tier;
 pub mod memory_tune;
 pub mod projects;
 pub mod resume;

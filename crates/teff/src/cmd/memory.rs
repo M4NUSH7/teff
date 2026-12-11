@@ -47,6 +47,8 @@ pub enum MemoryCommand {
         #[arg(long, conflicts_with = "agentic")]
         tune: bool,
     },
+    /// Score the question set at tier T0 or T1 (no model) and name where each miss was lost
+    EvalTier(super::memory_tier::TierArgs),
     /// Report missing memory writes and index lag (exit 1 when any count is non-zero)
     Check {
         /// One JSON object instead of the table
@@ -136,6 +138,9 @@ pub fn run(cmd: MemoryCommand) -> ExitCode {
     if let MemoryCommand::Check { json } = cmd {
         return run_check(json);
     }
+    if let MemoryCommand::EvalTier(args) = cmd {
+        return super::memory_tier::run(args);
+    }
     let result = TeffHome::resolve().map_err(|e| e.to_string()).and_then(|home| {
         let launch = std::env::current_dir().map_err(|e| format!("cannot read the current folder: {e}"))?;
         run_in(cmd, &home, &launch)
@@ -217,6 +222,7 @@ fn run_in(cmd: MemoryCommand, home: &TeffHome, launch: &Path) -> Result<String, 
     match cmd {
         MemoryCommand::Eval { .. } => Err("eval runs through its own exit path".to_string()),
         MemoryCommand::Check { .. } => Err("check runs through its own exit path".to_string()),
+        MemoryCommand::EvalTier(_) => Err("eval-tier is handled before this point".to_string()),
         MemoryCommand::Find(args) => super::memory_find::find(args, &prepared, db),
         MemoryCommand::Show(args) => super::memory_find::show(args, &prepared, db),
         MemoryCommand::Dig(args) => super::memory_dig::dig(args, &prepared, db),

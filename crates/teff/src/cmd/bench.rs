@@ -5,7 +5,8 @@ use std::process::ExitCode;
 
 use teff_core::bench;
 use teff_core::bench_arms::{parse_arms, render_arm_table, render_checklist};
-use teff_core::bench_live::{Arm, LiveOptions};
+use teff_core::bench_extern::{HarnessSpec, ShellRunner, run_harness};
+use teff_core::bench_live::{Arm, LiveOptions, LiveTask};
 use teff_core::bench_summary::{self, Sample};
 
 pub struct LiveArgs {
@@ -19,6 +20,7 @@ pub struct LiveArgs {
     pub dry_run: bool,
     pub max_tasks: Option<u32>,
     pub resume: Option<PathBuf>,
+    pub harness: Option<PathBuf>,
 }
 
 impl TryFrom<&LiveArgs> for LiveOptions {
@@ -48,8 +50,16 @@ pub fn run(args: LiveArgs) -> ExitCode {
         println!("{}\n{}", render_arm_table(), render_checklist());
         return ExitCode::SUCCESS;
     }
+    // The harness file is read before anything runs.
+    let harness = match args.harness.as_deref().map(HarnessSpec::load).transpose() {
+        Ok(harness) => harness,
+        Err(e) => {
+            eprintln!("teff bench: {e}");
+            return ExitCode::from(2);
+        }
+    };
     let result = if args.live {
-        run_live(&args)
+        run_live(&args, harness.as_ref())
     } else {
         run_inner(args.fixtures.as_deref())
     };
@@ -63,7 +73,7 @@ pub fn run(args: LiveArgs) -> ExitCode {
     }
 }
 
-fn run_live(args: &LiveArgs) -> Result<bool, String> {
+fn run_live(args: &LiveArgs, harness: Option<&HarnessSpec>) -> Result<bool, String> {
     use teff_core::bench_live;
     let mut opts = LiveOptions::try_from(args)?;
     let tasks = match args.fixtures.as_deref() {
@@ -76,6 +86,16 @@ fn run_live(args: &LiveArgs) -> Result<bool, String> {
         Some(path) => path.with_extension("md"),
         None => bench_live::result_path(&tasks.parent().ok_or("tasks folder has no parent")?.join("results")),
     };
+    // Read before the arms, so both sides get the same task set.
+    let other = match harness {
+        Some(spec) => {
+            let mut set = bench_live::load_tasks(&tasks).map_err(|e| e.to_string())?;
+            if let Some(limit) = opts.max_tasks { set.truncate(limit); }
+            let revision = teff_core::bench_record::task_set_revision(&tasks).map_err(|e| e.to_string())?;
+            Some((spec, set, revision))
+        }
+        None => None,
+    };
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     let rows = runtime.block_on(bench_live::live_options(&tasks, &opts, |root| Ok((teff_core::session::prepare(root)?, None))))
         .map_err(|e| e.to_string())?;
@@ -83,7 +103,43 @@ fn run_live(args: &LiveArgs) -> Result<bool, String> {
     let samples: Vec<Sample> = rows.iter().map(Sample::from).collect();
     let table = bench_summary::render(&samples);
     if !table.is_empty() { println!("{table}"); }
+    if let Some((spec, set, revision)) = other {
+        let projects = tasks.parent().ok_or("tasks folder has no parent")?.join("projects");
+        let runs = opts.runs.unwrap_or(3);
+        let samples = runtime.block_on(run_harness(spec, &set, &projects, runs, &ShellRunner));
+        let results = opts.out.parent().ok_or("results file has no folder")?;
+        report_harness(results, &spec.name, &revision, &set, &samples)?;
+    }
     Ok(rows.iter().all(|row| row.success))
+}
+
+/// Prints the other harness's table and writes it to its own report.
+fn report_harness(results: &Path, name: &str, revision: &str, tasks: &[LiveTask], samples: &[Sample]) -> Result<(), String> {
+    // Unscored samples still render a row of n/a, so the test is on the samples.
+    let table = if samples.iter().any(|s| s.scored) {
+        bench_summary::render(samples)
+    } else {
+        format!("No run of {name} was scored.\n")
+    };
+    println!("{table}");
+    let names: Vec<&str> = tasks.iter().map(|t| t.name.as_str()).collect();
+    let text = format!("# Other harness: {name}\n\nTask set: {revision} ({} tasks: {})\n\n{table}", names.len(), names.join(", "));
+    let path = harness_path(results, name);
+    std::fs::create_dir_all(results).and_then(|()| std::fs::write(&path, text))
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    println!("Other harness {name}: {} runs; results: {}", samples.len(), path.display());
+    Ok(())
+}
+
+/// `<UTC date>-<name>.md` in `dir`, with `-2`, `-3`, ... when that name is taken.
+fn harness_path(dir: &Path, name: &str) -> PathBuf {
+    let file = teff_core::bench_live::result_filename();
+    let stem = format!("{}-{name}", file.trim_end_matches(".md"));
+    let first = dir.join(format!("{stem}.md"));
+    if !first.exists() {
+        return first;
+    }
+    (2..).map(|n| dir.join(format!("{stem}-{n}.md"))).find(|p| !p.exists()).expect("an unbounded range has a free name")
 }
 
 /// True when no fixture lost a string.
@@ -116,7 +172,7 @@ mod tests {
     use super::*;
 
     fn args() -> LiveArgs {
-        LiveArgs { fixtures: None, live: true, list_arms: false, yes: false, runs: None, allow_unpriced: false, arms: Vec::new(), dry_run: false, max_tasks: None, resume: None }
+        LiveArgs { fixtures: None, live: true, list_arms: false, yes: false, runs: None, allow_unpriced: false, arms: Vec::new(), dry_run: false, max_tasks: None, resume: None, harness: None }
     }
 
     #[test]
@@ -192,6 +248,19 @@ mod tests {
         for arm in Arm::EVERY {
             assert!(crate::Cli::try_parse_from(["teff", "bench", "--live", "--arms", arm.id()]).is_ok());
         }
+    }
+
+    #[test]
+    fn report_harness_says_when_no_run_was_scored() {
+        let temp = tempfile::tempdir().unwrap();
+        let sample = Sample {
+            label: "x".into(), task: "tiny".into(), run: 1, scored: false, solved: false, cost_usd: 0.0,
+            unpriced_calls: 1, turns: None, input: 0, output: 0, cache_read: 0, cache_write: 0, seconds: 0.0,
+        };
+        report_harness(temp.path(), "x", "rev", &[], &[sample]).unwrap();
+        let written = std::fs::read_dir(temp.path()).unwrap().next().expect("a report").unwrap().path();
+        let text = std::fs::read_to_string(written).unwrap();
+        assert!(text.contains("No run of x was scored."), "{text}");
     }
 
     #[test]

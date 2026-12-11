@@ -141,6 +141,9 @@ enum Command {
         /// Resume a report or its JSON record
         #[arg(long, requires = "live", conflicts_with = "max_tasks")]
         resume: Option<PathBuf>,
+        /// After the arms, run the same tasks through the other harness this file describes
+        #[arg(long, value_name = "FILE", requires = "live", conflicts_with_all = ["resume", "dry_run"])]
+        harness: Option<PathBuf>,
     },
     /// Run a prompt to completion and print the transcript
     Run {
@@ -300,8 +303,8 @@ fn main() -> ExitCode {
         Some(Command::Index) => cmd::index::run(),
         Some(Command::Init) => cmd::init::run(),
         Some(Command::InitTeff { yes }) => cmd::init_teff::run(yes),
-        Some(Command::Bench { fixtures, live, list_arms, yes, runs, allow_unpriced, arms, dry_run, max_tasks, resume }) =>
-            cmd::bench::run(cmd::bench::LiveArgs { fixtures, live, list_arms, yes, runs, allow_unpriced, arms, dry_run, max_tasks, resume }),
+        Some(Command::Bench { fixtures, live, list_arms, yes, runs, allow_unpriced, arms, dry_run, max_tasks, resume, harness }) =>
+            cmd::bench::run(cmd::bench::LiveArgs { fixtures, live, list_arms, yes, runs, allow_unpriced, arms, dry_run, max_tasks, resume, harness }),
         Some(Command::Run { images, prompt }) => match launch_dir() {
             Ok(dir) => match headless::prepare(&images, &prompt) {
                 Ok((prompt, images)) => ExitCode::from({

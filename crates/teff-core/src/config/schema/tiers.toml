@@ -1,2 +1,2102 @@
-# Tier, help, why and example of each settings key; filled by unit 41-06.
-# Each entry is a [[key]] table with the strings path, tier, help, why and example.
+# Tier, help, why and example of each settings key, in registry order; read by apply_tiers.
+# Each [[key]] table has the strings path, tier, help, why and example.
+
+[[key]]
+path = "workflow.version"
+tier = "file"
+help = "Which format this workflow file is written in"
+why = "Set it to 2 when you write a new workflow.toml or move an old workflow.json to the current format."
+example = 'version = 2'
+
+[[key]]
+path = "workflow.preset"
+tier = "everyday"
+help = "Pick a ready-made workflow to start from"
+why = "Choose one that fits how you work, then override single keys on top of it."
+example = 'preset = "solo"'
+
+[[key]]
+path = "workflow.policy.default_enforce"
+tier = "advanced"
+help = "How strict a rule is when it does not say so itself"
+why = "Raise it to block when a broken rule should stop the work instead of only warning."
+example = 'policy.default_enforce = "block"'
+
+[[key]]
+path = "workflow.policy.lock"
+tier = "advanced"
+help = "Settings that projects and sessions can only make stricter"
+why = "List keys in your global file when no project should be able to loosen them."
+example = 'policy.lock = ["git.push"]'
+
+[[key]]
+path = "workflow.merge.append"
+tier = "advanced"
+help = "Lists in this file that add to the lower ones instead of replacing them"
+why = "Name a list when you want to add a few entries and keep what the preset or global file has."
+example = 'merge.append = ["git.protect"]'
+
+[[key]]
+path = "workflow.merge.remove"
+tier = "advanced"
+help = "Entries to take out of lists set by a lower file"
+why = "Use it when a preset or your global file lists something this project should not have."
+example = 'merge.remove."git.protect" = ["main"]'
+
+[[key]]
+path = "workflow.merge.replace"
+tier = "advanced"
+help = "Tables in this file that replace the lower table as a whole"
+why = "Name a table when merging entry by entry would keep values you no longer want."
+example = 'merge.replace = ["git.branch"]'
+
+[[key]]
+path = "workflow.vars.*"
+tier = "advanced"
+help = "Your own named value, reusable in other settings"
+why = "Define one when the same command or path appears in several places."
+example = 'vars.build_cmd = "cargo build"'
+
+[[key]]
+path = "general.output_style"
+tier = "everyday"
+help = "How short or detailed the replies are"
+why = "Choose descriptive when you want explanations along with the result."
+example = 'general.output_style = "descriptive"'
+
+[[key]]
+path = "general.update_check"
+tier = "advanced"
+help = "Look for a newer release when teff starts"
+why = "Turn it off on machines without network access or where updates are managed for you."
+example = 'general.update_check = false'
+
+[[key]]
+path = "general.clear_on_start"
+tier = "advanced"
+help = "Start on a clean screen"
+why = "Turn it off to keep what was in the terminal visible above the welcome box."
+example = 'general.clear_on_start = false'
+
+[[key]]
+path = "general.clear_scrollback"
+tier = "advanced"
+help = "Also wipe the terminal history at launch"
+why = "Turn it off when you want to scroll back to output from before teff started."
+example = 'general.clear_scrollback = false'
+
+[[key]]
+path = "general.resize_settle_ms"
+tier = "file"
+help = "How long to wait after a window resize before redrawing"
+why = "Raise it if the screen flickers while you drag the window; lower it for a faster redraw."
+example = 'general.resize_settle_ms = 150'
+
+[[key]]
+path = "index.enabled"
+tier = "advanced"
+help = "Index the project's symbols and calls for code lookups"
+why = "Turn it off if indexing is slow on this project or you never use code lookups."
+example = 'index.enabled = false'
+
+[[key]]
+path = "index.max_files"
+tier = "file"
+help = "Largest folder without version control that still gets indexed"
+why = "Raise it for a big plain folder you do want indexed; 0 removes the limit."
+example = 'index.max_files = 50000'
+
+[[key]]
+path = "subagents.max"
+tier = "file"
+help = "How many helper agents may run at the same time"
+why = "Lower it to spend less or avoid rate limits; raise it when tasks are independent."
+example = 'subagents.max = 2'
+
+[[key]]
+path = "orchestrators.ttl"
+tier = "file"
+help = "How long a stopped main session can still be reached"
+why = "Lengthen it if you come back to sessions after long breaks."
+example = 'orchestrators.ttl = "2h"'
+
+[[key]]
+path = "providers.*.base_url"
+tier = "advanced"
+help = "Web address of your own model provider"
+why = "Set it when you add a self-hosted or proxy endpoint."
+example = 'providers.myhost.base_url = "https://llm.example.com/v1"'
+
+[[key]]
+path = "providers.*.format"
+tier = "advanced"
+help = "Which request format your own provider speaks"
+why = "Set it to match the API the endpoint documents, or requests will be rejected."
+example = 'providers.myhost.format = "messages"'
+
+[[key]]
+path = "providers.*.key_env"
+tier = "advanced"
+help = "Which environment variable holds this provider's key"
+why = "Set it when your key lives in a variable with a different name; never put the key here."
+example = 'providers.myhost.key_env = "MYHOST_API_KEY"'
+
+[[key]]
+path = "providers.*.window"
+tier = "advanced"
+help = "Length of the usage window when the provider does not report one"
+why = "Set it for a plan with a rolling limit so teff knows when to try again."
+example = 'providers.myhost.window = "5h"'
+
+[[key]]
+path = "providers.*.rpm"
+tier = "file"
+help = "Most requests per minute sent to this provider"
+why = "Set it when the provider rejects bursts; leave it unset for no pacing."
+example = 'providers.myhost.rpm = 60'
+
+[[key]]
+path = "providers.*.key_failover"
+tier = "advanced"
+help = "Move to your next stored key when one hits a rate limit"
+why = "Turn it on if you keep several keys for this provider."
+example = 'providers.myhost.key_failover = true'
+
+[[key]]
+path = "providers.*.decisions_path"
+tier = "advanced"
+help = "Where this provider answers the judge's yes/no questions"
+why = "Set it when your own provider serves decisions at a non-standard path."
+example = 'providers.myhost.decisions_path = "/v1/decisions"'
+
+[[key]]
+path = "providers.*.headers.*"
+tier = "advanced"
+help = "An extra header sent with every request to this provider"
+why = "Add one when a gateway or proxy asks for it."
+example = 'providers.myhost.headers.x-team = "core"'
+
+[[key]]
+path = "providers.*.models.*.price_input"
+tier = "file"
+help = "Cost of a million input tokens for this model"
+why = "Set it so spend is tracked correctly for a model with no known price."
+example = 'providers.myhost.models.small.price_input = 0.25'
+
+[[key]]
+path = "providers.*.models.*.image_input"
+tier = "advanced"
+help = "Whether this model can be sent images"
+why = "Turn it on for your own model that reads pictures."
+example = 'providers.myhost.models.small.image_input = true'
+
+[[key]]
+path = "providers.*.models.*.price_output"
+tier = "file"
+help = "Cost of a million output tokens for this model"
+why = "Set it so spend is tracked correctly for a model with no known price."
+example = 'providers.myhost.models.small.price_output = 1.25'
+
+[[key]]
+path = "providers.*.models.*.price_cache_read"
+tier = "file"
+help = "Cost of a million tokens read from the cache"
+why = "Set it when the provider charges less for cached input."
+example = 'providers.myhost.models.small.price_cache_read = 0.03'
+
+[[key]]
+path = "providers.*.models.*.price_cache_write"
+tier = "file"
+help = "Cost of a million tokens written to the cache"
+why = "Set it when the provider charges extra to fill its cache."
+example = 'providers.myhost.models.small.price_cache_write = 0.3'
+
+[[key]]
+path = "providers.*.models.*.context_window"
+tier = "file"
+help = "How many tokens this model can hold at once"
+why = "Set it for your own model so history is compacted at the right moment."
+example = 'providers.myhost.models.small.context_window = 128000'
+
+[[key]]
+path = "local.judge"
+tier = "everyday"
+help = "Whether a small model answers yes/no questions during your work"
+why = "Turn it off to keep everything on this machine or to avoid the extra calls."
+example = 'local.judge = "off"'
+
+[[key]]
+path = "local.judge_remote_ok"
+tier = "advanced"
+help = "Allow question cards to be sent to a remote judge model"
+why = "Turn it on only if you accept that short excerpts of your work leave this machine."
+example = 'local.judge_remote_ok = true'
+
+[[key]]
+path = "local.judge_redact"
+tier = "advanced"
+help = "Text patterns stripped from cards before they are sent"
+why = "Add patterns for names, ids or secrets that must never leave this machine."
+example = 'local.judge_redact = ["ACME-[0-9]+"]'
+
+[[key]]
+path = "local.judge_timeout_ms"
+tier = "file"
+help = "Longest wait for a judge answer"
+why = "Raise it on a slow connection; lower it if waiting holds up your turns."
+example = 'local.judge_timeout_ms = 8000'
+
+[[key]]
+path = "local.judge_cooldown_s"
+tier = "file"
+help = "Pause before asking again after the remote judge fails"
+why = "Raise it if an unreliable connection causes repeated failures."
+example = 'local.judge_cooldown_s = 120'
+
+[[key]]
+path = "local.judge_context_tokens"
+tier = "file"
+help = "How much surrounding context the judge is shown"
+why = "Raise it if answers lack context; lower it to send and spend less."
+example = 'local.judge_context_tokens = 2500'
+
+[[key]]
+path = "local.judge_unsure_low"
+tier = "file"
+help = "Probability at or below which an answer counts as no"
+why = "Lower it if the judge says no too readily."
+example = 'local.judge_unsure_low = 0.2'
+
+[[key]]
+path = "local.judge_unsure_high"
+tier = "file"
+help = "Probability at or above which an answer counts as yes"
+why = "Raise it if the judge says yes too readily."
+example = 'local.judge_unsure_high = 0.95'
+
+[[key]]
+path = "local.judge_cascade"
+tier = "advanced"
+help = "Let the reviewer model settle answers the judge is unsure of"
+why = "Turn it off to avoid the cost of a second, larger model."
+example = 'local.judge_cascade = false'
+
+[[key]]
+path = "local.judge_source"
+tier = "advanced"
+help = "Which service answers the judge's questions"
+why = "Pin one when you only have a key for it or want predictable routing."
+example = 'local.judge_source = "openrouter"'
+
+[[key]]
+path = "judge.mode"
+tier = "advanced"
+help = "Whether yes/no decisions are made by a judge at all"
+why = "Turn it off to rely on fixed rules only and send nothing out."
+example = 'judge.mode = "off"'
+
+[[key]]
+path = "judge.source"
+tier = "advanced"
+help = "Which decision service answers"
+why = "Pin one when you have consented to only one or want consistent answers."
+example = 'judge.source = "google"'
+
+[[key]]
+path = "judge.jev_gateway"
+tier = "advanced"
+help = "Which gateway carries requests to the second decision source"
+why = "Pin one when you only hold a key for that gateway."
+example = 'judge.jev_gateway = "openrouter"'
+
+[[key]]
+path = "judge.consent.google"
+tier = "advanced"
+help = "Allow cards to be sent to the first decision source"
+why = "Turn it on once you accept that excerpts of your work go to the service named by this key."
+example = 'judge.consent.google = true'
+
+[[key]]
+path = "judge.consent.jev"
+tier = "advanced"
+help = "Allow cards to be sent to the second decision source"
+why = "Turn it on once you accept that excerpts of your work go to the service named by this key."
+example = 'judge.consent.jev = true'
+
+[[key]]
+path = "judge.redact"
+tier = "advanced"
+help = "Text patterns removed from cards before any decision request"
+why = "Add patterns for customer names, ids or secrets that must stay on this machine."
+example = 'judge.redact = ["ACME-[0-9]+"]'
+
+[[key]]
+path = "judge.timeout_ms"
+tier = "file"
+help = "Longest wait for a single decision"
+why = "Raise it on a slow network; lower it to keep turns moving."
+example = 'judge.timeout_ms = 5000'
+
+[[key]]
+path = "judge.batch_timeout_ms"
+tier = "file"
+help = "Longest wait for a request that asks many questions at once"
+why = "Raise it if large batches time out before they finish."
+example = 'judge.batch_timeout_ms = 30000'
+
+[[key]]
+path = "judge.cooldown_s"
+tier = "file"
+help = "Pause before retrying a decision source that failed"
+why = "Raise it if a flaky source keeps slowing you down."
+example = 'judge.cooldown_s = 300'
+
+[[key]]
+path = "judge.concurrency"
+tier = "file"
+help = "How many decision requests go out at the same time"
+why = "Lower it if the source rate limits you."
+example = 'judge.concurrency = 4'
+
+[[key]]
+path = "judge.context_tokens"
+tier = "file"
+help = "How much background each decision card carries"
+why = "Raise it for better informed answers, lower it to send and pay for less."
+example = 'judge.context_tokens = 2500'
+
+[[key]]
+path = "judge.unsure_low"
+tier = "file"
+help = "Probability at or below which a decision is a clear no"
+why = "Lower it to treat more answers as uncertain instead of no."
+example = 'judge.unsure_low = 0.2'
+
+[[key]]
+path = "judge.unsure_high"
+tier = "file"
+help = "Probability at or above which a decision is a clear yes"
+why = "Raise it to treat more answers as uncertain instead of yes."
+example = 'judge.unsure_high = 0.95'
+
+[[key]]
+path = "judge.google.unsure_low"
+tier = "file"
+help = "The clear-no threshold for the first decision source only"
+why = "Set it when this source's scores run higher or lower than the other's."
+example = 'judge.google.unsure_low = 0.2'
+
+[[key]]
+path = "judge.google.unsure_high"
+tier = "file"
+help = "The clear-yes threshold for the first decision source only"
+why = "Set it when this source is more or less confident than the shared setting assumes."
+example = 'judge.google.unsure_high = 0.95'
+
+[[key]]
+path = "judge.jev.unsure_low"
+tier = "file"
+help = "The clear-no threshold for the second decision source only"
+why = "Set it when this source's scores run higher or lower than the other's."
+example = 'judge.jev.unsure_low = 0.2'
+
+[[key]]
+path = "judge.jev.unsure_high"
+tier = "file"
+help = "The clear-yes threshold for the second decision source only"
+why = "Set it when this source is more or less confident than the shared setting assumes."
+example = 'judge.jev.unsure_high = 0.95'
+
+[[key]]
+path = "judge.cascade"
+tier = "advanced"
+help = "Hand uncertain decisions to the reviewer model"
+why = "Turn it off if you would rather skip the extra model call."
+example = 'judge.cascade = false'
+
+[[key]]
+path = "context.compact_at"
+tier = "file"
+help = "How full the context gets before older history is summarized"
+why = "Raise it to keep detail longer, lower it to spend fewer tokens per turn."
+example = 'context.compact_at = 0.75'
+
+[[key]]
+path = "context.compact_hard"
+tier = "file"
+help = "How full the context gets before the kernel compacts hard from the log"
+why = "Lower it to compact hard sooner, raise it to keep more history before the last resort."
+example = 'context.compact_hard = 0.95'
+
+[[key]]
+path = "context.memory_budget"
+tier = "file"
+help = "Most tokens of remembered notes added to each turn"
+why = "Raise it if teff forgets useful facts; set 0 to add none."
+example = 'context.memory_budget = 800'
+
+[[key]]
+path = "context.shell_output_max"
+tier = "file"
+help = "Most characters of command output kept in the conversation"
+why = "Raise it if errors get cut off; lower it when logs are noisy."
+example = 'context.shell_output_max = 8000'
+
+[[key]]
+path = "context.stub_after_turns"
+tier = "file"
+help = "Age at which a long tool result is replaced by a short pointer"
+why = "Raise it if teff keeps rereading results it had already seen."
+example = 'context.stub_after_turns = 20'
+
+[[key]]
+path = "plan.enforce"
+tier = "advanced"
+help = "Require a plan before anything is changed"
+why = "Turn it off for quick edits where planning only adds delay."
+example = 'plan.enforce = false'
+
+[[key]]
+path = "plan.steps_at"
+tier = "file"
+help = "How demanding a task must be before it needs numbered steps"
+why = "Raise it if small tasks are asked for step lists too often."
+example = 'plan.steps_at = 0.3'
+
+[[key]]
+path = "plan.judge_wait_ms"
+tier = "file"
+help = "How long to wait for the judge to size up a task"
+why = "Set 0 to decide by rule only, or raise it on a slow connection."
+example = 'plan.judge_wait_ms = 0'
+
+[[key]]
+path = "plan.roles.orchestrator"
+tier = "advanced"
+help = "The main coordinating agent writes a plan first"
+why = "Turn it off if you want the coordinator to act straight away."
+example = 'plan.roles.orchestrator = false'
+
+[[key]]
+path = "plan.roles.implementor"
+tier = "advanced"
+help = "The agent writing the changes plans first"
+why = "Turn it off when tasks reach it already broken into steps."
+example = 'plan.roles.implementor = false'
+
+[[key]]
+path = "plan.roles.worker"
+tier = "advanced"
+help = "Small-task agents plan first"
+why = "Turn it off to save tokens on simple jobs."
+example = 'plan.roles.worker = false'
+
+[[key]]
+path = "plan.roles.reviewer"
+tier = "advanced"
+help = "The reviewing agent plans before it reviews"
+why = "Turn it on for large reviews that benefit from a checklist."
+example = 'plan.roles.reviewer = true'
+
+[[key]]
+path = "plan.roles.utility"
+tier = "advanced"
+help = "Background helper calls plan first"
+why = "Turn it on only if those helpers are given multi-step work."
+example = 'plan.roles.utility = true'
+
+[[key]]
+path = "permissions.mode"
+tier = "advanced"
+help = "Whether risky actions wait for your approval"
+why = "Choose auto when you trust the task and do not want to be asked each time."
+example = 'permissions.mode = "auto"'
+
+[[key]]
+path = "permissions.deny"
+tier = "advanced"
+help = "Actions that are always refused"
+why = "Add anything that must never run here, such as publishing or deleting data."
+example = 'permissions.deny = ["shell(npm publish*)"]'
+
+[[key]]
+path = "permissions.ask"
+tier = "advanced"
+help = "Actions that need your yes each time"
+why = "Add commands you want to see before they run."
+example = 'permissions.ask = ["shell(docker *)"]'
+
+[[key]]
+path = "permissions.allow"
+tier = "advanced"
+help = "Actions that run without asking"
+why = "Add safe commands you are tired of approving."
+example = 'permissions.allow = ["shell(cargo check*)"]'
+
+[[key]]
+path = "routing.difficulty.files"
+tier = "file"
+help = "How much the number of files counts toward task difficulty"
+why = "Raise it if wide changes are being handed to agents that cannot manage them."
+example = 'routing.difficulty.files = 0.3'
+
+[[key]]
+path = "routing.difficulty.lines"
+tier = "file"
+help = "How much the size of the change counts toward task difficulty"
+why = "Lower it if long but simple edits are rated too hard."
+example = 'routing.difficulty.lines = 0.1'
+
+[[key]]
+path = "routing.difficulty.importers"
+tier = "file"
+help = "How much widely used code counts toward task difficulty"
+why = "Raise it if changes to shared code need your strongest model."
+example = 'routing.difficulty.importers = 0.3'
+
+[[key]]
+path = "routing.difficulty.new_dependency"
+tier = "file"
+help = "How much adding a library counts toward task difficulty"
+why = "Raise it if new dependencies deserve more careful handling in your project."
+example = 'routing.difficulty.new_dependency = 0.25'
+
+[[key]]
+path = "routing.difficulty.risk_path"
+tier = "file"
+help = "How much touching a sensitive file counts toward task difficulty"
+why = "Raise it when sensitive areas should never go to the cheapest agent."
+example = 'routing.difficulty.risk_path = 0.25'
+
+[[key]]
+path = "routing.difficulty.prior_failure"
+tier = "file"
+help = "How much an earlier failed attempt counts toward task difficulty"
+why = "Raise it to move retries to a stronger agent sooner."
+example = 'routing.difficulty.prior_failure = 0.2'
+
+[[key]]
+path = "routing.difficulty.risk_patterns"
+tier = "file"
+help = "Which file paths count as sensitive"
+why = "Add your own critical folders, such as billing or deployment scripts."
+example = 'routing.difficulty.risk_patterns = ["**/billing/**", "**/auth/**"]'
+
+[[key]]
+path = "mcp.servers.*.enabled"
+tier = "advanced"
+help = "Switch this tool server on"
+why = "Turn it on once you have set it up and trust it."
+example = 'mcp.servers.tracker.enabled = true'
+
+[[key]]
+path = "mcp.servers.*.command"
+tier = "advanced"
+help = "Program that launches a local tool server"
+why = "Set it for a server that runs on your machine."
+example = 'mcp.servers.tracker.command = "tracker-server"'
+
+[[key]]
+path = "mcp.servers.*.args"
+tier = "advanced"
+help = "Options passed to the server's program"
+why = "Add the flags or paths the server needs to start."
+example = 'mcp.servers.tracker.args = ["--stdio"]'
+
+[[key]]
+path = "mcp.servers.*.url"
+tier = "advanced"
+help = "Web address of a remote tool server"
+why = "Set it instead of a command when the server is hosted elsewhere."
+example = 'mcp.servers.tracker.url = "https://tools.example.com/mcp"'
+
+[[key]]
+path = "mcp.servers.*.headers.*"
+tier = "advanced"
+help = "A header sent to a remote tool server"
+why = "Add one when the server needs it for access or routing."
+example = 'mcp.servers.tracker.headers.x-team = "core"'
+
+[[key]]
+path = "mcp.servers.*.env.*"
+tier = "advanced"
+help = "An environment variable handed to the server"
+why = "Add settings the server reads from its environment."
+example = 'mcp.servers.tracker.env.LOG_LEVEL = "debug"'
+
+[[key]]
+path = "mcp.servers.*.default"
+tier = "advanced"
+help = "What happens with a tool of this server that no list names"
+why = "Choose deny for a server you trust little, allow for one you trust fully."
+example = 'mcp.servers.tracker.default = "deny"'
+
+[[key]]
+path = "mcp.servers.*.allow"
+tier = "advanced"
+help = "Tools of this server that run without asking"
+why = "List the read-only tools you use often."
+example = 'mcp.servers.tracker.allow = ["list_issues"]'
+
+[[key]]
+path = "mcp.servers.*.ask"
+tier = "advanced"
+help = "Tools of this server that need your approval"
+why = "List tools that change data you care about."
+example = 'mcp.servers.tracker.ask = ["create_issue"]'
+
+[[key]]
+path = "mcp.servers.*.deny"
+tier = "advanced"
+help = "Tools of this server that are never run"
+why = "List destructive tools you do not want used at all."
+example = 'mcp.servers.tracker.deny = ["delete_issue"]'
+
+[[key]]
+path = "mcp.servers.*.trust_hints"
+tier = "advanced"
+help = "Believe the server when it marks a tool as read-only"
+why = "Turn it on only for a server you trust to label its tools honestly."
+example = 'mcp.servers.tracker.trust_hints = true'
+
+[[key]]
+path = "workflow.mcp.*"
+tier = "advanced"
+help = "Which tool servers a given role can use"
+why = "Limit a role to the servers it needs so its tool list stays short."
+example = 'mcp.reviewer = ["tracker"]'
+
+[[key]]
+path = "hooks.event"
+tier = "advanced"
+help = "The moment at which your command runs"
+why = "Pick the step you want to react to, such as before a tool runs."
+example = 'hooks.event = "pre_tool"'
+
+[[key]]
+path = "hooks.match"
+tier = "advanced"
+help = "Narrows the hook to certain tools or commands"
+why = "Set it so the hook does not run on everything."
+example = 'hooks.match = "shell(git *)"'
+
+[[key]]
+path = "hooks.run"
+tier = "advanced"
+help = "The command the hook executes"
+why = "Set it to your formatter, check or notification script."
+example = 'hooks.run = "cargo fmt"'
+
+[[key]]
+path = "hooks.timeout_ms"
+tier = "file"
+help = "How long the hook may take before it is stopped"
+why = "Raise it for slow scripts such as full checks."
+example = 'hooks.timeout_ms = 30000'
+
+[[key]]
+path = "hooks.fail_closed"
+tier = "advanced"
+help = "Block the action when the hook itself fails"
+why = "Turn it on when the hook is a safety check that must not be skipped."
+example = 'hooks.fail_closed = true'
+
+[[key]]
+path = "workflow.hooks.event"
+tier = "advanced"
+help = "The moment at which this workflow's command runs"
+why = "Pick the step the whole team should react to."
+example = 'hooks.event = "post_tool"'
+
+[[key]]
+path = "workflow.hooks.match"
+tier = "advanced"
+help = "Limits this workflow hook to certain tools or commands"
+why = "Set it so the shared hook fires only where it matters."
+example = 'hooks.match = "edit(*)"'
+
+[[key]]
+path = "workflow.hooks.run"
+tier = "advanced"
+help = "Command this workflow hook executes"
+why = "Set it to a script that everyone using the workflow should run."
+example = 'hooks.run = "cargo fmt --check"'
+
+[[key]]
+path = "workflow.hooks.timeout_ms"
+tier = "file"
+help = "Time limit for this workflow hook"
+why = "Raise it if the shared script is slow on some machines."
+example = 'hooks.timeout_ms = 20000'
+
+[[key]]
+path = "workflow.hooks.fail_closed"
+tier = "advanced"
+help = "Refuse the action if this workflow hook crashes or times out"
+why = "Turn it on for checks the project cannot do without."
+example = 'hooks.fail_closed = true'
+
+[[key]]
+path = "cache.enabled"
+tier = "advanced"
+help = "Reuse the unchanged start of each prompt to save cost"
+why = "Turn it off if your provider bills cache writes and you rarely get reuse."
+example = 'cache.enabled = false'
+
+[[key]]
+path = "cache.ttl"
+tier = "advanced"
+help = "How long cached prompt text stays available"
+why = "Choose the longer one if you pause for more than a few minutes between turns."
+example = 'cache.ttl = "1h"'
+
+[[key]]
+path = "cache.breakpoints"
+tier = "advanced"
+help = "Which parts of the prompt are marked for caching"
+why = "Change it if you see poor reuse, or set off to stop marking anything."
+example = 'cache.breakpoints = "tools+system"'
+
+[[key]]
+path = "cache.min_prefix_tokens"
+tier = "file"
+help = "Shortest prompt start that is worth caching"
+why = "Raise it so small prompts do not pay for a cache write."
+example = 'cache.min_prefix_tokens = 2048'
+
+[[key]]
+path = "workflow.cache.*.enabled"
+tier = "advanced"
+help = "Turn prompt caching on or off for one kind of agent"
+why = "Turn it off for agents that run once and never reuse their prompt."
+example = 'cache.worker.enabled = false'
+
+[[key]]
+path = "workflow.cache.*.ttl"
+tier = "advanced"
+help = "Cache lifetime for one kind of agent"
+why = "Choose the longer one for an agent that is called again after long gaps."
+example = 'cache.orchestrator.ttl = "1h"'
+
+[[key]]
+path = "workflow.cache.*.breakpoints"
+tier = "advanced"
+help = "Which prompt parts one kind of agent marks for caching"
+why = "Change it when one agent's prompt changes differently from the others'."
+example = 'cache.reviewer.breakpoints = "tools"'
+
+[[key]]
+path = "workflow.cache.*.min_prefix_tokens"
+tier = "file"
+help = "Shortest prompt start one kind of agent will cache"
+why = "Raise it for small agents so they skip pointless cache writes."
+example = 'cache.utility.min_prefix_tokens = 4096'
+
+[[key]]
+path = "memory.unfiltered_max"
+tier = "file"
+help = "How many notes are recalled when no judge can rank them"
+why = "Lower it if unrelated notes show up; set 0 to add none."
+example = 'memory.unfiltered_max = 3'
+
+[[key]]
+path = "memory.recall.weights.line"
+tier = "file"
+help = "How much a match in a note's summary line counts"
+why = "Raise it if notes with the right headline are ranked too low."
+example = 'memory.recall.weights.line = 2.0'
+
+[[key]]
+path = "memory.recall.weights.body"
+tier = "file"
+help = "How much a match in the full text of a note counts"
+why = "Lower it if long notes crowd out better ones."
+example = 'memory.recall.weights.body = 0.3'
+
+[[key]]
+path = "memory.recall.weights.keys_path"
+tier = "file"
+help = "How much a matching file path counts when recalling notes"
+why = "Raise it if notes about the file you are editing should come first."
+example = 'memory.recall.weights.keys_path = 3.0'
+
+[[key]]
+path = "memory.recall.weights.keys_symbol"
+tier = "file"
+help = "How much a matching function or type name counts"
+why = "Raise it if you mostly search memory by code names."
+example = 'memory.recall.weights.keys_symbol = 3.0'
+
+[[key]]
+path = "memory.recall.weights.keys_tag"
+tier = "file"
+help = "How much a matching source tag counts when recalling notes"
+why = "Raise it if your code is well tagged and tags should drive recall."
+example = 'memory.recall.weights.keys_tag = 2.5'
+
+[[key]]
+path = "memory.sources.markdown"
+tier = "advanced"
+help = "Which project documents can be recalled as memory"
+why = "Add folders with decisions or guides that teff should be able to find."
+example = 'memory.sources.markdown = ["TEFF.md", "notes/**/*.md"]'
+
+[[key]]
+path = "memory.recall.weights.keys_meta"
+tier = "file"
+help = "How much a matching role, run or kind label counts"
+why = "Raise it if notes from the same kind of work should rank higher."
+example = 'memory.recall.weights.keys_meta = 0.5'
+
+[[key]]
+path = "memory.compile.idle_minutes"
+tier = "file"
+help = "Tidy up memory after you have been idle this long"
+why = "Set 0 to stop it, or raise it if it runs during short breaks."
+example = 'memory.compile.idle_minutes = 30'
+
+[[key]]
+path = "memory.compile.every_turns"
+tier = "file"
+help = "Tidy up memory after this many turns"
+why = "Lower it to keep notes fresher in long sessions; 0 switches it off."
+example = 'memory.compile.every_turns = 50'
+
+[[key]]
+path = "memory.compile.session_end"
+tier = "advanced"
+help = "Tidy up memory when you end a session"
+why = "Turn it off if you want sessions to close without any extra work."
+example = 'memory.compile.session_end = false'
+
+[[key]]
+path = "memory.compile.before_compaction"
+tier = "advanced"
+help = "Save notes before history is summarized away"
+why = "Turn it off to compact faster, at the risk of losing detail."
+example = 'memory.compile.before_compaction = false'
+
+[[key]]
+path = "memory.archive.enabled"
+tier = "advanced"
+help = "Zip up old raw memory files"
+why = "Turn it off if you want every raw file left where it is."
+example = 'memory.archive.enabled = false'
+
+[[key]]
+path = "memory.archive.after_days"
+tier = "file"
+help = "How old raw memory files get before they are zipped"
+why = "Raise it if you often reopen files from past weeks."
+example = 'memory.archive.after_days = 90'
+
+[[key]]
+path = "memory.archive.roots"
+tier = "advanced"
+help = "Which raw memory files are eligible for archiving"
+why = "Set it when your logs or handoff notes live in other folders."
+example = 'memory.archive.roots = ["notes/raw/**"]'
+
+[[key]]
+path = "memory.archive.db_rows"
+tier = "advanced"
+help = "Also archive old conversation records from the database"
+why = "Turn it on if the memory database grows too large."
+example = 'memory.archive.db_rows = true'
+
+[[key]]
+path = "memory.archive.out"
+tier = "advanced"
+help = "Where the archive zip files are written"
+why = "Set it to keep archives on another drive or in a backed up folder."
+example = 'memory.archive.out = "archive/memory"'
+
+[[key]]
+path = "memory.archive.compiled"
+tier = "advanced"
+help = "Where the compiled summary files are written"
+why = "Set it when you want the summaries apart from the zip files."
+example = 'memory.archive.compiled = "archive/compiled"'
+
+[[key]]
+path = "memory.archive.tracked"
+tier = "advanced"
+help = "Allow archiving files that are already committed"
+why = "Turn it on only if history keeps your copy and the working tree should be slimmer."
+example = 'memory.archive.tracked = true'
+
+[[key]]
+path = "workflow.roles.orchestrator"
+tier = "advanced"
+help = "Models for the agent that coordinates the work"
+why = "Set it to give planning and coordination a stronger model; later entries are fallbacks."
+example = 'roles.orchestrator = ["myhost/large", "myhost/medium"]'
+
+[[key]]
+path = "workflow.roles.implementor"
+tier = "advanced"
+help = "Models for the agent that writes the changes"
+why = "Set it to choose the model that does the main coding."
+example = 'roles.implementor = ["myhost/medium"]'
+
+[[key]]
+path = "workflow.roles.worker"
+tier = "everyday"
+help = "Models for small, well defined tasks"
+why = "Point it at a cheap fast model to save money on routine work."
+example = 'roles.worker = ["myhost/small"]'
+
+[[key]]
+path = "workflow.roles.reviewer"
+tier = "advanced"
+help = "Models that check the work"
+why = "Set it to have changes reviewed by a model you trust to catch mistakes."
+example = 'roles.reviewer = ["myhost/large"]'
+
+[[key]]
+path = "workflow.roles.utility"
+tier = "advanced"
+help = "Models for background chores such as summaries"
+why = "Use your cheapest model here since these calls are frequent and simple."
+example = 'roles.utility = ["myhost/small"]'
+
+[[key]]
+path = "workflow.roles.judge"
+tier = "advanced"
+help = "Remote models allowed to answer the judge's questions"
+why = "Set it when you want remote yes/no decisions; it never borrows the default list."
+example = 'roles.judge = ["myhost/decider"]'
+
+[[key]]
+path = "workflow.roles.default"
+tier = "everyday"
+help = "The model used by any role without its own choice"
+why = "Set this first; it is the one model setting most people need."
+example = 'roles.default = ["myhost/medium"]'
+
+[[key]]
+path = "workflow.effort.orchestrator"
+tier = "everyday"
+help = "How hard the coordinating agent thinks"
+why = "Lower it for faster, cheaper planning on simple projects."
+example = 'effort.orchestrator = "medium"'
+
+[[key]]
+path = "workflow.effort.implementor"
+tier = "everyday"
+help = "How hard the agent writing code thinks"
+why = "Raise it for tricky changes, lower it for routine ones."
+example = 'effort.implementor = "high"'
+
+[[key]]
+path = "workflow.effort.worker"
+tier = "everyday"
+help = "How hard small-task agents think"
+why = "Raise it if small tasks keep coming back wrong."
+example = 'effort.worker = "medium"'
+
+[[key]]
+path = "workflow.effort.reviewer"
+tier = "everyday"
+help = "How hard the reviewing agent thinks"
+why = "Lower it if reviews are slow or costly for the risk involved."
+example = 'effort.reviewer = "medium"'
+
+[[key]]
+path = "workflow.effort.utility"
+tier = "everyday"
+help = "How hard background helper calls think"
+why = "Raise it only if summaries miss important points."
+example = 'effort.utility = "medium"'
+
+[[key]]
+path = "workflow.output.narration"
+tier = "advanced"
+help = "Drop or keep the chatter between tool calls in history"
+why = "Choose keep if you want the model to see its own running commentary later."
+example = 'output.narration = "keep"'
+
+[[key]]
+path = "workflow.output.narration_chars"
+tier = "file"
+help = "How much commentary survives when it is trimmed"
+why = "Raise it if useful reasoning is lost, lower it to save tokens."
+example = 'output.narration_chars = 1200'
+
+[[key]]
+path = "workflow.output.max_output.orchestrator"
+tier = "file"
+help = "Longest single reply of the coordinating agent, in tokens"
+why = "Raise it if long plans get cut off; 0 removes the cap."
+example = 'output.max_output.orchestrator = 16384'
+
+[[key]]
+path = "workflow.output.max_output.implementor"
+tier = "file"
+help = "Longest single reply of the code writing agent, in tokens"
+why = "Set a cap to limit spend on very long replies; 0 means no cap."
+example = 'output.max_output.implementor = 16384'
+
+[[key]]
+path = "workflow.output.max_output.worker"
+tier = "file"
+help = "Longest single reply of a small-task agent, in tokens"
+why = "Lower it to keep cheap tasks cheap."
+example = 'output.max_output.worker = 4096'
+
+[[key]]
+path = "workflow.output.max_output.reviewer"
+tier = "file"
+help = "Longest single reply of the reviewer, in tokens"
+why = "Raise it if reviews of large changes are truncated."
+example = 'output.max_output.reviewer = 8192'
+
+[[key]]
+path = "workflow.output.max_output.utility"
+tier = "file"
+help = "Longest single reply of a background helper, in tokens"
+why = "Raise it if summaries come out incomplete."
+example = 'output.max_output.utility = 2048'
+
+[[key]]
+path = "workflow.output.continue_max"
+tier = "file"
+help = "How often a cut-off reply is allowed to continue"
+why = "Raise it for very long outputs, or set 0 to stop at the first cut."
+example = 'output.continue_max = 5'
+
+[[key]]
+path = "workflow.output_style"
+tier = "advanced"
+help = "Has no effect; reply style is set by general.output_style"
+why = "Leave it alone and change general.output_style when you want shorter or longer replies."
+example = 'output_style = "descriptive"'
+
+[[key]]
+path = "workflow.routing.worker_min_confidence"
+tier = "file"
+help = "How sure the judge must be before a cheap agent takes a task"
+why = "Raise it if small-task agents are getting work they cannot finish."
+example = 'routing.worker_min_confidence = 0.9'
+
+[[key]]
+path = "workflow.routing.worker_max_difficulty"
+tier = "file"
+help = "Hardest task a small-task agent may take"
+why = "Lower it to send more work to the stronger model, raise it to save money."
+example = 'routing.worker_max_difficulty = 0.3'
+
+[[key]]
+path = "workflow.gate.pass"
+tier = "file"
+help = "Confidence a gate check needs before work goes ahead"
+why = "Raise it to demand stronger evidence before work moves on."
+example = 'gate.pass = 0.9'
+
+[[key]]
+path = "workflow.gate.fill"
+tier = "file"
+help = "Confidence at which gaps are filled in instead of replanning"
+why = "Lower it if near misses cause a full replan when a small addition would do."
+example = 'gate.fill = 0.8'
+
+[[key]]
+path = "workflow.gate.max_fill_rounds"
+tier = "file"
+help = "How many times gaps may be filled before a replan"
+why = "Lower it to replan sooner when filling gaps is not helping."
+example = 'gate.max_fill_rounds = 1'
+
+[[key]]
+path = "workflow.gate.max_replans"
+tier = "file"
+help = "How many replans are tried before the gate gives up"
+why = "Raise it for hard tasks where the first plans often miss."
+example = 'gate.max_replans = 3'
+
+[[key]]
+path = "workflow.gate.on_missing_plan"
+tier = "advanced"
+help = "What happens when a turn arrives without a plan"
+why = "Choose fail when no change should ever happen unplanned."
+example = 'gate.on_missing_plan = "fail"'
+
+[[key]]
+path = "workflow.subagents.max"
+tier = "file"
+help = "Limit on helper agents running at once in this workflow"
+why = "Set it when this project needs a different limit from your machine default."
+example = 'subagents.max = 5'
+
+[[key]]
+path = "workflow.review.when"
+tier = "advanced"
+help = "How often changes are reviewed"
+why = "Review less often to save money, or switch it off for throwaway work."
+example = 'review.when = "per_plan"'
+
+[[key]]
+path = "workflow.review.independent_model"
+tier = "advanced"
+help = "Review with a different model from the one that wrote the code"
+why = "Turn it off if you only have one model available."
+example = 'review.independent_model = false'
+
+[[key]]
+path = "workflow.review.diff_check"
+tier = "advanced"
+help = "Flag files that changed without a recorded edit"
+why = "Choose block when unexplained changes must stop the work."
+example = 'review.diff_check = "block"'
+
+[[key]]
+path = "workflow.review.diff_ignore"
+tier = "advanced"
+help = "Files left out of the unexplained change check"
+why = "Add generated files that change on their own."
+example = 'review.diff_ignore = ["**/*.lock", "**/dist/**"]'
+
+[[key]]
+path = "workflow.checks.typecheck"
+tier = "advanced"
+help = "Command that type checks your project"
+why = "Set it so type errors are caught before work counts as done."
+example = 'checks.typecheck = "cargo check"'
+
+[[key]]
+path = "workflow.checks.test"
+tier = "advanced"
+help = "Command that runs your tests"
+why = "Set it so changes are verified by your own test suite."
+example = 'checks.test = "cargo test"'
+
+[[key]]
+path = "workflow.checks.lint"
+tier = "advanced"
+help = "Command that lints your project"
+why = "Set it to hold changes to your style and quality rules."
+example = 'checks.lint = "cargo clippy -- -D warnings"'
+
+[[key]]
+path = "workflow.checks.test_at_end"
+tier = "advanced"
+help = "Which tests run once the whole plan is finished"
+why = "Choose full for safety before a release, off if your tests are very slow."
+example = 'checks.test_at_end = "full"'
+
+[[key]]
+path = "workflow.checks.security.enabled"
+tier = "advanced"
+help = "Scan changes for security problems during review"
+why = "Turn it off only for throwaway code where findings do not matter."
+example = 'checks.security.enabled = false'
+
+[[key]]
+path = "workflow.checks.security.disable"
+tier = "advanced"
+help = "Security rules you want skipped"
+why = "List a rule that keeps reporting something you have checked and accepted."
+example = 'checks.security.disable = ["py-sql-concat"]'
+
+[[key]]
+path = "workflow.checks.security.external"
+tier = "advanced"
+help = "Also use security scanners installed on this machine"
+why = "Turn it off if they are slow or produce too much noise."
+example = 'checks.security.external = false'
+
+[[key]]
+path = "workflow.checks.security.opengrep_rules"
+tier = "advanced"
+help = "Your own rule files for the pattern scanner"
+why = "Add them to enforce project specific security patterns."
+example = 'checks.security.opengrep_rules = ["security/rules.yml"]'
+
+[[key]]
+path = "workflow.git.enabled"
+tier = "advanced"
+help = "Let teff create branches, commit and push"
+why = "Turn it off if you prefer to handle version control yourself."
+example = 'git.enabled = false'
+
+[[key]]
+path = "workflow.git.base"
+tier = "advanced"
+help = "The branch new work starts from"
+why = "Set it when your main line has a different name."
+example = 'git.base = "develop"'
+
+[[key]]
+path = "workflow.git.branch.feature"
+tier = "advanced"
+help = "Naming pattern for feature branches"
+why = "Change it to match your team's branch naming."
+example = 'git.branch.feature = "feature/{slug}"'
+
+[[key]]
+path = "workflow.git.branch.fix"
+tier = "advanced"
+help = "Naming pattern for bug fix branches"
+why = "Change it to match your team's branch naming."
+example = 'git.branch.fix = "bugfix/{slug}"'
+
+[[key]]
+path = "workflow.git.branch.refactor"
+tier = "advanced"
+help = "Naming pattern for refactoring branches"
+why = "Change it to match your team's branch naming."
+example = 'git.branch.refactor = "cleanup/{slug}"'
+
+[[key]]
+path = "workflow.git.branch.*"
+tier = "advanced"
+help = "Naming pattern for branches of another kind of work"
+why = "Add one when you track a kind of work that has its own prefix."
+example = 'git.branch.spike = "spike/{slug}"'
+
+[[key]]
+path = "workflow.git.on_base"
+tier = "advanced"
+help = "Kinds of work committed straight to the main branch"
+why = "Empty it if every change must go through its own branch."
+example = 'git.on_base = ["docs"]'
+
+[[key]]
+path = "workflow.git.commit"
+tier = "everyday"
+help = "When your changes get committed"
+why = "Choose manual to review and commit yourself."
+example = 'git.commit = "manual"'
+
+[[key]]
+path = "workflow.git.push"
+tier = "advanced"
+help = "Whether commits are pushed to the remote"
+why = "Choose never to keep everything local, auto if you want no prompts."
+example = 'git.push = "never"'
+
+[[key]]
+path = "workflow.git.protect"
+tier = "advanced"
+help = "Branches that never receive direct commits"
+why = "Add release or deployment branches."
+example = 'git.protect = ["main", "release"]'
+
+[[key]]
+path = "workflow.git.dirty_tree"
+tier = "advanced"
+help = "What to do with unsaved changes before switching branches"
+why = "Choose stash or continue if you are tired of being asked."
+example = 'git.dirty_tree = "stash"'
+
+[[key]]
+path = "workflow.git.push_kinds.unit"
+tier = "advanced"
+help = "Push the branches of single tasks"
+why = "Turn it on to see each task's branch on the remote."
+example = 'git.push_kinds.unit = true'
+
+[[key]]
+path = "workflow.git.push_kinds.base"
+tier = "advanced"
+help = "Push the starting branches of each wave"
+why = "Turn it on if others need to build on them."
+example = 'git.push_kinds.base = true'
+
+[[key]]
+path = "workflow.git.push_kinds.integ"
+tier = "advanced"
+help = "Push the branches where a wave's work is combined"
+why = "Turn it on to run remote checks before the work reaches main."
+example = 'git.push_kinds.integ = true'
+
+[[key]]
+path = "workflow.git.push_kinds.main"
+tier = "advanced"
+help = "Send your main branch to the remote after commits and merges"
+why = "Turn it off if you publish the main branch yourself."
+example = 'git.push_kinds.main = false'
+
+[[key]]
+path = "workflow.git.push_kinds.tags"
+tier = "advanced"
+help = "Send version tags to the remote"
+why = "Turn it off if tags should stay on this machine."
+example = 'git.push_kinds.tags = false'
+
+[[key]]
+path = "workflow.git.kinds.unit"
+tier = "advanced"
+help = "Branch names treated as single task branches"
+why = "Adjust it when your branch prefixes differ, so push and cleanup rules still apply."
+example = 'git.kinds.unit = ["feature/*", "bugfix/*"]'
+
+[[key]]
+path = "workflow.git.kinds.base"
+tier = "advanced"
+help = "Branch names treated as wave starting points"
+why = "Adjust it if you name those branches differently."
+example = 'git.kinds.base = ["batch/*"]'
+
+[[key]]
+path = "workflow.git.kinds.integ"
+tier = "advanced"
+help = "Branch names treated as combining branches"
+why = "Adjust it if you name those branches differently."
+example = 'git.kinds.integ = ["merge/*"]'
+
+[[key]]
+path = "workflow.git.prune.unit"
+tier = "advanced"
+help = "When finished task branches are deleted"
+why = "Choose never if you want to inspect them later."
+example = 'git.prune.unit = "never"'
+
+[[key]]
+path = "workflow.git.prune.base"
+tier = "advanced"
+help = "When wave starting branches are deleted"
+why = "Delete them sooner to keep the branch list short, or keep them for audit."
+example = 'git.prune.base = "never"'
+
+[[key]]
+path = "workflow.git.prune.integ"
+tier = "advanced"
+help = "When combining branches are deleted"
+why = "Keep them if you may need to redo or compare a merge."
+example = 'git.prune.integ = "never"'
+
+[[key]]
+path = "workflow.git.protect_default"
+tier = "advanced"
+help = "Also protect whatever the remote calls its default branch"
+why = "Turn it on when the default branch is not in your protected list."
+example = 'git.protect_default = true'
+
+[[key]]
+path = "workflow.agents.message_timeout_s"
+tier = "file"
+help = "How long an agent waits for an answer to its question"
+why = "Raise it if you need time to reply; 0 takes the default answer immediately."
+example = 'agents.message_timeout_s = 600'
+
+[[key]]
+path = "workflow.agents.max_messages_per_agent"
+tier = "file"
+help = "How many messages one agent can send in a session"
+why = "Lower it if agents are chatty."
+example = 'agents.max_messages_per_agent = 6'
+
+[[key]]
+path = "workflow.agents.max_deviations_per_agent"
+tier = "file"
+help = "How often one agent may ask to go beyond its task"
+why = "Lower it to keep agents tightly on scope."
+example = 'agents.max_deviations_per_agent = 3'
+
+[[key]]
+path = "workflow.agents.deviation_judge"
+tier = "file"
+help = "Let the judge weigh a request to go off scope first"
+why = "Turn it off if every such request should reach the coordinator directly."
+example = 'agents.deviation_judge = false'
+
+[[key]]
+path = "workflow.agents.deviation_auto_allow"
+tier = "file"
+help = "Which judge can approve going off scope on its own"
+why = "Choose never when only you or the coordinator should approve."
+example = 'agents.deviation_auto_allow = "never"'
+
+[[key]]
+path = "workflow.agents.audit"
+tier = "file"
+help = "Keep a record of the messages between agents"
+why = "Turn it off if you do not want agent messages stored."
+example = 'agents.audit = false'
+
+[[key]]
+path = "workflow.agents.digest_max"
+tier = "file"
+help = "How many open questions the coordinator is shown at once"
+why = "Raise it when many agents run and questions queue up."
+example = 'agents.digest_max = 10'
+
+[[key]]
+path = "workflow.budget.session_usd"
+tier = "everyday"
+help = "Most money one session may spend, in US dollars"
+why = "Raise it for long jobs or lower it to guard against surprises."
+example = 'budget.session_usd = 20.0'
+
+[[key]]
+path = "workflow.budget.on_limit"
+tier = "advanced"
+help = "What happens when the spending limit is reached"
+why = "Only pause exists today, so the session waits for you at the limit."
+example = 'budget.on_limit = "pause"'
+
+[[key]]
+path = "workflow.budget.unpriced"
+tier = "advanced"
+help = "What to do with calls whose cost is unknown"
+why = "Choose block when no spend may go uncounted."
+example = 'budget.unpriced = "block"'
+
+[[key]]
+path = "workflow.agents.*.base"
+tier = "file"
+help = "Which built-in role your own agent starts from"
+why = "Required for a new agent; it also caps what the agent is allowed to do."
+example = 'agents.tester.base = "worker"'
+
+[[key]]
+path = "workflow.agents.*.description"
+tier = "file"
+help = "Short text saying what the agent is for"
+why = "Write one so you and the coordinator know when to use it."
+example = 'agents.tester.description = "Writes and runs tests"'
+
+[[key]]
+path = "workflow.agents.*.models"
+tier = "file"
+help = "Models this agent uses, in order of preference"
+why = "Set it when this agent needs a cheaper or stronger model than its base role."
+example = 'agents.tester.models = ["myhost/small"]'
+
+[[key]]
+path = "workflow.agents.*.effort"
+tier = "file"
+help = "How hard this agent thinks"
+why = "Set it when its job is easier or harder than the base role's."
+example = 'agents.tester.effort = "high"'
+
+[[key]]
+path = "workflow.agents.*.prompt"
+tier = "file"
+help = "File with this agent's own instructions"
+why = "Point it at a Markdown file to give the agent a specific way of working."
+example = 'agents.tester.prompt = "agents/tester.md"'
+
+[[key]]
+path = "workflow.agents.*.skills"
+tier = "file"
+help = "Skills loaded into the agent from the start"
+why = "Add the ones it needs every time so it does not have to look for them."
+example = 'agents.tester.skills = ["test-writing"]'
+
+[[key]]
+path = "workflow.agents.*.tools"
+tier = "file"
+help = "Built-in tools this agent may use"
+why = "Shorten the list to keep an agent from editing or running things."
+example = 'agents.tester.tools = ["read", "shell"]'
+
+[[key]]
+path = "workflow.agents.*.read"
+tier = "file"
+help = "Files this agent is allowed to read"
+why = "Restrict it to keep an agent focused or away from private folders."
+example = 'agents.tester.read = ["src/**", "tests/**"]'
+
+[[key]]
+path = "workflow.agents.*.write"
+tier = "file"
+help = "Files this agent is allowed to change"
+why = "Restrict it so the agent cannot touch code outside its job."
+example = 'agents.tester.write = ["tests/**"]'
+
+[[key]]
+path = "workflow.agents.*.exec"
+tier = "file"
+help = "Shell commands this agent may run"
+why = "List only the commands its job needs."
+example = 'agents.tester.exec = ["cargo test*"]'
+
+[[key]]
+path = "workflow.agents.*.network"
+tier = "file"
+help = "Which hosts this agent's server tools may reach"
+why = "Set it to off or a short host list for agents that should not go online."
+example = 'agents.tester.network = "off"'
+
+[[key]]
+path = "workflow.agents.*.mcp"
+tier = "file"
+help = "Tool servers this agent can see"
+why = "Limit it to the servers the job needs."
+example = 'agents.tester.mcp = ["tracker"]'
+
+[[key]]
+path = "workflow.agents.*.max_turns"
+tier = "file"
+help = "Most steps the agent takes in one run"
+why = "Lower it to stop an agent that loops."
+example = 'agents.tester.max_turns = 40'
+
+[[key]]
+path = "workflow.agents.*.budget_usd"
+tier = "file"
+help = "Most money one run of the agent may spend"
+why = "Set it to contain the cost of an agent that can run for a long time."
+example = 'agents.tester.budget_usd = 1.5'
+
+[[key]]
+path = "workflow.agents.*.budget_tokens"
+tier = "file"
+help = "Most tokens one run of the agent may use"
+why = "Set it when you limit by size rather than by money."
+example = 'agents.tester.budget_tokens = 200000'
+
+[[key]]
+path = "workflow.agents.*.deviation.require_reason"
+tier = "file"
+help = "Whether this agent must explain going off scope"
+why = "Choose block for an agent whose detours you want justified."
+example = 'agents.tester.deviation.require_reason = "block"'
+
+[[key]]
+path = "workflow.agents.*.deviation.on_unapproved"
+tier = "file"
+help = "What happens to this agent after refused detours"
+why = "Choose stop or kill for an agent that should not keep trying."
+example = 'agents.tester.deviation.on_unapproved = "stop"'
+
+[[key]]
+path = "workflow.agents.*.deviation.stop_after"
+tier = "file"
+help = "Refused detours this agent gets before action is taken"
+why = "Lower it for agents that should be cut off quickly."
+example = 'agents.tester.deviation.stop_after = 2'
+
+[[key]]
+path = "workflow.agents.*.deviation.main_contract"
+tier = "file"
+help = "Hold this agent to the limits written for its plan task"
+why = "Turn it on when it must not stray from the task it was given."
+example = 'agents.tester.deviation.main_contract = true'
+
+[[key]]
+path = "workflow.agents.*.may_spawn"
+tier = "file"
+help = "Which other agents this one can start"
+why = "List them when an agent should delegate part of its work."
+example = 'agents.tester.may_spawn = ["explore"]'
+
+[[key]]
+path = "workflow.agents.*.id_prefix"
+tier = "file"
+help = "Letter that marks this agent's id on screen"
+why = "Set it when two agents would otherwise show the same initial."
+example = 'agents.tester.id_prefix = "T"'
+
+[[key]]
+path = "workflow.deviation.require_reason"
+tier = "advanced"
+help = "Whether going off scope needs a stated reason"
+why = "Choose block to refuse unexplained detours, off if you do not care why."
+example = 'deviation.require_reason = "block"'
+
+[[key]]
+path = "workflow.deviation.on_unapproved"
+tier = "advanced"
+help = "What happens to an agent after repeated refused detours"
+why = "Choose stop or kill when persisting agents waste time or money."
+example = 'deviation.on_unapproved = "stop"'
+
+[[key]]
+path = "workflow.deviation.stop_after"
+tier = "file"
+help = "Refused detours allowed before the agent is stopped"
+why = "Lower it to cut off wandering agents sooner."
+example = 'deviation.stop_after = 2'
+
+[[key]]
+path = "workflow.deviation.main_contract"
+tier = "advanced"
+help = "Hold the main agent to the limits of the plan task it is on"
+why = "Turn it on when even the main agent must stay inside each task's scope."
+example = 'deviation.main_contract = true'
+
+[[key]]
+path = "harness.rtk"
+tier = "advanced"
+help = "Shorten shell command output by rewriting the command"
+why = "Turn it off if you need the raw output of commands."
+example = 'harness.rtk = false'
+
+[[key]]
+path = "harness.cut"
+tier = "advanced"
+help = "Trim very long tool and command output to fixed limits"
+why = "Turn it off when you are debugging and need every line."
+example = 'harness.cut = false'
+
+[[key]]
+path = "harness.read_trim"
+tier = "advanced"
+help = "Show an outline or pointer when a file is read again unchanged"
+why = "Turn it off if the model should get the full file on every read."
+example = 'harness.read_trim = false'
+
+[[key]]
+path = "harness.search_shape"
+tier = "advanced"
+help = "Condense long search results"
+why = "Turn it off if matches you need are being folded away."
+example = 'harness.search_shape = false'
+
+[[key]]
+path = "harness.stubs"
+tier = "advanced"
+help = "Swap outdated tool results for short references"
+why = "Turn it off if the model keeps having to fetch old results again."
+example = 'harness.stubs = false'
+
+[[key]]
+path = "harness.compaction"
+tier = "advanced"
+help = "Summarize history before starting a fresh session"
+why = "Turn it off if summaries lose details you depend on."
+example = 'harness.compaction = false'
+
+[[key]]
+path = "harness.memory_inject"
+tier = "advanced"
+help = "Look up past notes and add them to each turn"
+why = "Turn it off for a clean run that ignores what was learned before."
+example = 'harness.memory_inject = false'
+
+[[key]]
+path = "harness.prompt.output_rules"
+tier = "advanced"
+help = "Tell the model how to format and size its replies"
+why = "Turn it off to see how the model answers without style rules."
+example = 'harness.prompt.output_rules = false'
+
+[[key]]
+path = "harness.prompt.instructions"
+tier = "advanced"
+help = "Send your project and global instruction files to the model"
+why = "Turn it off to test behaviour without your own instructions."
+example = 'harness.prompt.instructions = false'
+
+[[key]]
+path = "harness.prompt.sot"
+tier = "advanced"
+help = "Send the list of source tags used in your code"
+why = "Turn it off if your project does not use these tags."
+example = 'harness.prompt.sot = false'
+
+[[key]]
+path = "harness.prompt.skills_index"
+tier = "advanced"
+help = "Send the list of enabled skills to the model"
+why = "Turn it off to save tokens when you do not use skills."
+example = 'harness.prompt.skills_index = false'
+
+[[key]]
+path = "harness.prompt.memory"
+tier = "advanced"
+help = "Put recalled notes into the system prompt"
+why = "Turn it off to keep past notes out of the prompt."
+example = 'harness.prompt.memory = false'
+
+[[key]]
+path = "harness.prompt.turn_state"
+tier = "advanced"
+help = "Tell the model the current time and agent status each turn"
+why = "Turn it off for repeatable runs where changing details get in the way."
+example = 'harness.prompt.turn_state = false'
+
+[[key]]
+path = "workflow.waves.enabled"
+tier = "advanced"
+help = "Run large plans as ordered batches of tasks"
+why = "Turn it on for big plans whose independent tasks can go together."
+example = 'waves.enabled = true'
+
+[[key]]
+path = "workflow.waves.min_tasks"
+tier = "file"
+help = "Smallest plan that gets split into waves"
+why = "Raise it if medium plans run better one task at a time."
+example = 'waves.min_tasks = 6'
+
+[[key]]
+path = "workflow.waves.min_units"
+tier = "file"
+help = "Fewest tasks you want in one wave"
+why = "Lower it if your plans are naturally narrow."
+example = 'waves.min_units = 2'
+
+[[key]]
+path = "workflow.waves.max_units"
+tier = "file"
+help = "Most tasks in one wave"
+why = "Lower it to reduce merge conflicts and parallel spend."
+example = 'waves.max_units = 5'
+
+[[key]]
+path = "workflow.waves.enforce"
+tier = "advanced"
+help = "What happens when a wave has too few tasks"
+why = "Choose block to insist on well filled waves, off to ignore it."
+example = 'waves.enforce = "off"'
+
+[[key]]
+path = "workflow.waves.gate"
+tier = "advanced"
+help = "Commands run once after each wave"
+why = "Set the checks that must pass before the next wave starts."
+example = 'waves.gate = ["${cfg.checks.typecheck}", "${cfg.checks.test}"]'
+
+[[key]]
+path = "workflow.waves.tests"
+tier = "advanced"
+help = "Which tests run after each wave"
+why = "Choose full for safety, off if testing happens elsewhere."
+example = 'waves.tests = "full"'
+
+[[key]]
+path = "workflow.waves.specs"
+tier = "advanced"
+help = "Save a written spec folder for each task in a wave"
+why = "Turn it on when you want to read or keep what each agent was asked to do."
+example = 'waves.specs = "write"'
+
+[[key]]
+path = "workflow.waves.specs_dir"
+tier = "advanced"
+help = "Folder where task specs are saved"
+why = "Change it to match where your project keeps planning files."
+example = 'waves.specs_dir = "plans"'
+
+[[key]]
+path = "workflow.waves.adr_dir"
+tier = "advanced"
+help = "Folder for decision notes drafted from a plan"
+why = "Point it at your existing decision records folder."
+example = 'waves.adr_dir = "docs/adr"'
+
+[[key]]
+path = "workflow.git.mode"
+tier = "advanced"
+help = "Use one branch per plan, or one combined branch per wave"
+why = "Choose waves when large plans run in batches and need a merge point each time."
+example = 'git.mode = "waves"'
+
+[[key]]
+path = "workflow.git.isolation"
+tier = "advanced"
+help = "Whether parallel tasks share a folder or get their own copy"
+why = "Choose worktree so agents working at once cannot disturb each other's files."
+example = 'git.isolation = "worktree"'
+
+[[key]]
+path = "workflow.git.worktree_dir"
+tier = "advanced"
+help = "Where the separate working copies are created"
+why = "Move it to a drive with more room or a shorter path."
+example = 'git.worktree_dir = "../worktrees"'
+
+[[key]]
+path = "workflow.git.integ_branch"
+tier = "advanced"
+help = "Naming pattern for a wave's combining branch"
+why = "Change it to match your team's branch naming."
+example = 'git.integ_branch = "merge/${plan.id}-${wave.id}"'
+
+[[key]]
+path = "workflow.git.unit_branch"
+tier = "advanced"
+help = "Naming pattern for a task's branch inside a wave"
+why = "Change it to match your team's branch naming."
+example = 'git.unit_branch = "task/${wave.id}/${unit.id}"'
+
+[[key]]
+path = "workflow.git.wave_tag"
+tier = "advanced"
+help = "Tag added when a wave is finished and merged"
+why = "Leave it empty if you do not want extra tags in the repository."
+example = 'git.wave_tag = ""'
+
+[[key]]
+path = "workflow.git.ship"
+tier = "advanced"
+help = "How a finished wave is brought into the main branch"
+why = "Choose pr when changes must go through a pull request."
+example = 'git.ship = "pr"'
+
+[[key]]
+path = "workflow.git.ship_requires"
+tier = "advanced"
+help = "Checks that must succeed before a wave is merged"
+why = "Remove a step you do not use, such as remote CI."
+example = 'git.ship_requires = ["gate", "review"]'
+
+[[key]]
+path = "workflow.git.sign_commits"
+tier = "advanced"
+help = "Cryptographically sign commits and merges"
+why = "Turn it on when your repository requires signed commits."
+example = 'git.sign_commits = true'
+
+[[key]]
+path = "workflow.repo.provider"
+tier = "advanced"
+help = "Which service hosts your repository"
+why = "Set it when detection gets it wrong or you use your own commands."
+example = 'repo.provider = "gitlab"'
+
+[[key]]
+path = "workflow.repo.slug"
+tier = "advanced"
+help = "Owner and name of the repository on the host"
+why = "Set it when the origin address does not point at the right project."
+example = 'repo.slug = "acme/widgets"'
+
+[[key]]
+path = "workflow.repo.api_url"
+tier = "advanced"
+help = "Address of the host's API"
+why = "Set it for a self-hosted server."
+example = 'repo.api_url = "https://git.example.com/api/v4"'
+
+[[key]]
+path = "workflow.repo.token_env"
+tier = "advanced"
+help = "Environment variable holding your repository access token"
+why = "Set it when your token is under another name; never put the token itself here."
+example = 'repo.token_env = "REPO_TOKEN"'
+
+[[key]]
+path = "workflow.repo.pr_title"
+tier = "advanced"
+help = "Title used for pull or merge requests"
+why = "Change it to follow your team's title convention."
+example = 'repo.pr_title = "feat: ${plan.id} ${wave.id}"'
+
+[[key]]
+path = "workflow.repo.pr_body"
+tier = "advanced"
+help = "Description used for pull or merge requests"
+why = "Set it when reviewers expect a fixed template."
+example = 'repo.pr_body = "Changes from ${plan.id}, wave ${wave.id}."'
+
+[[key]]
+path = "workflow.repo.pr_draft"
+tier = "advanced"
+help = "Open pull or merge requests as drafts"
+why = "Turn it on if you want to look them over before reviewers are asked."
+example = 'repo.pr_draft = true'
+
+[[key]]
+path = "workflow.repo.command.open_pr"
+tier = "advanced"
+help = "Your own command that opens a request"
+why = "Use it with a host that is not supported directly."
+example = 'repo.command.open_pr = "scripts/open-pr.sh"'
+
+[[key]]
+path = "workflow.repo.command.pr_status"
+tier = "advanced"
+help = "Your own command that reports whether a request is merged"
+why = "Pair it with your open command so progress can be followed."
+example = 'repo.command.pr_status = "scripts/pr-status.sh"'
+
+[[key]]
+path = "workflow.ci.provider"
+tier = "advanced"
+help = "Which build system checks your pushes"
+why = "Set it when detection picks the wrong one or you use your own command."
+example = 'ci.provider = "jenkins"'
+
+[[key]]
+path = "workflow.ci.when"
+tier = "advanced"
+help = "How often remote build results are checked"
+why = "Turn it on when a green build should be confirmed before moving on."
+example = 'ci.when = "per_plan"'
+
+[[key]]
+path = "workflow.ci.trigger"
+tier = "advanced"
+help = "Wait for the build a push starts, or start one yourself"
+why = "Choose dispatch when pushing does not start your build."
+example = 'ci.trigger = "dispatch"'
+
+[[key]]
+path = "workflow.ci.workflow"
+tier = "advanced"
+help = "Which pipeline file to start on demand"
+why = "Set it when you trigger builds yourself and need to name the one to run."
+example = 'ci.workflow = "ci.yml"'
+
+[[key]]
+path = "workflow.ci.timeout"
+tier = "file"
+help = "Longest wait for a remote build"
+why = "Raise it for slow pipelines."
+example = 'ci.timeout = "90m"'
+
+[[key]]
+path = "workflow.ci.poll"
+tier = "file"
+help = "How often the build status is checked"
+why = "Raise it to make fewer API calls."
+example = 'ci.poll = "1m"'
+
+[[key]]
+path = "workflow.ci.enforce"
+tier = "advanced"
+help = "Whether a failed or late build only warns or stops the wave"
+why = "Choose block when nothing may ship on a red build."
+example = 'ci.enforce = "block"'
+
+[[key]]
+path = "workflow.ci.token_env"
+tier = "advanced"
+help = "Environment variable holding your build system token"
+why = "Set it when the token is not under the usual name."
+example = 'ci.token_env = "BUILD_TOKEN"'
+
+[[key]]
+path = "workflow.ci.jenkins.url"
+tier = "advanced"
+help = "Address of your build server"
+why = "Required for the build server named by this key."
+example = 'ci.jenkins.url = "https://builds.example.com"'
+
+[[key]]
+path = "workflow.ci.jenkins.job"
+tier = "advanced"
+help = "Name of the job to run on your build server"
+why = "Set it to the job that builds this project."
+example = 'ci.jenkins.job = "team/widgets"'
+
+[[key]]
+path = "workflow.ci.jenkins.user_env"
+tier = "advanced"
+help = "Environment variable holding your build server user name"
+why = "Change it if your user name is stored under another variable."
+example = 'ci.jenkins.user_env = "BUILD_USER"'
+
+[[key]]
+path = "workflow.ci.jenkins.token_env"
+tier = "advanced"
+help = "Environment variable holding your build server API token"
+why = "Change it if your token is stored under another variable."
+example = 'ci.jenkins.token_env = "BUILD_API_TOKEN"'
+
+[[key]]
+path = "workflow.ci.command.run"
+tier = "advanced"
+help = "Your own command that runs the build and passes or fails"
+why = "Use it for a build system that is not supported directly."
+example = 'ci.command.run = "scripts/ci.sh"'
+
+[[key]]
+path = "workflow.ci.command.trigger"
+tier = "advanced"
+help = "Your own command that starts a build and prints its id"
+why = "Use it when starting and checking a build are separate steps."
+example = 'ci.command.trigger = "scripts/ci-start.sh"'
+
+[[key]]
+path = "workflow.ci.command.status"
+tier = "advanced"
+help = "Your own command that reports how a build is going"
+why = "Pair it with the start command so teff can wait for the result."
+example = 'ci.command.status = "scripts/ci-status.sh"'
+
+[[key]]
+path = "workflow.kernel.enabled"
+tier = "advanced"
+help = "Run each request through the kernel's size, plan, check and verify steps"
+why = "Turn it on when you want large requests planned into a file and checked before they count as done."
+example = 'kernel.enabled = true'
+
+[[key]]
+path = "workflow.kernel.plan_at"
+tier = "file"
+help = "How likely a request must need a plan before it is planned into a file"
+why = "Lower it to plan more requests, raise it to plan only the large ones."
+example = 'kernel.plan_at = 0.5'
+
+[[key]]
+path = "workflow.kernel.check_rounds"
+tier = "file"
+help = "Most check rounds a milestone gets before the run pauses"
+why = "Raise it when checks often need another pass, lower it to stop sooner."
+example = 'kernel.check_rounds = 5'
+
+[[key]]
+path = "workflow.kernel.verify_rounds"
+tier = "file"
+help = "Most verify rounds a milestone gets before the run pauses"
+why = "Raise it when verification often needs another pass, lower it to stop sooner."
+example = 'kernel.verify_rounds = 5'
+
+[[key]]
+path = "workflow.kernel.loop_repeat"
+tier = "file"
+help = "How many identical tool calls in a row count as a loop"
+why = "Lower it to catch loops sooner, raise it if repeated calls are normal for your work."
+example = 'kernel.loop_repeat = 4'
+
+[[key]]
+path = "workflow.kernel.loop_idle_turns"
+tier = "file"
+help = "Turns without a write or a new result before the run is steered"
+why = "Lower it to step in sooner on a stalled run, raise it to allow longer reading."
+example = 'kernel.loop_idle_turns = 6'
+
+[[key]]
+path = "workflow.kernel.window_assumed"
+tier = "file"
+help = "Context size in tokens assumed for a model that lists none"
+why = "Set it to the real window of a model whose entry has no size, so compaction fires at the right time."
+example = 'kernel.window_assumed = 128000'
+
+[[key]]
+path = "workflow.kernel.keepalive"
+tier = "advanced"
+help = "Ping a short prompt cache while the run waits so it does not expire"
+why = "Turn it off if you would rather let the cache expire than pay for pings."
+example = 'kernel.keepalive = false'
+
+[[key]]
+path = "workflow.kernel.keepalive_max"
+tier = "file"
+help = "Most keepalive pings in one wait"
+why = "Raise it for long waits, lower it to cap what the pings cost."
+example = 'kernel.keepalive_max = 10'
+
+[[key]]
+path = "workflow.kernel.idle_compact"
+tier = "advanced"
+help = "Compact the history while idle, just before the cache expires"
+why = "Turn it off if you want the history kept whole until the context fills."
+example = 'kernel.idle_compact = false'
+
+[[key]]
+path = "workflow.kernel.idle_min_use"
+tier = "file"
+help = "Share of the window in use from which idle compaction runs"
+why = "Raise it to compact only when the window is fairly full, lower it to compact earlier."
+example = 'kernel.idle_min_use = 0.4'
+
+[[key]]
+path = "workflow.kernel.parallel_reads"
+tier = "file"
+help = "Most read-only tool calls run at once"
+why = "Raise it to read faster on a strong machine, lower it to ease the load."
+example = 'kernel.parallel_reads = 4'
+
+[[key]]
+path = "workflow.kernel.evidence_blob_kib"
+tier = "file"
+help = "KiB of the end of a command's output kept in an evidence row"
+why = "Raise it to keep more of long output as proof, lower it to keep rows small."
+example = 'kernel.evidence_blob_kib = 128'
