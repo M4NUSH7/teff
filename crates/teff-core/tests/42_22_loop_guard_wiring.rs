@@ -79,6 +79,11 @@ async fn in_turn<P: Send + Sync + 'static, R: Send + 'static>(
     param: P,
 ) -> (R, Vec<Event>) {
     let env = Env::new();
+    // The built-in read tool reads these, so a repeated read succeeds and only the loop guard can stop it.
+    std::fs::create_dir_all(env.root.join("src")).unwrap();
+    for f in ["a".to_string(), "b".to_string()].into_iter().chain((1..=32).map(|i| format!("f{i}"))) {
+        std::fs::write(env.root.join(format!("src/{f}.rs")), "fn main() {}\n").unwrap();
+    }
     kit::configure(&env.home(), "auto", "", Some(workflow));
     let out = Arc::new(Mutex::new(None));
     let pipeline = Arc::new(Run { job, param, out: out.clone() });
