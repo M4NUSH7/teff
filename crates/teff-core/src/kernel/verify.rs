@@ -341,9 +341,9 @@ pub async fn run(t: &mut Turn<'_>, st: &mut KernelState, milestone: &Milestone, 
     if st.verify_round >= max && side.open.iter().any(|finding| finding.severity != Severity::Minor) {
         return VerifyOutcome::Pause { reason: PauseReason::VerifyRounds, open: side.open };
     }
-    st.next_verify_round();
     let project = teff_store::ProjectRef { id: String::new(), name: String::new(), root: root.clone(), is_git: true };
     let mut diff = String::new();
+    let mut listed: Option<Vec<String>> = None;
     if let Some(git) = Git::open(&root, &project) {
         diff = match git.diff_since(base).await {
             Ok(diff) => diff,
@@ -362,6 +362,7 @@ pub async fn run(t: &mut Turn<'_>, st: &mut KernelState, milestone: &Milestone, 
                 return VerifyOutcome::Pause { reason: PauseReason::Failure, open: std::mem::take(&mut side.open) };
             }
         };
+        listed = Some(changed.iter().map(|(_, path)| path.clone()).collect());
         for (status, path) in changed {
             let shown = diff.contains(&format!("+++ b/{path}"));
             if status != 'A' || shown || before.contains(&path) || path.starts_with(".teff/") {
@@ -372,12 +373,14 @@ pub async fn run(t: &mut Turn<'_>, st: &mut KernelState, milestone: &Milestone, 
             }
         }
     }
+    st.next_verify_round();
     let (fresh, hashes) = hunks_to_review(&diff, &side.hunks);
     if !side.hunks.is_empty() {
         let changed = hunk_files(&fresh);
-        let present = hunk_files(&hunks_to_review(&diff, &[]).0);
-        let (gone, keep): (Vec<Finding>, Vec<Finding>) =
-            side.open.drain(..).partition(|finding| changed.contains(&finding.file) || !present.contains(&finding.file));
+        let (gone, keep): (Vec<Finding>, Vec<Finding>) = side
+            .open
+            .drain(..)
+            .partition(|finding| changed.contains(&finding.file) || listed.as_ref().is_some_and(|paths| !paths.contains(&finding.file)));
         for finding in gone {
             let key = finding_key(&finding.file, &finding.claim);
             side.seen.retain(|seen| *seen != key);
