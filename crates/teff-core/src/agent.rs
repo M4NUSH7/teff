@@ -1084,6 +1084,9 @@ impl Agent {
     ) -> Failure {
         if matches!(e, ProviderError::RateLimited { .. } | ProviderError::QuotaExhausted { .. }) {
             self.shared.models.report(key, e);
+            for text in self.shared.models.take_notices() {
+                io.emit(Event::Text { kind: TextKind::Finding, text, done: true }).await;
+            }
             return Failure::Retry;
         }
         let code = match e {
