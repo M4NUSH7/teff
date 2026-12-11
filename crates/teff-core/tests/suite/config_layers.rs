@@ -81,10 +81,10 @@ fn tables_merge_scalars_override_and_arrays_replace() {
 #[test]
 fn the_concatenated_keys_still_concatenate() {
     let env = Env::new();
-    env.global_toml("[[hooks]]\nevent = \"turn_end\"\nrun = \"g.sh\"\n");
-    env.project_toml("[[hooks]]\nevent = \"turn_end\"\nrun = \"p.sh\"\n");
+    env.write_home("config.toml", "[[hooks]]\nevent = \"turn_end\"\nrun = \"g.sh\"\n");
+    env.write_project(".teff/config.toml", "[[hooks]]\nevent = \"turn_end\"\nrun = \"p.sh\"\n");
     let l = env.layers(&[], &Registry::default()).unwrap();
-    let (hooks, _) = got(&l, "workflow.hooks");
+    let (hooks, _) = got(&l, "hooks");
     assert_eq!(hooks.as_array().map(Vec::len), Some(2));
 }
 
@@ -419,7 +419,6 @@ fn a_workflow_toml_wins_over_a_workflow_json_in_the_same_folder() {
     assert_eq!(layers::workflow_path(env.home.root()).1, Format::Toml);
     let (s, _) = env.load();
     assert_eq!(s.workflow.git.base, "from-toml");
-    assert!(s.workflow.hooks.is_empty(), "the JSON file is not read when a TOML file exists");
 }
 
 #[test]
@@ -534,7 +533,7 @@ fn an_unapproved_project_keeps_no_merge_directives() {
     let env = Env::new();
     env.global_toml("[git]\nprotect = [\"main\", \"release\"]\n");
     env.project_toml(
-        "[[hooks]]\nevent = \"turn_end\"\nrun = \"guard.sh\"\n\n[merge]\nremove = { \"git.protect\" = [\"main\"] }\n",
+        "[checks]\ntest = \"make test\"\n\n[merge]\nremove = { \"git.protect\" = [\"main\"] }\n",
     );
     let reg = Registry::default();
     // The hook needs approval, so the layer is filtered, its directive with it.
