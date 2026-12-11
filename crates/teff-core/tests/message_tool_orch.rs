@@ -28,7 +28,7 @@ fn setup(home: &Path, timeout_s: u32) {
     std::fs::create_dir_all(home).unwrap();
     std::fs::write(
         home.join("config.toml"),
-        "[local]\n[plan]\nenforce=false\n[permissions]\nmode='manual'\nask=[]\nallow=['spawn(*)','read(*)','search(*)','echo(*)','message(*)']\n",
+        "[plan]\nenforce=false\n[permissions]\nmode='manual'\nask=[]\nallow=['spawn(*)','read(*)','search(*)','echo(*)','message(*)']\n",
     )
     .unwrap();
     std::fs::write(home.join("workflow.json"), json!({"agents": {"message_timeout_s": timeout_s}}).to_string()).unwrap();
@@ -194,7 +194,7 @@ fn direct(timeout_s: u32) -> Direct {
     std::fs::create_dir_all(&project).unwrap();
     let home = teff_core::testing::test_home(&project);
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(home.join("config.toml"), "[local]\n[plan]\nenforce=false\n").unwrap();
+    std::fs::write(home.join("config.toml"), "[plan]\nenforce=false\n").unwrap();
     let prepared = prepare_in(teff_store::TeffHome::at(&home), &project).unwrap();
     let cfg = AgentsCfg { message_timeout_s: timeout_s, ..AgentsCfg::default() };
     let mut settings = prepared.settings.clone();

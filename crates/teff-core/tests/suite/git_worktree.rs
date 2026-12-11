@@ -512,7 +512,7 @@ async fn a_unit_agents_tools_run_in_its_worktree() {
 
     let env = loop_common::Env::new();
     std::fs::create_dir_all(env.home()).unwrap();
-    std::fs::write(env.home().join("config.toml"), "[local]\n[plan]\nenforce=false\n[permissions]\nmode='manual'\nask=[]\nallow=['read(*)','where(*)']\n").unwrap();
+    std::fs::write(env.home().join("config.toml"), "[plan]\nenforce=false\n[permissions]\nmode='manual'\nask=[]\nallow=['read(*)','where(*)']\n").unwrap();
     let wt = env.tmp.path().join("unit-wt");
     std::fs::create_dir_all(wt.join("src")).unwrap();
 
@@ -575,8 +575,8 @@ async fn the_gate_review_runs_every_check_in_the_unit_worktree() {
 
     let env = loop_common::Env::new();
     std::fs::create_dir_all(env.home()).unwrap();
-    std::fs::write(env.home().join("config.toml"), "[local]
-judge='off'
+    std::fs::write(env.home().join("config.toml"), "[judge]
+mode='off'
 [plan]
 enforce=false
 [permissions]
@@ -834,7 +834,7 @@ async fn the_reviewer_of_a_unit_task_reads_the_unit_worktree() {
 
     let env = loop_common::Env::new();
     std::fs::create_dir_all(env.home()).unwrap();
-    std::fs::write(env.home().join("config.toml"), "[local]\n[plan]\nenforce=false\n[permissions]\nmode='manual'\nask=[]\nallow=['read(*)','where(*)']\n").unwrap();
+    std::fs::write(env.home().join("config.toml"), "[plan]\nenforce=false\n[permissions]\nmode='manual'\nask=[]\nallow=['read(*)','where(*)']\n").unwrap();
     let wt = env.tmp.path().join("unit-wt");
     std::fs::create_dir_all(wt.join("src")).unwrap();
 

@@ -50,8 +50,8 @@ impl Command for GateCommand {
             let arg = args.trim();
             let (word, rest) = arg.split_once(char::is_whitespace).unwrap_or((arg, ""));
             let (status, consent, redactions, patterns) = judge::snapshot(cx);
-            let local = &cx.settings().config.local;
-            let (band, _) = crate::judge_remote::unsure_band(local.judge_unsure_low, local.judge_unsure_high);
+            let judge = &cx.settings().config.judge;
+            let (band, _) = crate::judge_remote::unsure_band(judge.unsure_low, judge.unsure_high);
             let shown = match word {
                 "" | "stats" => {
                     let menu_wanted = word.is_empty();

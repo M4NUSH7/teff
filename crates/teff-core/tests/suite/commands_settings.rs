@@ -75,8 +75,8 @@ async fn the_screen_opens_with_a_search_box_a_title_line_and_its_keys() {
     );
     // an empty query lists the index order: the models category first, then by key
     let rows = keys_of(menu);
-    assert_eq!(rows[0], "local.judge");
-    assert_eq!(selected_of(menu).as_deref(), Some("local.judge"));
+    assert_eq!(rows[0], "judge.batch_timeout_ms");
+    assert_eq!(selected_of(menu).as_deref(), Some("judge.batch_timeout_ms"));
     // a default row is dim and says so
     let row = row_of(menu, "context.compact_at");
     assert!(row.dim);
@@ -112,16 +112,16 @@ async fn typing_narrows_and_ranks_and_a_keyword_finds_a_setting_its_title_lacks(
     let judge = search(&mut front, "judge").await;
     let menu = menu_event(&judge, "config").unwrap();
     let keys = keys_of(menu);
-    assert_eq!(keys[0], "local.judge");
+    assert_eq!(keys[0], "judge.batch_timeout_ms");
     assert!(keys.len() < all.len() && !keys.iter().any(|k| k == "context.compact_at"), "{keys:?}");
-    assert_eq!(selected_of(menu).as_deref(), Some("local.judge"), "the selection starts again");
+    assert_eq!(selected_of(menu).as_deref(), Some("judge.batch_timeout_ms"), "the selection starts again");
     assert_eq!(query_of(menu), "judge");
 
     // `reviewer`: the title word first, the judge rows through their keywords after it
     let reviewer = search(&mut front, "reviewer").await;
     let keys = keys_of(menu_event(&reviewer, "config").unwrap());
     let at = |k: &str| keys.iter().position(|x| x == k).unwrap_or_else(|| panic!("{k} not found: {keys:?}"));
-    assert!(at("workflow.effort.reviewer") < at("local.judge"), "{keys:?}");
+    assert!(at("workflow.effort.reviewer") < at("judge.mode"), "{keys:?}");
 
     // `bash` is no word of the title `Shell output limit`
     let bash = search(&mut front, "bash").await;
@@ -164,7 +164,7 @@ async fn tab_keeps_the_changed_rows_only_and_tab_again_lists_everything() {
     let all = keys_of(menu_event(&opened, "config").unwrap());
     menu_action(&mut front, "config", Some("context.compact_at"), "enter", Some("0.5")).await;
 
-    let changed = menu_action(&mut front, "config", Some("local.judge"), "tab", None).await;
+    let changed = menu_action(&mut front, "config", Some("judge.mode"), "tab", None).await;
     let menu = menu_event(&changed, "config").unwrap();
     assert_eq!(title_of(menu), "Settings  [all]  changed only: on");
     let keys = keys_of(menu);
@@ -188,7 +188,7 @@ async fn left_and_right_move_the_category_and_the_query_stays() {
     start(&mut front).await;
     command(&mut front, "config", "").await;
 
-    let right = menu_action(&mut front, "config", Some("local.judge"), "right", None).await;
+    let right = menu_action(&mut front, "config", Some("judge.mode"), "right", None).await;
     let menu = menu_event(&right, "config").unwrap();
     assert_eq!(title_of(menu), "Settings  [models]  changed only: off");
     let keys = keys_of(menu);

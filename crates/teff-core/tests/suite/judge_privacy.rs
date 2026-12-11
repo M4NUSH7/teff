@@ -77,7 +77,7 @@ async fn bad_pattern_install_warns_once_skips_remote_and_asks_no_judge() {
     let home = temp.path().join("home");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(home.join("config.toml"), "[local]\njudge='remote'\njudge_remote_ok=true\njudge_redact=['(']\n[providers.mock]\nbase_url='https://mock.invalid/v1'\nformat='chat_completions'\n").unwrap();
+    std::fs::write(home.join("config.toml"), "[judge]\nmode='remote'\nconsent.google=true\nconsent.jev=true\nredact=['(']\n[providers.mock]\nbase_url='https://mock.invalid/v1'\nformat='chat_completions'\n").unwrap();
     std::fs::write(
         home.join("workflow.json"),
         r#"{"roles":{"judge":["mock/judge-model"]}}"#,
@@ -127,7 +127,7 @@ async fn bad_pattern_install_warns_once_skips_remote_and_asks_no_judge() {
     assert_eq!(
         warnings,
         [
-            "judge: invalid local.judge_redact pattern 1: invalid Rust regex syntax; remote judge off"
+            "judge: invalid judge.redact pattern 1: invalid Rust regex syntax; remote judge off"
         ]
     );
 }
@@ -139,7 +139,7 @@ async fn bad_pattern_install_keeps_a_judge_that_is_off_off() {
     let home = temp.path().join("home");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(home.join("config.toml"), "[local]\njudge='off'\njudge_redact=['(']\n").unwrap();
+    std::fs::write(home.join("config.toml"), "[judge]\nmode='off'\nredact=['(']\n").unwrap();
     let prepared = teff_core::session::prepare_in(TeffHome::at(&home), &root).unwrap();
     let db = Arc::new(Db::open(&prepared.folder.join("teff.db")).unwrap());
     db.write(|tx| {
@@ -161,7 +161,7 @@ async fn bad_pattern_install_keeps_a_judge_that_is_off_off() {
         .unwrap();
     assert_eq!(
         warnings,
-        ["judge: invalid local.judge_redact pattern 1: invalid Rust regex syntax; remote judge off"]
+        ["judge: invalid judge.redact pattern 1: invalid Rust regex syntax; remote judge off"]
     );
 }
 
@@ -262,7 +262,7 @@ async fn consent_revocation_changes_new_calls_and_preserves_history() {
     std::fs::create_dir_all(home.root()).unwrap();
     // An explicit judge list keeps `judge_source::install` from starting a probe of its own.
     let mock = "[providers.mock]\nbase_url='https://mock.invalid/v1'\nformat='chat_completions'\n";
-    std::fs::write(home.config_toml(), format!("[local]\njudge_remote_ok=true\n{mock}")).unwrap();
+    std::fs::write(home.config_toml(), format!("[judge]\nconsent.google=true\nconsent.jev=true\n{mock}")).unwrap();
     std::fs::write(
         home.root().join("workflow.json"),
         r#"{"roles":{"judge":["mock/judge-model"]}}"#,
@@ -289,11 +289,11 @@ async fn consent_revocation_changes_new_calls_and_preserves_history() {
         &[question()],
     );
     for setting in [
-        "judge_remote_ok=false",
-        "judge_remote_ok=false\njudge='remote'",
-        "judge_remote_ok=true\njudge='off'",
+        "consent.google=false\nconsent.jev=false",
+        "consent.google=false\nconsent.jev=false\nmode='remote'",
+        "consent.google=true\nconsent.jev=true\nmode='off'",
     ] {
-        std::fs::write(home.config_toml(), format!("[local]\n{setting}\n{mock}")).unwrap();
+        std::fs::write(home.config_toml(), format!("[judge]\n{setting}\n{mock}")).unwrap();
         gate.refresh();
         assert!(!ask.judge_status().leaves_machine);
         ask.ask(

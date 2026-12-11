@@ -13,9 +13,9 @@ format = "chat_completions"
 key_env = "EXAMPLE_API_KEY"
 window = "5h"
 
-[local]
-judge = "remote"
-judge_timeout_ms = 3000
+[judge]
+mode = "remote"
+timeout_ms = 3000
 
 [permissions]
 deny = ["shell(rm -rf *)"]

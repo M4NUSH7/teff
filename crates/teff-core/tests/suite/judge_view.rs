@@ -15,19 +15,19 @@ fn status(mode: JudgeMode) -> JudgeStatus {
 }
 
 #[test]
-fn overview_and_section_goldens_cover_remote_laya_and_off() {
+fn overview_and_section_goldens_cover_remote_scripted_and_off() {
     let live = [(Use::NeedsPlan, TierCount { remote: 10, laya: 2, fallback: 0, remote_unknown: 2, laya_unknown: 1 })];
     let stored = [StoredTier { use_no: 1, judge: "remote".into(), questions: 4, unknown: 1 }];
     let remote = status(JudgeMode::Auto);
     assert_eq!(destination(&remote).as_deref(), Some("mock/judge-model"));
-    assert_eq!(overview_line(&remote, true), "judge   auto: remote mock/judge-model then laya   cards leave this machine");
+    assert_eq!(overview_line(&remote, true), "judge   auto: remote mock/judge-model   cards leave this machine");
     assert_eq!(section_with_patterns(&remote, &live, &stored, 14, true, 2), [
         "judge  mode auto   consent yes   redact: 2 user patterns, 14 redactions this session",
-        "tiers  remote mock/judge-model (cards leave this machine)  then laya (local)  then use fallback",
-        "this session", "use  questions  remote  laya  fallback  remote unknown  laya unknown",
-        "1    12         10      2     0         20%             50%",
-        "last 7 days", "use  questions  remote  laya  fallback  remote unknown  laya unknown",
-        "1    4          4       0     0         25%             -",
+        "tiers  remote mock/judge-model (cards leave this machine)  then use fallback",
+        "this session", "use  questions  remote  scripted  fallback  remote unknown  scripted unknown",
+        "1    12         10      2         0         20%             50%",
+        "last 7 days", "use  questions  remote  scripted  fallback  remote unknown  scripted unknown",
+        "1    4          4       0         0         25%             -",
     ]);
     {
         let (mode, overview, tiers) = (JudgeMode::Off, "judge   no judge: rules and fallbacks   nothing leaves this machine", "tiers  no judge: rules and fallbacks; nothing leaves this machine");
@@ -37,14 +37,14 @@ fn overview_and_section_goldens_cover_remote_laya_and_off() {
         assert_eq!(section(&state, &[], &[], 0, false), vec![
             format!("judge  mode {}   consent no   redact: 0 user patterns, 0 redactions this session", mode.as_str()),
             tiers.into(), "this session".into(),
-            "use  questions  remote  laya  fallback  remote unknown  laya unknown".into(),
+            "use  questions  remote  scripted  fallback  remote unknown  scripted unknown".into(),
             "  no questions".into(), "last 7 days".into(),
-            "use  questions  remote  laya  fallback  remote unknown  laya unknown".into(),
+            "use  questions  remote  scripted  fallback  remote unknown  scripted unknown".into(),
             "  no questions".into(),
         ]);
     }
     let rows = section(&remote, &[(Use::Scope, TierCount { fallback: 1, ..Default::default() })], &[], 0, true);
-    assert_eq!(rows[4], "3    1          0       0     1         -               -");
+    assert_eq!(rows[4], "3    1          0       0         1         -               -");
     assert!(!overview_line(&remote, false).contains("cards leave"));
 }
 
