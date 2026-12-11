@@ -23,6 +23,7 @@ mod log;
 mod matcher;
 mod roles;
 mod tool;
+pub mod triggers;
 
 pub use commands::{SKILLS_COMMAND, SKILLS_MENU, SkillCommand, SkillsCommand};
 pub use index::{INDEX_HEADER, IndexPart};
@@ -85,6 +86,10 @@ pub struct Skill {
     /// SHA-256 of `SKILL.md`, hex.
     pub hash: String,
     pub scope: Scope,
+    /// Globs of the files whose use loads the skill at the next turn start; empty when the key is absent.
+    pub paths: Vec<String>,
+    /// Stage names whose start loads the skill at the next turn start; empty when the key is absent.
+    pub stages: Vec<String>,
 }
 
 impl Skill {
@@ -397,6 +402,8 @@ fn parse(dir: &Path, text: &str, raw: &[u8], scope: Scope, hash: impl FnOnce(&[u
         body,
         hash: hash(raw),
         scope,
+        paths: Vec::new(),
+        stages: Vec::new(),
     })
 }
 
