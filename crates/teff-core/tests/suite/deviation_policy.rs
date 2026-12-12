@@ -209,10 +209,10 @@ async fn warn_lets_a_reason_less_deviation_proceed_and_marks_its_row() {
 }
 
 #[tokio::test]
-async fn the_global_policy_applies_when_the_contract_carries_none() {
+async fn the_orchestrator_policy_applies_when_the_contract_carries_none() {
     let mut k = kit(0);
     let mut settings = (*k.settings).clone();
-    settings.workflow.deviation = policy(Enforce::Block, OnUnapproved::Refuse, 3);
+    settings.workflow.agent_defs.insert("orchestrator".into(), json!({"deviation": {"require_reason": "block"}}));
     k.settings = Arc::new(settings);
     k.gate = Arc::new(DeviationGate::new(
         Arc::new(Asker::new(Arc::new(|s: &str| s.split_whitespace().count()), None)),
@@ -256,11 +256,10 @@ async fn stop_after_n_unapproved_deviations_sets_a_stop_verdict_and_posts_a_noti
 }
 
 #[tokio::test]
-async fn the_main_agent_policy_is_the_orchestrator_entry_over_the_global_one() {
+async fn the_main_agent_policy_is_the_orchestrator_entry_over_the_built_in_one() {
     let k = kit(0);
     let mut s = (*k.settings).clone();
-    s.workflow.deviation = policy(Enforce::Warn, OnUnapproved::Refuse, 3);
-    assert_eq!(teff_core::contract::main_policy(&s), policy(Enforce::Warn, OnUnapproved::Refuse, 3), "no entry, the global policy");
+    assert_eq!(teff_core::contract::main_policy(&s), DeviationPolicy::default(), "no entry, the built-in policy");
     s.workflow.agent_defs.insert("orchestrator".into(), json!({"deviation": {"on_unapproved": "stop", "stop_after": 1, "main_contract": true}}));
     let got = teff_core::contract::main_policy(&s);
     assert_eq!(got, DeviationPolicy { require_reason: Enforce::Warn, on_unapproved: OnUnapproved::Stop, stop_after: 1, main_contract: true });
@@ -653,21 +652,21 @@ fn the_strict_preset_requires_a_reason_and_kills_at_the_first_unapproved_deviati
     let env = config_common::Env::new();
     env.project_toml("preset = \"strict\"\n");
     let (settings, _) = env.try_load_session(&[]).unwrap();
-    assert_eq!(settings.workflow.deviation, policy(Enforce::Block, OnUnapproved::Kill, 1));
+    assert_eq!(teff_core::contract::main_policy(&settings), policy(Enforce::Block, OnUnapproved::Kill, 1));
     for name in ["standard", "solo", "none"] {
         env.project_toml(&format!("preset = \"{name}\"\n"));
         let (settings, _) = env.try_load_session(&[]).unwrap();
-        assert_eq!(settings.workflow.deviation, DeviationPolicy::default(), "{name}");
+        assert_eq!(teff_core::contract::main_policy(&settings), DeviationPolicy::default(), "{name}");
     }
 }
 
 #[test]
 fn the_deviation_table_reads_from_workflow_toml_and_per_agent_values_stay_separate() {
     let env = config_common::Env::new();
-    env.project_toml("[deviation]\nrequire_reason = \"block\"\non_unapproved = \"stop\"\nstop_after = 5\nmain_contract = true\n");
+    env.project_toml("[agents.orchestrator.deviation]\nrequire_reason = \"block\"\non_unapproved = \"stop\"\nstop_after = 5\nmain_contract = true\n");
     let (settings, _) = env.try_load_session(&[]).unwrap();
     assert_eq!(
-        settings.workflow.deviation,
+        teff_core::contract::main_policy(&settings),
         DeviationPolicy { require_reason: Enforce::Block, on_unapproved: OnUnapproved::Stop, stop_after: 5, main_contract: true }
     );
 }

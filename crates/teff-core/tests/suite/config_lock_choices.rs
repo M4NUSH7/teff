@@ -1,4 +1,4 @@
-//! Ordered choice locks (25/04): judge.mode, workflow.deviation.on_unapproved and workflow.git.sign_commits.
+//! Ordered choice locks (25/04): judge.mode and workflow.git.sign_commits.
 
 use crate::config_common;
 
@@ -32,15 +32,6 @@ fn judge() -> Case {
             env.global_toml(&declare("judge.mode"))
         },
         project: |env, v| env.write_project(".teff/config.toml", &format!("[judge]\nmode = \"{v}\"\n")),
-    }
-}
-
-fn on_unapproved() -> Case {
-    Case {
-        entry: "deviation.on_unapproved",
-        locked: "stop",
-        global: |env, v| env.global_toml(&format!("{}\n[deviation]\non_unapproved = \"{v}\"\n", declare("deviation.on_unapproved"))),
-        project: |env, v| env.project_toml(&format!("[deviation]\non_unapproved = \"{v}\"\n")),
     }
 }
 
@@ -102,17 +93,6 @@ fn a_judge_lock_of_off_refuses_every_other_mode() {
 }
 
 #[test]
-fn an_unapproved_action_lock_refuses_a_looser_action_and_accepts_the_same_or_stricter() {
-    let case = on_unapproved();
-    for value in ["stop", "kill"] {
-        loads(&case, value);
-    }
-    let env = Env::new();
-    let (_, msg) = refused(&env, &case, "refuse");
-    assert!(msg.contains("workflow.deviation.on_unapproved") && msg.contains("is looser than"), "{msg}");
-}
-
-#[test]
 fn a_signing_lock_refuses_unsigned_commits_and_accepts_signing() {
     let case = sign_commits();
     loads(&case, "true");
@@ -124,22 +104,21 @@ fn a_signing_lock_refuses_unsigned_commits_and_accepts_signing() {
 #[test]
 fn a_value_outside_the_order_is_refused() {
     // The choice check names an unlisted value before the lock check can compare it.
-    for case in [judge(), on_unapproved()] {
-        let env = Env::new();
-        (case.global)(&env, case.locked);
-        (case.project)(&env, "sideways");
-        let error = env.layers(&[], &Registry::builtin()).expect_err("an unknown value is refused");
-        assert!(error.to_string().contains("sideways"), "{error}");
-    }
+    let case = judge();
+    let env = Env::new();
+    (case.global)(&env, case.locked);
+    (case.project)(&env, "sideways");
+    let error = env.layers(&[], &Registry::builtin()).expect_err("an unknown value is refused");
+    assert!(error.to_string().contains("sideways"), "{error}");
 }
 
 #[test]
 fn a_session_value_looser_than_the_lock_is_refused_too() {
     let env = Env::new();
-    let case = on_unapproved();
+    let case = judge();
     (case.global)(&env, case.locked);
-    let error = env.layers(&[("workflow.deviation.on_unapproved", "refuse")], &Registry::builtin()).unwrap_err();
+    let error = env.layers(&[("judge.mode", "remote")], &Registry::builtin()).unwrap_err();
     let ConfigError::At { msg, .. } = error else { panic!("no position") };
     assert!(msg.contains("locked in"), "{msg}");
-    assert!(env.layers(&[("workflow.deviation.on_unapproved", "kill")], &Registry::builtin()).is_ok());
+    assert!(env.layers(&[("judge.mode", "off")], &Registry::builtin()).is_ok());
 }

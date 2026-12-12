@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::confirm::{self, Scope};
 use super::menu::{applied, complain, menu_key, menu_row, open_menu, say};
-use super::settings_decisions::{self, Toggle};
+use super::settings_decisions::{self, Purpose, SourceAsk, Toggle};
 use super::settings_index;
 use super::settings_units;
 use crate::config::layers::{self, Format};
@@ -116,15 +116,31 @@ pub fn act(act: &MenuAct, cx: &mut CommandCx<'_>, home: &TeffHome, launch: &Path
     if act.key != "enter" {
         return Next::Stay;
     }
+    if let Some(asked) = act.row.as_deref().and_then(|row| row.strip_prefix("consent:")) {
+        if let Some(text) = act.input.as_deref() {
+            reply(cx, home, launch, asked, text.trim() == "yes", target.unwrap_or(Target::Global));
+        }
+        return Next::Stay;
+    }
     let Some(control) = controls().into_iter().find(|c| Some(c.id) == act.row.as_deref()) else {
         return Next::Stay;
     };
     let target = target.unwrap_or(Target::Global);
     let input = act.input.as_deref().map(str::trim);
     match (control.id, input) {
-        ("decisions", _) => decide(cx, home, launch, target),
+        // a consent question replaces the view until it is answered or closed
+        ("decisions", _) => {
+            if decide(cx, home, launch, target) {
+                return Next::Stay;
+            }
+        }
         ("effort", Some(level)) => set_effort(cx, home, control.keys, level, target),
         ("source", Some(_)) if !both_sources(cx) => say(cx, ONE_SOURCE),
+        ("source", Some(name)) => {
+            if choose_source(cx, home, name, target) {
+                return Next::Stay;
+            }
+        }
         (_, Some(text)) => {
             if let Some(key) = control.keys.first() {
                 put(cx, home, key, text, target);
@@ -157,7 +173,10 @@ fn face(cx: &CommandCx<'_>, home: &TeffHome, c: &Control, leaves: &[Leaf]) -> (S
             let words = COMMIT_WORDS.map(|(_, shown)| shown);
             (word.clone(), Some(prompt(c.title, word, &words)), None)
         }
-        "decisions" => (text_of(key, value_of(leaves, key)), None, None),
+        "decisions" => {
+            let note = format!("{}; {}", help(c), settings_decisions::agreed_line(cx));
+            (text_of(key, value_of(leaves, key)), None, Some(note))
+        }
         "source" if !both_sources(cx) => (source_in_use(cx), None, Some(ONE_SOURCE.to_string())),
         _ => {
             let value = match c.id {
@@ -260,19 +279,119 @@ fn file_preset(dir: &Path) -> Option<String> {
     }
 }
 
-/// Enter on the decisions row: writes what the switch answers, or says its line.
-fn decide(cx: &mut CommandCx<'_>, home: &TeffHome, launch: &Path, target: Target) {
+/// Enter on the decisions row: writes what the switch answers, or says its line; true when it asked for consent.
+fn decide(cx: &mut CommandCx<'_>, home: &TeffHome, launch: &Path, target: Target) -> bool {
     let current = match config::load_with_sources(home, cx.project(), cx.library(), launch) {
         Ok((settings, sources)) => {
             let leaves = config::leaves(&settings, &sources);
             text_of("judge.mode", value_of(&leaves, "judge.mode"))
         }
-        Err(e) => return complain(cx, &format!("cannot read the settings: {e}")),
+        Err(e) => {
+            complain(cx, &format!("cannot read the settings: {e}"));
+            return false;
+        }
     };
     match settings_decisions::toggle(cx, &current) {
         Toggle::Set(value) => put(cx, home, "judge.mode", &value, target),
         Toggle::Unchanged(line) => say(cx, &line),
-        Toggle::Ask(_) => say(cx, "turning decisions on needs your consent; nothing was changed"),
+        Toggle::Ask(asks) => {
+            if let Some(first) = asks.first() {
+                question(cx, Purpose::Mode, first);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn source_named(name: &str) -> Option<Source> {
+    [Source::Google, Source::Jev].into_iter().find(|s| s.as_str() == name)
+}
+
+/// A new `judge.source`: one without consent is asked first; true when it asked.
+fn choose_source(cx: &mut CommandCx<'_>, home: &TeffHome, name: &str, target: Target) -> bool {
+    let Some(source) = source_named(name) else {
+        put(cx, home, "judge.source", name, target);
+        return false;
+    };
+    match settings_decisions::pick_source(cx, source) {
+        Toggle::Set(value) => put(cx, home, "judge.source", &value, target),
+        Toggle::Unchanged(line) => say(cx, &line),
+        Toggle::Ask(asks) => {
+            if let Some(first) = asks.first() {
+                question(cx, Purpose::Source(source), first);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Shows one consent question: the whole text, then a row answered yes or no, `no` first.
+fn question(cx: &CommandCx<'_>, purpose: Purpose, ask: &SourceAsk) {
+    say(cx, &ask.text);
+    let scope = match purpose {
+        Purpose::Mode => "mode",
+        Purpose::Source(_) => "source",
+    };
+    let id = format!("consent:{scope}:{}", ask.source.as_str());
+    let mut row = menu_row(&id, vec![ask.source.vendor().to_string(), "no".to_string(), ask.text.clone()]);
+    row.prompt = Some(prompt(ask.text.lines().next_back().unwrap_or_default(), "no".to_string(), &["no", "yes"]));
+    open_menu(
+        cx,
+        "config",
+        Menu {
+            menu: FIRST_MENU.into(),
+            title: "Consent for decisions".into(),
+            columns: vec!["source".into(), "answer".into(), "about".into()],
+            rows: vec![row],
+            keys: vec![menu_key("enter", "answer"), menu_key("esc", "close")],
+            selected: Some(id),
+            ..Menu::default()
+        },
+    );
+}
+
+/// The yes or no on a consent row `<scope>:<source>`: stores it, writes what follows, and asks about the next source.
+fn reply(cx: &mut CommandCx<'_>, home: &TeffHome, launch: &Path, asked: &str, yes: bool, target: Target) {
+    let Some((scope, source)) = asked.split_once(':').and_then(|(scope, name)| Some((scope, source_named(name)?))) else {
+        return;
+    };
+    let (purpose, control, key) = if scope == "source" {
+        (Purpose::Source(source), "source", "judge.source")
+    } else {
+        (Purpose::Mode, "decisions", "judge.mode")
+    };
+    let toggled = match purpose {
+        Purpose::Mode => settings_decisions::toggle(cx, "off"),
+        Purpose::Source(wanted) => settings_decisions::pick_source(cx, wanted),
+    };
+    let asks = match toggled {
+        Toggle::Ask(asks) => asks,
+        Toggle::Set(value) => {
+            put(cx, home, key, &value, target);
+            return open(cx, home, launch, Some(control));
+        }
+        Toggle::Unchanged(line) => {
+            say(cx, &line);
+            return open(cx, home, launch, Some(control));
+        }
+    };
+    let Some(ask) = asks.iter().find(|a| a.source == source) else {
+        return open(cx, home, launch, Some(control));
+    };
+    let agreed: &[Source] = if yes { &[source] } else { &[] };
+    // the switch asks Google first, then Jev
+    let next = asks.iter().find(|a| purpose == Purpose::Mode && source == Source::Google && a.source == Source::Jev);
+    match settings_decisions::answer(cx, purpose, std::slice::from_ref(ask), agreed) {
+        Toggle::Set(value) => put(cx, home, key, &value, target),
+        // a refusal is not final while a source is still to be asked
+        Toggle::Unchanged(line) if next.is_none() || line != settings_decisions::STAYS_OFF => say(cx, &line),
+        _ => {}
+    }
+    match next {
+        Some(ask) => question(cx, purpose, ask),
+        None => open(cx, home, launch, Some(control)),
     }
 }
 

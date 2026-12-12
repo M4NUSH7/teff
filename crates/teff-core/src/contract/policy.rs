@@ -60,10 +60,10 @@ impl DeviationOverride {
     }
 }
 
-/// The policy of the main agent: `[agents.orchestrator].deviation` over the global `[deviation]`.
+/// The policy of the main agent, and what every other agent starts from: the built-in one with `[agents.orchestrator].deviation`.
 pub fn main_policy(settings: &crate::config::Settings) -> DeviationPolicy {
     let over = crate::agents::resolve("orchestrator", settings).ok().and_then(|e| e.deviation);
-    settings.workflow.deviation.resolved(over.as_ref())
+    DeviationPolicy::default().resolved(over.as_ref())
 }
 
 /// Shortest reason, in characters, that `require_reason` accepts.

@@ -84,7 +84,7 @@ risk_patterns = ["**/auth/**", "**/crypto/**", "**/migrations/**", "**/*.env*"]
 "#;
 
 /// Plan section 6 with empty role lists (ADR 0001). `checks` and `mcp` are per project and
-/// start empty; `subagents` is left out so `config.toml` sets the cap until a workflow does.
+/// start empty.
 pub const DEFAULT_WORKFLOW_JSON: &str = r#"{
   "version": 1,
   "roles": {
@@ -134,8 +134,7 @@ pub const DEFAULT_WORKFLOW_JSON: &str = r#"{
     "audit": true,
     "digest_max": 5
   },
-  "output_style": "efficient",
-  "budget": { "session_usd": 5.0, "on_limit": "pause", "unpriced": "warn" },
+  "budget": { "session_usd": 5.0, "unpriced": "warn" },
   "mcp": {}
 }
 "#;
