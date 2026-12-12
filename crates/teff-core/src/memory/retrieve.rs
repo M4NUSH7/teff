@@ -9,6 +9,7 @@ use teff_gate::ask::{Asker, Use};
 use teff_gate::card::{CardBuilder, Counter};
 use teff_gate::protocol::{Decoded, Kind, Question};
 
+use super::ask::AskPipeline;
 use super::keywords::{has_short_word, keywords_with};
 use super::recall::{Filters, Query, RecallIndex};
 use super::store::{MemoryStore, Trust, VerifyState};
@@ -76,6 +77,11 @@ impl Retrieval {
     pub fn with_harness(mut self, harness: crate::config::HarnessCell) -> Self {
         self.harness = harness;
         self
+    }
+
+    /// The pipeline the section is asked of; without one the section is empty.
+    pub fn with_pipeline(self, _pipeline: Arc<dyn AskPipeline>) -> Self {
+        unimplemented!("47-12: with_pipeline")
     }
 
     pub fn with_unfiltered_max(mut self, max: usize) -> Self {
