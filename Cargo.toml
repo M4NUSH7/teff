@@ -80,7 +80,7 @@ arboard = { version = "=3.7.0", default-features = false, features = ["image-dat
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 
 # MCP, token counting
-rmcp = { version = "3.5", features = ["client", "transport-child-process", "transport-async-rw", "transport-streamable-http-client-reqwest", "reqwest"] }
+rmcp = { version = "3.12", features = ["client", "transport-child-process", "transport-async-rw", "transport-streamable-http-client-reqwest", "reqwest"] }
 tiktoken-rs = "0.12"
 
 # Windows process control

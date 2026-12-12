@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
+// [SOT:mcp:rmcp-3-12] the MCP client seam: rmcp 3.12.1, default client capabilities (no Tasks extension)
 use rmcp::model::Tool as ListedTool;
 use rmcp::service::{ClientInitializeError, RunningService};
 use rmcp::transport::StreamableHttpClientTransport;
