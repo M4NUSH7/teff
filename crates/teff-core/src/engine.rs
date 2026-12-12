@@ -905,6 +905,19 @@ impl EngineBuilder {
             mode: Mutex::new(PermissionMode::Manual),
         });
         shared.store_mode(shared.permissions.initial_mode());
+        // The bus is held weakly: the store sits in the slots of the engine that owns the bus.
+        if let Some(store) = shared.get::<crate::memory::MemoryStore>()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let bus = Arc::downgrade(&shared.hooks);
+            store.set_notifier(Arc::new(move |w: crate::memory::MemoryWritten| {
+                let Some(bus) = bus.upgrade() else { return };
+                let event = HookEvent::MemoryWrite { session: SessionId(w.session.unwrap_or_default()), id: w.id, kind: w.kind };
+                runtime.spawn(async move {
+                    bus.fire(&event).await;
+                });
+            }));
+        }
         Ok(Built {
             shared,
             pipeline: self.pipeline.unwrap_or_else(|| Arc::new(DirectPipeline)),

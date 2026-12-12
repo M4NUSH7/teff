@@ -17,10 +17,12 @@ use crate::session::Prepared;
 mod agents_cmd;
 pub mod brief;
 pub mod display;
+pub mod hook_agent;
 pub mod leases;
 mod manager;
 pub mod returns;
 mod runner;
+pub mod slash;
 mod spawn_tool;
 
 pub use agents_cmd::AgentsCommand;
@@ -291,7 +293,9 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared) {
     b.hook(Arc::new(ManagerHook(manager.clone())));
     if let Some(registry) = b.get::<Registry>() {
         registry.register(Arc::new(AgentsCommand::new(manager.clone(), p.home.root().to_path_buf(), p.project.root.clone())));
+        slash::register(&registry, &p.settings, &manager);
         b.commands(Arc::new(BindCommands { inner: registry, manager: manager.clone() }));
     }
     b.put(manager);
+    hook_agent::register(b, p);
 }
