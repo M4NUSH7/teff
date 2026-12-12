@@ -198,7 +198,7 @@ impl Run<'_, '_, '_> {
     }
 
     async fn status(&self, stage: Stage, id: Option<&str>) {
-        stage_effort::apply(&self.t, stage);
+        stage_effort::apply(self.t, stage);
         let target = match id {
             Some(id) => format!("{} {id}", stage.as_str()),
             None => stage.as_str().to_string(),
