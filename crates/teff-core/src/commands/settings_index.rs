@@ -67,7 +67,6 @@ pub const HAND: &[(&str, &str, &str)] = &[
     ("harness.prompt.memory", "Prompt: memories", "prompt memory memories retrieved notes"),
     ("harness.prompt.turn_state", "Prompt: turn state", "prompt turn state clock agents time"),
     ("general.output_style", "Output style", "style terse verbose efficient descriptive replies length"),
-    ("workflow.output_style", "Workflow output style", "style terse verbose efficient descriptive replies"),
     ("general.update_check", "Update check", "update upgrade version release check startup"),
     ("general.clear_on_start", "Clear screen at start", "clear screen start launch history scrollback"),
     ("general.clear_scrollback", "Clear scrollback at start", "clear scrollback history launch erase terminal"),
@@ -121,7 +120,7 @@ pub fn category_of(key: &str) -> &'static str {
         "models"
     } else if head == "harness" {
         "harness"
-    } else if key.starts_with("workflow.cache.") || head == "cache" {
+    } else if head == "cache" {
         "cache"
     } else if head == "hooks" {
         "hooks"

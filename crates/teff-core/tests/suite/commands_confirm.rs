@@ -104,13 +104,13 @@ async fn cache_set_clear_and_not_set_are_sentences_without_a_path() {
     command(&mut front, "cache", "").await;
 
     let set = customize(&mut front, "worker", "project", "ttl", "1h").await;
-    assert_eq!(said(&set), ["Set Worker caching ttl to 1h (saved to project)"]);
+    assert_eq!(said(&set), ["Set Default caching ttl to 1h (saved to project)"]);
     let cleared = inherit(&mut front, "worker", "project").await;
-    assert_eq!(said(&cleared), ["Cleared Worker caching (saved to project)"]);
+    assert_eq!(said(&cleared), ["Cleared Default caching (saved to project)"]);
     let again = inherit(&mut front, "worker", "project").await;
-    assert_eq!(said(&again), ["Worker caching is not set in the project file"]);
+    assert_eq!(said(&again), ["Default caching is not set in the project file"]);
     let user = inherit(&mut front, "worker", "global").await;
-    assert_eq!(said(&user), ["Worker caching is not set in the user file"]);
+    assert_eq!(said(&user), ["Default caching is not set in the user file"]);
     for events in [&set, &cleared, &again, &user] {
         clean(&said(events));
     }

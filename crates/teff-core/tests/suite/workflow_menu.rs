@@ -59,8 +59,8 @@ async fn the_menu_has_one_row_per_workflow_key_and_edits_a_scalar_into_the_proje
     let keys: Vec<String> = menu_rows(menu).into_iter().map(|r| r.0).collect();
     for want in [
         "workflow.roles.worker", "workflow.roles.default", "workflow.effort.worker", "workflow.routing.worker_min_confidence",
-        "workflow.gate.pass", "workflow.subagents.max", "workflow.review.when", "workflow.checks.typecheck",
-        "workflow.git.push", "workflow.output_style", "workflow.budget.session_usd", "workflow.mcp",
+        "workflow.gate.pass", "workflow.review.when", "workflow.checks.typecheck",
+        "workflow.git.push", "workflow.budget.session_usd", "workflow.mcp",
     ] {
         assert!(keys.iter().any(|k| k == want), "{want} in {keys:?}");
     }

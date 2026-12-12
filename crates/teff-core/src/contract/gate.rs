@@ -259,9 +259,9 @@ impl DeviationGate {
         outcome
     }
 
-    /// The policy in force for the agent: its contract's, else the global `[deviation]`.
+    /// The policy in force for the agent: its contract's, else the orchestrator's.
     fn policy(&self, c: &Contract) -> DeviationPolicy {
-        c.deviation.unwrap_or(self.settings.workflow.deviation)
+        c.deviation.unwrap_or_else(|| super::main_policy(&self.settings))
     }
 
     /// The reason rule, then the steps; any refusal counts as unapproved and may stop or kill the agent.

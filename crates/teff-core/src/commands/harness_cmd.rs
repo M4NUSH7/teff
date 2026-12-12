@@ -366,11 +366,11 @@ mod tests {
 
     #[test]
     fn an_order_lock_at_a_middle_rank_refuses_looser_and_accepts_stricter() {
-        let key = "workflow.deviation.on_unapproved";
-        let (locked, text) = (Value::from("stop"), |v: &str| Value::from(v));
-        assert!(loosens(key, &locked, &text("refuse")), "refuse is looser than stop");
-        assert!(!loosens(key, &locked, &text("kill")), "kill is stricter than stop");
-        assert!(!loosens(key, &locked, &text("stop")), "the same value loosens nothing");
+        let key = "judge.mode";
+        let (locked, text) = (Value::from("auto"), |v: &str| Value::from(v));
+        assert!(loosens(key, &locked, &text("remote")), "remote is looser than auto");
+        assert!(!loosens(key, &locked, &text("off")), "off is stricter than auto");
+        assert!(!loosens(key, &locked, &text("auto")), "the same value loosens nothing");
         assert!(loosens(key, &locked, &text("sideways")), "an unlisted value cannot be compared and is refused");
     }
 }

@@ -16,6 +16,15 @@ pub enum Sub {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Move removed keys of workflow.toml and config.toml to their replacements
+    Upgrade {
+        /// Upgrade the global files instead of the project's
+        #[arg(long)]
+        global: bool,
+        /// Print what would change without writing it
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Print every known key with its kind, default and file
     Schema {
         /// Print a Markdown table
@@ -29,6 +38,7 @@ pub fn run(key: Option<&str>, value: Option<&str>, project: bool, origin: bool, 
     let result = match sub {
         Some(Sub::Schema { md }) => return super::config_schema::run(md),
         Some(Sub::Migrate { global, dry_run }) => migrate(global, dry_run),
+        Some(Sub::Upgrade { global, dry_run }) => super::config_upgrade::run(global, dry_run),
         None => run_inner(key, value, project, origin),
     };
     match result {
@@ -40,7 +50,7 @@ pub fn run(key: Option<&str>, value: Option<&str>, project: bool, origin: bool, 
     }
 }
 
-fn launch_dir() -> Result<std::path::PathBuf, ConfigError> {
+pub(super) fn launch_dir() -> Result<std::path::PathBuf, ConfigError> {
     std::env::current_dir().map_err(|source| ConfigError::Io {
         op: "read",
         path: ".".into(),

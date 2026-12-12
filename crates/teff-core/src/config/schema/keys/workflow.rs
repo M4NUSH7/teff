@@ -1,7 +1,7 @@
 //! `workflow.toml` keys carried over from `workflow.json`: roles to budget, with git and the agent mailbox.
 
 use super::super::{Key, Strict};
-use crate::config::rules::{EFFORT, RATIO, STYLES, SUBAGENTS, ValueKind};
+use crate::config::rules::{EFFORT, RATIO, ValueKind};
 use crate::config::workflow::DIFF_IGNORE;
 
 const ENFORCE_LEVELS: ValueKind = ValueKind::Choice(&["off", "warn", "block"]);
@@ -60,7 +60,6 @@ fn output() -> Vec<Key> {
         rows.push(Key::workflow(path, TOKENS, doc).d_int(default));
     }
     rows.push(Key::workflow("workflow.output.continue_max", ValueKind::Int { min: 0, max: 10 }, "Continuations after a reply is cut at its cap").d_int(3).locked(Strict::Lower));
-    rows.push(Key::workflow("workflow.output_style", STYLES, "How terse the replies are; nothing reads it, general.output_style applies").d_text("efficient"));
     rows
 }
 
@@ -73,7 +72,6 @@ fn routing_gate() -> Vec<Key> {
         Key::workflow("workflow.gate.max_fill_rounds", ValueKind::Int { min: 0, max: 10 }, "Fill rounds before the gate fails").d_int(2),
         Key::workflow("workflow.gate.max_replans", ValueKind::Int { min: 0, max: 10 }, "Replans before the gate fails").d_int(2),
         Key::workflow("workflow.gate.on_missing_plan", ValueKind::Choice(&["direct", "fail"]), "What the gate does when a turn has no plan").d_text("direct"),
-        Key::workflow("workflow.subagents.max", SUBAGENTS, "Most subagents running at once; config.toml sets it until a workflow does").d_int(3).locked(Strict::Lower),
     ]
 }
 
@@ -145,7 +143,6 @@ fn agents_budget() -> Vec<Key> {
         Key::workflow("workflow.agents.audit", ValueKind::Bool, "Record agent messages in the audit trail").d_bool(true).locked(Strict::Bool(true)),
         Key::workflow("workflow.agents.digest_max", ValueKind::Int { min: 1, max: 20 }, "Open messages listed in the orchestrator digest").d_int(5),
         Key::workflow("workflow.budget.session_usd", ValueKind::Float { min: 0.0, max: 10_000.0 }, "Spend at which a session stops").d_float(5.0).locked(Strict::Lower),
-        Key::workflow("workflow.budget.on_limit", ValueKind::Choice(&["pause"]), "What happens at the limit").d_text("pause"),
         Key::workflow("workflow.budget.unpriced", ValueKind::Choice(&["warn", "block"]), "A model call with no catalogue price and no reported cost").d_text("warn").enforced(),
     ]
 }

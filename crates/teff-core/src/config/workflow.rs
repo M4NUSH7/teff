@@ -11,7 +11,6 @@ use serde_json::Value;
 
 use super::agents::AgentsCfg;
 use super::checks::Checks;
-use super::config::{CacheSettings, OutputStyle, Subagents};
 use super::layers::Span;
 use super::merge::{Directives, Parsed, normalise_path, parse_error, strip_unknown};
 use super::profile::Profile;
@@ -33,20 +32,13 @@ pub struct Workflow {
     pub output: super::OutputCfg,
     pub routing: WorkflowRouting,
     pub gate: Gate,
-    /// The effective cap after `load`: config.toml, then global, then local workflow.
-    pub subagents: Subagents,
     pub review: Review,
     pub checks: Checks,
     pub git: Git,
     pub agents: AgentsCfg,
-    pub output_style: OutputStyle,
     pub budget: Budget,
     /// Role name to the MCP server names it may see.
     pub mcp: BTreeMap<String, Vec<String>>,
-    /// Agent type to its prompt-caching keys; an unknown agent type is a load warning.
-    pub cache: BTreeMap<String, CacheSettings>,
-    /// `[deviation]`: the deviation policy (ADR 0031).
-    pub deviation: crate::contract::DeviationPolicy,
     /// `[agents.<name>]` tables minus the role model lists and MCP lists; parsed by `agents::resolve`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub agent_defs: BTreeMap<String, Value>,
@@ -73,16 +65,12 @@ impl Default for Workflow {
             output: super::OutputCfg::default(),
             routing: WorkflowRouting::default(),
             gate: Gate::default(),
-            subagents: Subagents::default(),
             review: Review::default(),
             checks: Checks::default(),
             git: Git::default(),
             agents: AgentsCfg::default(),
-            output_style: OutputStyle::Efficient,
             budget: Budget::default(),
             mcp: BTreeMap::new(),
-            cache: BTreeMap::new(),
-            deviation: crate::contract::DeviationPolicy::default(),
             agent_defs: BTreeMap::new(),
             waves: WavesCfg::default(),
             repo: RepoCfg::default(),
@@ -515,7 +503,6 @@ impl Default for PruneKinds {
 #[serde(default)]
 pub struct Budget {
     pub session_usd: f64,
-    pub on_limit: String,
     /// `warn` or `block` for a model call with no catalogue price and no provider-reported cost.
     pub unpriced: String,
 }
@@ -524,7 +511,6 @@ impl Default for Budget {
     fn default() -> Self {
         Self {
             session_usd: 5.0,
-            on_limit: "pause".into(),
             unpriced: "warn".into(),
         }
     }
@@ -655,9 +641,7 @@ fn validate(path: &Path, mut value: Value, typed: Workflow) -> Result<Parsed> {
             message: e.to_string(),
         })?
     };
-    let mut unknown = strip_unknown(&mut value, &to_json(&typed));
-    let mut typed = typed;
-    unknown.extend(strip_unknown_agents(&mut value, &mut typed));
+    let unknown = strip_unknown(&mut value, &to_json(&typed));
     Ok(Parsed {
         value,
         unknown,
@@ -1048,23 +1032,4 @@ fn parse_directives(
         }
     }
     Ok(d)
-}
-
-/// Removes `cache.<name>` entries whose name is not an agent type, from the file's value and the
-/// typed workflow; returns their dotted paths.
-fn strip_unknown_agents(value: &mut Value, typed: &mut Workflow) -> Vec<String> {
-    const AGENTS: [&str; 5] = ["orchestrator", "implementor", "worker", "reviewer", "utility"];
-    let unknown: Vec<String> = typed
-        .cache
-        .keys()
-        .filter(|name| !AGENTS.contains(&name.as_str()))
-        .cloned()
-        .collect();
-    for name in &unknown {
-        typed.cache.remove(name);
-        if let Some(Value::Object(cache)) = value.get_mut("cache") {
-            cache.shift_remove(name);
-        }
-    }
-    unknown.into_iter().map(|name| format!("cache.{name}")).collect()
 }

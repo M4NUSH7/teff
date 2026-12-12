@@ -236,7 +236,7 @@ fn a_project_that_replaces_a_locked_table_cannot_fall_back_to_a_looser_default()
     let env = Env::new();
     let reg = lock_registry();
     env.global_toml("[policy]\nlock = [\"budget.session_usd\"]\n\n[budget]\nsession_usd = 2.0\n");
-    env.project_toml("[merge]\nreplace = [\"budget\"]\n\n[budget]\non_limit = \"stop\"\n");
+    env.project_toml("[merge]\nreplace = [\"budget\"]\n\n[budget]\nunpriced = \"block\"\n");
     assert!(env.layers(&[], &reg).is_err());
 }
 

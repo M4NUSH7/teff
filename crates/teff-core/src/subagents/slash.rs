@@ -13,6 +13,9 @@ use crate::engine::CommandCx;
 /// Characters of an agent description in a command summary.
 const SUMMARY_CHARS: usize = 60;
 
+/// The lines `register` skipped, kept on the builder to show once at the first turn.
+pub struct Skipped(pub Vec<String>);
+
 /// The command of one agent: `/name task` hands the task to that agent through the manager.
 pub struct AgentCommand {
     spec: CommandSpec,

@@ -63,7 +63,6 @@ fn project_overrides_global_key_by_key() {
         "a sibling of the overridden key keeps its default"
     );
     assert_eq!(w.budget.session_usd, 1.5);
-    assert_eq!(w.budget.on_limit, "pause");
 }
 
 #[test]
@@ -161,26 +160,12 @@ fn a_table_set_without_keys_is_the_source_of_the_keys_below_it() {
 }
 
 #[test]
-fn subagents_max_resolves_config_then_global_workflow_then_local_workflow() {
+fn subagents_max_resolves_the_project_config_over_the_global_one() {
     let env = Env::new();
-    let (g_cfg, g_wf) = (
-        home_file(&env, "config.toml"),
-        home_file(&env, "workflow.json"),
-    );
-    let (l_cfg, l_wf) = (
-        project_file(&env, "config.toml"),
-        project_file(&env, "workflow.json"),
-    );
+    let (g_cfg, l_cfg) = (home_file(&env, "config.toml"), project_file(&env, "config.toml"));
     let max = |env: &Env| {
         let (s, sources) = env.load();
-        assert_eq!(
-            s.config.subagents.max, s.workflow.subagents.max,
-            "one effective cap"
-        );
-        (
-            s.config.subagents.max,
-            sources.of("subagents.max").to_string(),
-        )
+        (s.config.subagents.max, sources.of("subagents.max").to_string())
     };
 
     // Nothing sets it.
@@ -191,28 +176,6 @@ fn subagents_max_resolves_config_then_global_workflow_then_local_workflow() {
     // Project config.toml beats the global one.
     env.write_project(".teff/config.toml", "[subagents]\nmax = 5\n");
     assert_eq!(max(&env), (5, l_cfg));
-    // Global workflow.json beats both config.toml files.
-    env.write_home("workflow.json", r#"{"version":1,"subagents":{"max":6}}"#);
-    assert_eq!(max(&env), (6, g_wf));
-    // Local workflow.json beats everything.
-    env.write_project(
-        ".teff/workflow.json",
-        r#"{"version":1,"subagents":{"max":7}}"#,
-    );
-    assert_eq!(max(&env), (7, l_wf.clone()));
-    // The workflow key reports the same source.
-    let (_, sources) = env.load();
-    assert_eq!(sources.of("workflow.subagents.max"), l_wf);
-}
-
-#[test]
-fn subagents_max_ignores_a_workflow_that_does_not_set_it() {
-    let env = Env::new();
-    env.write_home("config.toml", "[subagents]\nmax = 9\n");
-    env.write_home("workflow.json", r#"{"version":1,"git":{"base":"trunk"}}"#);
-    let (s, _) = env.load();
-    assert_eq!(s.config.subagents.max, 9);
-    assert_eq!(s.workflow.subagents.max, 9);
 }
 
 #[test]
