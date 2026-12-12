@@ -11,7 +11,7 @@ use teff_core::protocol::{Event, FrontEnd};
 use teff_core::session::{Approvals, SessionHandle};
 use teff_core::testing::{ScriptedProvider, text_reply};
 
-const COLLISION: &str = "help: a command of that name exists; rename the agent file";
+const CHIEF: &str = "chief: slash needs a base that can run as a sub-agent";
 const BASE: &str = "boss: slash needs a base that can run as a sub-agent";
 
 fn write_agent(home: &Path, name: &str, text: &str) {
@@ -52,15 +52,16 @@ fn at(events: &[Event], pred: impl Fn(&Event) -> bool) -> Option<usize> {
 }
 
 #[tokio::test]
-async fn a_name_collision_reaches_the_user() {
-    let (mut front, handle, _env) = open(&[("explore.help.toml", "description = \"Shadows a command\"\nslash = true\n")]);
+async fn every_skipped_line_reaches_the_user() {
+    // A file named after a command never reaches `register` (the loader refuses it), so a second skipped base stands in.
+    let (mut front, handle, _env) = open(&[("orchestrator.chief.toml", "description = \"Another lead\"\nslash = true\n")]);
     started(&mut front).await;
     let events = loop_common::run_turn(&mut front, "hi").await;
-    let warned = at(&events, |e| matches!(e, Event::Error { message } if message.starts_with("help: a command of that name exists")));
+    let warned = at(&events, |e| matches!(e, Event::Error { message } if message == CHIEF));
     let turn = at(&events, |e| matches!(e, Event::TurnStarted { .. })).expect("the turn started");
-    assert!(warned.is_some(), "no collision warning in the first turn: {events:?}");
+    assert!(warned.is_some(), "no skip warning in the first turn: {events:?}");
     assert!(warned < Some(turn), "the warning comes before TurnStarted: {events:?}");
-    assert_eq!(errors(&events), vec![COLLISION.to_string()]);
+    assert_eq!(errors(&events), vec![CHIEF.to_string()]);
     loop_common::finish(front, handle).await;
 }
 
@@ -79,12 +80,12 @@ async fn an_orchestrator_base_reaches_the_user() {
 #[tokio::test]
 async fn shown_once_per_session() {
     let (mut front, handle, _env) = open(&[
-        ("explore.help.toml", "slash = true\n"),
+        ("orchestrator.chief.toml", "slash = true\n"),
         ("orchestrator.boss.toml", "slash = true\n"),
     ]);
     started(&mut front).await;
     let first = errors(&loop_common::run_turn(&mut front, "hi").await);
-    assert_eq!(first, vec![BASE.to_string(), COLLISION.to_string()], "both in the first turn, in name order");
+    assert_eq!(first, vec![BASE.to_string(), CHIEF.to_string()], "both in the first turn, in name order");
     let second = loop_common::run_turn(&mut front, "again").await;
     assert!(errors(&second).is_empty(), "the second turn repeats nothing: {second:?}");
     loop_common::finish(front, handle).await;
@@ -92,14 +93,14 @@ async fn shown_once_per_session() {
 
 #[tokio::test]
 async fn a_registered_agent_makes_no_message() {
-    // `help` is the control: its warning shows the path works, so the silence of the others means something.
+    // `chief` is the control: its warning shows the path works, so the silence of the others means something.
     let (mut front, handle, _env) = open(&[
         ("explore.loud.toml", "description = \"Has a row\"\nslash = true\n"),
         ("explore.quiet.toml", "description = \"No slash\"\n"),
-        ("explore.help.toml", "slash = true\n"),
+        ("orchestrator.chief.toml", "slash = true\n"),
     ]);
     started(&mut front).await;
     let events = loop_common::run_turn(&mut front, "hi").await;
-    assert_eq!(errors(&events), vec![COLLISION.to_string()], "only the control warns: {events:?}");
+    assert_eq!(errors(&events), vec![CHIEF.to_string()], "only the control warns: {events:?}");
     loop_common::finish(front, handle).await;
 }
