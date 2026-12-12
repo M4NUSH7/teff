@@ -29,6 +29,7 @@ pub mod eval_inject;
 pub mod eval_scribe;
 pub mod eval_tiers;
 pub mod failures;
+pub mod harness_lookups;
 pub mod hash;
 pub mod ids;
 pub mod lookup;
@@ -166,6 +167,15 @@ impl MemorySource for GateMemory {
     }
 }
 
+/// The asker of a command-line run: the settings' judge mode and no remote lane, so a model tier is never assumed.
+pub fn cli_asker(p: &Prepared, db: Arc<teff_store::Db>) -> Option<Arc<Asker>> {
+    let sink = Arc::new(crate::gate::DecisionSink::new(db));
+    let ask = Arc::new(Asker::new(Arc::new(crate::tokens::count), Some(sink)));
+    let judge = &p.settings.config.judge;
+    ask.set_mode(judge.mode.with_remote_consent(judge.any_consent()));
+    Some(ask)
+}
+
 /// The wiring line: the two hooks, the retrieval part, `/compile-memory` and `/memory`, the
 /// gate's `MemorySource`, and the store, log and models cell in the builder's slots.
 pub fn install(b: &mut EngineBuilder, p: &Prepared) {
@@ -196,7 +206,6 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared) {
         Retrieval::new(store.clone(), asker.clone(), p.settings.config.context.memory_budget as usize)
             .with_root(p.project.root.clone())
             .with_harness(harness)
-            .with_unfiltered_max(p.settings.config.memory.unfiltered_max as usize)
             .with_weights(p.settings.config.memory.recall.weights),
     ));
     if let Some(registry) = b.get::<crate::commands::Registry>() {
