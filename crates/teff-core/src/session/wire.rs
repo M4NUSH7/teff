@@ -39,6 +39,7 @@ pub(crate) fn assemble(b: &mut EngineBuilder, p: &Prepared) {
     crate::subagents::install(b, p);
     crate::contract::install(b, p);
     crate::skills::install(b, p);
+    crate::help_tool::install(b, p);
     crate::modellist::install(b, p);
     crate::mcp::install(b, p);
     crate::lifecycle::install(b, p);

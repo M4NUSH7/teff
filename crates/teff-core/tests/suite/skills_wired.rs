@@ -51,6 +51,8 @@ fn rows(env: &Env, sql: &str) -> Vec<(String, String)> {
 async fn the_index_the_tool_and_the_invocation_row_are_wired() {
     let env = Env::new();
     install_valid(&env.teff_home());
+    env.library().touch(&env.project()).unwrap();
+    env.library().set_setting(&env.project().id, "skills.disabled", "[\"workflow-reference\"]").unwrap();
     let script = ScriptedProvider::new(vec![
         tool_reply("", &[("c1", "skill", json!({"name": "docker-compose"}))]),
         text_reply("done"),
@@ -88,7 +90,7 @@ async fn skills_list_enable_disable_and_the_next_session_honours_it() {
     let script = ScriptedProvider::new(vec![text_reply("ok")]);
     let (mut front, handle) = open(&env, &script).await;
     let list = findings(&command(&mut front, "skills", "list").await);
-    assert_eq!(list.len(), 28, "{list:?}");
+    assert_eq!(list.iter().filter(|l| !l.starts_with("workflow-reference")).count(), 28, "{list:?}");
     assert!(list[0].starts_with("name") && list[0].contains("enabled"));
     let docker = list.iter().find(|l| l.starts_with("docker-compose")).unwrap();
     assert!(docker.contains("global") && docker.contains("auto") && docker.contains("yes"), "{docker}");
@@ -134,7 +136,7 @@ async fn the_skills_menu_lists_every_skill_and_space_toggles_the_selected_one() 
     let events = command(&mut front, "skills", "").await;
     let menu = menu_event(&events, "skills").expect("the menu opens");
     let rows = menu_rows(menu);
-    assert_eq!(rows.len(), 27);
+    assert_eq!(rows.iter().filter(|(k, _)| k != "workflow-reference").count(), 27);
     let docker = rows.iter().find(|(k, _)| k == "docker-compose").unwrap();
     assert_eq!(docker.1, ["docker-compose", "global", "auto", "yes", "0", "-"]);
 
@@ -157,7 +159,7 @@ async fn browse_hide_and_show_are_the_list_and_the_two_toggles() {
     let bare = menu_rows(menu_event(&command(&mut front, "skills", "").await, "skills").expect("bare opens the menu"));
     let browse = menu_rows(menu_event(&command(&mut front, "skills", "browse").await, "skills").expect("browse opens the menu"));
     assert_eq!(browse, bare);
-    assert_eq!(browse.len(), 27);
+    assert_eq!(browse.iter().filter(|(k, _)| k != "workflow-reference").count(), 27);
 
     let hid = findings(&command(&mut front, "skills", "hide docker-compose").await);
     assert_eq!(hid, ["Hid skill docker-compose (takes effect in the next session)"]);

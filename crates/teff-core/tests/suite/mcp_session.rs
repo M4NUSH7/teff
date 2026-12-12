@@ -166,7 +166,7 @@ async fn toggling_a_server_mid_session_keeps_tools_and_system_byte_identical() {
             _ => None,
         })
         .collect();
-    assert_eq!(denied, ["server fake disabled"]);
+    assert_eq!(denied, ["server fake disabled; next: ask the user to enable it with /mcp"]);
     let reqs = close(s).await;
     assert_eq!(reqs.len(), 3);
     for r in &reqs[1..] {
@@ -420,7 +420,7 @@ async fn roles_see_only_their_servers() {
     assert_eq!(
         refused.unwrap_err(),
         ActionError::Refused {
-            reason: "mcp server fake is not available to this role".into()
+            reason: "mcp server fake is not available to this role; next: ask the lead to call it".into()
         }
     );
     assert!(call.actions(&json!({"server": "other", "tool": "search"}), &cx(&env, Role::Reviewer)).is_ok());

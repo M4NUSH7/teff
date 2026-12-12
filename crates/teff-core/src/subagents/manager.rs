@@ -375,7 +375,7 @@ impl Manager {
         let me = self.me.upgrade().expect("the manager is alive while it is used");
         let SpawnCx { shared, io, parent, tool_call_id, read_root } = cx;
         if self.lock().stopping {
-            return refused(AgentId(format!("{}-0", req.role.label())), "the engine is shutting down");
+            return refused(AgentId(format!("{}-0", req.role.label())), "the engine is shutting down; next: wait for the session to end");
         }
         // An agent's own session never starts another agent.
         if self.is_agent_session(&parent) {
@@ -1371,12 +1371,20 @@ fn tools_of(shared: &Arc<Shared>, info: &AgentInfo, entry: &EffectiveAgent, acce
 fn entry_for(shared: &Arc<Shared>, req: &SpawnRequest) -> Result<(SubRole, Arc<EffectiveAgent>, Option<AgentDef>), String> {
     let name = req.agent.as_deref().unwrap_or(req.role.label());
     let entry = agents::resolve(name, &shared.settings).map_err(|e| match e {
-        AgentError::Unknown(n) => format!("unknown agent `{n}`"),
+        AgentError::Unknown(n) => format!("unknown agent `{n}`; next: list agents with /agents"),
         other => other.to_string(),
     })?;
-    let kind = entry.base.sub_role().ok_or_else(|| format!("agent `{name}` has base {} and cannot be spawned", entry.base.name()))?;
+    let base = entry.base.name();
+    let kind = entry.base.sub_role().ok_or_else(|| {
+        format!("agent `{name}` has base {base} and cannot be spawned; next: pick an agent whose base is explore, worker, implementor, reviewer or utility")
+    })?;
     if kind != req.role {
-        return Err(format!("agent `{name}` is a {}, the request says {}", kind.label(), req.role.label()));
+        return Err(format!(
+            "agent `{name}` is a {}, the request says {}; next: set role to {} or drop the role",
+            kind.label(),
+            req.role.label(),
+            kind.label()
+        ));
     }
     let def = agents::def_of(name, &shared.settings).ok().flatten();
     Ok((kind, Arc::new(entry), def))

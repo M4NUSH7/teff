@@ -263,7 +263,7 @@ async fn skill_off_names_candidates_without_loading_a_body() {
         let env = Env::new();
         let home = teff_store::TeffHome::at(env.home());
         skills_support::install_valid(&home);
-        let (skills, warnings) = Skills::load(&home, &env.root, &[]);
+        let (skills, warnings) = Skills::load(&home, &env.root, &["workflow-reference".to_string()]);
         assert!(warnings.is_empty(), "{warnings:?}");
         let matcher = SkillMatcher::new(
             Arc::new(skills),
