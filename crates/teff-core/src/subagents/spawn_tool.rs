@@ -29,7 +29,7 @@ impl SpawnTools {
         SpawnTools { manager, names: None }
     }
 
-    /// The tool lists the agents the orchestrator's `may_spawn` names, from the settings.
+    /// The tool lists the spawnable agents from the settings (built-ins first, then name order).
     pub fn with_settings(mut self, settings: &Settings) -> Self {
         self.names = spawnable(settings);
         self
@@ -47,18 +47,32 @@ impl ToolProvider for SpawnTools {
     }
 }
 
-/// `(name, description)` of each agent the orchestrator may spawn; `None` for the four sub-roles.
+/// `(name, description)` of each agent the orchestrator may spawn; `None` when no settings resolve.
+// [SOT:agents:spawn-line] Every spawnable agent, built-ins first, then the file agents in name order.
 fn spawnable(settings: &Settings) -> Option<Vec<(String, String)>> {
     let orchestrator = agents::resolve("orchestrator", settings).ok()?;
     let plain = ["explore", "worker", "implementor", "reviewer"];
-    if orchestrator.may_spawn == plain {
-        return None;
+    if orchestrator.may_spawn != plain {
+        return Some(
+            orchestrator
+                .may_spawn
+                .iter()
+                .filter_map(|name| agents::resolve(name, settings).ok().filter(|a| a.base.sub_role().is_some()))
+                .map(|a| (a.name, a.description))
+                .collect(),
+        );
+    }
+    let mut names: Vec<String> = plain.iter().map(|n| n.to_string()).collect();
+    for name in agents::defined(settings) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
     }
     Some(
-        orchestrator
-            .may_spawn
+        names
             .iter()
-            .filter_map(|name| agents::resolve(name, settings).ok().filter(|a| a.base.sub_role().is_some()))
+            .filter_map(|name| agents::resolve(name, settings).ok())
+            .filter(|a| a.base.sub_role().is_some() && a.spawnable)
             .map(|a| (a.name, a.description))
             .collect(),
     )
@@ -88,8 +102,13 @@ impl SpawnTool {
             "required": ["role", "goal", "context"]
         });
         if let Some(names) = &names {
-            let list: Vec<String> =
-                names.iter().map(|(n, d)| if d.is_empty() { n.clone() } else { format!("{n} ({d})") }).collect();
+            let list: Vec<String> = names
+                .iter()
+                .map(|(n, d)| {
+                    let entry = if d.is_empty() { n.clone() } else { format!("{n} ({d})") };
+                    entry.chars().take(100).collect::<String>()
+                })
+                .collect();
             description.push_str(&format!(" Name an agent instead of a role to use its own entry. Agents you may start: {}.", list.join("; ")));
             item["properties"]["agent"] = json!({"type": "string", "enum": names.iter().map(|(n, _)| n).collect::<Vec<_>>()});
             item["required"] = json!(["goal", "context"]);
@@ -161,8 +180,16 @@ fn pick_agent(name: &str, by_name: bool, said: Option<SubRole>, settings: &Setti
         AgentError::Unknown(n) => format!("unknown agent `{n}`"),
         other => other.to_string(),
     })?;
+    if !entry.spawnable {
+        return Err(if entry.slash {
+            format!("agent `{name}` is user-only; the user starts it with /{name}")
+        } else {
+            format!("agent `{name}` is user-only and has no slash command; ask the user to enable slash in its file")
+        });
+    }
     let orchestrator = agents::resolve("orchestrator", settings).map_err(|e| e.to_string())?;
-    if !orchestrator.may_spawn.iter().any(|n| n == name) {
+    let plain = ["explore", "worker", "implementor", "reviewer"];
+    if orchestrator.may_spawn != plain && !orchestrator.may_spawn.iter().any(|n| n == name) {
         return Err(format!("`{name}` is not in may_spawn of the orchestrator ({})", orchestrator.may_spawn.join(", ")));
     }
     let kind = entry

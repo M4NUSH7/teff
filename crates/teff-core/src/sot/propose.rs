@@ -43,8 +43,7 @@ impl ProposeTool {
         ProposeTool {
             def: ToolDef {
                 name: "sot_propose".into(),
-                description: "Propose a new source-of-truth keyword for the project vocabulary. \
-                              The user confirms it; then files can be tagged [SOT:NAME]."
+                description: r#"Propose a source-of-truth keyword; the user confirms it. Example: {"name":"CACHE_KEY","description":"where the cache key is built"}."#
                     .into(),
                 schema: json!({
                     "type": "object",

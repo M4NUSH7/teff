@@ -1,0 +1,14 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings -D clippy::todo -D clippy::unimplemented"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo test -p teff-core --lib --test 45_02b_agents_trust_command --test 45_05_spawn_line_write_lease --test 45_06_agents_migrate --test 45_11_workflow_new_check --test 45_12_workflow_show_keys --test 45_13_reload_trust_blocking --test 45_17a_tool_descriptions_core --test 45_17b_tool_descriptions_agents --no-fail-fast",
+    "cargo test -p teff-core --test suite --no-fail-fast -- commands_settings:: subagents_spawn::",
+    "cargo test -p teff --bins --no-fail-fast"
+  ],
+  "shards": 4,
+  "windows": false
+}

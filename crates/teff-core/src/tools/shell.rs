@@ -41,9 +41,8 @@ impl ShellTool {
             def: ToolDef {
                 name: "shell".into(),
                 description: format!(
-                    "Run a command with {shell} in the project (or `cwd`, a project-relative \
-                     folder). Output is stdout and stderr together; long output is cut and \
-                     the full text kept as a blob you can read."
+                    "Run a command with {shell} in the project. Example: {{\"command\": \
+                     \"cargo check\"}}."
                 ),
                 schema: json!({
                     "type": "object",

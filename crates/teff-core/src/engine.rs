@@ -86,6 +86,11 @@ impl Shared {
         *self.mode.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    /// Stores the settings of a reload and returns the ones they replace.
+    pub(crate) fn swap_loaded(&self, settings: Arc<Settings>) -> Arc<Settings> {
+        std::mem::replace(&mut *self.loaded.lock().unwrap_or_else(|p| p.into_inner()), settings)
+    }
+
     pub(crate) fn store_mode(&self, mode: PermissionMode) {
         *self.mode.lock().unwrap_or_else(|p| p.into_inner()) = mode;
     }
@@ -688,10 +693,7 @@ impl<'s> CommandCx<'s> {
             .map_err(|e| e.to_string())?;
         let warnings = settings.warnings.clone();
         let settings = Arc::new(settings);
-        let previous = {
-            let mut loaded = self.shared.loaded.lock().unwrap_or_else(|p| p.into_inner());
-            std::mem::replace(&mut *loaded, settings.clone())
-        };
+        let previous = self.shared.swap_loaded(settings.clone());
         let changed = changed_keys(&previous, &settings);
         self.shared.models.reload(settings);
         Ok((warnings, changed))
@@ -738,7 +740,7 @@ pub fn harness_note(h: &config::Harness) -> Option<String> {
 }
 
 /// The merged keys whose value differs between two loads.
-fn changed_keys(before: &Settings, after: &Settings) -> Vec<String> {
+pub(crate) fn changed_keys(before: &Settings, after: &Settings) -> Vec<String> {
     let none = config::Sources::default();
     let old: HashMap<String, serde_json::Value> =
         config::leaves(before, &none).into_iter().map(|l| (l.key, l.value)).collect();
@@ -1621,6 +1623,11 @@ async fn run_turn(
     prompt: String,
 ) -> SessionState {
     st.agent.context_mut().set_harness(shared.harness.clone());
+    if let Some(state) = shared.get::<crate::workflow::reload::ReloadState>()
+        && let Some(done) = crate::workflow::reload::at_boundary(&shared, &state)
+    {
+        io.emit(done.event()).await;
+    }
     let number = io.turn();
     io.emit(Event::TurnStarted {
         turn: TurnId(number.to_string()),

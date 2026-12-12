@@ -35,18 +35,19 @@ impl ReadTool {
         let nav_tools = core.nav_tools.load(Ordering::Relaxed);
         let mut def = ToolDef {
             name: "read".into(),
-            description: "Read a file or a stored blob. Whole reads are capped at 2000 \
-                          lines; pass start_line and end_line (1-based, inclusive) for \
-                          exact lines. A repeat read of an unchanged file returns a \
-                          pointer."
+            description: "Read a file or a stored blob; pass start_line and end_line for \
+                          exact lines. Example: {\"path\": \"src/lib.rs\", \"start_line\": \
+                          1, \"end_line\": 40}."
                 .into(),
             schema: json!({
                 "type": "object",
                 "properties": {
                     "path": {"type": "string", "description": "File path"},
                     "blob": {"type": "string", "description": "sha256 of a stored blob"},
-                    "start_line": {"type": "integer", "minimum": 1},
-                    "end_line": {"type": "integer", "minimum": 1}
+                    "start_line": {"type": "integer", "minimum": 1,
+                                   "description": "First line, 1-based and inclusive; a whole read is capped at 2000 lines and a repeat read of an unchanged file returns a pointer"},
+                    "end_line": {"type": "integer", "minimum": 1,
+                                 "description": "Last line, 1-based and inclusive"}
                 }
             }),
             read_only: true,

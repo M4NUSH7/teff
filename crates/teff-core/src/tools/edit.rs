@@ -24,8 +24,9 @@ impl EditTool {
         EditTool {
             def: ToolDef {
                 name: "edit".into(),
-                description: "Replace exact text in a file. `old` must occur exactly once \
-                              unless replace_all is set."
+                description: "Replace exact text in a file; old must occur once unless \
+                              replace_all is set. Example: {\"path\": \"src/lib.rs\", \
+                              \"old\": \"foo\", \"new\": \"bar\"}."
                     .into(),
                 schema: json!({
                     "type": "object",
