@@ -545,7 +545,7 @@ async fn agentic_question(
             let output = if name == "memory" {
                 if let Some(tool) = tools.iter().find(|t| t.def().name == name) {
                     match tool.actions(&args, cx) {
-                        Ok(_) => tool.call(args, cx).await,
+                        Ok(_) => tool.call(args.clone(), cx).await,
                         Err(e) => crate::tool::ToolOutput::failed(e.to_string()),
                     }
                 } else {
