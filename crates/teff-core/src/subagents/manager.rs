@@ -252,6 +252,8 @@ struct Job {
     scope: Option<AgentModels>,
     /// The unit worktree the writer works in, bound under its own session until the run ends.
     unit: Option<crate::tool::UnitRoot>,
+    /// Load warnings emitted when the run starts, such as a listed skill that was not found.
+    notes: Vec<String>,
 }
 
 impl Manager {
