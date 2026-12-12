@@ -424,7 +424,7 @@ async fn no_answer_in_time_refuses_and_records_the_default() {
     let k = kit(o);
     let (agent, cx) = k.worker("worker-1", &["src/"], &["write"]);
     let out = tokio::time::timeout(Duration::from_secs(10), k.write(&cx, "docs/a.md")).await.expect("the wait ended");
-    assert_eq!(out, Some(Outcome::Refuse { reason: "no decision in time; next: do the part your write set allows and say what you could not do".into() }));
+    assert_eq!(out, Some(Outcome::Refuse { reason: "no decision in time".into() }));
     let rows = k.rows();
     assert_eq!(rows.len(), 1);
     assert_eq!((rows[0].status, rows[0].default_applied, rows[0].decided_by), (MessageStatus::Expired, true, Some(DecidedBy::Default)));
@@ -437,7 +437,7 @@ async fn a_lease_held_by_another_agent_refuses_before_any_judge_call_or_message(
     let (_holder, _) = k.worker("worker-2", &["docs/"], &["write"]);
     let (agent, cx) = k.worker("worker-1", &["src/"], &["write"]);
     let out = k.write(&cx, "docs/a.md").await;
-    assert_eq!(out, Some(Outcome::Refuse { reason: "leased by worker-2; next: wait for worker-2 to finish or write another file".into() }));
+    assert_eq!(out, Some(Outcome::Refuse { reason: "leased by worker-2".into() }));
     assert_eq!((k.seen.calls(), k.rows().len()), (0, 0));
     assert!(k.grants(&agent).is_empty());
     use teff_core::gate::LeaseCheck;
@@ -455,7 +455,7 @@ async fn the_deviation_after_the_budget_is_refused_with_no_judge_call() {
     }
     assert_eq!((k.seen.calls(), k.rows().len()), (2, 2));
     let out = k.write(&cx, "docs/c.md").await;
-    assert_eq!(out, Some(Outcome::Refuse { reason: "deviation budget used (2); next: finish what your write set allows and say what you could not do".into() }));
+    assert_eq!(out, Some(Outcome::Refuse { reason: "deviation budget used (2)".into() }));
     assert_eq!((k.seen.calls(), k.rows().len()), (2, 2));
     assert_eq!(k.grants(&agent), ["docs/a.md", "docs/b.md"]);
     assert!(k.unleased("docs/c.md"));
@@ -520,7 +520,7 @@ async fn no_decision_in_time_is_not_remembered() {
     let k = kit(o);
     let (_agent, cx) = k.worker("worker-1", &["src/"], &["write"]);
     let out = tokio::time::timeout(Duration::from_secs(10), k.write(&cx, "docs/a.md")).await.expect("the wait ended");
-    assert_eq!(out, Some(Outcome::Refuse { reason: "no decision in time; next: do the part your write set allows and say what you could not do".into() }));
+    assert_eq!(out, Some(Outcome::Refuse { reason: "no decision in time".into() }));
     let task = spawn_write(&k, cx.clone(), "docs/a.md");
     let row = open_row(&k.mailbox).await;
     k.mailbox.answer(row.id, Decision::Approve, "", DecidedBy::Orchestrator).unwrap();
@@ -560,7 +560,7 @@ async fn a_lease_refusal_is_not_remembered() {
     let k = kit(Opts::new(Tiers::Remote(Some(false))));
     let (holder, _) = k.worker("worker-2", &["docs/"], &["write"]);
     let (_agent, cx) = k.worker("worker-1", &["src/"], &["write"]);
-    assert_eq!(k.write(&cx, "docs/a.md").await, Some(Outcome::Refuse { reason: "leased by worker-2; next: wait for worker-2 to finish or write another file".into() }));
+    assert_eq!(k.write(&cx, "docs/a.md").await, Some(Outcome::Refuse { reason: "leased by worker-2".into() }));
     k.leases.release(&holder);
     let Some(Outcome::Refuse { reason }) = k.write(&cx, "docs/a.md").await else { panic!("not refused") };
     assert!(reason.contains("outside the intent of the task") && !reason.starts_with("already refused: "), "{reason}");
@@ -687,7 +687,7 @@ async fn cancel_while_waiting_refuses_and_releases_the_waiter() {
     let task = spawn_write(&k, cx, "docs/a.md");
     let row = open_row(&k.mailbox).await;
     k.cancel.send(true).unwrap();
-    assert_eq!(joined(task).await, Some(Outcome::Refuse { reason: "cancelled; next: retry the call when you are ready".into() }));
+    assert_eq!(joined(task).await, Some(Outcome::Refuse { reason: "cancelled".into() }));
     assert_eq!(k.mailbox.get(row.id).unwrap().status, MessageStatus::Cancelled);
     assert!(k.mailbox.open(&s1()).is_empty());
     assert!(k.grants(&agent).is_empty() && k.unleased("docs/a.md"));
@@ -703,10 +703,10 @@ async fn two_agents_deviating_on_one_path_at_once_get_one_lease() {
     let allowed: Vec<_> = outcomes.iter().filter(|o| matches!(o, Outcome::Allow { .. })).collect();
     let refused: Vec<_> = outcomes.iter().filter_map(|o| if let Outcome::Refuse { reason } = o { Some(reason.clone()) } else { None }).collect();
     assert_eq!((allowed.len(), refused.len()), (1, 1), "{outcomes:?}");
-    assert!(refused[0].starts_with("leased by worker-1; next: ") || refused[0].starts_with("leased by worker-2; next: "), "{refused:?}");
+    assert!(refused[0] == "leased by worker-1" || refused[0] == "leased by worker-2", "{refused:?}");
     let winner = if k.grants(&a).is_empty() { &b } else { &a };
     assert_eq!(k.grants(winner), ["docs/a.md"]);
-    assert_eq!(refused[0], format!("leased by {0}; next: wait for {0} to finish or write another file", winner.0));
+    assert_eq!(refused[0], format!("leased by {}", winner.0));
     assert_eq!(k.seen.calls(), 1, "the loser never reached the judge");
 }
 
@@ -718,7 +718,7 @@ async fn headless_with_no_responder_defaults_to_deny_at_once() {
     let (agent, cx) = k.worker("worker-1", &["src/"], &["write"]);
     let started = std::time::Instant::now();
     let out = tokio::time::timeout(Duration::from_secs(5), k.write(&cx, "docs/a.md")).await.expect("no wait for a responder");
-    assert_eq!(out, Some(Outcome::Refuse { reason: "no decision in time; next: do the part your write set allows and say what you could not do".into() }));
+    assert_eq!(out, Some(Outcome::Refuse { reason: "no decision in time".into() }));
     assert!(started.elapsed() < Duration::from_secs(5));
     let rows = k.rows();
     assert_eq!(rows.len(), 1);
@@ -749,7 +749,7 @@ async fn an_appeal_posts_directly_and_an_approval_grants_the_files() {
     }
     let (_other, _) = k.worker("worker-2", &["lib/"], &["write"]);
     let out = k.gate.appeal(&cx, "s", "b", &["lib/x.rs".to_string()]).await;
-    assert_eq!(out, Outcome::Refuse { reason: "leased by worker-2; next: wait for worker-2 to finish or write another file".into() });
+    assert_eq!(out, Outcome::Refuse { reason: "leased by worker-2".into() });
     assert_eq!(k.rows().len(), before);
     let orchestrator = k.cx(None, None);
     assert!(matches!(k.gate.appeal(&orchestrator, "s", "b", &[]).await, Outcome::Refuse { .. }));

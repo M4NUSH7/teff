@@ -262,7 +262,7 @@ async fn guard_unchanged_when_disabled() {
     })
     .await
     .expect("the guard asks and the ask is answered");
-    assert_eq!(result, Err("budget reached; next: ask the user to continue with /budget or end the session".to_string()));
+    assert_eq!(result, Err("budget reached".to_string()));
     assert_eq!(asked, Some((true, "continue for another $1.00".to_string(), "budget reached".to_string())));
     assert_eq!(kinds(&db), ["limit", "pause"]);
 }

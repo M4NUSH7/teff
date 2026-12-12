@@ -1,6 +1,6 @@
 //! `/` completion: while the input is a command name being typed, the live area lists the
-//! matching rows from the last `CommandList` (commands, then skills, agents and settings after
-//! three characters); after a primary and a separator, its children; after the name and a space, a
+//! matching rows from the last `CommandList` (commands, then skills and settings after three
+//! characters); after a primary and a separator, its children; after the name and a space, a
 //! command's first-argument options.
 
 use ratatui::text::{Line as RLine, Span as RSpan};
@@ -10,7 +10,7 @@ use teff_core::protocol::{CommandInfo, CommandKind};
 use super::palette;
 use crate::transcript::Style;
 
-/// Typed characters before skills, agents and settings join the list, and the rows each group may take.
+/// Typed characters before skills and settings join the list, and the rows each group may take.
 const GATE: usize = 3;
 const GROUP_MAX: usize = 10;
 /// The width `lines` cuts a summary to when the caller gives none.
@@ -21,8 +21,6 @@ const FIT: usize = 100;
 pub enum Group {
     Commands,
     Skills,
-    // [SOT:commands:agent-row] an agent row is `/{name}`, gated like a skill.
-    Agents,
     Settings,
 }
 
@@ -100,17 +98,16 @@ pub fn enter(commands: &[CommandInfo], input: &str, selected: usize) -> Enter {
 }
 
 /// Whether the typed text (without the `/`) is a whole name, or has text after one: a command, an
-/// old name, a skill, an agent, or a child in any of its three spellings.
+/// old name, a skill, or a child in any of its three spellings.
 fn complete_name(commands: &[CommandInfo], typed: &str) -> bool {
     let (name, rest) = typed.split_once(char::is_whitespace).unwrap_or((typed, ""));
     if name.is_empty() {
         return false;
     }
     let lower = name.to_lowercase();
-    let named = commands.iter().any(|c| {
-        matches!(c.kind, CommandKind::Command | CommandKind::Skill | CommandKind::Agent)
-            && c.name.to_lowercase() == lower
-    });
+    let named = commands
+        .iter()
+        .any(|c| matches!(c.kind, CommandKind::Command | CommandKind::Skill) && c.name.to_lowercase() == lower);
     let child = rest.is_empty()
         && commands.iter().any(|c| {
             c.kind == CommandKind::Child
@@ -240,7 +237,7 @@ fn command_cands(commands: &[CommandInfo]) -> Vec<Cand> {
     cands
 }
 
-/// The skill, agent and setting rows of one kind as candidates, in server order.
+/// The skill and setting rows of one kind as candidates, in server order.
 fn extra_cands(commands: &[CommandInfo], kind: CommandKind) -> Vec<Cand> {
     commands
         .iter()
@@ -264,9 +261,8 @@ fn extra_cands(commands: &[CommandInfo], kind: CommandKind) -> Vec<Cand> {
                     fuzzy: Vec::new(),
                 }
             } else {
-                let group = if kind == CommandKind::Agent { Group::Agents } else { Group::Skills };
                 Cand {
-                    hit: Hit { group, ..command_hit(format!("/{}", c.name), &c.summary) },
+                    hit: Hit { group: Group::Skills, ..command_hit(format!("/{}", c.name), &c.summary) },
                     names: vec![name.clone()],
                     words: vec![name, c.summary.clone()],
                     keywords: lowered(&c.keywords),
@@ -359,13 +355,9 @@ pub fn matches(commands: &[CommandInfo], input: &str) -> Vec<Hit> {
         return Vec::new();
     }
     let mut found = select(command_cands(commands), &typed, true);
-    // [SOT:popup:gate] skills, agents and settings only after three typed characters, ten rows each
+    // [SOT:popup:gate] skills and settings only after three typed characters, ten rows each
     if typed.chars().count() >= GATE {
-        for (title, kind) in [
-            ("Skills", CommandKind::Skill),
-            ("Agents", CommandKind::Agent),
-            ("Settings", CommandKind::Setting),
-        ] {
+        for (title, kind) in [("Skills", CommandKind::Skill), ("Settings", CommandKind::Setting)] {
             let mut rows = select(extra_cands(commands, kind), &typed, false);
             rows.truncate(GROUP_MAX);
             if !rows.is_empty() {

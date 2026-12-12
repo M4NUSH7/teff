@@ -1,6 +1,5 @@
 //! The planned turn: needs-a-plan question, plan, gate bands, routing, run, review, outcomes.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -11,7 +10,6 @@ use teff_gate::{Attempt, Behaviour, GateResult, GateVerdict};
 use teff_gate::protocol::{Decoded, Kind, Question};
 
 use super::difficulty::{DifficultyCx, confidence, judge_difficulty, static_difficulty};
-use super::stages::{Point, StageOutcome, run_at};
 use super::waves::run::{WaveEnv, WaveGitOps, WaveOpts, run_waves};
 use super::waves::turn::TurnExec;
 use super::waves::view::WaveBoard;
@@ -22,9 +20,6 @@ use super::{DefaultRunner, DirectTurns, RoutedTask, TaskReport, TaskRunner, Unde
 use crate::engine::{EngineError, Pipeline, Turn};
 use crate::facts::{Fact, FactKind};
 use crate::gate::{GateBridge, Outcome};
-use crate::kernel::size::{Signal, promote};
-use crate::kernel::types::Size;
-use crate::skills::triggers::set_stage;
 use crate::plan_gate::{Depth, NEEDS_PLAN_OPTIONS, NEEDS_PLAN_QUESTION, PlanGate, REQUEST_TYPE_MIN_P, named_paths, needs_plan_card};
 use crate::protocol::{Event, Role, TaskId, TextKind};
 use crate::subagents::SubagentRunner;
@@ -357,15 +352,8 @@ async fn execute(
         gate.set_outcome(id, Outcome::Aborted, None);
     }
     plan.tasks.retain(|task| !emptied.contains(&task.id));
-    let size = planned_size(&plan);
-    if !stages_pass(t, Point::Plan, size).await {
-        for task in &plan.tasks {
-            gate.set_outcome(&task.id, Outcome::Aborted, None);
-        }
-        return Ok(());
-    }
     if qualifies(&plan, &t.settings().workflow.waves) {
-        return execute_waves(t, state, gate, plan, result, size).await;
+        return execute_waves(t, state, gate, plan, result).await;
     }
     let runner: Arc<dyn TaskRunner> = state.runner().unwrap_or_else(|| Arc::new(DefaultRunner::default()));
     let git = state.git();
@@ -381,7 +369,7 @@ async fn execute(
     let (session, turn) = (t.session().clone(), t.number());
     let mut reports: Vec<TaskReport> = Vec::new();
     let mut stopped = false;
-    // Approved tasks: the row and the outcome wait for the deferred checks and the blocking stages.
+    // Approved tasks with a deferred check: the row and the outcome wait for that check.
     let mut postponed: Vec<(usize, RoutedTask, f32, Option<f32>)> = Vec::new();
     for task in &plan.tasks {
         if stopped || t.cancelled() {
@@ -432,11 +420,11 @@ async fn execute(
             }
         }
         let bad = failed(&report);
-        if bad {
-            record(t, &routed, "failure");
-            gate.set_outcome(&task.id, Outcome::Failure, None);
-        } else {
+        if !bad && !report.deferred.is_empty() {
             postponed.push((reports.len(), routed.clone(), static_part, judge_part));
+        } else {
+            record(t, &routed, if bad { "failure" } else { "success" });
+            gate.set_outcome(&task.id, if bad { Outcome::Failure } else { Outcome::Success }, None);
         }
         if let Some(git) = &git {
             git.task_done(t, &plan, &routed, &report).await;
@@ -450,12 +438,9 @@ async fn execute(
         reports.push(report);
     }
     let ran = !stopped && !t.cancelled();
-    let worked = ran && stages_pass(t, Point::Work, size).await;
-    let passed = worked && run_deferred(t, &plan, &mut reports).await;
-    // A blocking stage holds the plan: nothing of it ships.
-    let held = (ran && !worked) || (passed && !closing_stages(t, size).await);
+    let passed = ran && run_deferred(t, &plan, &mut reports).await;
     for (i, routed, static_part, judge_part) in postponed {
-        let bad = ran && (held || !reports[i].ok);
+        let bad = ran && !reports[i].ok;
         let row = Row {
             session: &session,
             turn,
@@ -468,11 +453,8 @@ async fn execute(
         gate.set_outcome(&routed.task.id, if bad { Outcome::Failure } else { Outcome::Success }, None);
     }
     // A deferred check that never ran or was cut off leaves its task unverified: the git flow commits nothing of it.
-    if !passed && (!worked || t.cancelled()) {
+    if !passed && (!ran || t.cancelled()) {
         reports.iter_mut().filter(|r| !r.deferred.is_empty()).for_each(|r| r.ok = false);
-    }
-    if held {
-        reports.iter_mut().for_each(|r| r.ok = false);
     }
     if let Some(git) = &git {
         git.plan_done(t, &plan, &reports).await;
@@ -481,7 +463,7 @@ async fn execute(
 }
 
 /// A plan that qualifies: ordered waves, each with its gate, one review, one fix pass and its ship.
-async fn execute_waves(t: &mut Turn<'_>, state: &WorkflowState, gate: &Arc<GateBridge>, plan: Plan, result: GateResult, size: Size) -> Result<(), EngineError> {
+async fn execute_waves(t: &mut Turn<'_>, state: &WorkflowState, gate: &Arc<GateBridge>, plan: Plan, result: GateResult) -> Result<(), EngineError> {
     let settings = t.settings().clone();
     let waves = match plan_waves(&plan, &settings.workflow.waves) {
         Ok(waves) => waves,
@@ -520,45 +502,11 @@ async fn execute_waves(t: &mut Turn<'_>, state: &WorkflowState, gate: &Arc<GateB
         };
         run_waves(&waves, &env).await;
     }
-    let (t, mut reports) = exec.finish();
-    let ran = !t.cancelled() && reports.iter().all(|r| r.ok);
-    // `work` and `check` ran before each wave shipped.
-    if ran && size == Size::Large && !stages_pass(t, Point::Verify, size).await {
-        reports.iter_mut().for_each(|r| r.ok = false);
-    }
+    let (t, reports) = exec.finish();
     if simple && let Some(flow) = &flow {
         flow.plan_done(t, &plan, &reports).await;
     }
     Ok(())
-}
-
-/// The size of a planned run, by the kernel's promotion rules over its plan.
-pub(crate) fn planned_size(plan: &Plan) -> Size {
-    let files: HashSet<&String> = plan.tasks.iter().flat_map(|task| &task.write_set).collect();
-    let signal = Signal {
-        files_written: files.len(),
-        declared_checks: plan.tasks.iter().any(|task| !task.commands.is_empty() || !task.verification.is_empty()),
-        plan_needed: plan.tasks.len() > 1,
-    };
-    promote(Size::Small, &signal)
-}
-
-/// Runs the extra stages of `point`; `false` when a blocking one paused the run.
-pub(crate) async fn stages_pass(t: &mut Turn<'_>, point: Point, size: Size) -> bool {
-    set_stage(t.shared(), t.session(), point.as_str());
-    match run_at(t, point, size).await {
-        StageOutcome::Blocked { .. } if t.cancelled() => false,
-        StageOutcome::Blocked { tail, .. } => {
-            t.io().emit(Event::Paused { reason: tail, until: None }).await;
-            false
-        }
-        StageOutcome::Passed | StageOutcome::Advised(_) => true,
-    }
-}
-
-/// The points after the work: `check` for every size, `verify` for the size that has that stage.
-pub(crate) async fn closing_stages(t: &mut Turn<'_>, size: Size) -> bool {
-    stages_pass(t, Point::Check, size).await && (size != Size::Large || stages_pass(t, Point::Verify, size).await)
 }
 
 /// A refused wave plan or a failed start: every task aborted, the reason shown.

@@ -1637,11 +1637,9 @@ async fn run_turn(
         })
         .await;
     if gate.decision == Some(HookDecision::Deny) {
-        let named = gate.reason.unwrap_or_else(|| "blocked by a hook".into());
-        let reason = if named.contains("next:") { named } else { format!("{named}; next: change the prompt the hook named, or ask the user") };
         io.emit(Event::Denied {
             action: "prompt".into(),
-            reason,
+            reason: gate.reason.unwrap_or_else(|| "blocked by a hook".into()),
         })
         .await;
         io.activity(ActivityPhase::Idle, None).await;

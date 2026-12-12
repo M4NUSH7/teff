@@ -147,7 +147,7 @@ async fn agentic_mode_uses_real_tools_and_counts_turns_to_first_gold() {
         text_reply("not found"),
     ]);
     let answers = Arc::new(Answers(vec![("gold", "mem:gold 2026-11-07 memory\nGold evidence".to_string())]));
-    let tools = memory.with_pipeline(answers).tools(&AgentInfo { role: cx.role, depth: 0, writes: false, mcp: Vec::new(), skills: None });
+    let tools = memory.with_pipeline(answers).tools(&AgentInfo { role: cx.role, depth: 0, writes: false, mcp: Vec::new() });
     let report = tokio::time::timeout(std::time::Duration::from_secs(5), score_agentic(&set, 40, &provider, "scripted-1", &tools, &cx)).await.unwrap().unwrap();
     assert_eq!((report.tier, report.overall.hits, report.overall.n), (2, 2, 3));
     assert_eq!(report.questions[0].turns_to_first_gold, Some(2));
@@ -179,7 +179,7 @@ async fn agentic_sample_is_bounded_and_a_gold_find_counts_on_the_first_turn() {
     let mut set = fixture();
     set.questions[0].gold = vec![format!("mem:{}", gold.id)];
     let answers = Arc::new(Answers(vec![("compile", format!("mem:{} compile retries\nCompile retries evidence", gold.id))]));
-    let tools = memory.with_pipeline(answers).tools(&AgentInfo { role: cx.role, depth: 0, writes: false, mcp: Vec::new(), skills: None });
+    let tools = memory.with_pipeline(answers).tools(&AgentInfo { role: cx.role, depth: 0, writes: false, mcp: Vec::new() });
     let provider = ScriptedProvider::new(vec![tool_reply("", &[("find", "memory", json!({"op": "ask", "question": "compile"}))])]);
     let report = tokio::time::timeout(std::time::Duration::from_secs(5), score_agentic(&set, 1, &provider, "scripted-1", &tools, &cx)).await.unwrap().unwrap();
     assert_eq!(report.overall.n, 1);
@@ -199,7 +199,7 @@ async fn agentic_mode_stops_after_eight_turns_and_does_not_count_tool_errors_as_
     let mut set = fixture();
     set.questions.truncate(1);
     set.questions[0].gold = vec!["mem:missing".into()];
-    let tools = memory.tools(&AgentInfo { role: cx.role, depth: 0, writes: false, mcp: Vec::new(), skills: None });
+    let tools = memory.tools(&AgentInfo { role: cx.role, depth: 0, writes: false, mcp: Vec::new() });
     let provider = ScriptedProvider::new((0..8).map(|_| tool_reply("mem:missing", &[("bad", "memory", json!({"op": "open", "id": "mem:missing"}))])).collect());
     let report = tokio::time::timeout(std::time::Duration::from_secs(5), score_agentic(&set, 1, &provider, "scripted-1", &tools, &cx)).await.unwrap().unwrap();
     assert_eq!(report.questions[0].turns, 8);

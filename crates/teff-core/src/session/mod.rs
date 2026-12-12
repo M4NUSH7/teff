@@ -137,6 +137,14 @@ pub fn open(p: Prepared, o: SessionOptions) -> Result<(FrontEnd, SessionHandle),
     // The file count walks the folder, so it runs in the background task, not here.
     let (index, index_note) = open_index_with(&db, &p.project, cfg.enabled, 0, std::env::home_dir().as_deref(), opts);
     b.index = index.clone();
+    if let Some(i) = &index {
+        // ids print bare until the `index.typed_ids` setting exists.
+        i.set_typed_ids(false);
+        match crate::index::parse_cache::ParseCache::open(&p.home.library().join("parse-cache.db")) {
+            Ok(cache) => i.set_parse_cache(Arc::new(cache)),
+            Err(e) => log_index_error(&db, format!("parse cache unavailable: {e}")),
+        }
+    }
     let build_db = db.clone();
     let held = db.clone();
     wire::assemble(&mut b, &p);
@@ -300,7 +308,6 @@ pub(crate) fn begin(
             .get(&enum_str(&role))
             .cloned()
             .unwrap_or_default(),
-        skills: None,
     };
     let (tools, duplicate) = shared.tools_for(&info);
     if let Some(name) = duplicate {
