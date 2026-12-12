@@ -1,6 +1,4 @@
-//! Agent name to effective agent: built-in defaults, layered table, ceiling clamp.
-
-use serde_json::Value;
+//! Agent name to effective agent: built-in defaults, layered definition, ceiling clamp.
 
 use super::ceiling::{ceiling, clamp_list, clamp_network};
 use super::{Access, AgentDef, AgentError, Base, EffectiveAgent, Network, ReturnShape};
@@ -44,7 +42,7 @@ pub fn builtin(name: &str) -> Option<EffectiveAgent> {
     Some(defaults(name, base, &Workflow::default()))
 }
 
-/// The entry before any table is applied: the base's tools, models, effort, MCP list and skills.
+/// The entry before any definition is applied: the base's tools, models, effort, MCP list and skills.
 fn defaults(name: &str, base: Base, wf: &Workflow) -> EffectiveAgent {
     let (description, skills) = match base {
         Base::Explore => {
@@ -144,23 +142,20 @@ impl Base {
     }
 }
 
-/// The table written for `name`, parsed; `None` when no layer defines one (`judge`, `default` never do).
+/// The definition of `name` from its agent file or preset; `None` when there is none (`judge`, `default` never have one).
 pub fn def_of(name: &str, settings: &Settings) -> Result<Option<AgentDef>, AgentError> {
     if matches!(name, "judge" | "default") {
         return Ok(None);
     }
-    match settings.workflow.agent_defs.get(name) {
+    match settings.workflow.agent_entries.get(name) {
         None => Ok(None),
-        Some(Value::Object(_)) => serde_json::from_value(settings.workflow.agent_defs[name].clone())
-            .map(Some)
-            .map_err(|e| invalid(name, e.to_string())),
-        Some(_) => Err(invalid(name, "must be a table")),
+        Some(entry) => serde_json::from_value(entry.clone()).map(Some).map_err(|e| invalid(name, e.to_string())),
     }
 }
 
-/// The names with a table in the settings, in name order.
+/// The names with a definition in the settings, in name order.
 pub fn defined(settings: &Settings) -> Vec<String> {
-    settings.workflow.agent_defs.keys().filter(|n| !matches!(n.as_str(), "judge" | "default")).cloned().collect()
+    settings.workflow.agent_entries.keys().filter(|n| !matches!(n.as_str(), "judge" | "default")).cloned().collect()
 }
 
 /// The effective agent for a name from the loaded settings.
@@ -293,7 +288,7 @@ fn clamp(name: &str, base: Base, access: Access) -> (Access, Vec<String>) {
     (Access { tools, read, write, exec, network, mcp }, notes)
 }
 
-/// The load warnings of every table: clamps, rejected values, and `may_spawn` names that are no agent.
+/// The load warnings of every definition: clamps, rejected values, and `may_spawn` names that are no agent.
 pub fn check(settings: &Settings) -> Vec<String> {
     let mut out = Vec::new();
     for name in defined(settings) {

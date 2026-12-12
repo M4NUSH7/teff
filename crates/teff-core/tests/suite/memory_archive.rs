@@ -355,7 +355,7 @@ fn insert_raw_rows(db: &Arc<Db>, old: i64, new: i64) {
             )?;
         }
         tx.execute(
-            "INSERT INTO decisions (id, session_id, turn, input, understanding, created_at, updated_at) VALUES ('d1', 's1', 1, 'use sqlite', 'Use sqlite for the index', ?1, ?1)",
+            "INSERT INTO prompts (id, session_id, turn, input, understanding, created_at, updated_at) VALUES ('d1', 's1', 1, 'use sqlite', 'Use sqlite for the index', ?1, ?1)",
             [old],
         )?;
         tx.execute(
@@ -397,7 +397,7 @@ fn db_rows_are_exported_and_deleted_after_the_check_and_decisions_stay() {
     assert_eq!(count(&fx.db, "SELECT count(*) FROM messages WHERE id = 'm_old'"), 1);
     assert_eq!(count(&fx.db, "SELECT count(*) FROM messages WHERE id = 'm_new'"), 1);
     // never deleted: decisions and their recall rows
-    assert_eq!(count(&fx.db, "SELECT count(*) FROM decisions"), 1);
+    assert_eq!(count(&fx.db, "SELECT count(*) FROM prompts"), 1);
     assert_eq!(count(&fx.db, "SELECT count(*) FROM recall_rows WHERE id = 'dec:d1'"), 1);
     // compiled lines cite database ids
     let compiled = fx.library.join("archive/compiled");

@@ -17,6 +17,7 @@ pub mod migrate;
 mod output;
 pub mod profile;
 pub mod removed;
+pub mod renamed;
 pub mod rules;
 pub mod schema;
 mod trust;
@@ -265,7 +266,8 @@ pub fn load_with_session(
         warnings.push(format!("{message}; both are ignored and the defaults apply"));
     }
     let config: Config = from_merged(resolved.config)?;
-    let workflow: Workflow = from_merged(workflow::to_typed(&resolved.workflow))?;
+    let mut workflow: Workflow = from_merged(workflow::to_typed(&resolved.workflow))?;
+    workflow.agent_entries = workflow::agent_entries(&resolved.workflow);
 
     let instructions = find_instructions(home.root(), launch, &project.root)?;
     let mut settings = Settings {
@@ -282,29 +284,22 @@ pub fn load_with_session(
     Ok((settings, Sources { files: sources, origins, notes }))
 }
 
-/// Writes each file def into `agent_defs`; a file replaces a table of its name, an unapproved one only adds to it.
+/// Adds each agent file's def; it replaces a preset's entry of its name, an unapproved one only adds to it.
 fn apply_agent_files(settings: &mut Settings, loaded: crate::agents::layers::LoadedAgents) {
     settings.warnings.extend(loaded.warnings);
+    let entries = &mut settings.workflow.agent_entries;
     for (name, def) in loaded.defs {
         let Value::Object(mut fields) = to_json(&def) else { continue };
         fields.retain(|_, value| !value.is_null());
-        match settings.workflow.agent_defs.get_mut(&name) {
-            Some(Value::Object(table)) if loaded.unapproved.contains(&name) => {
-                if let Some(base) = table.get("base").cloned() {
-                    fields.insert("base".into(), base);
-                }
-                table.extend(fields);
-                settings.warnings.push(format!(
-                    "agents.{name}: the project file only adds to the [agents.{name}] table until approved; run `teff agents trust`"
-                ));
+        if loaded.unapproved.contains(&name)
+            && let Some(Value::Object(lower)) = entries.get_mut(&name)
+        {
+            if let Some(base) = lower.get("base").cloned() {
+                fields.insert("base".into(), base);
             }
-            Some(table) => {
-                *table = Value::Object(fields);
-                settings.warnings.push(format!("agents.{name}: the [agents.{name}] table is ignored; the agent file replaces it"));
-            }
-            None => {
-                settings.workflow.agent_defs.insert(name, Value::Object(fields));
-            }
+            lower.extend(fields);
+        } else {
+            entries.insert(name, Value::Object(fields));
         }
     }
 }

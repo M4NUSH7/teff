@@ -291,7 +291,7 @@ fn spawn_description_says_one_writer() {
 #[test]
 fn custom_may_spawn_skips_user_only_agents() {
     let rig = Rig::new();
-    rig.global("workflow.toml", "version = 2\n[agents.orchestrator]\nmay_spawn = [\"quiet\", \"loud\"]\n");
+    rig.global("agents/orchestrator.orchestrator.toml", "may_spawn = [\"quiet\", \"loud\"]\n");
     rig.global("agents/explore.quiet.toml", "description = \"user only\"\nspawnable = false\n");
     rig.global("agents/explore.loud.toml", "description = \"may be spawned\"\n");
     let tool = spawn_tool(&rig.load());

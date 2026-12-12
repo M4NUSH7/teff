@@ -16,6 +16,7 @@ pub(super) struct Row<'a> {
     pub outcome: &'static str,
 }
 
+// [SOT:store:judge-names] The judge difficulty is stored in `routing_outcomes.judge_difficulty`.
 pub(super) fn record(db: &Db, row: Row<'_>) {
     let (id, session, turn) = (new_id(), row.session.0.clone(), i64::from(row.turn));
     let (task, role) = (row.task.task.id.clone(), super::route::label(row.task.role));
@@ -25,7 +26,7 @@ pub(super) fn record(db: &Db, row: Row<'_>) {
     db.submit(move |tx| {
         tx.execute(
             "INSERT INTO routing_outcomes (id, session_id, turn, task_id, role, attempt, difficulty,
-             static_difficulty, laya_difficulty, confidence, outcome, created_at, model, tokens, cost_usd)
+             static_difficulty, judge_difficulty, confidence, outcome, created_at, model, tokens, cost_usd)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
                (SELECT s.model FROM subagent_runs r JOIN sessions s ON s.id = r.session_id
                  WHERE r.parent_session = ?2 AND r.task_id = ?4 AND r.role = ?5 ORDER BY r.attempt DESC, r.rowid DESC LIMIT 1),

@@ -46,10 +46,10 @@ fn walk(dir: &Path, rel: &str, found: &mut Vec<Entry>) {
     }
 }
 
-/// The frozen test files of phase 44 (`crates/*/tests/44_*.rs`, `crates/teff/src/tests44/*`): some name the words they ban.
+/// The frozen test files of phases 44 and 49 (`crates/*/tests/44_*.rs`, `49_*.rs`, `crates/teff/src/tests44/*`) and the old-name table `config/renamed.rs`: they name the words they ban.
 fn frozen_test(e: &Entry) -> bool {
     let name = e.path.file_name().unwrap().to_string_lossy().into_owned();
-    (name.starts_with("44_") && name.ends_with(".rs") && e.rel.contains("/tests/")) || e.rel.contains("/tests44/")
+    ((name.starts_with("44_") || name.starts_with("49_")) && name.ends_with(".rs") && e.rel.contains("/tests/")) || e.rel.contains("/tests44/") || e.rel.ends_with("config/renamed.rs")
 }
 
 /// Every path under the scan roots: `crates/`, `benchmarks/`, `docs/` and the root documents.

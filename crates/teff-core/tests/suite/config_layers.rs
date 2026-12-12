@@ -275,14 +275,14 @@ fn a_locked_value_may_be_set_to_itself() {
 #[test]
 fn a_project_surface_key_is_filtered_until_approved() {
     let env = Env::new();
-    env.project_toml("[agents.worker]\nexec = [\"make\"]\nmodels = [\"fixture/w\"]\n");
+    env.project_toml("[agents.worker]\nmcp = [\"docs\"]\nmodels = [\"fixture/w\"]\n");
     let reg = Registry::default();
     let filtered = load_layers_with(&env.home, env.root(), &[], &reg).unwrap();
-    assert!(filtered.get("workflow.agents.worker.exec").is_none());
+    assert!(filtered.get("workflow.agents.worker.mcp").is_none());
     // What is not on the surface still applies.
     assert!(filtered.get("workflow.agents.worker.models").is_some());
     let approved = env.layers(&[], &reg).unwrap();
-    assert!(approved.get("workflow.agents.worker.exec").is_some());
+    assert!(approved.get("workflow.agents.worker.mcp").is_some());
 }
 
 #[test]

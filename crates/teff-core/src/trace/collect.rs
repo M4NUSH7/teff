@@ -418,7 +418,7 @@ pub fn collect_connection(c: &Connection, session: &SessionId, root: &Path) -> R
     }
     let mut tokens = BTreeMap::<String, PhaseTokens>::new();
     for r in rows(c, "usage_log", &session.0, &mut t.notes)? {
-        let phase = sanitize(optional(&r, "agent_type").as_deref().unwrap_or("unknown"), root);
+        let phase = sanitize(optional(&r, "role").as_deref().unwrap_or("unknown"), root);
         let p = tokens.entry(phase.clone()).or_insert_with(|| PhaseTokens { phase, ..PhaseTokens::default() });
         p.calls += 1; p.input += n(&r, "input"); p.output += n(&r, "output");
         p.cache_read += n(&r, "cache_read"); p.cache_write += n(&r, "cache_write"); p.reasoning += n(&r, "reasoning");
@@ -461,7 +461,7 @@ pub fn collect_connection(c: &Connection, session: &SessionId, root: &Path) -> R
     t.summary.gate = gates.into_iter().map(|((phase, behaviour), count)| GateCount { phase, behaviour, count }).collect();
     let mut uses = BTreeMap::<String, JudgeUse>::new();
     let mut tiers = BTreeMap::<String, JudgeTier>::new();
-    for r in rows(c, "laya_answers", &session.0, &mut t.notes)? {
+    for r in rows(c, "judge_answers", &session.0, &mut t.notes)? {
         let name = use_name(n(&r, "use_no"));
         let tier = sanitize(optional(&r, "judge").as_deref().unwrap_or("none"), root);
         let unknown = u64::from(s(&r, "decoded") == "\"unknown\"");
