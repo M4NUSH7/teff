@@ -85,7 +85,7 @@ fn state_text(state: &LaneState) -> String {
         LaneState::Open {
             reason,
             retry_in_s,
-        } => format!("unavailable ({reason}), probe in {} s", retry_in_s.max(1)),
+        } => format!("unavailable ({reason}), probe in {} s", (*retry_in_s).max(1)),
         LaneState::Probe => "probing".into(),
         LaneState::NotConfigured => "no key".into(),
         LaneState::NoConsent => "no consent".into(),

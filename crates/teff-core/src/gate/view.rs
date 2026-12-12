@@ -53,7 +53,7 @@ impl Command for GateCommand {
             let (status, consent, redactions, patterns) = judge::snapshot(cx);
             let (report, serving) = judge::lanes(cx);
             let (google_ok, jev_ok) = source_consent(cx);
-            let source_ok = |source: Source| match source {
+            let source_ok = move |source: Source| match source {
                 Source::Google => google_ok,
                 Source::Jev => jev_ok,
             };
@@ -137,7 +137,7 @@ async fn blocking<T: Send + 'static>(
 fn source_consent(cx: &CommandCx<'_>) -> (bool, bool) {
     use crate::judge_privacy::ConsentGate;
     let Some(gate) = cx.get::<ConsentGate>() else {
-        let judge = cx.settings().config.judge.clone();
+        let judge = &cx.settings().config.judge;
         return (
             judge.consent_for(Source::Google),
             judge.consent_for(Source::Jev),
