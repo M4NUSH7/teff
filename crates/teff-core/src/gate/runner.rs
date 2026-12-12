@@ -309,8 +309,3 @@ pub struct Detailed {
 pub async fn run_detailed(command: &str, root: &Path, io: &TurnIo) -> Detailed {
     detailed(command, root, io, CHECK_TIMEOUT).await
 }
-
-/// `run_detailed` with the caller's deadline in place of `CHECK_TIMEOUT`.
-pub async fn run_detailed_with_timeout(command: &str, root: &Path, io: &TurnIo, timeout: Duration) -> Detailed {
-    detailed(command, root, io, timeout).await
-}

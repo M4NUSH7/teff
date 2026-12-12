@@ -200,7 +200,6 @@ impl Pipeline for WithSubagent {
                 depth: 1,
                 writes: false,
                 mcp: Vec::new(),
-                skills: None,
             };
             let spec = AgentSpec {
                 role: info.role,

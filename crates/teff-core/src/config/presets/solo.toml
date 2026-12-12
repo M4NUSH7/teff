@@ -1,17 +1,17 @@
 # solo: one developer, commit per task, never push. Waves, CI and repo rows are added by the units that create those keys.
 
-[policy]
+[workflow.policy]
 default_enforce = "warn"
 
-[review]
+[workflow.review]
 when = "per_task"
 independent_model = true
 diff_check = "warn"
 
-[checks]
+[workflow.checks]
 test_at_end = "affected"
 
-[git]
+[workflow.git]
 commit = "per_task"
 push = "never"
 protect_default = false
@@ -23,7 +23,7 @@ mode = "auto"
 [config.plan]
 enforce = true
 
-[deviation]
+[workflow.deviation]
 require_reason = "warn"
 on_unapproved = "refuse"
 stop_after = 3

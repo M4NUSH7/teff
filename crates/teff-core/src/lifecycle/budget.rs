@@ -186,7 +186,7 @@ impl BudgetGuard {
             )
             .await;
         if decision == ApprovalDecision::Deny || io.cancelled() {
-            return Err(LifecycleError::Invalid("budget reached; next: ask the user to continue with /budget or end the session".into()));
+            return Err(LifecycleError::Invalid("budget reached".into()));
         }
         limit += self.initial;
         record(&self.db, session, "extend", limit, budget.spent_usd)?;

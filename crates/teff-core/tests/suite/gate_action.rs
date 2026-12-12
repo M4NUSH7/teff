@@ -48,7 +48,6 @@ impl Pipeline for Confined {
                 depth: 1,
                 writes: true,
                 mcp: vec![],
-                skills: None,
             };
             let spec = teff_core::agent::AgentSpec {
                 role: info.role,

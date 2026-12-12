@@ -46,10 +46,6 @@ pub trait WaveExec: Send + Sync {
     fn aborted<'a>(&'a self, _task: &'a str) -> BoxFuture<'a, ()> {
         Box::pin(async {})
     }
-    /// The extra stages of a wave, before its ship; `Err` is why the plan stops.
-    fn stages<'a>(&'a self) -> BoxFuture<'a, Result<(), String>> {
-        Box::pin(async { Ok(()) })
-    }
     fn gate_commands<'a>(&'a self, wave: &'a Wave, changed: &'a [String]) -> BoxFuture<'a, GateCommands>;
     fn check<'a>(&'a self, command: &'a str) -> BoxFuture<'a, CheckResult>;
     /// Files changed since `base` (empty when there is no base).
@@ -532,7 +528,6 @@ async fn run_wave(env: &WaveEnv<'_>, wave: &mut Wave, ran: &mut HashSet<String>)
     if !gate.passed() {
         return Err("the wave gate is red".into());
     }
-    env.exec.stages().await?;
     ship(env, wave, refs.as_ref()).await
 }
 

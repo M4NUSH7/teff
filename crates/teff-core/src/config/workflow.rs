@@ -14,17 +14,20 @@ use super::checks::Checks;
 use super::config::{CacheSettings, OutputStyle, Subagents};
 use super::layers::Span;
 use super::merge::{Directives, Parsed, normalise_path, parse_error, strip_unknown};
+use super::profile::Profile;
 use super::schema::Registry;
-use super::{ConfigError, Result, to_json};
+use super::{ConfigError, Result, removed, to_json};
 
 /// Arrays that concatenate global then project instead of replacing.
-pub(crate) const CONCAT: [&str; 1] = ["stage"];
+pub(crate) const CONCAT: [&str; 0] = [];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Workflow {
     /// Must be 1.
     pub version: u32,
+    /// Which roles use the lead model and which the worker model; never a model name.
+    pub profile: Profile,
     pub roles: Roles,
     pub effort: Effort,
     pub output: super::OutputCfg,
@@ -55,15 +58,13 @@ pub struct Workflow {
     pub ci: CiCfg,
     /// `[kernel]`: the run kernel (phase 42).
     pub kernel: super::KernelCfg,
-    /// `[[stage]]`: extra stages after a built-in point, base layer first.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub stage: Vec<StageCfg>,
 }
 
 impl Default for Workflow {
     fn default() -> Self {
         Self {
             version: 1,
+            profile: Profile::default(),
             roles: Roles::default(),
             effort: Effort::default(),
             output: super::OutputCfg::default(),
@@ -84,52 +85,6 @@ impl Default for Workflow {
             repo: RepoCfg::default(),
             ci: CiCfg::default(),
             kernel: super::KernelCfg::default(),
-            stage: Vec::new(),
-        }
-    }
-}
-
-/// One `[[stage]]` entry as written; `workflow::stages::declared` checks it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct StageCfg {
-    pub id: String,
-    /// `plan`, `work`, `check` or `verify`.
-    pub after: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub run: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub agent: Option<String>,
-    /// Empty means all three sizes.
-    pub sizes: Vec<String>,
-    /// `block` or `advise`.
-    pub gate: String,
-    pub max_rounds: u32,
-    /// Written `timeout = "10m"` in the file.
-    #[serde(rename = "timeout", serialize_with = "ms_text", deserialize_with = "ms_value")]
-    pub timeout_ms: u64,
-}
-
-fn ms_text<S: Serializer>(ms: &u64, s: S) -> std::result::Result<S::Ok, S::Error> {
-    s.collect_str(&format_args!("{ms}ms"))
-}
-
-fn ms_value<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<u64, D::Error> {
-    let text = String::deserialize(d)?;
-    super::rules::duration_ms(&text).ok_or_else(|| serde::de::Error::custom(format!("`{text}` is not a duration such as 10m")))
-}
-
-impl Default for StageCfg {
-    fn default() -> Self {
-        Self {
-            id: String::new(),
-            after: String::new(),
-            run: None,
-            agent: None,
-            sizes: Vec::new(),
-            gate: "block".into(),
-            max_rounds: 3,
-            timeout_ms: 600_000,
         }
     }
 }
@@ -902,6 +857,9 @@ pub(crate) fn parse_toml(path: &Path, text: &str, registry: &Registry) -> Result
         parse_error(&path, text, offset.map_or(0, |r| r.start), message)
     };
     let doc = toml_edit::Document::parse(text).map_err(|e| toml_error(e.span(), e.message()))?;
+    if removed::ENFORCED {
+        removed::check(&path, text, removed::ENFORCED)?;
+    }
     let spans = collect_spans(&doc, text);
     let table: toml::Table = toml::from_str(text).map_err(|e| toml_error(e.span(), e.message()))?;
     let mut value = serde_json::to_value(&table).map_err(|e| ConfigError::Invalid {
@@ -942,10 +900,6 @@ pub(crate) fn parse_toml(path: &Path, text: &str, registry: &Registry) -> Result
                 ));
             }
         }
-    }
-    // Checked before the typed read and the rule pruning, which would drop the bad value silently.
-    if let Some(stages) = table.get("stage") {
-        check_stages(&path, text, &doc, stages)?;
     }
     let typed_in = to_typed(&value);
     let typed: Workflow = serde_json::from_value(typed_in.clone()).map_err(|e| ConfigError::Invalid {
@@ -990,26 +944,6 @@ pub(crate) fn parse_toml(path: &Path, text: &str, registry: &Registry) -> Result
         lock_at,
         preset,
     })
-}
-
-/// Refuses a `[[stage]]` entry with a bad field, at the line and column of its key.
-fn check_stages(path: &Path, text: &str, doc: &toml_edit::Document<&str>, found: &toml::Value) -> Result<()> {
-    let entries: Option<Vec<toml::Table>> =
-        found.as_array().and_then(|items| items.iter().map(|item| item.as_table().cloned()).collect());
-    let (offset, msg) = match entries {
-        None => (None, "stage is written as [[stage]] tables".to_string()),
-        Some(entries) => {
-            let problems = crate::workflow::stages::validate_entries(&entries);
-            let Some(first) = problems.first() else { return Ok(()) };
-            let tables = doc.as_table().get("stage").and_then(toml_edit::Item::as_array_of_tables);
-            let offset = tables.and_then(|all| all.get(first.index)).and_then(|entry| {
-                entry.get_key_value(&first.key).and_then(|(key, _)| key.span()).or_else(|| entry.span())
-            });
-            (offset, problems.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"))
-        }
-    };
-    let at = offset.map_or(Span { line: 1, col: 1 }, |range| span_at(text, range.start));
-    Err(ConfigError::At { file: path.to_path_buf(), line: at.line, col: at.col, msg })
 }
 
 fn string_list(v: &Value) -> Option<Vec<String>> {

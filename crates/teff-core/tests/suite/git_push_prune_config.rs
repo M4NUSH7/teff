@@ -163,7 +163,7 @@ async fn shell_verdict(h: &policy_common::Harness, mode: PermissionMode, command
 
 fn assert_refusal(verdict: Verdict, reference: &str, kind: &str) {
     assert_eq!(verdict, Verdict::Deny {
-        reason: format!("push of {reference} refused: workflow.git.push_kinds.{kind} is false; next: ask the user to allow it with /override, or set workflow.git.push_kinds.{kind} to true"),
+        reason: format!("push of {reference} refused: workflow.git.push_kinds.{kind} is false"),
     });
 }
 
