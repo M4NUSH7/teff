@@ -488,19 +488,21 @@ impl DoctorCheck for JudgeCheck {
 }
 
 impl JudgeCheck {
-    pub(crate) fn check_with(&self, ctx: &DoctorContext, key: &dyn Fn(&teff_provider::ProviderEntry) -> bool) -> Vec<CheckResult> {
-        use teff_core::config::Config;
-        use teff_core::gate::store::rate_limited_share;
-        use teff_core::gate::view::judge::{rate, row_text, source_rows, stored_tiers};
+    fn check_with(&self, ctx: &DoctorContext, key: &dyn Fn(&teff_provider::ProviderEntry) -> bool) -> Vec<CheckResult> {
         use teff_core::judge_privacy::RegexRedactor;
-        use teff_core::judge_router::{CALIBRATED, LaneReport, LaneReportState};
-        use teff_core::judge_transport::Source;
+        use teff_core::gate::view::judge::{rate, stored_tiers};
+        use teff_core::config::Config;
 
-        let load = || -> Result<Config, ()> {
-            if !ctx.home.config_toml().exists() { return Ok(Config::default()); }
-            toml::from_str(&std::fs::read_to_string(ctx.home.config_toml()).map_err(|_| ())?).map_err(|_| ())
+        let load = || -> Result<(Config, Workflow), ()> {
+            let config = if ctx.home.config_toml().exists() {
+                toml::from_str(&std::fs::read_to_string(ctx.home.config_toml()).map_err(|_| ())?).map_err(|_| ())?
+            } else { Config::default() };
+            let workflow = if ctx.home.workflow_json().exists() {
+                serde_json::from_str(&std::fs::read_to_string(ctx.home.workflow_json()).map_err(|_| ())?).map_err(|_| ())?
+            } else { Workflow::default() };
+            Ok((config, workflow))
         };
-        let Ok(config) = load() else {
+        let Ok((config, workflow)) = load() else {
             return vec![CheckResult::fail(self.name(), "could not read global judge settings")];
         };
         let judge = &config.judge;
@@ -517,69 +519,51 @@ impl JudgeCheck {
             Ok(registry) => registry,
             Err(_) => return vec![CheckResult::fail(self.name(), "could not resolve configured judge providers")],
         };
-        let configured = |source: Source| match source {
-            Source::Google => registry.provider("google").is_some_and(key),
-            Source::Jev => teff_core::judge_source::jev_configured(&registry, key),
-        };
-        let open_db = || -> Result<Option<teff_store::Db>, String> {
+        let mut active = None;
+        for model in workflow.judge_models() {
+            let Some(entry) = registry.provider(&model.provider) else {
+                results.push(CheckResult::warn(self.name(), format!("{}/{}: judge provider is not configured", model.provider, model.model)));
+                continue;
+            };
+            if !judge.any_consent() && !entry.local {
+                results.push(CheckResult::warn(self.name(), format!("remote judge configured but not enabled; run teff setup ({}/{})", model.provider, model.model)));
+                continue;
+            }
+            if valid && judge.any_consent() && !entry.local && !key(entry) {
+                let variables: Vec<_> = entry.key_env.iter().filter(|name| {
+                    let mut chars = name.chars();
+                    chars.next().is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
+                        && chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
+                }).map(String::as_str).collect();
+                results.push(CheckResult::warn(self.name(), format!("{}/{}: key missing; checked variables [{}] and key store", model.provider, model.model, variables.join(", "))));
+                continue;
+            }
+            if valid && judge.any_consent() && matches!(judge.mode.as_str(), "auto" | "remote") && active.is_none() {
+                active = Some((model, entry.local));
+            }
+        }
+        if judge.mode.as_str() == "remote" && workflow.judge_models().is_empty() {
+            results.push(CheckResult::warn(self.name(), "remote mode has no judge model; run teff setup"));
+        }
+        if let Some((model, is_local)) = active {
+            results.push(CheckResult::ok(self.name(), format!("{} (remote {}/{})", judge.mode.as_str(), model.provider, model.model)));
+            results.push(CheckResult::ok(self.name(), if is_local {
+                "served from a local endpoint on this machine".into()
+            } else { format!("cards leave this machine for {}/{}", model.provider, model.model) }));
+        } else {
+            results.push(CheckResult::ok(self.name(), format!("{}; no decision source is active, rules and fallbacks answer", judge.mode.as_str())));
+        }
+        let history = || -> Result<Option<Vec<teff_core::gate::view::judge::StoredTier>>, String> {
             if !ctx.home.library().join("index.db").is_file() { return Ok(None); }
             let project = teff_store::project::discover(&ctx.launch).map_err(|e| e.to_string())?;
             let library = teff_store::Library::open(&ctx.home).map_err(|e| e.to_string())?;
             let Some(row) = library.get(&project.id).map_err(|e| e.to_string())? else { return Ok(None); };
             let path = library.folder(&row).join("teff.db");
             if !path.is_file() { return Ok(None); }
-            teff_store::Db::open(&path).map(Some).map_err(|e| e.to_string())
+            let db = teff_store::Db::open(&path).map_err(|e| e.to_string())?;
+            stored_tiers(&db, teff_store::now_ms() - 7 * 24 * 60 * 60 * 1000).map(Some)
         };
-        let db = open_db();
-        let shares = |source: Source| match &db {
-            Ok(Some(db)) => rate_limited_share(db, source, teff_store::now_ms() - 24 * 60 * 60 * 1000).unwrap_or((0, 0)),
-            _ => (0, 0),
-        };
-        let report: Vec<LaneReport> = [Source::Google, Source::Jev]
-            .into_iter()
-            .filter(|source| configured(*source))
-            .map(|source| LaneReport {
-                source,
-                provider: source.as_str().to_string(),
-                model: String::new(),
-                consent: judge.consent_for(source),
-                state: LaneReportState::Closed,
-                calibrated: CALIBRATED.iter().filter(|(calibrated, _)| *calibrated == source).map(|(_, use_)| *use_).collect(),
-            })
-            .collect();
-        let rows = source_rows(&report, None, &|source| judge.consent_for(source), &shares);
-        for row in &rows {
-            let detail = row_text(row);
-            let result = if !row.configured {
-                CheckResult::ok(self.name(), detail)
-            } else if !row.consent {
-                CheckResult::warn(self.name(), format!("{detail}; run teff setup or teff config judge.consent.{} true", row.source.as_str()))
-            } else if row.requests >= 20 && u128::from(row.rate_limited) * 100 >= u128::from(row.requests) * 50 {
-                CheckResult::warn(self.name(), detail)
-            } else {
-                CheckResult::ok(self.name(), detail)
-            };
-            results.push(result);
-        }
-        let consented: Vec<Source> = rows.iter().filter(|row| row.configured && row.consent).map(|row| row.source).collect();
-        if judge.mode.as_str() == "off" {
-            results.push(CheckResult::ok(self.name(), "judge off: rules and fallbacks answer; nothing leaves this machine"));
-        } else if !valid || consented.is_empty() {
-            results.push(CheckResult::ok(self.name(), "no source in use: rules and fallbacks answer; nothing leaves this machine"));
-        } else {
-            let detail = match consented.as_slice() {
-                [Source::Google] => "cards leave this machine for Gemini Decision on Google",
-                [Source::Jev] => "cards leave this machine for Jev",
-                _ => "cards leave this machine for both",
-            };
-            results.push(CheckResult::ok(self.name(), detail));
-        }
-        let history = match &db {
-            Ok(Some(db)) => stored_tiers(db, teff_store::now_ms() - 7 * 24 * 60 * 60 * 1000).map(Some),
-            Ok(None) => Ok(None),
-            Err(e) => Err(e.clone()),
-        };
-        match history {
+        match history() {
             Ok(Some(rows)) => {
                 let (mut remote, mut unknown, mut fallback, mut total) = (0_u64, 0_u64, 0_u64, 0_u64);
                 for row in rows {
@@ -609,14 +593,14 @@ mod judge_tests {
 
     const KEY: &str = "fake-key-must-never-appear";
 
-    fn fixture(redact: &str, mode: &str, consent: bool) -> (tempfile::TempDir, DoctorContext) {
+    fn fixture(consent: bool, patterns: &str) -> (tempfile::TempDir, DoctorContext) {
         let temp = tempfile::tempdir().unwrap();
         let home = TeffHome::at(temp.path().join("home"));
         std::fs::create_dir_all(home.root()).unwrap();
         let launch = temp.path().join("project");
         std::fs::create_dir_all(&launch).unwrap();
-        let mode = if mode.is_empty() { String::new() } else { format!("mode='{mode}'\n") };
-        std::fs::write(home.config_toml(), format!("[judge]\nredact={redact}\n{mode}[judge.consent]\ngoogle={consent}\njev={consent}\n")).unwrap();
+        std::fs::write(home.config_toml(), format!("[judge]\nredact={patterns}\n[judge.consent]\ngoogle={consent}\n[providers.mock]\nbase_url='https://mock.invalid/v1'\nformat='chat_completions'\nkey_env='MOCK_JUDGE_KEY'\n")).unwrap();
+        std::fs::write(home.workflow_json(), r#"{"roles":{"judge":["mock/judge-model"]}}"#).unwrap();
         (temp, DoctorContext { home, launch, deep: false })
     }
 
@@ -626,37 +610,20 @@ mod judge_tests {
     }
 
     #[test]
-    fn judge_reports_each_source_and_the_leaving_line() {
-        let (_temp, ctx) = fixture("[]", "", true);
-        let results = JudgeCheck.check_with(&ctx, &|entry| entry.id == "google");
-        assert_result(&results, CheckStatus::Ok, "google: configured, consent yes");
-        assert_result(&results, CheckStatus::Ok, "jev: not configured");
-        assert_result(&results, CheckStatus::Ok, "cards leave this machine for Gemini Decision on Google");
-    }
-
-    #[test]
-    fn judge_warns_when_a_configured_source_has_no_consent() {
-        let (_temp, ctx) = fixture("[]", "", false);
-        let results = JudgeCheck.check_with(&ctx, &|entry| entry.id == "google");
-        assert_result(&results, CheckStatus::Warn, "google: configured, consent no");
-        assert_result(&results, CheckStatus::Warn, "teff config judge.consent.google true");
-        assert_result(&results, CheckStatus::Ok, "no source in use: rules and fallbacks answer; nothing leaves this machine");
-    }
-
-    #[test]
-    fn judge_off_says_rules_and_fallbacks_answer() {
-        let (_temp, ctx) = fixture("[]", "off", true);
-        let results = JudgeCheck.check_with(&ctx, &|_| true);
-        assert_result(&results, CheckStatus::Ok, "judge off: rules and fallbacks answer; nothing leaves this machine");
-        assert_result(&results, CheckStatus::Ok, "google: configured");
-        assert_result(&results, CheckStatus::Ok, "jev: configured");
-        assert!(!results.iter().any(|r| r.detail.starts_with("cards leave this machine")));
-    }
-
-    #[test]
-    fn judge_reports_an_invalid_redact_pattern() {
-        let (_temp, ctx) = fixture("['(']", "", true);
-        let results = JudgeCheck.check_with(&ctx, &|_| true);
+    fn judge_reports_destination_consent_keys_and_bad_patterns() {
+        let (_temp, ctx) = fixture(true, "[]");
+        let results = JudgeCheck.check_with(&ctx, &|_| !KEY.is_empty());
+        assert_result(&results, CheckStatus::Ok, "auto (remote mock/judge-model)");
+        assert_result(&results, CheckStatus::Ok, "cards leave this machine for mock/judge-model");
+        assert_result(&results, CheckStatus::Ok, "no project here; see /gate judge in a session");
+        let results = JudgeCheck.check_with(&ctx, &|_| false);
+        assert_result(&results, CheckStatus::Warn, "MOCK_JUDGE_KEY");
+        assert!(!results.iter().any(|r| r.detail.contains("cards leave this machine for")));
+        let (_temp, ctx) = fixture(false, "[]");
+        let results = JudgeCheck.check_with(&ctx, &|_| panic!("no key needed without consent"));
+        assert_result(&results, CheckStatus::Warn, "remote judge configured but not enabled; run teff setup");
+        let (_temp, ctx) = fixture(true, "['(']");
+        let results = JudgeCheck.check_with(&ctx, &|_| panic!("invalid patterns disable remote"));
         assert_result(&results, CheckStatus::Fail, "invalid judge.redact pattern 1");
     }
 
@@ -681,7 +648,7 @@ mod judge_tests {
             (20, 9, 7, true, true), (20, 8, 0, false, false),
             (19, 19, 0, false, false), (21, 0, 7, false, false),
         ] {
-            let (_temp, ctx) = fixture("[]", "", true);
+            let (_temp, ctx) = fixture(true, "[]");
             seed(&ctx, remote, unknown, fallback);
             let results = JudgeCheck.check_with(&ctx, &|_| true);
             assert_result(&results, if warns_remote { CheckStatus::Warn } else { CheckStatus::Ok }, &format!("({remote} questions, 7 days)"));
@@ -690,7 +657,11 @@ mod judge_tests {
     }
 
     #[test]
-    fn judge_registration_is_present() {
+    fn judge_remote_without_model_warns_and_registration_is_present() {
+        let (_temp, ctx) = fixture(true, "[]");
+        std::fs::write(ctx.home.workflow_json(), "{}").unwrap();
+        std::fs::write(ctx.home.config_toml(), "[judge]\nmode='remote'\n").unwrap();
+        assert_result(&JudgeCheck.check_with(&ctx, &|_| false), CheckStatus::Warn, "remote mode has no judge model");
         assert_eq!(default_checks().iter().filter(|check| check.name() == "judge").count(), 1);
     }
 }

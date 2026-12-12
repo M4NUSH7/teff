@@ -402,7 +402,6 @@ impl Session {
             &self.ask,
             &self.sink,
             Arc::new(move || deps.clone()),
-            Arc::new(|_| true),
         );
     }
 

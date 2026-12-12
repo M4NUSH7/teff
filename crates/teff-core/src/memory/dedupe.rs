@@ -5,7 +5,7 @@ use teff_store::now_ms;
 
 use super::Result;
 use super::hash::norm_sha;
-use super::store::{MemoryStore, NewMemory, Trust, insert_in};
+use super::store::{MemoryStore, NewMemory, Trust};
 
 /// What `insert_unique` did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,35 +24,31 @@ fn rank(t: Trust) -> u8 {
     }
 }
 
+/// The live row with `sha` and its trust and why, if one holds it.
+fn live_by_hash(store: &MemoryStore, sha: &str) -> Result<Option<(String, Trust, Option<String>)>> {
+    Ok(store.db().read(|c| {
+        Ok(c.query_row(
+            "SELECT id, trust, why FROM memories WHERE norm_sha = ?1 AND deleted_at IS NULL
+             ORDER BY created_at, id LIMIT 1",
+            [sha],
+            |r| {
+                let trust: String = r.get(1)?;
+                Ok((r.get(0)?, Trust::parse(&trust).unwrap_or_default(), r.get(2)?))
+            },
+        )
+        .optional()?)
+    })?)
+}
+
 impl MemoryStore {
     // [SOT:mem:dedupe] An equal normalised text is a duplicate; a duplicate raises trust and never lowers it.
     pub fn insert_unique(&self, new: NewMemory) -> Result<InsertOutcome> {
         self.backfill_norm_sha()?;
         let sha = norm_sha(&new.content);
-        let prepared = self.prepared(&new)?;
-        let found = self.db().write(move |tx| {
-            let hit = tx
-                .query_row(
-                    "SELECT id, trust, why FROM memories WHERE norm_sha = ?1 AND deleted_at IS NULL
-                     ORDER BY created_at, id LIMIT 1",
-                    [&sha],
-                    |r| {
-                        let trust: String = r.get(1)?;
-                        Ok((r.get::<_, String>(0)?, Trust::parse(&trust).unwrap_or_default(), r.get::<_, Option<String>>(2)?))
-                    },
-                )
-                .optional()?;
-            match hit {
-                Some(hit) => Ok(Ok(hit)),
-                None => Ok(Err(insert_in(tx, &prepared)?)),
-            }
-        })?;
-        let (existing, trust, why) = match found {
-            Ok(hit) => hit,
-            Err(m) => {
-                self.remember_written(&m.id);
-                return Ok(InsertOutcome::Created(m.id));
-            }
+        let Some((existing, trust, why)) = live_by_hash(self, &sha)? else {
+            let m = self.insert(&new)?;
+            self.remember_written(&m.id);
+            return Ok(InsertOutcome::Created(m.id));
         };
         let upgraded = rank(new.trust) > rank(trust);
         let fill_why = why.is_none() && new.why.is_some();

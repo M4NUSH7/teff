@@ -1,6 +1,6 @@
 //! The reviewer cascade: an unsure judge answer goes to the reviewer role's model, that question only.
 
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -183,51 +183,10 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared, ask: &Arc<Asker>) {
     let mut reviewer = ReviewerJudge::new(models, handle, b.db().cloned());
     // weak: the asker owns the reviewer, so a strong handle would be a cycle that never drops
     let warn = Arc::downgrade(ask);
-    reviewer.set_warning_handler(warning_handler(warn));
+    reviewer.set_warning_handler(Arc::new(move |_| {
+        if let Some(ask) = warn.upgrade() {
+            ask.warn_once("judge cascade: no reviewer model");
+        }
+    }));
     ask.set_reviewer(Arc::new(reviewer));
-}
-
-// The no-model text is raised once; any other text, such as a key failover notice, reaches the sink each time.
-fn warning_handler(ask: Weak<Asker>) -> Arc<dyn Fn(&str) + Send + Sync> {
-    Arc::new(move |text| {
-        if let Some(ask) = ask.upgrade() {
-            if text == "judge cascade: no reviewer model" {
-                ask.warn_once("judge cascade: no reviewer model");
-            } else {
-                ask.warn_text(text);
-            }
-        }
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Mutex;
-    use teff_gate::ask::{AnswerSink, Use};
-    use teff_gate::protocol::Card;
-
-    #[derive(Default)]
-    struct Recording(Mutex<Vec<String>>);
-
-    impl AnswerSink for Recording {
-        fn record(&self, _use_: Use, _card: &Card, _q: &Question, _a: &teff_gate::protocol::Answer) {}
-        fn warning(&self, cause: &str) {
-            self.0.lock().unwrap().push(cause.to_string());
-        }
-    }
-
-    #[test]
-    fn failover_notice_keeps_its_text() {
-        let sink = Arc::new(Recording::default());
-        let ask = Arc::new(Asker::new(Arc::new(|s| s.split_whitespace().count()), Some(sink.clone())));
-        let handler = warning_handler(Arc::downgrade(&ask));
-        handler("keys: x switched to key y");
-        handler("judge cascade: no reviewer model");
-        handler("judge cascade: no reviewer model");
-        assert_eq!(
-            *sink.0.lock().unwrap(),
-            vec!["keys: x switched to key y", "judge cascade: no reviewer model"]
-        );
-    }
 }

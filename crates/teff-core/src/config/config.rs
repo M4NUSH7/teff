@@ -398,6 +398,28 @@ pub struct MemoryConfig {
     pub support_check: bool,
     /// `[memory.failures]`: the failures view (47-14).
     pub failures: FailuresConfig,
+    /// Whether the model sees the memory tool: `auto`, `on_request` or `off` (47-06a).
+    pub mode: MemoryMode,
+}
+
+/// `memory.mode`: how the memory tool is offered to the model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryMode {
+    #[default]
+    Auto,
+    OnRequest,
+    Off,
+}
+
+impl MemoryMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::OnRequest => "on_request",
+            Self::Off => "off",
+        }
+    }
 }
 
 impl Default for MemoryConfig {
@@ -410,6 +432,7 @@ impl Default for MemoryConfig {
             archive: ArchiveConfig::default(),
             support_check: false,
             failures: FailuresConfig::default(),
+            mode: MemoryMode::Auto,
         }
     }
 }

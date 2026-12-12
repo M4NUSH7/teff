@@ -255,16 +255,6 @@ impl SourceRouter {
             .collect()
     }
 
-    /// Whole seconds until the open lane of `source` is tried again; `None` when it is not open for a set time.
-    pub fn retry_in_s(&self, source: Source) -> Option<u64> {
-        let info = self.lane_of(source)?;
-        let now = (self.cfg.now)();
-        match info.lane.availability(now, &info.key_tag) {
-            Availability::Open { until: Some(until) } => Some(until.saturating_duration_since(now).as_secs()),
-            _ => None,
-        }
-    }
-
     /// The source that answered last.
     pub fn serving(&self) -> Option<Source> {
         self.lock().last

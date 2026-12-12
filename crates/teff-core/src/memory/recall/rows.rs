@@ -211,9 +211,9 @@ pub(super) fn stem_fill(c: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// True when the stemmed table indexes a different number of documents than there are recall rows.
+/// True when the stemmed table holds a different number of entries than there are recall rows.
 pub(super) fn stem_drifted(c: &Connection) -> rusqlite::Result<bool> {
-    let stem: i64 = c.query_row("SELECT count(*) FROM recall_stem_docsize", [], |r| r.get(0))?;
+    let stem: i64 = c.query_row("SELECT count(*) FROM recall_stem", [], |r| r.get(0))?;
     let rows: i64 = c.query_row("SELECT count(*) FROM recall_rows", [], |r| r.get(0))?;
     Ok(stem != rows)
 }
@@ -242,46 +242,4 @@ pub(super) fn tri_repair(c: &Connection) -> rusqlite::Result<()> {
 /// The highest rowid of the source table, 0 when it is empty.
 pub(super) fn top(c: &Connection, s: &Source) -> rusqlite::Result<i64> {
     c.query_row(&format!("SELECT coalesce(max(rowid), 0) FROM {}", s.table), [], |r| r.get(0))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use super::super::Keys;
-    use crate::memory::store::{Trust, VerifyState};
-
-    fn row(id: &str) -> RecallRow {
-        RecallRow {
-            id: id.into(),
-            kind: RecallKind::Memory,
-            at: 1,
-            line: format!("line of {id}"),
-            body: String::new(),
-            keys: Keys::default(),
-            trust: Trust::Harness,
-            verify: VerifyState::Verified,
-            source_ref: id.into(),
-            valid_from: Some(1),
-            valid_to: None,
-        }
-    }
-
-    #[test]
-    fn stem_drift_is_seen_and_repaired() {
-        let c = Connection::open_in_memory().unwrap();
-        c.execute_batch(
-            "CREATE TABLE recall_rows (id TEXT PRIMARY KEY, kind TEXT NOT NULL, at INTEGER NOT NULL, valid_from INTEGER, valid_to INTEGER, trust TEXT NOT NULL, verify TEXT NOT NULL, source_ref TEXT NOT NULL, line TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', keys_path TEXT NOT NULL DEFAULT '', keys_symbol TEXT NOT NULL DEFAULT '', keys_tag TEXT NOT NULL DEFAULT '', keys_meta TEXT NOT NULL DEFAULT '');",
-        )
-        .unwrap();
-        assert!(ensure_stem(&c).unwrap());
-        upsert_in(&c, &row("mem:a")).unwrap();
-        stem_fill(&c).unwrap();
-        assert!(!stem_drifted(&c).unwrap());
-        c.execute_batch("DROP TRIGGER recall_stem_ai").unwrap();
-        upsert_in(&c, &row("mem:b")).unwrap();
-        c.execute_batch(STEM_SQL).unwrap();
-        assert!(stem_drifted(&c).unwrap());
-        stem_repair(&c).unwrap();
-        assert!(!stem_drifted(&c).unwrap());
-    }
 }

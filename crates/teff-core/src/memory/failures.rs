@@ -30,7 +30,7 @@ pub struct FailureRow {
 
 const SQL: &str = "SELECT f.session_id, f.turn, f.tool, json_extract(f.paths, '$[0]'), f.error, f.created_at,
         (SELECT json_extract(t.detail, '$.version') FROM turn_facts t
-          WHERE t.session_id = f.session_id AND t.turn = f.turn AND t.kind = 'turn' AND json_extract(t.detail, '$.version') IS NOT NULL
+          WHERE t.session_id = f.session_id AND t.kind = 'turn' AND json_extract(t.detail, '$.version') IS NOT NULL
           ORDER BY t.created_at DESC, t.seq DESC LIMIT 1)
      FROM turn_facts f, json_each(f.paths) p, json_each(?1) wanted
      WHERE f.kind = 'tool' AND f.error IS NOT NULL

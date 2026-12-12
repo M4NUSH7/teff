@@ -60,15 +60,6 @@ fn frontmatter(text: &str) -> Vec<String> {
     tokens
 }
 
-/// The text between the leading `---` lines, empty when the file has no frontmatter.
-fn frontmatter_text(text: &str) -> String {
-    let mut lines = text.lines();
-    if !lines.next().is_some_and(|line| line.trim() == "---") {
-        return String::new();
-    }
-    lines.take_while(|line| line.trim() != "---").collect::<Vec<_>>().join("\n")
-}
-
 /// The preamble after the frontmatter and one `(heading, text)` per section, headings outside a fence.
 fn split(text: &str) -> (String, Vec<(String, String)>) {
     let lines: Vec<&str> = text.lines().collect();
@@ -301,10 +292,8 @@ pub(super) fn index(
         let fm = frontmatter(&text);
         let base = format!("{} md section", super::date_keys(at));
         let (preamble, sections) = split(&text);
-        let file_links = superseded(&frontmatter_text(&text));
         let build = |id: String, line: String, source: &str, body: String| -> RecallRow {
-            let mut links = file_links.clone();
-            links.extend(superseded(source));
+            let links = superseded(source);
             let mut meta = base.clone();
             for token in &fm {
                 meta.push(' ');
@@ -334,21 +323,15 @@ pub(super) fn index(
             let row = build(id.clone(), summary(&text, &path), &preamble, capped(&preamble));
             store(index, &previous, full, &mut live, &mut count, row)?;
         }
-        let mut seen: BTreeMap<String, usize> = BTreeMap::new();
-        let mut used: BTreeSet<String> = BTreeSet::new();
+        let mut seen = BTreeMap::new();
         for (heading, section) in sections {
             let slug = section_slug(&heading);
             let nth = seen.entry(slug.clone()).or_insert(0usize);
-            let id = loop {
-                *nth += 1;
-                let candidate = if *nth == 1 {
-                    format!("md:{path}#{slug}")
-                } else {
-                    format!("md:{path}#{slug}-{}", *nth)
-                };
-                if used.insert(candidate.clone()) {
-                    break candidate;
-                }
+            *nth += 1;
+            let id = if *nth == 1 {
+                format!("md:{path}#{slug}")
+            } else {
+                format!("md:{path}#{slug}-{}", *nth)
             };
             let row = build(id, heading.chars().take(200).collect(), &section, capped(&section));
             store(index, &previous, full, &mut live, &mut count, row)?;
