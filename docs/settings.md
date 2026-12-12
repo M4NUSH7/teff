@@ -183,6 +183,7 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | workflow.kernel.idle_min_use | float | 0.3 | 0-1 | workflow.toml | no | no | Share of the window in use from which idle compaction runs |
 | workflow.kernel.parallel_reads | int | 8 | 1-64 | workflow.toml | no | no | Most read-only tool calls run at once |
 | workflow.kernel.evidence_blob_kib | int | 64 | 1-4096 | workflow.toml | no | no | KiB of the end of a command's output kept in an evidence row |
+| workflow.kernel.escalate | enum | "on" | on\|off | workflow.toml | no | no | Climb the escalation ladder when a milestone keeps failing: more effort, a consult, a model switch, a pause |
 | workflow.stage.id | string |  |  | workflow.toml | no | no | Name of the extra stage |
 | workflow.stage.after | enum |  | plan\|work\|check\|verify | workflow.toml | no | no | Built-in point the stage follows |
 | workflow.stage.run | string |  |  | workflow.toml | no | no | Command the stage runs |
