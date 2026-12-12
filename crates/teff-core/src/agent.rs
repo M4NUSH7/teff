@@ -139,6 +139,8 @@ pub struct Agent {
     recover: Recover,
     /// A soft compaction is scheduled for the next boundary.
     boundary_scheduled: bool,
+    /// The files listed for this user turn; set only while `index.candidates` is above 0.
+    candidates: Option<crate::index::candidates::CandidateSet>,
 }
 
 /// What one agent entry caps: model calls per run, and the spend over the agent's life.
@@ -274,6 +276,7 @@ impl Agent {
             loop_reminder: None,
             recover: Recover::default(),
             boundary_scheduled: false,
+            candidates: None,
         }
     }
 
@@ -797,6 +800,7 @@ impl Agent {
     pub fn finish_turn(&mut self, turn: u32, aborted: bool) {
         self.reset_repeat_failures();
         self.failure_turn = 0;
+        self.candidates = None;
         let s = std::mem::take(&mut self.stats);
         let total = s.narration_chars + s.finding_chars;
         let ratio = if total == 0 { 0.0 } else { s.narration_chars as f64 / total as f64 };
@@ -837,6 +841,7 @@ impl Agent {
             self.rendered_turn = Some(turn);
             self.hook_ctx = io.hook_context();
             self.reminder_now = std::mem::take(&mut self.remind_next);
+            self.candidates = self.build_candidates(prompt);
         }
         let info = TurnInfo {
             write_set: self.spec.write_set.is_some(),
@@ -856,6 +861,17 @@ impl Agent {
             .into_iter()
             .map(|(s, v)| (s, v.join("\n")))
             .collect();
+    }
+
+    /// The candidate files for a user turn; `None` unless the session agent runs with `index.candidates` above 0.
+    fn build_candidates(&self, prompt: &str) -> Option<crate::index::candidates::CandidateSet> {
+        let max = self.shared.settings.config.index.candidates as usize;
+        if max == 0 || self.spec.info.depth != 0 {
+            return None;
+        }
+        let index = self.shared.index.as_ref()?;
+        let vocab = self.shared.get::<crate::sot::SotState>().map(|s| s.snapshot()).unwrap_or_default();
+        Some(crate::index::candidates::build(index, &self.shared.db, &vocab, prompt, max))
     }
 
     fn dynamic(&mut self) -> Vec<(DynamicSection, String)> {
@@ -880,6 +896,9 @@ impl Agent {
         // Kept until a reply is consumed, so a retried request carries it too.
         if let Some(text) = &self.loop_reminder {
             sections.entry(DynamicSection::Reminder).or_default().push(text.clone());
+        }
+        if let Some(text) = self.candidates.as_ref().and_then(|c| c.render()) {
+            sections.entry(DynamicSection::Candidates).or_default().push(text);
         }
         sections.entry(DynamicSection::Clock).or_default().push(format!(
             "date {} · context {}%",
@@ -1508,16 +1527,10 @@ impl Agent {
 
         // 1. Unknown tool, or input that is not an object.
         let Some(tool) = self.tools.iter().find(|t| t.def().name == name).cloned() else {
-            return fail(
-                format!("unknown tool `{name}`; next: call one of the tools you were given"),
-                ToolStatus::Failed,
-            );
+            return fail(format!("unknown tool `{name}`"), ToolStatus::Failed);
         };
         if !input.is_object() {
-            return fail(
-                "tool input must be a JSON object; next: pass the arguments as one JSON object".into(),
-                ToolStatus::Failed,
-            );
+            return fail("tool input must be a JSON object".into(), ToolStatus::Failed);
         }
 
         // 2. PreTool hooks.
@@ -1545,17 +1558,11 @@ impl Agent {
         let said = said_of(&input);
         let target = tool.target(&input);
         if pre.decision == Some(HookDecision::Deny) {
-            let mut reason = pre.reason.unwrap_or_else(|| "denied by a hook".into());
-            if !reason.contains("next:") {
-                reason.push_str("; next: change the action the hook named, or ask the user");
-            }
+            let reason = pre.reason.unwrap_or_else(|| "denied by a hook".into());
             return self.denied(io, msg_id, &id, &name, &target, &input, started, reason, ctx).await;
         }
         if !input.is_object() {
-            return fail(
-                "tool input must be a JSON object; next: pass the arguments as one JSON object".into(),
-                ToolStatus::Failed,
-            );
+            return fail("tool input must be a JSON object".into(), ToolStatus::Failed);
         }
 
         // 3. What the call will do.
@@ -1746,6 +1753,12 @@ impl Agent {
             Some(c) => (c.bytes_before, c.bytes_after),
             None => (out.content.len() as u64, out.content.len() as u64),
         };
+        if matches!(name.as_str(), "read" | "code")
+            && out.status == ToolStatus::Ok
+            && let Some(set) = &self.candidates
+        {
+            set.retire_call(&name, &input, &paths, self.shared.index.as_deref());
+        }
         let post = self
             .shared
             .hooks

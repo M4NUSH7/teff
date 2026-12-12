@@ -43,7 +43,7 @@ pub(super) fn refuse(a: &Action, shell: ShellKind, root: &Path, cfg: &config::Gi
 }
 
 fn reason(reference: &str, kind: &str) -> String {
-    format!("push of {reference} refused: workflow.git.push_kinds.{kind} is false; next: ask the user to allow it with /override, or set workflow.git.push_kinds.{kind} to true")
+    format!("push of {reference} refused: workflow.git.push_kinds.{kind} is false")
 }
 
 /// A tag of this name exists in the repository (loose or packed), found without spawning git.

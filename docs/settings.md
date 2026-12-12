@@ -15,7 +15,7 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | key | type | default | range | file | lockable | template | doc |
 |---|---|---|---|---|---|---|---|
 | workflow.version | int | 1 | 1-2 | workflow.toml | no | no | File format: 1 is read only from workflow.json, above 2 is refused |
-| workflow.preset | enum | "classic" | classic\|standard\|solo\|strict\|docs | workflow.toml | no | no | Built-in preset under the files; the highest layer that sets it wins |
+| workflow.preset | enum | "none" | none\|standard\|solo\|strict\|docs | workflow.toml | no | no | Built-in preset under the files; the highest layer that sets it wins |
 | workflow.policy.default_enforce | enum | "warn" | off\|warn\|block | workflow.toml | yes (off<warn<block) | no | Enforcement for rules that do not set one |
 | workflow.policy.lock | string[] | [] |  | workflow.toml | no | no | Keys a project or session may only tighten; read from the global file only |
 | workflow.merge.append | string[] | [] |  | workflow.toml | no | no | Dotted array keys whose values in this file are appended to the lower result |
@@ -182,14 +182,6 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | workflow.kernel.idle_min_use | float | 0.3 | 0-1 | workflow.toml | no | no | Share of the window in use from which idle compaction runs |
 | workflow.kernel.parallel_reads | int | 8 | 1-64 | workflow.toml | no | no | Most read-only tool calls run at once |
 | workflow.kernel.evidence_blob_kib | int | 64 | 1-4096 | workflow.toml | no | no | KiB of the end of a command's output kept in an evidence row |
-| workflow.stage.id | string |  |  | workflow.toml | no | no | Name of the extra stage |
-| workflow.stage.after | enum |  | plan\|work\|check\|verify | workflow.toml | no | no | Built-in point the stage follows |
-| workflow.stage.run | string |  |  | workflow.toml | no | no | Command the stage runs |
-| workflow.stage.agent | string |  |  | workflow.toml | no | no | Agent the stage starts instead of a command |
-| workflow.stage.sizes | enum |  | small\|medium\|large | workflow.toml | no | no | Run sizes the stage applies to; empty means all |
-| workflow.stage.gate | enum | "block" | block\|advise | workflow.toml | no | no | Whether a failing stage blocks the run or only advises |
-| workflow.stage.max_rounds | int | 3 | 1-10 | workflow.toml | no | no | Rounds a failing blocking stage gets |
-| workflow.stage.timeout | duration | "10m" | 1000-3600000 ms | workflow.toml | no | no | Time a stage command may take |
 <!-- schema:end -->
 
 ## config.toml
@@ -205,6 +197,10 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | general.screen | enum | "full" | full\|inline | config.toml | no | no | Which screen the session runs on: full frame or inline |
 | index.enabled | bool | true | true\|false | config.toml | no | no | Build the code index (symbols and call graph) for the project |
 | index.max_files | int | 20000 | 0-1000000 | config.toml | no | no | A folder without git above this many files is not indexed; 0 = no limit |
+| index.nav_tools | bool | false | true\|false | config.toml | no | no | Several operations in one code call, and reading a symbol by name |
+| index.candidates | int | 0 | 0-10 | config.toml | no | no | Most candidate files listed at the start of a request; 0 lists none |
+| index.exclude | string[] | [] |  | config.toml | no | no | Extra globs the code index skips; a leading ! brings back a default exclusion |
+| index.languages | string[] | [] |  | config.toml | no | no | Languages the code index covers; empty covers every supported language |
 | subagents.max | int | 3 | 1-16 | config.toml | yes (lower) | no | Most subagents running at once |
 | orchestrators.ttl | duration | "30m" | 60000-86400000 ms | config.toml | yes (lower) | no | How long a stopped orchestrator session stays reachable |
 | providers.*.base_url | string |  |  | config.toml | no | no | Endpoint of a custom provider |

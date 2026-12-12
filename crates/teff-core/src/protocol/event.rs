@@ -237,7 +237,6 @@ pub enum CommandKind {
     Child,
     Skill,
     Setting,
-    Agent,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

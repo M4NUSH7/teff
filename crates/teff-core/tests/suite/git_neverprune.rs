@@ -155,7 +155,7 @@ async fn default_branch_detached_head_and_missing_branch_are_refused() {
     let git_ = open(&env);
     assert_eq!(
         refused(neverprune::set(&git_, "main", Mark::Forever, "main").await),
-        "neverprune is refused on the default branch main; next: pick a branch other than main"
+        "neverprune is refused on the default branch main"
     );
     assert_eq!(refused(neverprune::set(&git_, "nope", Mark::Forever, "main").await), "no local branch nope");
     refused(neverprune::set(&git_, "origin/feat", Mark::Forever, "main").await);
@@ -174,7 +174,7 @@ async fn default_branch_detached_head_and_missing_branch_are_refused() {
     let missing = errors(&command(&mut front, "neverprune-true", "origin/feat").await);
     assert_eq!(missing, ["no local branch origin/feat"]);
     let on_base = errors(&command(&mut front, "neverprune-false", "main").await);
-    assert_eq!(on_base, ["neverprune is refused on the default branch main; next: pick a branch other than main"]);
+    assert_eq!(on_base, ["neverprune is refused on the default branch main"]);
     finish(front, handle).await;
     let anything = raw(&env.root, &["config", "--local", "--get-regexp", "teffneverprune"]);
     assert!(String::from_utf8_lossy(&anything.stdout).trim().is_empty(), "nothing was written");
@@ -211,7 +211,7 @@ async fn slash_commands_set_and_clear() {
     assert!((expiry - (now() + 10_800)).abs() <= 5);
     assert_eq!(
         errors(&command(&mut front, "neverprune-true", "").await),
-        ["neverprune is refused on the default branch main; next: pick a branch other than main"]
+        ["neverprune is refused on the default branch main"]
     );
 
     assert_eq!(findings(&command(&mut front, "neverprune-false", "feat").await), ["neverprune  feat  cleared"]);

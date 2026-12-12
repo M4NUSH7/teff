@@ -408,7 +408,7 @@ pub async fn run(t: &mut Turn<'_>, st: &mut KernelState, milestone: &Milestone, 
              \"claim\": \"what is wrong\", \"evidence\": \"why it is wrong\"}]}. \
              Every finding needs a file, a line above 0 and a claim.\n",
         );
-        let info = AgentInfo { role: Role::Reviewer, depth: 1, writes: false, mcp: Vec::new(), skills: None };
+        let info = AgentInfo { role: Role::Reviewer, depth: 1, writes: false, mcp: Vec::new() };
         let shared = t.shared().clone();
         let (tools, _) = shared.tools_for(&info);
         let tools: Vec<Arc<dyn Tool>> = tools.into_iter().filter(|tool| tool.def().read_only).collect();

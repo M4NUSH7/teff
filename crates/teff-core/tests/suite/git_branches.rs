@@ -26,7 +26,7 @@ use teff_store::TeffHome;
 
 const T0: i64 = 1_700_000_000;
 const NOW: i64 = 1_800_000_000;
-const REASON: &str = "commit on the default branch main is refused (workflow.git.protect_default); next: create a branch with git switch -c <name>, commit there";
+const REASON: &str = "commit on the default branch main is refused (workflow.git.protect_default); create a branch first";
 
 fn raw(root: &Path, args: &[&str]) -> Output {
     Command::new("git").arg("-C").arg(root).args(args).output().unwrap()

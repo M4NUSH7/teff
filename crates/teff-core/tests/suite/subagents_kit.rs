@@ -246,21 +246,7 @@ pub fn open(
     approvals: Approvals,
     extra: impl FnOnce(&mut EngineBuilder) + Send + 'static,
 ) -> Opened {
-    open_with(home, root, models, ask, approvals, |_| {}, extra)
-}
-
-/// [`open`] with `tweak` run on the loaded settings before the session starts.
-pub fn open_with(
-    home: &Path,
-    root: &Path,
-    models: Arc<dyn Models>,
-    ask: Ask,
-    approvals: Approvals,
-    tweak: impl FnOnce(&mut teff_core::config::Settings),
-    extra: impl FnOnce(&mut EngineBuilder) + Send + 'static,
-) -> Opened {
-    let mut prepared = prepare_in(teff_store::TeffHome::at(home), root).unwrap();
-    tweak(&mut prepared.settings);
+    let prepared = prepare_in(teff_store::TeffHome::at(home), root).unwrap();
     let (settings, root, folder) =
         (Arc::new(prepared.settings.clone()), prepared.project.root.clone(), prepared.folder.clone());
     let options = SessionOptions {

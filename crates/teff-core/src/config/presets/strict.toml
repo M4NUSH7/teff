@@ -1,17 +1,17 @@
 # strict: review per wave, full tests at the end, blocking checks, no card leaves the machine.
 
-[policy]
+[workflow.policy]
 default_enforce = "block"
 
-[review]
+[workflow.review]
 when = "per_wave"
 independent_model = true
 diff_check = "block"
 
-[checks]
+[workflow.checks]
 test_at_end = "full"
 
-[git]
+[workflow.git]
 commit = "per_task"
 push = "ask"
 protect_default = true
@@ -20,12 +20,12 @@ mode = "waves"
 ship = "merge-no-ff"
 sign_commits = true
 
-[waves]
+[workflow.waves]
 enabled = true
 tests = "full"
 specs = "write"
 
-[ci]
+[workflow.ci]
 provider = "auto"
 when = "per_wave"
 enforce = "block"
@@ -36,7 +36,7 @@ mode = "off"
 [config.plan]
 enforce = true
 
-[deviation]
+[workflow.deviation]
 require_reason = "block"
 on_unapproved = "kill"
 stop_after = 1

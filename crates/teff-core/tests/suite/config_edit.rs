@@ -442,8 +442,8 @@ fn a_workflow_key_is_written_to_the_workflow_toml_when_one_exists() {
 
     set_global(&env, "workflow.git.base", "trunk").unwrap();
     assert_eq!(env.load().0.workflow.git.base, "trunk");
-    set_global(&env, "workflow.preset", "classic").unwrap();
-    assert!(std::fs::read_to_string(&path).unwrap().contains("preset = \"classic\""));
+    set_global(&env, "workflow.preset", "none").unwrap();
+    assert!(std::fs::read_to_string(&path).unwrap().contains("preset = \"none\""));
 }
 
 #[test]
