@@ -279,7 +279,7 @@ fn climb(t: &Turn<'_>, ladder: &mut Ladder) -> Action {
     let models: Vec<ModelKey> = shared
         .settings
         .workflow
-        .models_for(crate::config::workflow::Role::Implementor)
+        .models_for(crate::config::Role::Implementor)
         .map(|list| list.iter().map(|m| ModelKey { provider: m.provider.clone(), model: m.model.clone() }).collect())
         .unwrap_or_default();
     let gate = t.get::<ModelGate>();
