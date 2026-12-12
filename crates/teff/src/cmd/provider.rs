@@ -1,7 +1,8 @@
 //! `teff provider add|check|list|rm`, the setup step that offers `add`, and the doctor check
 //! per configured provider.
 //!
-//! Keys live in the environment, the OS keychain or, when the keychain refuses, the credentials file that `OsVault` writes (mode 0600 on Unix) and announces.
+//! Keys live in the environment or the OS keychain; when the keychain refuses, the key goes to a file with mode 0600 and the command says so.
+//! That file is the credentials file that `OsVault` writes.
 
 use std::future::Future;
 use std::io::{BufRead, IsTerminal, Write};
