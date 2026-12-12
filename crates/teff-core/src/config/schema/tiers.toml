@@ -114,6 +114,34 @@ why = "Raise it for a big plain folder you do want indexed; 0 removes the limit.
 example = 'index.max_files = 50000'
 
 [[key]]
+path = "index.nav_tools"
+tier = "advanced"
+help = "Let one code call carry several operations and let read take a symbol"
+why = "Turn it on to save round trips on large projects; it adds a few lines to two tool descriptions."
+example = 'index.nav_tools = true'
+
+[[key]]
+path = "index.candidates"
+tier = "file"
+help = "How many likely files to list at the start of a request"
+why = "Raise it to point the model at files named in your request; 0 lists none."
+example = 'index.candidates = 5'
+
+[[key]]
+path = "index.exclude"
+tier = "advanced"
+help = "Extra folders and files the code index skips"
+why = "Add generated or bulky folders; start a pattern with an exclamation mark to index a folder skipped by default."
+example = 'index.exclude = ["legacy/", "!evidence/"]'
+
+[[key]]
+path = "index.languages"
+tier = "advanced"
+help = "Which languages the code index covers"
+why = "Narrow it to the languages you work in so the index stays small; empty covers all."
+example = 'index.languages = ["rust", "python"]'
+
+[[key]]
 path = "subagents.max"
 tier = "file"
 help = "How many helper agents may run at the same time"
