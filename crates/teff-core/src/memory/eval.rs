@@ -8,14 +8,11 @@ use serde::{Deserialize, Serialize};
 
 use super::Result;
 use super::keywords::{has_short_word, keywords_with};
-use super::recall::{Query, RecallIndex};
+use super::recall::{MatchOpts, Query, RecallIndex};
 use crate::config::RecallWeights;
 
 /// How many ids of a search count: a gold id must be in the top 5.
 pub const TOP_K: usize = 5;
-
-/// A result whose BM25 rank (lower is better) is not below this is under the score floor.
-pub const SCORE_FLOOR: f64 = 0.0;
 
 /// Evidence id forms a gold list may use (06 section 2.1, plus `md:` for other markdown).
 const ID_FORMS: &[&str] = &["mem:", "dec:", "turn:", "commit:", "adr:", "learn:", "run:", "msg:", "md:"];
@@ -312,7 +309,7 @@ fn score_index_core(set: &EvalSet, index: &RecallIndex, short: &BTreeSet<String>
     let failed = std::cell::RefCell::new(None);
     let search = |query: &str, limit: usize| {
         let q = Query { words: query.split_whitespace().map(str::to_string).collect(), limit, ..Query::default() };
-        index.query(&q).map(|hits| hits.into_iter().map(|h| h.id).collect()).unwrap_or_else(|e| {
+        index.query_with(&q, &MatchOpts::recall()).map(|hits| hits.into_iter().map(|h| h.id).collect()).unwrap_or_else(|e| {
             failed.borrow_mut().get_or_insert(e);
             Vec::new()
         })

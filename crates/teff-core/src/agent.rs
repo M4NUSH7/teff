@@ -814,6 +814,7 @@ impl Agent {
             "duplicate_reads": s.duplicate_reads,
             "failed_edits": s.failed_edits,
             "aborted": aborted,
+            "version": env!("CARGO_PKG_VERSION"),
         }));
         self.shared.facts.record(&self.spec.session, turn, fact);
     }

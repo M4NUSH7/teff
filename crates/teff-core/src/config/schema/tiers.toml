@@ -835,6 +835,27 @@ why = "Turn it on only if history keeps your copy and the working tree should be
 example = 'memory.archive.tracked = true'
 
 [[key]]
+path = "memory.recall.floor"
+tier = "file"
+help = "How strong a match must be before a note is recalled"
+why = "Raise it if weak matches show up as answers; lower it if real notes are dropped."
+example = 'memory.recall.floor = 2.0'
+
+[[key]]
+path = "memory.support_check"
+tier = "advanced"
+help = "Check that an answer's claims are backed by the notes recalled in the turn"
+why = "Turn it on to see which claims of an answer no recalled note supports."
+example = 'memory.support_check = true'
+
+[[key]]
+path = "memory.failures.days"
+tier = "file"
+help = "How many days back the failures view looks"
+why = "Raise it to see older failures; lower it to hide failures that no longer apply."
+example = 'memory.failures.days = 14'
+
+[[key]]
 path = "workflow.roles.orchestrator"
 tier = "advanced"
 help = "Models for the agent that coordinates the work"
