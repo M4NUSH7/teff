@@ -82,7 +82,7 @@ fn project(home: &Path) -> (TeffHome, PathBuf) {
                     (format!("[{p}]"), format!("{{\"noul\":{}}}", p >= 0.5))
                 };
                 tx.execute(
-                    "INSERT INTO laya_answers (id,session_id,use_no,card_sha,card,question,kind,options,
+                    "INSERT INTO judge_answers(id,session_id,use_no,card_sha,card,question,kind,options,
                     probabilities,decoded,checkpoint,cached,gate_decision_id,created_at,judge,first_probabilities)
                     VALUES (?1,'s',2,'sha','card','Does the plan cover the task?','noul','[]',?2,?3,'ck',0,?4,?5,'remote',?6)",
                     rusqlite::params![format!("a{n}"), probabilities, decoded, decision, n as i64, format!("[{p}]")],
@@ -125,5 +125,6 @@ fn teff_config_refuses_local_judge() {
     let out = common::run_teff(&["config", "local.judge", "auto"], tmp.path(), &[]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "the old key was accepted: {}", String::from_utf8_lossy(&out.stdout));
-    assert!(stderr.contains("unknown key `local.judge`"), "{stderr}");
+    assert!(stderr.contains("use judge.mode"), "{stderr}");
+    assert!(stderr.contains("run teff config upgrade"), "{stderr}");
 }
