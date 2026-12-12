@@ -53,7 +53,7 @@ fn decisions_gain_sot_tags_defaulting_to_an_empty_list() {
     session(&db, "s1", None, "orchestrator");
     decision(&db, "d1", "s1", 1, "hello", &[], 1);
     let tags: String = db
-        .read(|c| Ok(c.query_row("SELECT sot_tags FROM decisions WHERE id = 'd1'", [], |r| r.get(0))?))
+        .read(|c| Ok(c.query_row("SELECT sot_tags FROM prompts WHERE id = 'd1'", [], |r| r.get(0))?))
         .unwrap();
     assert_eq!(tags, "[]");
 }

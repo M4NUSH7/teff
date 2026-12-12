@@ -132,7 +132,7 @@ fn migration_creates_the_rows_table_the_fts_table_and_the_watermark_table() {
         assert!(fts.contains(col), "recall_fts has {col}: {fts}");
     }
     assert!(!sql("recall_meta").is_empty());
-    for t in ["decisions", "turn_summaries", "memories", "commits"] {
+    for t in ["prompts", "turn_summaries", "memories", "commits"] {
         assert!(!sql(&format!("recall_{t}_ai")).is_empty(), "insert trigger on {t}");
         assert!(!sql(&format!("recall_{t}_au")).is_empty(), "update trigger on {t}");
     }

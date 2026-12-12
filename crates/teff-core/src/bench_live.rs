@@ -805,7 +805,8 @@ fn write_results_for_runs(out: &Path, metadata: &str, rows: &[LiveRow], runs: u3
                 group.iter().map(|r| r.model_calls).sum::<u64>(), group.iter().map(|r| r.tool_calls).sum::<u64>());
         }
     }
-    text.push_str("\nPer-role usage (all runs, grouped by usage_log.agent_type)\n\n| Arm | Role | Model | Tokens | Cost USD | Unpriced calls |\n|---|---|---|---:|---:|---:|\n");
+    // [SOT:store:role-column] Bench totals per role come from `usage_log.role`, read through stats.
+    text.push_str("\nPer-role usage (all runs, grouped by usage_log.role)\n\n| Arm | Role | Model | Tokens | Cost USD | Unpriced calls |\n|---|---|---|---:|---:|---:|\n");
     for arm in Arm::EVERY {
         let mut roles: BTreeMap<(&str, &str), (u64, f64, u64)> = BTreeMap::new();
         for role in rows.iter().filter(|r| r.arm == arm).flat_map(|r| &r.roles) {

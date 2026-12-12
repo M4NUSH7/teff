@@ -825,7 +825,7 @@ async fn judge_difficulty_can_raise_a_task_and_unsure_uses_the_static_signal() {
         let script = vec![plan_call("p", "change a", vec![task("T1", &["a.txt"])]), done("planned"), done("task done")];
         let (events, _, _) = planned(&env, script, ask).await;
         assert_eq!(labelled(&events), [("T1".into(), want_role.into())], "{judge:?}");
-        let stored = rows(&env, "SELECT difficulty, static_difficulty, laya_difficulty FROM routing_outcomes");
+        let stored = rows(&env, "SELECT difficulty, static_difficulty, judge_difficulty FROM routing_outcomes");
         let difficulty: f32 = stored[0][0].parse().unwrap();
         assert!((difficulty - want_judge.unwrap_or(0.035)).abs() < 1e-3, "{stored:?}");
         assert_eq!(stored[0][2] == "NULL", want_judge.is_none(), "{stored:?}");
@@ -1481,7 +1481,7 @@ async fn the_understanding_goes_to_a_put_slot_and_else_to_the_memory_decision_lo
         let (session, _) = started(&mut front).await;
         run_turn(&mut front, "add the feature").await;
         finish(front, handle).await;
-        let stored = rows(&env, "SELECT understanding FROM decisions");
+        let stored = rows(&env, "SELECT understanding FROM prompts");
         if with_slot {
             assert_eq!(*slot.0.lock().unwrap(), [(session.0.clone(), "change a".to_string())]);
             assert_eq!(stored, [strings(&["NULL"])]);

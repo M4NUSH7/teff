@@ -107,7 +107,7 @@ fn kit(o: Opts) -> Kit {
     let mut settings = prepared.settings.clone();
     settings.workflow.agents = cfg.clone();
     if o.block {
-        settings.workflow.agent_defs.insert("orchestrator".into(), json!({"deviation": {"require_reason": Enforce::Block}}));
+        settings.workflow.agent_entries.insert("orchestrator".into(), json!({"deviation": {"require_reason": Enforce::Block}}));
     }
     let settings = Arc::new(settings);
     let (root, folder) = (prepared.project.root.clone(), dir.path().join("folder"));

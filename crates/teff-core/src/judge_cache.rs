@@ -23,7 +23,7 @@ pub trait AnswerCache: Send + Sync {
     fn get(&self, key: &CacheKey) -> Option<Vec<f32>>;
 }
 
-/// The cache over the `laya_answers` rows the decision sink writes.
+/// The cache over the `judge_answers` rows the decision sink writes.
 pub struct DbAnswerCache {
     db: Arc<Db>,
 }
@@ -34,7 +34,7 @@ impl DbAnswerCache {
     }
 }
 
-const HIT_SQL: &str = "SELECT probabilities FROM laya_answers
+const HIT_SQL: &str = "SELECT probabilities FROM judge_answers
     WHERE source = ?1 AND judge_model = ?2 AND question_sha = ?3 AND card_sha = ?4
     AND judge = 'remote' AND cached = 0 ORDER BY created_at DESC LIMIT 1";
 
