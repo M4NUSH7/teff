@@ -335,6 +335,12 @@ impl Manager {
         Some(SpawnCx { shared, io, parent: cx.session.clone(), tool_call_id: Some(cx.call.0.clone()), read_root: None })
     }
 
+    /// The spawn context of a session by id, as `cx_of_tool` builds it with no tool call; `None` before the engine has bound the manager.
+    pub fn cx_of_session(&self, session: &SessionId) -> Option<SpawnCx> {
+        let _ = session;
+        unimplemented!()
+    }
+
     // -------------------------------------------------------------------------------
     // Spawning
 

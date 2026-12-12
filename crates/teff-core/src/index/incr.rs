@@ -9,10 +9,11 @@ use std::sync::{Arc, Mutex};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use teff_store::{Db, now_ms};
 
-use super::extract::{FileFacts, RawCall, RawImport, StoredRefs, extract};
+use super::extract::{FileFacts, RawCall, RawImport, StoredRefs};
 use super::full::{apply_full, natural_identity};
 use super::ids::{IdRow, assign};
 use super::lang::{Lang, SymbolKind};
+use super::parse_cache::{ParseCache, extract_cached};
 use super::resolve::{self, FileView, IndexedSym, Universe, last_ident};
 use super::sql::{self, StoredFile, WriteFile};
 use super::walk::{IndexOptions, StatFile, read_walked, stat_one, walk_stat};
@@ -31,6 +32,10 @@ pub(crate) struct Run<'a> {
     pub reads: &'a AtomicU64,
     /// Files this handle asked the file system about.
     pub stats: &'a AtomicU64,
+    /// Files this handle passed to the extractor.
+    pub parses: &'a AtomicU64,
+    /// The shared parse cache, when one is attached.
+    pub cache: Option<&'a ParseCache>,
 }
 
 /// What a reconcile looks at.
@@ -126,7 +131,7 @@ pub(crate) fn reconcile(run: &Run<'_>, scope: Scope) -> super::Result<Outcome> {
             stopped = true;
             break;
         }
-        let items = parse_batch(run.root, chunk, run.stop, run.reads);
+        let items = parse_batch(run.root, chunk, run.stop, run.reads, run.parses, run.cache);
         let mut parsed: Vec<Parsed> = Vec::new();
         let mut rejected: Vec<Rejected> = Vec::new();
         let mut gone: Vec<String> = std::mem::take(&mut removed);
@@ -167,7 +172,14 @@ pub(crate) fn reconcile(run: &Run<'_>, scope: Scope) -> super::Result<Outcome> {
     Ok(outcome)
 }
 
-fn parse_batch(root: &Path, chunk: &[&StatFile], stop: &AtomicBool, reads: &AtomicU64) -> Vec<Option<Item>> {
+fn parse_batch(
+    root: &Path,
+    chunk: &[&StatFile],
+    stop: &AtomicBool,
+    reads: &AtomicU64,
+    parses: &AtomicU64,
+    cache: Option<&ParseCache>,
+) -> Vec<Option<Item>> {
     let n = chunk.len();
     let threads = std::thread::available_parallelism()
         .map_or(1, std::num::NonZero::get)
@@ -185,7 +197,7 @@ fn parse_batch(root: &Path, chunk: &[&StatFile], stop: &AtomicBool, reads: &Atom
                 break;
             }
             reads.fetch_add(1, Ordering::Relaxed);
-            let item = parse_one(root, chunk[i]);
+            let item = parse_one(root, chunk[i], parses, cache);
             if let Ok(mut slot) = slots[i].lock() {
                 *slot = Some(item);
             }
@@ -206,12 +218,12 @@ fn parse_batch(root: &Path, chunk: &[&StatFile], stop: &AtomicBool, reads: &Atom
         .collect()
 }
 
-fn parse_one(root: &Path, f: &StatFile) -> Item {
+fn parse_one(root: &Path, f: &StatFile, parses: &AtomicU64, cache: Option<&ParseCache>) -> Item {
     let Some(w) = read_walked(root, f) else {
         return Item::Rejected(Rejected { rel: f.rel.clone(), mtime: f.mtime, size: f.size });
     };
     let text = String::from_utf8_lossy(&w.bytes);
-    let extracted = extract(&text, w.lang);
+    let extracted = extract_cached(cache, &w.hash, w.lang, &text, parses);
     Item::Parsed(Box::new(Parsed {
         rel: w.rel,
         lang: w.lang,

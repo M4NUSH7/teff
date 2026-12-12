@@ -3,11 +3,13 @@
 //! first read).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
+use crate::index::{CodeIndex, Symbol, SymbolId, strip};
 use crate::tool::{
     ActionError,
     Action, ActionKind, Compression, Method, Tool, ToolCx, ToolDef, ToolOutput, half_size_ok,
@@ -25,31 +27,41 @@ pub(crate) struct ReadTool {
     def: ToolDef,
     core: Arc<Core>,
     log: Arc<ReadLog>,
+    nav_tools: bool,
 }
 
 impl ReadTool {
     pub fn new(core: Arc<Core>, log: Arc<ReadLog>) -> Self {
+        let nav_tools = core.nav_tools.load(Ordering::Relaxed);
+        let mut def = ToolDef {
+            name: "read".into(),
+            description: "Read a file or a stored blob. Whole reads are capped at 2000 \
+                          lines; pass start_line and end_line (1-based, inclusive) for \
+                          exact lines. A repeat read of an unchanged file returns a \
+                          pointer."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "File path"},
+                    "blob": {"type": "string", "description": "sha256 of a stored blob"},
+                    "start_line": {"type": "integer", "minimum": 1},
+                    "end_line": {"type": "integer", "minimum": 1}
+                }
+            }),
+            read_only: true,
+        };
+        if nav_tools {
+            def.description.push_str(
+                " Pass `symbol` (a name or an id) instead of `path` to read one symbol's lines.",
+            );
+            def.schema["properties"]["symbol"] = json!({"type": "string", "description": "symbol name, qualified name or id (a sym: prefix is allowed); path narrows it"});
+        }
         ReadTool {
-            def: ToolDef {
-                name: "read".into(),
-                description: "Read a file or a stored blob. Whole reads are capped at 2000 \
-                              lines; pass start_line and end_line (1-based, inclusive) for \
-                              exact lines. A repeat read of an unchanged file returns a \
-                              pointer."
-                    .into(),
-                schema: json!({
-                    "type": "object",
-                    "properties": {
-                        "path": {"type": "string", "description": "File path"},
-                        "blob": {"type": "string", "description": "sha256 of a stored blob"},
-                        "start_line": {"type": "integer", "minimum": 1},
-                        "end_line": {"type": "integer", "minimum": 1}
-                    }
-                }),
-                read_only: true,
-            },
+            def,
             core,
             log,
+            nav_tools,
         }
     }
 }
@@ -57,13 +69,35 @@ impl ReadTool {
 struct Args<'a> {
     path: Option<&'a str>,
     blob: Option<&'a str>,
+    symbol: Option<&'a str>,
     start: Option<usize>,
     end: Option<usize>,
 }
 
-fn args(input: &Value) -> Result<Args<'_>, String> {
+fn args(input: &Value, nav_tools: bool) -> Result<Args<'_>, String> {
+    if !nav_tools && input.get("symbol").is_some() {
+        return Err("give exactly one of `path` and `blob`".into());
+    }
     let path = opt_str(input, "path")?;
     let blob = opt_str(input, "blob")?;
+    let symbol = opt_str(input, "symbol")?;
+    if let Some(symbol) = symbol {
+        if blob.is_some() {
+            return Err("give symbol or blob, not both".into());
+        }
+        if input.get("start_line").is_some_and(|v| !v.is_null())
+            || input.get("end_line").is_some_and(|v| !v.is_null())
+        {
+            return Err("a symbol read takes no start_line or end_line".into());
+        }
+        return Ok(Args {
+            path,
+            blob,
+            symbol: Some(symbol),
+            start: None,
+            end: None,
+        });
+    }
     if path.is_some() == blob.is_some() {
         return Err("give exactly one of `path` and `blob`".into());
     }
@@ -75,6 +109,7 @@ fn args(input: &Value) -> Result<Args<'_>, String> {
     Ok(Args {
         path,
         blob,
+        symbol: None,
         start,
         end,
     })
@@ -86,6 +121,13 @@ impl Tool for ReadTool {
     }
 
     fn target(&self, input: &Value) -> String {
+        if self.nav_tools
+            && input.get("path").is_none()
+            && input.get("blob").is_none()
+            && let Some(s) = input.get("symbol").and_then(Value::as_str)
+        {
+            return short(&format!("symbol {s}"));
+        }
         match (input.get("path").and_then(Value::as_str), input.get("blob").and_then(Value::as_str)) {
             (Some(p), _) => short(p),
             (None, Some(b)) => short(&format!("blob {}", b.chars().take(12).collect::<String>())),
@@ -94,7 +136,22 @@ impl Tool for ReadTool {
     }
 
     fn actions(&self, input: &Value, cx: &ToolCx) -> Result<Vec<Action>, ActionError> {
-        let a = args(input)?;
+        let a = args(input, self.nav_tools)?;
+        if let Some(symbol) = a.symbol {
+            let path = match a.path {
+                Some(p) => cx.resolve(p),
+                None => match cx.index.as_ref() {
+                    Some(index) => match resolve_symbol(index, symbol, None) {
+                        Ok(Found::One(s)) => cx.resolve(&s.file),
+                        _ => cx.root.clone(),
+                    },
+                    None => cx.root.clone(),
+                },
+            };
+            let mut action = Action::new(ActionKind::Read, format!("read symbol {symbol}"));
+            action.paths.push(path);
+            return Ok(vec![action]);
+        }
         let mut action;
         match (a.path, a.blob) {
             (Some(p), _) => {
@@ -112,10 +169,13 @@ impl Tool for ReadTool {
 
     fn call<'a>(&'a self, input: Value, cx: &'a ToolCx) -> BoxFuture<'a, ToolOutput> {
         Box::pin(async move {
-            let a = match args(&input) {
+            let a = match args(&input, self.nav_tools) {
                 Ok(a) => a,
                 Err(e) => return ToolOutput::failed(e),
             };
+            if let Some(symbol) = a.symbol {
+                return self.read_symbol(symbol, a.path, cx).await;
+            }
             // Where the bytes come from.
             let (bytes, shown, abs) = match (a.path, a.blob) {
                 (Some(p), _) => {
@@ -250,6 +310,82 @@ impl ReadTool {
                 .flatten()
                 .filter(|shaped| half_size_ok(content.len(), shaped.len()))
         })
+    }
+
+    // [SOT:nav:read-symbol] A symbol read is a range read: never shaped, pointed or logged.
+    async fn read_symbol(&self, symbol: &str, path: Option<&str>, cx: &ToolCx) -> ToolOutput {
+        let Some(index) = cx.index.clone() else {
+            return ToolOutput::failed("code index unavailable; give start_line and end_line");
+        };
+        let rel = match path {
+            Some(p) => match cx.rel(&cx.resolve(p)) {
+                Some(r) => Some(r),
+                None => return ToolOutput::failed(format!("{p} is outside the project")),
+            },
+            None => None,
+        };
+        let symbol = symbol.to_string();
+        let ran = tokio::task::spawn_blocking(move || symbol_text(&index, &symbol, rel.as_deref()))
+            .await;
+        match ran {
+            Ok(Ok((text, summary))) => ToolOutput::ok(text).with_summary(summary),
+            Ok(Err(e)) => ToolOutput::failed(e),
+            Err(e) => ToolOutput::failed(format!("read failed: {e}")),
+        }
+    }
+}
+
+enum Found {
+    One(Symbol),
+    Many(Vec<Symbol>),
+}
+
+fn index_err(e: impl std::fmt::Display) -> String {
+    format!("code index error: {e}")
+}
+
+fn resolve_symbol(index: &CodeIndex, symbol: &str, rel: Option<&str>) -> Result<Found, String> {
+    let name = strip(symbol);
+    let mut found = match index.symbol(&SymbolId(name.to_string())).map_err(index_err)? {
+        Some(s) => vec![s],
+        None => index.resolve_name(name).map_err(index_err)?,
+    };
+    if let Some(rel) = rel {
+        found.retain(|s| s.file == rel);
+    }
+    match found.len() {
+        0 => Err(format!("no symbol named {name}")),
+        1 => Ok(Found::One(found.remove(0))),
+        _ => {
+            found.truncate(8);
+            Ok(Found::Many(found))
+        }
+    }
+}
+
+/// The text and the summary of a symbol read.
+fn symbol_text(index: &CodeIndex, symbol: &str, rel: Option<&str>) -> Result<(String, String), String> {
+    match resolve_symbol(index, symbol, rel)? {
+        Found::One(s) => {
+            let source = index.source(&s.id).map_err(index_err)?.unwrap_or_default();
+            if source.is_empty() {
+                return Err(format!("{} changed since it was indexed; give start_line and end_line", s.file));
+            }
+            let mut text = format!("{}:{}-{} {}", s.file, s.start_line, s.end_line, s.qualified);
+            for (i, line) in source.lines().enumerate() {
+                text.push_str(&format!("\n{}\t{line}", s.start_line as usize + i));
+            }
+            Ok((text, format!("{} lines {}-{}", s.file, s.start_line, s.end_line)))
+        }
+        Found::Many(list) => {
+            let mut text = String::new();
+            for s in &list {
+                let signature = s.signature.split_whitespace().collect::<Vec<_>>().join(" ");
+                text.push_str(&format!("{}  {}  {}  {}\n", s.file, s.kind.as_str(), signature, s.id.0));
+            }
+            text.push_str("pass path or id to choose one");
+            Ok((text, format!("{} symbols named {}", list.len(), strip(symbol))))
+        }
     }
 }
 

@@ -24,6 +24,9 @@ mod route;
 mod runner;
 mod store;
 pub mod artifacts;
+pub mod files_cmd;
+pub mod reload;
+pub mod show_cmd;
 pub mod stages;
 pub mod waves;
 
@@ -238,6 +241,7 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared) {
     b.turn_part(state.clone());
     b.pipeline(Arc::new(WorkflowPipeline));
     b.put(Arc::new(waves::view::WaveBoard::default()));
+    b.put(Arc::new(reload::ReloadState::new(p.home.clone(), p.project.clone())));
     if let Some(registry) = b.get::<crate::commands::Registry>() {
         registry.register(Arc::new(WorkflowCommand::project(p.home.clone(), p.launch.clone())));
         registry.register(Arc::new(WorkflowCommand::global(p.home.clone(), p.launch.clone())));
