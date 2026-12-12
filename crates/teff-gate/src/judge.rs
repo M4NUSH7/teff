@@ -7,8 +7,8 @@ use crate::protocol::{Answer, Card, Decoded, Question};
 #[serde(rename_all = "kebab-case")]
 pub enum Tier {
     Remote,
-    // The scripted slot; stored as 'laya' (migration 0015 CHECK).
-    #[serde(rename = "laya")]
+    // The scripted slot; its stored value stays 'laya' (migration 0015 CHECK) until the table is renamed.
+    #[serde(rename = "laya")] // stored value of the scripted tier
     Scripted,
     Fallback,
 }
@@ -17,7 +17,7 @@ impl Tier {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Remote => "remote",
-            Self::Scripted => "laya",
+            Self::Scripted => "laya", // stored value of the scripted tier
             Self::Fallback => "fallback",
         }
     }

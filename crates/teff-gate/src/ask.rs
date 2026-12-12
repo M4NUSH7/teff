@@ -18,19 +18,19 @@ struct Counts {
     epoch: u64,
     questions: u64,
     unknown: u64,
-    by_use: BTreeMap<Use, LayaUseCount>,
+    by_use: BTreeMap<Use, ScriptedUseCount>,
     tiers: BTreeMap<Use, TierCount>,
     cascade: BTreeMap<Use, CascadeCount>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct LayaUseCount {
+pub struct ScriptedUseCount {
     pub questions: u64,
     pub unknown: u64,
     pub skipped: u64,
 }
 
-impl std::ops::AddAssign for LayaUseCount {
+impl std::ops::AddAssign for ScriptedUseCount {
     fn add_assign(&mut self, other: Self) {
         self.questions += other.questions;
         self.unknown += other.unknown;
@@ -42,19 +42,19 @@ impl std::ops::AddAssign for LayaUseCount {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct TierCount {
     pub remote: u64,
-    pub laya: u64,
+    pub scripted: u64,
     pub fallback: u64,
     pub remote_unknown: u64,
-    pub laya_unknown: u64,
+    pub scripted_unknown: u64,
 }
 
 impl std::ops::AddAssign for TierCount {
     fn add_assign(&mut self, other: Self) {
         self.remote += other.remote;
-        self.laya += other.laya;
+        self.scripted += other.scripted;
         self.fallback += other.fallback;
         self.remote_unknown += other.remote_unknown;
-        self.laya_unknown += other.laya_unknown;
+        self.scripted_unknown += other.scripted_unknown;
     }
 }
 
@@ -87,12 +87,12 @@ fn counts() -> std::sync::MutexGuard<'static, Counts> {
     COUNTS.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-pub fn laya_counts() -> (u64, u64) {
+pub fn scripted_counts() -> (u64, u64) {
     let c = counts();
     (c.questions, c.unknown)
 }
 
-pub fn laya_use_counts() -> Vec<(Use, LayaUseCount)> {
+pub fn scripted_use_counts() -> Vec<(Use, ScriptedUseCount)> {
     counts().by_use.iter().map(|(&use_, &count)| (use_, count)).collect()
 }
 
@@ -104,7 +104,7 @@ pub fn judge_cascade_counts() -> Vec<(Use, CascadeCount)> {
     counts().cascade.iter().map(|(&use_, &count)| (use_, count)).collect()
 }
 
-pub fn reset_laya_counts() {
+pub fn reset_scripted_counts() {
     let mut c = counts();
     c.epoch += 1;
     c.questions = 0;
@@ -238,6 +238,9 @@ impl Asker {
     pub fn set_remote(&self, judge: Arc<dyn Judge>) {
         write(&self.remote, Some(judge));
     }
+    pub fn clear_remote(&self) {
+        write(&self.remote, None);
+    }
     pub fn set_context_source(&self, source: Arc<dyn ContextSource>) {
         write(&self.context, Some(source));
     }
@@ -250,7 +253,7 @@ impl Asker {
     pub fn set_reviewer(&self, reviewer: Arc<dyn Reviewer>) {
         write(&self.reviewer, Some(reviewer));
     }
-    /// `local.judge_cascade`: whether unsure remote answers go to the reviewer.
+    /// `judge.cascade`: whether unsure remote answers go to the reviewer.
     pub fn set_cascade(&self, on: bool) {
         self.cascade.store(on, Ordering::Relaxed);
     }
@@ -263,6 +266,12 @@ impl Asker {
     /// Raises a warning once through the sink, as a tier's own failures do.
     pub fn warn_once(&self, cause: &'static str) {
         self.warn(cause);
+    }
+    /// Passes a notice's own text to the sink each time, with no once-per-cause set.
+    pub fn warn_text(&self, text: &str) {
+        if let Some(sink) = &self.sink {
+            sink.warning(text);
+        }
     }
     pub fn has_remote(&self) -> bool {
         read(&self.remote).is_some()
@@ -351,8 +360,8 @@ impl Asker {
                             tier_count.remote_unknown += unknown;
                         }
                         _ => {
-                            tier_count.laya += 1;
-                            tier_count.laya_unknown += unknown;
+                            tier_count.scripted += 1;
+                            tier_count.scripted_unknown += unknown;
                         }
                     }
                 }
@@ -367,7 +376,7 @@ impl Asker {
             c.unknown += unknown;
             if questions != 0 {
                 let skipped = tier_count.fallback;
-                *c.by_use.entry(use_).or_default() += LayaUseCount { questions, unknown, skipped };
+                *c.by_use.entry(use_).or_default() += ScriptedUseCount { questions, unknown, skipped };
                 *c.tiers.entry(use_).or_default() += tier_count;
             }
             if cascade_count != CascadeCount::default() {
@@ -628,5 +637,30 @@ pub fn unknown(_n_options: usize) -> Answer {
         decoded: Decoded::Unknown,
         checkpoint: "none".into(),
         cached: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Recording(Mutex<Vec<String>>);
+
+    impl AnswerSink for Recording {
+        fn record(&self, _use_: Use, _card: &Card, _q: &Question, _a: &Answer) {}
+        fn warning(&self, cause: &str) {
+            self.0.lock().unwrap().push(cause.to_string());
+        }
+    }
+
+    #[test]
+    fn warn_text_reaches_the_sink_each_time() {
+        let sink = Arc::new(Recording::default());
+        let ask = Asker::new(Arc::new(|s| s.split_whitespace().count()), Some(sink.clone()));
+        ask.warn_text("a");
+        ask.warn_text("a");
+        ask.warn_text("b");
+        assert_eq!(*sink.0.lock().unwrap(), vec!["a", "a", "b"]);
     }
 }

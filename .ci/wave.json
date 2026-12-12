@@ -1,0 +1,13 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff-gate --all-targets",
+    "cargo clippy -p teff-gate --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo accept -p teff-gate --test 44_13a_scripted_names"
+  ],
+  "shards": 4,
+  "windows": false
+}
