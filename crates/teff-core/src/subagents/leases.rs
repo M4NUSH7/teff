@@ -19,6 +19,11 @@ impl Leases {
         Self::default()
     }
 
+    // [SOT:agents:lease] Leases where one writer holds at a time, whether or not the sets overlap.
+    pub fn single_writer() -> Self {
+        unimplemented!()
+    }
+
     /// Takes the lease if no other agent's set overlaps; false: someone holds a part of it.
     pub fn try_acquire(&self, agent: &AgentId, ws: &WriteSet) -> bool {
         let mut held = self.lock();
