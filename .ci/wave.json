@@ -6,6 +6,7 @@
     "cargo clippy -p teff-core --all-targets -- -D warnings"
   ],
   "tests": [
+    "cargo build -p teff-core --examples",
     "cargo accept -p teff-core --test 45_16c_refusals_agents_mcp"
   ],
   "shards": 4,
