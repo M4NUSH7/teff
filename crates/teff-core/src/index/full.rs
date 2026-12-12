@@ -7,10 +7,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use rusqlite::Transaction;
 use teff_store::now_ms;
 
-use super::extract::{FileFacts, RawSymbol, StoredRefs, extract};
+use super::extract::{FileFacts, RawSymbol, StoredRefs};
 use super::ids::{self, IdRow, assign};
 use super::incr::{Parsed, mentions, save_mentions};
 use super::lang::Lang;
+use super::parse_cache::{ParseCache, extract_cached};
 use super::resolve::{self, FileView, IndexedSym};
 use super::sql::{self, WriteFile};
 use super::walk::{IndexOptions, read_walked, walk_stat};
@@ -253,7 +254,11 @@ pub(crate) fn apply_full(
 }
 
 /// The dump text of the full algorithm over the tree on disk; the incremental engine must match it.
-pub(crate) fn reference_dump(root: &Path, opts: &IndexOptions) -> super::Result<String> {
+pub(crate) fn reference_dump(
+    root: &Path,
+    opts: &IndexOptions,
+    cache: Option<&ParseCache>,
+) -> super::Result<String> {
     let walked = walk_stat(root, opts, &AtomicBool::new(false), &AtomicU64::new(0))?;
     let mut snap = Vec::new();
     for f in &walked {
@@ -261,7 +266,7 @@ pub(crate) fn reference_dump(root: &Path, opts: &IndexOptions) -> super::Result<
             continue;
         };
         let text = String::from_utf8_lossy(&w.bytes).into_owned();
-        let extracted = extract(&text, w.lang);
+        let extracted = extract_cached(cache, &w.hash, w.lang, &text, &AtomicU64::new(0));
         snap.push(FileSnap {
             path: w.rel,
             lang: w.lang,
