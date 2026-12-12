@@ -12,7 +12,7 @@ use teff_core::config::removed::{self, TABLE, find};
 use teff_core::config::schema::{Registry, presets};
 use teff_core::config::{ConfigError, migrate};
 use teff_core::hookrun::HookRunner;
-use teff_core::hooks::{HookDecision, HookEvent};
+use teff_core::hooks::{Hook, HookDecision, HookEvent};
 use teff_core::protocol::{CallId, Event, OutputStyle, Role, SessionId};
 use teff_core::session::Approvals;
 use teff_core::testing::{ScriptedProvider, engine_with};
