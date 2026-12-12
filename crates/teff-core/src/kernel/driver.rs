@@ -8,8 +8,9 @@ use serde::{Deserialize, Serialize};
 use teff_gate::plan::Plan;
 use teff_provider::{Message, Part, StopReason};
 
-use crate::engine::{EngineError, Pipeline, Turn};
+use crate::engine::{EngineError, Pipeline, Turn, fire_memory_writes};
 use crate::git::Git;
+use crate::hooks::HookEvent;
 use crate::lifecycle::budget;
 use crate::plan_gate::{Depth, PlanGate};
 use crate::protocol::{Event, Role};
@@ -371,6 +372,11 @@ impl Run<'_, '_, '_> {
             Ok(record) => record,
             Err(why) => return Err(self.failed(Stage::Checkpoint, why).await),
         };
+        // The event counts milestones from 1; the state counts from 0.
+        let (session, milestone) = (self.t.session().clone(), self.st.milestone + 1);
+        let event = HookEvent::Checkpoint { session: session.clone(), milestone, commit: record.commit.clone() };
+        self.t.hooks().fire(&event).await;
+        fire_memory_writes(self.t.shared(), &session).await;
         self.st.last_checkpoint = Some(record.commit.clone().unwrap_or_else(|| current.id.clone()));
         self.st.milestone += 1;
         self.after(Stage::Checkpoint).await?;

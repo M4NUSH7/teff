@@ -1289,6 +1289,14 @@ async fn next_op(early: &mut Option<Option<Op>>, ops: &mut Receiver<Op>) -> Opti
     }
 }
 
+// [SOT:hooks:memory-write] One `MemoryWrite` per entry written since the last drain; none without a memory store.
+pub(crate) async fn fire_memory_writes(shared: &Shared, session: &SessionId) {
+    let Some(store) = shared.get::<crate::memory::MemoryStore>() else { return };
+    for (id, kind) in store.take_written() {
+        shared.hooks.fire(&HookEvent::MemoryWrite { session: session.clone(), id, kind }).await;
+    }
+}
+
 /// `SessionEnd` hooks, `sessions.ended_at`, then a store flush.
 async fn end_session(shared: &Arc<Shared>, session: &SessionId) {
     shared
@@ -1297,6 +1305,7 @@ async fn end_session(shared: &Arc<Shared>, session: &SessionId) {
             session: session.clone(),
         })
         .await;
+    fire_memory_writes(shared, session).await;
     let id = session.0.clone();
     shared.db.submit(move |tx| {
         let now = now_ms();
@@ -1323,6 +1332,10 @@ impl Runtime {
 
     async fn begin_session(&mut self, st: &mut SessionState, resumed: bool, branch: Option<String>) {
         let shared = self.shared();
+        // Writes made before the session started are not this session's `memory_write` events.
+        if let Some(store) = shared.get::<crate::memory::MemoryStore>() {
+            store.take_written();
+        }
         let outcome = shared
             .hooks
             .fire(&HookEvent::SessionStart {
@@ -1662,6 +1675,7 @@ async fn run_turn(
             turn: number,
         })
         .await;
+    fire_memory_writes(&shared, &st.session).await;
     st.agent.finish_turn(number, failed || io.cancelled());
     io.activity(ActivityPhase::Idle, None).await;
     io.emit(Event::TurnEnded {

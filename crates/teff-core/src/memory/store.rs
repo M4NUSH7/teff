@@ -1,7 +1,8 @@
 //! The memory tables: reads, FTS retrieval, and the writes `/memory` and the compiler make.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -434,15 +435,29 @@ pub(super) fn insert_in(tx: &rusqlite::Transaction, n: &NewMemory) -> teff_store
     need(tx, &id)
 }
 
+/// Entries written and not yet taken, oldest first: `(id, kind)`.
+type Written = Arc<Mutex<Vec<(String, String)>>>;
+type Queues = Mutex<HashMap<usize, (Weak<Db>, Written)>>;
+
+// [SOT:mem:written-queue] Stores over one database share one queue, so the engine's store sees every store's writes.
+fn written_queue(db: &Arc<Db>) -> Written {
+    static QUEUES: LazyLock<Queues> = LazyLock::new(Default::default);
+    let mut queues = QUEUES.lock().unwrap_or_else(PoisonError::into_inner);
+    queues.retain(|_, (db, _)| db.strong_count() > 0);
+    queues.entry(Arc::as_ptr(db) as usize).or_insert_with(|| (Arc::downgrade(db), Written::default())).1.clone()
+}
+
 pub struct MemoryStore {
     db: Arc<Db>,
     root: Option<PathBuf>,
     pub(super) last_written: std::sync::Mutex<Option<String>>,
+    pub(super) written: Written,
 }
 
 impl MemoryStore {
     pub fn new(db: Arc<Db>) -> Self {
-        MemoryStore { db, root: None, last_written: std::sync::Mutex::new(None) }
+        let written = written_queue(&db);
+        MemoryStore { db, root: None, last_written: std::sync::Mutex::new(None), written }
     }
 
     /// The project root cited `file:line` sources are read under; the working folder without one.
@@ -639,7 +654,14 @@ impl MemoryStore {
 
     pub fn insert(&self, n: &NewMemory) -> Result<Memory> {
         let n = self.prepared(n)?;
-        Ok(self.db.write(move |tx| insert_in(tx, &n))?)
+        let made = self.db.write(move |tx| insert_in(tx, &n))?;
+        self.queue_written(&made.id, made.kind.as_str());
+        Ok(made)
+    }
+
+    /// Queues one written entry for `take_written`.
+    pub(super) fn queue_written(&self, id: &str, kind: &str) {
+        self.written.lock().unwrap_or_else(PoisonError::into_inner).push((id.to_string(), kind.to_string()));
     }
 
     /// Fills `norm_sha` of every live row that lacks it; the count of rows filled.

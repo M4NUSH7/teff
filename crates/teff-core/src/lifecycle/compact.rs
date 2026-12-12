@@ -113,6 +113,7 @@ impl Lifecycle {
             result = tokio::time::timeout_at(deadline, compile) => { if let Ok(result) = result { result?; } }
             () = wait_cancel(&mut cancel) => return Err(LifecycleError::Invalid("cancelled".into())),
         }
+        crate::engine::fire_memory_writes(&shared, &session).await;
         let decisions = shared
             .db
             .read(|c| teff_store::rows::decisions(c, &session.0))?;
@@ -239,6 +240,7 @@ async fn rewrite_from_log(t: &mut Turn<'_>) -> Result<(), LifecycleError> {
         _ = tokio::time::timeout(COMPILER_WAIT, shared.hooks.fire(&event)) => {}
         () = wait_cancel(&mut cancel) => return Err(LifecycleError::Invalid("cancelled".into())),
     }
+    crate::engine::fire_memory_writes(&shared, &session).await;
     let window = t
         .agent()
         .last_call()
