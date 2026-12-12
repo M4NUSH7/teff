@@ -42,6 +42,12 @@ pub fn text(name: &str) -> Option<&'static str> {
     SOURCES.iter().find(|(n, _)| *n == name).map(|(_, t)| *t)
 }
 
+/// The load note for a preset name that is read as another one: `none` only.
+pub fn legacy_note(name: &str) -> Option<&'static str> {
+    let _ = name;
+    unimplemented!("45-09b: presets::legacy_note")
+}
+
 /// Parses a preset; an unknown top-level table is an error.
 pub fn load(name: &str) -> Result<Preset, String> {
     let (name, text) = SOURCES

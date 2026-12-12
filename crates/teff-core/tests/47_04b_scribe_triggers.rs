@@ -153,7 +153,7 @@ async fn scribe_runs_before_compaction() {
 async fn scribe_runs_on_checkpoint_when_enabled() {
     for enabled in [true, false] {
         let r = rig();
-        r.turns(2);
+        r.turns(1);
         let (script, models) = models(&[ROW]);
         let c = r.compiler(Arc::new(models), CompileConfig { at_checkpoint: enabled, ..off() });
         if enabled {

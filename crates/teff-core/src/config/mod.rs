@@ -41,10 +41,11 @@ pub use instructions::{Instructions, Loaded, find_instructions};
 pub use kernel::KernelCfg;
 pub use output::{OutputCfg, MaxOutput};
 pub use teff_store::{Library, ProjectRef, TeffHome};
+pub(crate) use trust::AGENT_SURFACE;
 pub use trust::{TRUST_PIN, TrustState, approve, is_trusted_surface, trust_hash, trust_state};
 pub use workflow::{
     Budget, CiCfg, CiCommandCfg, CiJenkinsCfg, Effort, Gate, Git, ModelRef, NoModel, RepoCfg,
-    RepoCommandCfg, Review, Role, Roles, WavesCfg, Workflow, WorkflowRouting,
+    RepoCommandCfg, Review, Role, Roles, StageCfg, WavesCfg, Workflow, WorkflowRouting,
 };
 
 use merge::normalise_path;
@@ -266,9 +267,38 @@ pub fn load_with_session(
         trust,
         warnings,
     };
+    let agent_trust = crate::agents::trust::state(library, project)?;
+    apply_agent_files(&mut settings, crate::agents::layers::load_all(home.root(), &project.root, &agent_trust));
     let agent_warnings = crate::agents::check(&settings);
     settings.warnings.extend(agent_warnings);
     Ok((settings, Sources { files: sources, origins, notes }))
+}
+
+/// Writes each file def into `agent_defs`; a file replaces a table of its name, an unapproved one only adds to it.
+fn apply_agent_files(settings: &mut Settings, loaded: crate::agents::layers::LoadedAgents) {
+    settings.warnings.extend(loaded.warnings);
+    for (name, def) in loaded.defs {
+        let Value::Object(mut fields) = to_json(&def) else { continue };
+        fields.retain(|_, value| !value.is_null());
+        match settings.workflow.agent_defs.get_mut(&name) {
+            Some(Value::Object(table)) if loaded.unapproved.contains(&name) => {
+                if let Some(base) = table.get("base").cloned() {
+                    fields.insert("base".into(), base);
+                }
+                table.extend(fields);
+                settings.warnings.push(format!(
+                    "agents.{name}: the project file only adds to the [agents.{name}] table until approved; run `teff agents trust`"
+                ));
+            }
+            Some(table) => {
+                *table = Value::Object(fields);
+                settings.warnings.push(format!("agents.{name}: the [agents.{name}] table is ignored; the agent file replaces it"));
+            }
+            None => {
+                settings.workflow.agent_defs.insert(name, Value::Object(fields));
+            }
+        }
+    }
 }
 
 /// The message when the merged `context.compact_hard` is below `context.compact_at`; an unset key counts as its default.

@@ -15,6 +15,12 @@ impl Skills {
         }
         std::iter::once(INDEX_HEADER.to_string()).chain(lines).collect::<Vec<_>>().join("\n")
     }
+
+    /// The index of only the enabled skills in `names`, in the listed order; empty when none remain.
+    pub fn index_of(&self, names: &[String]) -> String {
+        let _ = names;
+        unimplemented!("45-04: Skills::index_of")
+    }
 }
 
 /// Block 3, order 10. Stable for the session: toggling a skill applies at the next session.
