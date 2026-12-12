@@ -21,7 +21,7 @@ fn both_folders_are_read_and_the_project_wins() {
     write_skill(&root.join(".teff").join("skills"), "alpha", "alpha", "project alpha", "", "p body");
     let (skills, warnings) = Skills::load(&home, &root, &[]);
     assert!(warnings.is_empty(), "{warnings:?}");
-    let names: Vec<_> = skills.enabled().map(|s| s.name.as_str()).collect();
+    let names: Vec<_> = skills.enabled().filter(|s| s.name != "workflow-reference").map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["alpha", "beta"]);
     let alpha = skills.get("alpha").unwrap();
     assert_eq!(
@@ -47,7 +47,7 @@ fn the_two_teff_folders_follow_precedence_as_the_winner_is_removed() {
     for i in (0..folders.len()).rev() {
         let (skills, warnings) = Skills::load(&home, &root, &[]);
         assert!(warnings.is_empty(), "source {i}: {warnings:?}");
-        assert_eq!(skills.all().count(), 1);
+        assert_eq!(skills.all().filter(|s| s.name != "workflow-reference").count(), 1);
         let skill = skills.get("same").unwrap();
         assert_eq!(skill.scope, folders[i].1);
         assert_eq!(skill.dir, folders[i].0.join("same"));
@@ -56,7 +56,7 @@ fn the_two_teff_folders_follow_precedence_as_the_winner_is_removed() {
         std::fs::remove_dir_all(&folders[i].0).unwrap();
     }
     let (skills, warnings) = Skills::load(&home, &root, &[]);
-    assert_eq!(skills.all().count(), 0);
+    assert_eq!(skills.all().filter(|s| s.name != "workflow-reference").count(), 0);
     assert!(warnings.is_empty(), "missing folders: {warnings:?}");
 }
 
@@ -79,7 +79,7 @@ fn skills_load_from_teff_folders_and_not_from_other_tools_folders() {
     }
     let (skills, warnings) = Skills::load(&home, &root, &[]);
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(skills.all().count(), loaded.len());
+    assert_eq!(skills.all().filter(|s| s.name != "workflow-reference").count(), loaded.len());
     for (i, (folder, scope)) in loaded.iter().enumerate() {
         let skill = skills.get(&format!("skill-{i}")).unwrap();
         assert_eq!(skill.scope, *scope);
@@ -103,7 +103,7 @@ fn an_explicit_home_does_not_infer_user_folders_from_its_parent() {
     write_skill(&home.skills(), "inside", "inside", "Explicit global folder.", "", "inside");
     let (skills, warnings) = Skills::load(&home, &root, &[]);
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(skills.all().count(), 1);
+    assert_eq!(skills.all().filter(|s| s.name != "workflow-reference").count(), 1);
     assert!(skills.get("outside").is_none());
     assert_eq!(skills.get("inside").unwrap().scope, Scope::Global);
 }
@@ -119,7 +119,7 @@ fn a_project_folder_that_is_the_global_folder_is_read_once_and_stays_global() {
     for root in [user_home.clone(), user_home.join("sub").join("..")] {
         let (skills, warnings) = Skills::load(&home, &root, &[]);
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(skills.all().count(), 1);
+        assert_eq!(skills.all().filter(|s| s.name != "workflow-reference").count(), 1);
         assert_eq!(skills.get("teff").unwrap().scope, Scope::Global);
         assert!(skills.get("mine").is_none());
     }
@@ -148,7 +148,7 @@ fn a_malformed_skill_is_skipped_with_a_warning_and_the_rest_load() {
         "body",
     );
     let (skills, warnings) = Skills::load(&home, &root, &[]);
-    assert_eq!(skills.all().count(), 27);
+    assert_eq!(skills.all().filter(|s| s.name != "workflow-reference").count(), 27);
     assert_eq!(warnings.len(), 7, "{warnings:?}");
     for bad in [
         "nested-map",
@@ -233,8 +233,8 @@ fn disabled_names_stay_discovered_but_are_not_enabled() {
     install_valid(&home);
     let off = ["git-rebase".to_string(), "not-a-skill".to_string()];
     let (skills, _) = Skills::load(&home, &root, &off);
-    assert_eq!(skills.all().count(), 27);
-    assert_eq!(skills.enabled().count(), 26);
+    assert_eq!(skills.all().filter(|s| s.name != "workflow-reference").count(), 27);
+    assert_eq!(skills.enabled().filter(|s| s.name != "workflow-reference").count(), 26);
     assert!(skills.get("git-rebase").is_none() && !skills.is_enabled("git-rebase"));
     assert!(skills.index().lines().all(|l| !l.starts_with("git-rebase:")));
     assert!(

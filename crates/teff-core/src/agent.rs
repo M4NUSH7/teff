@@ -14,6 +14,7 @@ use teff_provider::{
 use teff_store::{new_id, now_ms, rows};
 
 use crate::agents::{self, Access, EffectiveAgent};
+use crate::context::status::{self, StatusFacts};
 use crate::context::{
     Context, DynamicSection, Prefix, RequestParams, SessionInfo, TurnInfo, date_utc, rfc3339,
 };
@@ -25,6 +26,7 @@ use crate::kernel::loop_guard::LoopStep;
 use crate::kernel::recover::{Recover, RecoverCx, Recovery};
 use crate::kernel::types::{KernelState, PauseReason};
 use crate::kernel::{keepalive, window};
+use crate::lifecycle::budget::BudgetGuard;
 use crate::models::PickError;
 use crate::permission::{Approval, PermissionRequest, Verdict};
 use crate::protocol::{
@@ -900,12 +902,42 @@ impl Agent {
         if let Some(text) = self.candidates.as_ref().and_then(|c| c.render()) {
             sections.entry(DynamicSection::Candidates).or_default().push(text);
         }
+        if self.spec.info.depth == 0 {
+            sections.entry(DynamicSection::Clock).or_default().push(self.status_line());
+        }
         sections.entry(DynamicSection::Clock).or_default().push(format!(
             "date {} · context {}%",
             date_utc(SystemTime::now()),
             (self.context_used * 100.0).round() as u32
         ));
         sections.into_iter().map(|(s, v)| (s, v.join("\n"))).collect()
+    }
+
+    /// The one status line: mode, size, milestone, budget and what is blocked.
+    fn status_line(&self) -> String {
+        let guard = BudgetGuard::new(
+            self.shared.db.clone(),
+            self.shared.settings.workflow.budget.session_usd,
+        );
+        let mut blocked = Vec::new();
+        let (used, limit) = match guard.state(&self.spec.session) {
+            Ok(state) => {
+                if state.paused {
+                    blocked.push("budget".to_string());
+                }
+                (Some(state.spent_usd), state.limit_usd)
+            }
+            Err(_) => (None, None),
+        };
+        let facts = StatusFacts {
+            mode: self.shared.mode(),
+            size: None,
+            milestone: None,
+            budget_used_usd: used,
+            budget_limit_usd: limit,
+            blocked,
+        };
+        status::line(&facts)
     }
 
     // -----------------------------------------------------------------------------------

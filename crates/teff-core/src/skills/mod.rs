@@ -16,6 +16,7 @@ use crate::engine::{EngineBuilder, Shared};
 use crate::protocol::SessionId;
 use crate::session::Prepared;
 
+pub mod bundled;
 mod commands;
 mod frontmatter;
 mod index;
