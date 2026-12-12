@@ -27,7 +27,6 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | workflow.cache.*.ttl | enum |  | 5m\|1h | workflow.toml | no | no | How long a cached prefix lives for this agent type |
 | workflow.cache.*.breakpoints | enum |  | auto\|tools\|tools+system\|off | workflow.toml | no | no | Where cache breakpoints are placed for this agent type |
 | workflow.cache.*.min_prefix_tokens | int |  | 0-1000000 | workflow.toml | no | no | Smallest prefix worth caching for this agent type |
-| workflow.profile | enum | "balanced" | economy\|balanced\|quality | workflow.toml | no | no | Which roles use the lead model and which the worker model; never a model name |
 | workflow.roles.orchestrator | model[] | [] | provider/model | workflow.toml | no | no | Models of the orchestrator, first to last |
 | workflow.roles.implementor | model[] | [] | provider/model | workflow.toml | no | no | Models of the implementor |
 | workflow.roles.worker | model[] | [] | provider/model | workflow.toml | no | no | Models of the worker |

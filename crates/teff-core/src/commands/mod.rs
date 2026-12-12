@@ -29,7 +29,6 @@ pub(crate) mod primaries;
 mod registry;
 mod resume;
 pub mod settings_index;
-pub mod settings_units;
 mod stats_cmd;
 
 pub use agent_config::{AGENT_ROLES, AgentConfig, RoleRow, role_rows, rows as agent_rows};

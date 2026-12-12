@@ -1,3 +1,4 @@
+pub mod agents;
 pub mod bench;
 pub mod config;
 pub mod config_schema;
@@ -23,4 +24,5 @@ pub mod stats;
 pub mod trace;
 pub mod uninstall;
 pub mod update;
+pub mod workflow;
 pub mod worktrees;

@@ -146,7 +146,6 @@ impl Gemini {
                 crate::types::Effort::Low => 1024,
                 crate::types::Effort::Medium => 8192,
                 crate::types::Effort::High => 24576,
-                crate::types::Effort::None => 0,
             };
             gen_config["thinkingConfig"] = json!({
                 "includeThoughts": true,
