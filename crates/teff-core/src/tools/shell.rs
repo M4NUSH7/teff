@@ -118,7 +118,12 @@ impl Tool for ShellTool {
             && !check
             && !access.allows_exec(p.command.trim())
         {
-            return Err(ActionError::Refused { reason: format!("not an allowed command (exec): {}", short(p.command)) });
+            return Err(ActionError::Refused {
+                reason: format!(
+                    "not an allowed command (exec): {}; next: run one of the allowed commands, or ask the lead to run it",
+                    short(p.command)
+                ),
+            });
         }
         let r = if cx.harness().rtk {
             rtk::rewrite(&self.core.rtk, p.command)

@@ -115,11 +115,11 @@ pub async fn get(git: &Git, branch: &str, now: i64) -> Result<Option<Mark>, GitE
 /// The branch must be a valid local branch other than `base`.
 async fn ensure_local(git: &Git, branch: &str, base: &str) -> Result<(), GitError> {
     if !branch_name(branch) {
-        return Err(GitError::Refused(format!("invalid branch name {branch}")));
+        return Err(GitError::Refused(format!("invalid branch name {branch}; next: use a name that git accepts as a branch")));
     }
     if branch == base {
         return Err(GitError::Refused(format!(
-            "neverprune is refused on the default branch {base}"
+            "neverprune is refused on the default branch {base}; next: pick a branch other than {base}"
         )));
     }
     let reference = format!("refs/heads/{branch}");

@@ -317,13 +317,14 @@ impl GitPolicy {
             message = renamed.into();
         }
         if !subject::valid(&message, &ids) {
+            let reason = "invalid commit subject; next: write the subject as {unit}: {what changed for a user}";
             t.io()
                 .emit(Event::Denied {
                     action: "git commit".into(),
-                    reason: "invalid commit subject".into(),
+                    reason: reason.into(),
                 })
                 .await;
-            return Ok(Committed::Denied("invalid commit subject".into()));
+            return Ok(Committed::Denied(reason.into()));
         }
         let branch = git
             .current_branch()

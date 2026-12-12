@@ -27,7 +27,7 @@ pub(super) fn refuse(a: &Action, shell: ShellKind, root: &Path, cfg: &config::Gi
             switched |= target.is_some_and(|arg| *arg == cfg.base);
         } else if GUARDED.contains(&sub) && (switched || repo_head(&dir).as_deref() == Some(cfg.base.as_str())) {
             return Some(format!(
-                "commit on the default branch {} is refused (workflow.git.protect_default); create a branch first",
+                "commit on the default branch {} is refused (workflow.git.protect_default); next: create a branch with git switch -c <name>, commit there",
                 cfg.base
             ));
         }

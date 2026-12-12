@@ -293,6 +293,10 @@ pub(crate) fn resolve(
                 });
             }
         };
+        // A user's own `none.toml` is not the shipped alias, so it gets no note.
+        if files.last().is_some_and(|f| f.origin == FileOrigin::Shipped) {
+            notes.extend(presets::legacy_note(name).map(str::to_string));
+        }
         let shipped = workflow_file::merged(&files);
         let from_project = files.iter().any(|f| f.origin == FileOrigin::Project);
         let (mut pc, mut pw) = preset_tables(&shipped)?;

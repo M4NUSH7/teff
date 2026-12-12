@@ -217,6 +217,7 @@ async fn agents_lists_running_queued_and_role_definitions_and_k_interrupts() {
         [
             ("role:orchestrator", "role prompts"), ("role:worker", "role prompts"), ("role:implementor", "role prompts"),
             ("role:reviewer", "role prompts"), ("role:utility", "role prompts"),
+            ("role:scout", "built-in"), ("role:scribe", "built-in"), ("role:verifier", "built-in"),
         ]
     );
 
