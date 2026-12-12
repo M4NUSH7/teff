@@ -15,6 +15,7 @@ mod digest;
 mod orch_side;
 mod wait;
 
+pub use agent_side::OVERRIDE_DEFAULT;
 pub use digest::MessagesPart;
 pub use wait::WaiterProbe;
 pub(crate) use wait::{paused_text, unseen_from};

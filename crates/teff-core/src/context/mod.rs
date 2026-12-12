@@ -13,6 +13,9 @@ use crate::config;
 use crate::protocol::{ContextCategory, OutputStyle, Role, SessionId};
 use crate::tokens;
 
+pub mod status;
+
+// [SOT:prompt:harness-rules] The five harness lines, shared by both prompt files.
 pub const EFFICIENT_PROMPT: &str = include_str!("prompts/efficient.md");
 pub const DESCRIPTIVE_PROMPT: &str = include_str!("prompts/descriptive.md");
 

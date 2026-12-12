@@ -149,7 +149,7 @@ pub fn message_text(m: &teff_provider::Message) -> String {
 pub fn last_real(req: &ChatRequest) -> Option<&teff_provider::Message> {
     let mut messages = req.messages.iter().rev();
     let last = messages.next()?;
-    if last.role == MsgRole::User && message_text(last).starts_with("date ") {
+    if last.role == MsgRole::User && message_text(last).lines().any(|l| l.starts_with("date ")) {
         messages.next()
     } else {
         Some(last)
