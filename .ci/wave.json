@@ -8,6 +8,7 @@
   "tests": [
     "cargo accept -p teff --test 44_12a_models_removed",
     "cargo accept -p teff --test 44_12c_judge_section_cli",
+    "cargo accept -p teff --test 44_13c_no_laya",
     "cargo accept -p teff --bin teff t44_07b",
     "cargo accept -p teff --bin teff cmd::doctor"
   ],
