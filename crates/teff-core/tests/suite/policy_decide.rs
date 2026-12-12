@@ -123,7 +123,7 @@ async fn never_cells_yolo() {
     )
     .await;
     match v {
-        Verdict::Deny { reason } => assert_eq!(reason, "outside project, yolo limit"),
+        Verdict::Deny { reason } => assert_eq!(reason, "outside project, yolo limit; next: run the delete yourself outside the session"),
         other => panic!("{other:?}"),
     }
 }
@@ -143,7 +143,7 @@ async fn yolo_limit_reason_does_not_repeat_the_target() {
     let h = Harness::new();
     let outside = h.outside.join("sib.txt");
     let command = format!("rm {}", outside.display());
-    assert_eq!(yolo_reason(&h, &command).await, "outside project, yolo limit");
+    assert_eq!(yolo_reason(&h, &command).await, "outside project, yolo limit; next: run the delete yourself outside the session");
 }
 
 #[tokio::test]
@@ -159,7 +159,7 @@ async fn git_destructive_reason_names_what_the_command_does() {
         ("git commit --amend", "history rewrite"),
         ("git filter-branch --all", "history rewrite"),
     ] {
-        assert_eq!(yolo_reason(&h, command).await, format!("{label}, yolo limit"), "{command}");
+        assert_eq!(yolo_reason(&h, command).await, format!("{label}, yolo limit; next: ask the user to run it"), "{command}");
     }
 }
 

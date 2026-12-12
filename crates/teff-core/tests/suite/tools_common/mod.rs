@@ -140,6 +140,7 @@ pub fn session_agent() -> AgentInfo {
         depth: 0,
         writes: true,
         mcp: Vec::new(),
+        skills: None,
     }
 }
 
@@ -149,6 +150,7 @@ pub fn subagent(role: Role, writes: bool) -> AgentInfo {
         depth: 1,
         writes,
         mcp: Vec::new(),
+        skills: None,
     }
 }
 

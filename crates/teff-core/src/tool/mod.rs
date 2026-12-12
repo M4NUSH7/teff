@@ -88,6 +88,8 @@ pub struct AgentInfo {
     pub writes: bool,
     /// MCP servers the agent may see.
     pub mcp: Vec<String>,
+    /// The skills the agent may load: `None` is every enabled skill, an empty list is none.
+    pub skills: Option<Vec<String>>,
 }
 
 #[derive(Clone)]
