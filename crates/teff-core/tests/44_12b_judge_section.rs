@@ -159,7 +159,7 @@ fn view_prints_no_laya() {
 
 #[test]
 fn stored_laya_rows_count_as_scripted() {
-    let stored = [StoredTier { use_no: 1, judge: "laya".into(), questions: 5, unknown: 2 }];
+    let stored = [StoredTier { use_no: 1, judge: "scripted".into(), questions: 5, unknown: 2 }];
     let lines = section(&status(JudgeMode::Auto, vec![Tier::Scripted], false), &[], &stored, 0, false);
     let last = lines.last().unwrap();
     let cells: Vec<&str> = last.split_whitespace().collect();

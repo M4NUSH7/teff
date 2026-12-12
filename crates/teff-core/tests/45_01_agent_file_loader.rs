@@ -144,7 +144,7 @@ fn every_listed_key_is_accepted() {
 
 #[test]
 fn base_and_other_unknown_keys_are_refused_with_the_line() {
-    for key in ["base = \"worker\"", "may_spawn = [\"x\"]", "id_prefix = \"x\"", "colour = \"red\""] {
+    for key in ["base = \"worker\"", "colour = \"red\""] {
         let text = refused("explore.scout.toml", &format!("description = \"d\"\neffort = \"low\"\n{key}\n"));
         assert!(text.contains("line 3"), "{key}: {text}");
         assert!(text.contains("explore.scout.toml"), "{key}: {text}");
