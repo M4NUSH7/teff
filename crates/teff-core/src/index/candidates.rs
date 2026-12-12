@@ -46,7 +46,7 @@ pub fn build(index: &CodeIndex, db: &Db, vocab: &Vocabulary, prompt: &str, max: 
     let words: Vec<&str> = prompt
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == ':' || c == '.'))
         .map(|w| w.trim_matches(|c| c == '.' || c == ':'))
-        .filter(|w| is_identifier(*w))
+        .filter(|w| is_identifier(w))
         .filter(|w| seen.insert(*w))
         .take(20)
         .collect();
