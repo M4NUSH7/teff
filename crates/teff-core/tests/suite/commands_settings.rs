@@ -63,7 +63,7 @@ async fn the_screen_opens_with_a_search_box_a_title_line_and_its_keys() {
     let env = Env::new();
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
-    let opened = command(&mut front, "config", "").await;
+    let opened = open_advanced(&mut front).await;
     let menu = menu_event(&opened, "config").expect("a menu");
     let Event::Menu { keys, search, .. } = menu else { unreachable!() };
     assert_eq!(title_of(menu), "Settings  [all]  changed only: off");
@@ -89,7 +89,7 @@ async fn the_footer_shows_the_description_the_allowed_values_and_where_an_edit_g
     let env = Env::new();
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
-    command(&mut front, "config", "").await;
+    open_advanced(&mut front).await;
     let found = search(&mut front, "compact_at").await;
     let menu = menu_event(&found, "config").unwrap();
     assert_eq!(keys_of(menu)[0], "context.compact_at");
@@ -105,7 +105,7 @@ async fn typing_narrows_and_ranks_and_a_keyword_finds_a_setting_its_title_lacks(
     let env = Env::new();
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
-    let opened = command(&mut front, "config", "").await;
+    let opened = open_advanced(&mut front).await;
     let all = keys_of(menu_event(&opened, "config").unwrap());
 
     // `judge`: the judge rows come first
@@ -145,7 +145,7 @@ async fn the_current_value_is_searched_last() {
     let env = Env::new();
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
-    command(&mut front, "config", "").await;
+    open_advanced(&mut front).await;
     // `400` is no word of any title, keyword or description: only a value holds it
     let found = search(&mut front, "400").await;
     let keys = keys_of(menu_event(&found, "config").unwrap());
@@ -160,7 +160,7 @@ async fn tab_keeps_the_changed_rows_only_and_tab_again_lists_everything() {
     let env = Env::new();
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
-    let opened = command(&mut front, "config", "").await;
+    let opened = open_advanced(&mut front).await;
     let all = keys_of(menu_event(&opened, "config").unwrap());
     menu_action(&mut front, "config", Some("context.compact_at"), "enter", Some("0.5")).await;
 
@@ -186,7 +186,7 @@ async fn left_and_right_move_the_category_and_the_query_stays() {
     let env = Env::new();
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
-    command(&mut front, "config", "").await;
+    open_advanced(&mut front).await;
 
     let right = menu_action(&mut front, "config", Some("judge.mode"), "right", None).await;
     let menu = menu_event(&right, "config").unwrap();
@@ -243,7 +243,7 @@ async fn settings_opens_in_a_category_or_on_a_key_or_on_words_and_every_open_sta
 
     // a bare open forgets the earlier query, category and switch
     menu_action(&mut front, "config", None, "tab", None).await;
-    let bare = command(&mut front, "config", "").await;
+    let bare = open_advanced(&mut front).await;
     let menu = menu_event(&bare, "config").unwrap();
     assert_eq!(title_of(menu), "Settings  [all]  changed only: off");
     assert_eq!(query_of(menu), "");
@@ -255,7 +255,7 @@ async fn a_write_keeps_the_query_and_the_row() {
     let env = Env::new();
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
-    command(&mut front, "config", "").await;
+    open_advanced(&mut front).await;
     search(&mut front, "compact").await;
     let set = menu_action(&mut front, "config", Some("context.compact_at"), "enter", Some("0.5")).await;
     let menu = menu_event(&set, "config").unwrap();
@@ -270,7 +270,7 @@ async fn config_shows_each_bound_and_refuses_a_value_outside_it() {
     let env = Env::new();
     let (mut front, handle, models) = override_session(&env);
     start(&mut front).await;
-    let opened = command(&mut front, "config", "").await;
+    let opened = open_advanced(&mut front).await;
     let menu = menu_event(&opened, "config").unwrap();
     let Event::Menu { columns, .. } = menu else { unreachable!() };
     assert_eq!(columns, &["setting", "value", "where", "key"]);
@@ -313,7 +313,7 @@ key_env = \"X_API_KEY\"
     .unwrap();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
-    let opened = command(&mut front, "config", "").await;
+    let opened = open_advanced(&mut front).await;
     let keys: Vec<String> = menu_rows(menu_event(&opened, "config").unwrap()).into_iter().map(|r| r.0).collect();
     for hidden in ["providers.x.base_url", "providers.x.format", "permissions.mode", "permissions.deny", "permissions.ask", "permissions.allow"] {
         assert!(!keys.iter().any(|k| k == hidden), "{hidden} is a row");
@@ -343,7 +343,7 @@ async fn enter_on_a_short_choice_carries_a_cycle_and_writes_the_value_with_a_sen
     let env = Env::new();
     let (mut front, handle, models) = override_session(&env);
     start(&mut front).await;
-    let opened = command(&mut front, "config", "").await;
+    let opened = open_advanced(&mut front).await;
     let prompt = row_of(menu_event(&opened, "config").unwrap(), "workflow.checks.test_at_end").prompt.clone().unwrap();
     assert_eq!(prompt.choices, ["affected", "full", "off"]);
     assert_eq!(prompt.initial, "affected", "the current value");
@@ -367,7 +367,7 @@ async fn enter_on_a_long_choice_opens_a_picker_that_writes_the_option_and_esc_re
     let env = Env::new();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
-    let opened = command(&mut front, "config", "").await;
+    let opened = open_advanced(&mut front).await;
     assert!(
         row_of(menu_event(&opened, "config").unwrap(), "workflow.ci.provider").prompt.is_none(),
         "seven options are too many to cycle"
@@ -404,7 +404,7 @@ async fn enter_on_bool_and_model_keys_cycle_or_open_pickers_and_a_typed_key_carr
     let env = Env::new();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
-    let opened = command(&mut front, "config", "").await;
+    let opened = open_advanced(&mut front).await;
     let menu = menu_event(&opened, "config").unwrap();
 
     // a boolean cycles true and false
@@ -493,7 +493,7 @@ async fn a_role_set_through_config_is_used_by_the_next_prompt() {
     let first = until(&mut front, |e| matches!(e, Event::TurnEnded { .. })).await;
     assert!(answers(&first).contains("answer from one"), "{first:?}");
 
-    command(&mut front, "config", "").await;
+    open_advanced(&mut front).await;
     // the value arrives as the editor's answer; a role list is normally picked from the model picker
     let set = menu_action(&mut front, "config", Some("workflow.roles.orchestrator"), "enter", Some("fb/two")).await;
     assert!(errors(&set).is_empty(), "{set:?}");
@@ -511,7 +511,7 @@ async fn config_echoes_a_credential_header_masked() {
     let env = Env::new();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
-    command(&mut front, "config", "").await;
+    open_advanced(&mut front).await;
     let secret = "Bearer sk-or-v1-0123456789abcdefWXYZ";
     let key = "providers.openrouter.headers.authorization";
     let set = menu_action(&mut front, "config", Some(key), "enter", Some(secret)).await;
@@ -542,7 +542,7 @@ async fn config_lists_every_leaf_and_enter_writes_the_key_keeping_comments() {
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
 
-    let opened = command(&mut front, "config", "").await;
+    let opened = open_advanced(&mut front).await;
     let menu = menu_event(&opened, "config").expect("a menu");
     let Event::Menu { columns, rows, .. } = menu else { unreachable!() };
     assert_eq!(columns, &["setting", "value", "where", "key"]);
@@ -577,7 +577,7 @@ async fn config_validates_before_writing_and_ctrl_g_switches_to_the_project_file
     let env = Env::new();
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
-    command(&mut front, "config", "").await;
+    open_advanced(&mut front).await;
 
     // a value the key does not accept is refused and nothing is written
     let bad = menu_action(&mut front, "config", Some("context.compact_at"), "enter", Some("plenty")).await;
@@ -625,7 +625,7 @@ async fn search_tab_and_category_keys_filter_the_loaded_list_without_reading_the
     std::fs::write(&file, "[context]\ncompact_at = 0.6\n").unwrap();
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
-    let opened = command(&mut front, "config", "").await;
+    let opened = open_advanced(&mut front).await;
     assert_eq!(config_value(menu_event(&opened, "config").unwrap(), "context.compact_at").0, "0.6");
 
     // the file changes behind the screen: a key press that only filters does not see it
