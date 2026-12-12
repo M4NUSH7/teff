@@ -542,7 +542,10 @@ async fn agentic_question(
         }
         let mut results = Vec::new();
         for (id, name, args) in calls {
-            let output = if name == "memory" {
+            let op = args.get("op").and_then(serde_json::Value::as_str);
+            let output = if name == "memory" && !matches!(op, Some("ask" | "open")) {
+                crate::tool::ToolOutput::failed("the eval runs only ask and open")
+            } else if name == "memory" {
                 if let Some(tool) = tools.iter().find(|t| t.def().name == name) {
                     match tool.actions(&args, cx) {
                         Ok(_) => tool.call(args.clone(), cx).await,

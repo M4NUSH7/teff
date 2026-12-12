@@ -387,7 +387,7 @@ pub async fn run_scribe(
             None => w,
         });
         let verify = match why.as_deref() {
-            Some(w) if keywords(w).iter().all(|k| !supported.contains(k)) => VerifyState::Unverified,
+            Some(w) if !keywords(w).is_empty() && keywords(w).iter().all(|k| !supported.contains(k)) => VerifyState::Unverified,
             _ => VerifyState::Unchecked,
         };
         let mut new = NewMemory::new(&content, row.kind);

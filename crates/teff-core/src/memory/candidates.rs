@@ -28,15 +28,20 @@ impl Candidates {
 /// No top-k cut and no cap: the limit is a way to say unbounded and is never reached.
 const UNBOUNDED: usize = 1_000_000;
 
+/// The same reading `sot::compile` gives a glob: `/` separators, no leading `./`.
+fn normalize(glob: &str) -> String {
+    glob.replace('\\', "/").trim_start_matches("./").to_string()
+}
+
 /// The text of a glob before its first wildcard, the literal prefix the SQL narrows by.
 fn literal_prefix(glob: &str) -> &str {
-    let end = glob.find(['*', '?', '[']).unwrap_or(glob.len());
+    let end = glob.find(['*', '?', '[', '{']).unwrap_or(glob.len());
     &glob[..end]
 }
 
 /// A glob with no wildcard, or ending in `/`, also matches every path that starts with its text.
 fn prefix_pattern(glob: &str) -> bool {
-    glob.ends_with('/') || !glob.contains(['*', '?', '['])
+    glob.ends_with('/') || !glob.contains(['*', '?', '[', '{'])
 }
 
 // [SOT:mem:candidates] Four channels over the recall rows; no top-k and no cap.
@@ -52,14 +57,10 @@ pub fn gather(index: &RecallIndex, db: &Db, routed: &Routed, question: &str) -> 
 
     if !scope.paths.is_empty() {
         let globs = crate::sot::compile(&scope.paths).map_err(MemoryError::Invalid)?;
-        let prefixes: Vec<&str> = scope
-            .paths
-            .iter()
-            .filter(|p| prefix_pattern(p.as_str()))
-            .map(|p| p.as_str())
-            .collect();
-        let parts: Vec<&str> = scope.paths.iter().map(|_| "instr(' ' || r.keys_path, ' ' || ?) > 0").collect();
-        let args: Vec<Value> = scope.paths.iter().map(|p| Value::Text(literal_prefix(p).to_string())).collect();
+        let normalized: Vec<String> = scope.paths.iter().map(|p| normalize(p)).collect();
+        let prefixes: Vec<&str> = normalized.iter().filter(|p| prefix_pattern(p)).map(String::as_str).collect();
+        let parts: Vec<&str> = normalized.iter().map(|_| "instr(' ' || r.keys_path, ' ' || ?) > 0").collect();
+        let args: Vec<Value> = normalized.iter().map(|p| Value::Text(literal_prefix(p).to_string())).collect();
         let filter: String = format!(" AND ({})", parts.join(" OR "));
         let sql = format!(
             "SELECT r.id, r.kind, r.at, r.keys_path, r.keys_tag, r.line
