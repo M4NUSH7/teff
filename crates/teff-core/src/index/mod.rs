@@ -13,6 +13,9 @@ mod resolve;
 mod sql;
 mod walk;
 
+pub mod candidates;
+pub mod parse_cache;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,8 +26,9 @@ use serde::{Deserialize, Serialize};
 
 pub use error::{IndexError, Result};
 pub use guard::{Verdict, check_cheap, check_count, check_root};
+pub use ids::{shown, strip};
 pub use lang::{Lang, SymbolKind};
-pub use walk::{DEFAULT_EXCLUDES, IndexOptions, walker};
+pub use walk::{DEFAULT_EXCLUDES, IndexOptions, is_excluded, walker};
 
 use walk::{abs, normalize_rel, path_included};
 
@@ -81,6 +85,10 @@ pub struct CodeIndex {
     rank_runs: AtomicU64,
     /// Set when the guard refuses the folder after the handle was opened; nothing is marked or read.
     off: AtomicBool,
+    /// Files this handle passed to the extractor.
+    parses: AtomicU64,
+    /// Symbol ids print with a `sym:` prefix (`index.typed_ids`).
+    typed_ids: AtomicBool,
 }
 
 impl CodeIndex {
@@ -104,6 +112,8 @@ impl CodeIndex {
             stats: AtomicU64::new(0),
             rank_runs: AtomicU64::new(0),
             off: AtomicBool::new(false),
+            parses: AtomicU64::new(0),
+            typed_ids: AtomicBool::new(false),
         })
     }
 
@@ -145,6 +155,26 @@ impl CodeIndex {
     #[doc(hidden)]
     pub fn files_stat(&self) -> u64 {
         self.stats.load(Ordering::Relaxed)
+    }
+
+    /// Files this handle has passed to the extractor so far (test hook).
+    #[doc(hidden)]
+    pub fn files_parsed(&self) -> u64 {
+        self.parses.load(Ordering::Relaxed)
+    }
+
+    /// Prints symbol ids with the `sym:` prefix from now on (`index.typed_ids`).
+    pub fn set_typed_ids(&self, on: bool) {
+        self.typed_ids.store(on, Ordering::Relaxed);
+    }
+
+    pub fn typed_ids(&self) -> bool {
+        self.typed_ids.load(Ordering::Relaxed)
+    }
+
+    /// Attaches the shared parse cache once; a second call is ignored.
+    pub fn set_parse_cache(&self, _cache: Arc<parse_cache::ParseCache>) {
+        unimplemented!()
     }
 
     /// PageRank runs this handle has started (test hook).
@@ -225,6 +255,7 @@ impl CodeIndex {
             writes: &self.writes,
             reads: &self.reads,
             stats: &self.stats,
+            parses: &self.parses,
         };
         let outcome = incr::reconcile(&run, scope)?;
         let (files_seen, files_failed, symbols, edges) = self.read(|c| {

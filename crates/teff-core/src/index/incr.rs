@@ -31,6 +31,8 @@ pub(crate) struct Run<'a> {
     pub reads: &'a AtomicU64,
     /// Files this handle asked the file system about.
     pub stats: &'a AtomicU64,
+    /// Files this handle passed to the extractor.
+    pub parses: &'a AtomicU64,
 }
 
 /// What a reconcile looks at.
@@ -126,7 +128,7 @@ pub(crate) fn reconcile(run: &Run<'_>, scope: Scope) -> super::Result<Outcome> {
             stopped = true;
             break;
         }
-        let items = parse_batch(run.root, chunk, run.stop, run.reads);
+        let items = parse_batch(run.root, chunk, run.stop, run.reads, run.parses);
         let mut parsed: Vec<Parsed> = Vec::new();
         let mut rejected: Vec<Rejected> = Vec::new();
         let mut gone: Vec<String> = std::mem::take(&mut removed);
@@ -167,7 +169,7 @@ pub(crate) fn reconcile(run: &Run<'_>, scope: Scope) -> super::Result<Outcome> {
     Ok(outcome)
 }
 
-fn parse_batch(root: &Path, chunk: &[&StatFile], stop: &AtomicBool, reads: &AtomicU64) -> Vec<Option<Item>> {
+fn parse_batch(root: &Path, chunk: &[&StatFile], stop: &AtomicBool, reads: &AtomicU64, parses: &AtomicU64) -> Vec<Option<Item>> {
     let n = chunk.len();
     let threads = std::thread::available_parallelism()
         .map_or(1, std::num::NonZero::get)
@@ -185,7 +187,7 @@ fn parse_batch(root: &Path, chunk: &[&StatFile], stop: &AtomicBool, reads: &Atom
                 break;
             }
             reads.fetch_add(1, Ordering::Relaxed);
-            let item = parse_one(root, chunk[i]);
+            let item = parse_one(root, chunk[i], parses);
             if let Ok(mut slot) = slots[i].lock() {
                 *slot = Some(item);
             }
@@ -206,11 +208,12 @@ fn parse_batch(root: &Path, chunk: &[&StatFile], stop: &AtomicBool, reads: &Atom
         .collect()
 }
 
-fn parse_one(root: &Path, f: &StatFile) -> Item {
+fn parse_one(root: &Path, f: &StatFile, parses: &AtomicU64) -> Item {
     let Some(w) = read_walked(root, f) else {
         return Item::Rejected(Rejected { rel: f.rel.clone(), mtime: f.mtime, size: f.size });
     };
     let text = String::from_utf8_lossy(&w.bytes);
+    parses.fetch_add(1, Ordering::Relaxed);
     let extracted = extract(&text, w.lang);
     Item::Parsed(Box::new(Parsed {
         rel: w.rel,

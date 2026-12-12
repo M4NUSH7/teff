@@ -50,11 +50,15 @@ pub struct IndexConfig {
     pub exclude: Vec<String>,
     /// Languages to index; empty means every supported language.
     pub languages: Vec<String>,
+    /// Several operations in one `code` call and `read` by symbol; off until measured.
+    pub nav_tools: bool,
+    /// Most candidate files listed at the start of a request; 0 lists none.
+    pub candidates: u32,
 }
 
 impl Default for IndexConfig {
     fn default() -> Self {
-        IndexConfig { enabled: true, max_files: 20_000, exclude: Vec::new(), languages: Vec::new() }
+        IndexConfig { enabled: true, max_files: 20_000, exclude: Vec::new(), languages: Vec::new(), nav_tools: false, candidates: 0 }
     }
 }
 

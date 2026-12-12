@@ -13,6 +13,10 @@ pub fn rows() -> Vec<Key> {
         Key::config("general.screen", ValueKind::Choice(&["full", "inline"]), "Which screen the session runs on: full frame or inline").d_text("full"),
         Key::config("index.enabled", ValueKind::Bool, "Build the code index (symbols and call graph) for the project").d_bool(true),
         Key::config("index.max_files", ValueKind::Int { min: 0, max: 1_000_000 }, "A folder without git above this many files is not indexed; 0 = no limit").d_int(20_000),
+        Key::config("index.nav_tools", ValueKind::Bool, "Several operations in one code call, and reading a symbol by name").d_bool(false),
+        Key::config("index.candidates", ValueKind::Int { min: 0, max: 10 }, "Most candidate files listed at the start of a request; 0 lists none").d_int(0),
+        Key::config("index.exclude", ValueKind::Text, "Extra globs the code index skips; a leading ! brings back a default exclusion").with_range("string[]").d_list(&[]),
+        Key::config("index.languages", ValueKind::Text, "Languages the code index covers; empty covers every supported language").with_range("string[]").d_list(&[]),
         Key::config("subagents.max", SUBAGENTS, "Most subagents running at once").d_int(3).locked(Strict::Lower),
         Key::config("orchestrators.ttl", ORCHESTRATOR_TTL, "How long a stopped orchestrator session stays reachable").d_text("30m").locked(Strict::Lower),
     ]
