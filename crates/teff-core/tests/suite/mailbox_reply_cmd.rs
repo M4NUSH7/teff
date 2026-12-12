@@ -91,7 +91,7 @@ async fn reply_parsing_lists_answers_and_errors_are_table_driven() {
             count: 1,
             closed: false,
             args: "$id",
-            expected: Expected::Error("a question takes:"),
+            expected: Expected::Error("a question takes answer; next: answer with one of them"),
         },
         Case {
             kind: Question,
@@ -147,14 +147,14 @@ async fn reply_parsing_lists_answers_and_errors_are_table_driven() {
             count: 1,
             closed: false,
             args: "$id adjust",
-            expected: Expected::Error("a deviation takes:"),
+            expected: Expected::Error("a deviation takes approve or deny or adjust; next: answer with one of them"),
         },
         Case {
             kind: Deviation,
             count: 1,
             closed: false,
             args: "$id use a.rs",
-            expected: Expected::Error("a deviation takes:"),
+            expected: Expected::Error("a deviation takes approve or deny or adjust; next: answer with one of them"),
         },
         Case {
             kind: NeedsOverride,
@@ -175,7 +175,7 @@ async fn reply_parsing_lists_answers_and_errors_are_table_driven() {
             count: 1,
             closed: false,
             args: "$id",
-            expected: Expected::Error("an override request takes:"),
+            expected: Expected::Error("an override request takes answer or deny; next: answer with one of them"),
         },
         Case {
             kind: Question,
