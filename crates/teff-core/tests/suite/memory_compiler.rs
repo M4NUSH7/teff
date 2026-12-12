@@ -350,7 +350,7 @@ async fn a_session_that_never_started_compiles_against_the_project_root() {
     r.facts.record(&other, 1, fact);
     summary(&r.db, "s2", 1, "SUCCESS", "edited the login lookup", &[], 1);
     let (script, models) = models(&[r#"[{"content":"login lookups are cached","type":"fact","cites":["src/zzlogin_fixture.rs:2"]}]"#]);
-    let triggers = teff_core::config::CompileConfig { idle_minutes: 0, every_turns: 1, session_end: false, before_compaction: false };
+    let triggers = teff_core::config::CompileConfig { idle_minutes: 0, every_turns: 1, session_end: false, before_compaction: false, at_checkpoint: false };
     let c = r.compiler(Arc::new(models), None).with_triggers(triggers).with_root(root.clone());
     // the main session started with the project root; the other one never fires SessionStart
     c.run(&HookEvent::SessionStart { session: r.sid.clone(), project: "proj".into(), root: root.display().to_string(), resumed: false }).await;
@@ -372,7 +372,7 @@ async fn an_installed_root_serves_a_session_with_no_session_start_at_all() {
     r.facts.record(&r.sid, 1, fact);
     summary(&r.db, "s1", 1, "SUCCESS", "edited the login lookup", &[], 1);
     let (_script, models) = models(&[r#"[{"content":"login lookups are cached","type":"fact","cites":["src/zzlogin_fixture.rs:2"]}]"#]);
-    let triggers = teff_core::config::CompileConfig { idle_minutes: 0, every_turns: 1, session_end: false, before_compaction: false };
+    let triggers = teff_core::config::CompileConfig { idle_minutes: 0, every_turns: 1, session_end: false, before_compaction: false, at_checkpoint: false };
     let c = r.compiler(Arc::new(models), None).with_triggers(triggers).with_root(root);
     c.run(&HookEvent::TurnEnd { session: r.sid.clone(), turn: 1 }).await;
     c.idle().await;
@@ -396,7 +396,7 @@ fn b() {}
     r.facts.record(&other, 1, fact);
     summary(&r.db, "s2", 1, "SUCCESS", "edited the login lookup", &[], 1);
     let (script, models) = models(&[r#"[{"content":"login lookups are cached","type":"fact","cites":["src/zzlogin_fixture.rs:2"]}]"#]);
-    let triggers = teff_core::config::CompileConfig { idle_minutes: 0, every_turns: 1, session_end: false, before_compaction: false };
+    let triggers = teff_core::config::CompileConfig { idle_minutes: 0, every_turns: 1, session_end: false, before_compaction: false, at_checkpoint: false };
     let c = r.compiler(Arc::new(models), None).with_triggers(triggers);
     // another session started with the project root; this one never did and the compiler has no installed root
     c.run(&HookEvent::SessionStart { session: r.sid.clone(), project: "proj".into(), root: root.display().to_string(), resumed: false }).await;
