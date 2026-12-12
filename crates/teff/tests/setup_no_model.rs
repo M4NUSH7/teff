@@ -31,15 +31,14 @@ fn setup_with_no_model_source_at_all_still_succeeds() {
 fn setup_loads_an_old_config_with_a_local_table() {
     let sb = Sandbox::new(&[]);
     let old = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/home-0.1.0/config.toml");
-    fs::copy(old, sb.home.path().join("config.toml")).unwrap();
+    fs::copy(&old, sb.home.path().join("config.toml")).unwrap();
     let out = sb.setup_offline();
     assert!(out.status.success(), "setup failed on an old config: {}", stderr(&out));
     assert!(!sb.models_dir().exists());
     assert!(!stdout(&out).to_lowercase().contains("laya"), "{}", stdout(&out));
+    // setup keeps the user's file as it was; the removed keys are only not effective (upgrade_010.rs)
     let config = fs::read_to_string(sb.home.path().join("config.toml")).unwrap();
-    assert!(!config.to_lowercase().contains("laya"), "{config}");
-    let tables: toml::Table = config.parse().unwrap();
-    assert!(tables.contains_key("judge") && !tables.contains_key("local"), "{config}");
+    assert_eq!(config, fs::read_to_string(&old).unwrap());
 }
 
 #[test]
