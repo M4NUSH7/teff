@@ -59,7 +59,7 @@ fn seeded(m: i64) -> (tempfile::TempDir, Vec<Source>) {
         ] {
             tx.execute(
                 "INSERT INTO usage_log (id, session_id, turn, provider, model_requested, input, output, cache_read,
-                   cost_usd, cost_uncached_usd, ttft_ms, latency_ms, outcome, error_kind, agent_type, created_at)
+                   cost_usd, cost_uncached_usd, ttft_ms, latency_ms, outcome, error_kind, role, created_at)
                  VALUES (?1, 's123456', 1, 'prov', ?2, 100, 10, 40, ?3, ?3, 500, 2000, ?4, ?5, ?6, ?7)",
                 rusqlite::params![id, model, cost, outcome, err, agent, at],
             )?;

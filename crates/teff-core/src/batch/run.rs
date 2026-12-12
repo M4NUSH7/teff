@@ -166,6 +166,7 @@ fn store_ok(cx: &Ctx, job: &Job, idx: i64, reply: &BatchReply, latency_ms: Optio
         .models
         .price(&key, &Usage { input: u.input + u.cache_read + u.cache_write, cache_read: 0, cache_write: 0, cost_usd: None, ..u.clone() });
     let cost = price.map(|p| p * keep);
+    // [SOT:store:role-column] A batch call is stored under the role `batch` in `usage_log.role`.
     let usage = job.session_id.as_ref().map(|session| rows::Usage {
         id: new_id(),
         session_id: session.clone(),

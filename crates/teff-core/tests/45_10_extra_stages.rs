@@ -133,7 +133,7 @@ fn settings_with(stages: Vec<StageCfg>, defs: &[(&str, serde_json::Value)]) -> S
     let (mut settings, _) = env.load();
     settings.workflow.stage = stages;
     for (name, def) in defs {
-        settings.workflow.agent_defs.insert((*name).to_string(), def.clone());
+        settings.workflow.agent_entries.insert((*name).to_string(), def.clone());
     }
     settings
 }

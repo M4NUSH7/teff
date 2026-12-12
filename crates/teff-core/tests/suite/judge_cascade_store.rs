@@ -1,4 +1,4 @@
-//! Migration 0024 and the cascade columns of `laya_answers` (phase 32 unit 05).
+//! Migration 0024 and the cascade columns of `judge_answers` (phase 32 unit 05).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -64,7 +64,7 @@ fn columns(db: &Db, card: &str) -> Cols {
     let card = card.to_string();
     db.read(move |c| {
         Ok(c.query_row(
-            "SELECT first_probabilities, cascade, reviewer_model FROM laya_answers WHERE card=?1",
+            "SELECT first_probabilities, cascade, reviewer_model FROM judge_answers WHERE card=?1",
             [card],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?)
@@ -89,13 +89,13 @@ fn migration_24_adds_three_nullable_columns_and_keeps_old_rows_readable() {
     assert!(version >= 25, "{version}");
     assert_eq!(columns(&db, "card"), (None, None, None));
     let (probabilities, decoded): (String, String) = db
-        .read(|c| Ok(c.query_row("SELECT probabilities, decoded FROM laya_answers WHERE id='old'", [], |r| Ok((r.get(0)?, r.get(1)?)))?))
+        .read(|c| Ok(c.query_row("SELECT probabilities, decoded FROM judge_answers WHERE id='old'", [], |r| Ok((r.get(0)?, r.get(1)?)))?))
         .unwrap();
     assert_eq!((probabilities.as_str(), decoded.as_str()), ("[0.7]", "{\"noul\":true}"));
     let notnull: i64 = db
         .read(|c| {
             Ok(c.query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('laya_answers')
+                "SELECT COUNT(*) FROM pragma_table_info('judge_answers')
                  WHERE name IN ('first_probabilities','cascade','reviewer_model') AND \"notnull\" = 0",
                 [],
                 |r| r.get(0),
@@ -149,7 +149,7 @@ fn a_cascaded_answer_keeps_the_first_probabilities_and_names_the_reviewer() {
     let (probabilities, decoded, checkpoint): (String, String, String) = db
         .read(|c| {
             Ok(c.query_row(
-                "SELECT probabilities, decoded, checkpoint FROM laya_answers WHERE card='resolved'",
+                "SELECT probabilities, decoded, checkpoint FROM judge_answers WHERE card='resolved'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?)
@@ -168,8 +168,8 @@ fn an_answer_without_cascade_meta_has_all_three_null() {
     let sink = DecisionSink::new(db.clone());
     let mut meta = AnswerMeta::new(Tier::Scripted);
     meta.cascade = None;
-    sink.record_judged(Use::Coverage, &Card { text: "scripted".into() }, &question(), &answer(0.2, Decoded::Noul(false), "laya"), &meta);
-    sink.record(Use::Coverage, &Card { text: "plain".into() }, &question(), &answer(0.2, Decoded::Noul(false), "laya"));
+    sink.record_judged(Use::Coverage, &Card { text: "scripted".into() }, &question(), &answer(0.2, Decoded::Noul(false), "scripted"), &meta);
+    sink.record(Use::Coverage, &Card { text: "plain".into() }, &question(), &answer(0.2, Decoded::Noul(false), "scripted"));
     db.flush().unwrap();
     assert_eq!(columns(&db, "scripted"), (None, None, None));
     assert_eq!(columns(&db, "plain"), (None, None, None));

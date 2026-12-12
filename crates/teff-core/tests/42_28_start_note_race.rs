@@ -31,7 +31,7 @@ fn decision(db: &Db, at: i64) {
     sql(
         db,
         &format!(
-            "INSERT INTO decisions (id, session_id, turn, input, understanding, created_at, updated_at)
+            "INSERT INTO prompts (id, session_id, turn, input, understanding, created_at, updated_at)
                  VALUES ('d', 's', 1, 'request', NULL, {at}, {at})"
         ),
     );

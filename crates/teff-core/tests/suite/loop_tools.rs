@@ -83,14 +83,17 @@ async fn loop_the_sixty_first_model_call_is_an_error_naming_the_cap() {
     assert!(message.contains("60"), "{message}");
 }
 
+/// Writes the global agent file of the orchestrator.
+fn orchestrator_file(env: &Env, text: &str) {
+    let dir = env.home().join("agents");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("orchestrator.orchestrator.toml"), text).unwrap();
+}
+
 #[tokio::test]
 async fn loop_agent_max_turns_replaces_the_sixty_call_cap_for_that_agent_only() {
     let env = Env::new();
-    std::fs::create_dir_all(env.home()).unwrap();
-    std::fs::write(env.home().join("workflow.toml"), "version = 2
-[agents.orchestrator]
-max_turns = 3
-").unwrap();
+    orchestrator_file(&env, "max_turns = 3\n");
     let steps: Vec<_> = (0..10)
         .map(|i| tool_reply("", &[(&format!("c{i}"), "echo", json!({}))]))
         .collect();
@@ -113,11 +116,7 @@ max_turns = 3
 #[tokio::test]
 async fn loop_agent_budget_tokens_stops_the_agent_before_its_next_model_call() {
     let env = Env::new();
-    std::fs::create_dir_all(env.home()).unwrap();
-    std::fs::write(env.home().join("workflow.toml"), "version = 2
-[agents.orchestrator]
-budget_tokens = 1
-").unwrap();
+    orchestrator_file(&env, "budget_tokens = 1\n");
     let steps: Vec<_> = (0..5)
         .map(|i| tool_reply("", &[(&format!("c{i}"), "echo", json!({}))]))
         .collect();
@@ -137,11 +136,7 @@ budget_tokens = 1
 #[tokio::test]
 async fn loop_agent_budget_is_the_cap_of_one_run_and_resets_for_the_next() {
     let env = Env::new();
-    std::fs::create_dir_all(env.home()).unwrap();
-    std::fs::write(env.home().join("workflow.toml"), "version = 2
-[agents.orchestrator]
-budget_tokens = 1
-").unwrap();
+    orchestrator_file(&env, "budget_tokens = 1\n");
     let steps: Vec<_> = (0..5)
         .map(|i| tool_reply("", &[(&format!("c{i}"), "echo", json!({}))]))
         .collect();
@@ -162,11 +157,7 @@ budget_tokens = 1
 #[tokio::test]
 async fn loop_agent_budget_usd_stops_the_agent_once_the_reported_cost_passes_it() {
     let env = Env::new();
-    std::fs::create_dir_all(env.home()).unwrap();
-    std::fs::write(env.home().join("workflow.toml"), "version = 2
-[agents.orchestrator]
-budget_usd = 0.01
-").unwrap();
+    orchestrator_file(&env, "budget_usd = 0.01\n");
     // The scripted usage reports no cost and the test model has no price, so nothing is spent.
     let script = ScriptedProvider::new(vec![
         tool_reply("", &[("a", "echo", json!({}))]),
