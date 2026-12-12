@@ -13,6 +13,8 @@ use crate::memory::Result;
 pub(crate) mod git;
 pub mod history;
 mod markdown;
+#[allow(unused_imports)] // stub: 47-06a uses it
+pub(crate) use markdown::section_slug;
 
 /// One line per source run by `teff memory reindex`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

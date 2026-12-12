@@ -6,8 +6,12 @@ use std::sync::{Arc, Mutex};
 use futures_util::future::BoxFuture;
 
 use super::compile::Compiler;
+use super::dedupe::InsertOutcome;
+use super::ids::mem_display;
 use super::snapshot::{ImportContext, export_jsonl, export_markdown, import_jsonl};
-use super::store::{Filter, Hit, HitKind, Memory, MemoryStore, MemoryType, Staleness, Trust, short_id};
+use super::store::{
+    Filter, Hit, HitKind, Memory, MemoryStore, MemoryType, NewMemory, Staleness, Trust, check_content, short_id,
+};
 use super::{MemoryError, ModelsCell};
 use crate::commands::{Command, CommandSpec, complain, menu_key, menu_row, open_menu, say, say_lines};
 use crate::engine::CommandCx;
@@ -22,8 +26,9 @@ pub const MEMORY_MENU: &str = "memory";
 const SEARCH_LIMIT: usize = 20;
 /// Characters of a prompt in a one-line view.
 const LINE_CHARS: usize = 100;
-const USAGE: &str = "/memory [list [--type T] [--tag K] [--stale] | search QUERY | show ID | merge KEEP DROP | \
-rename ID TEXT | accept ID | delete ID [--purge] | export [PATH] [--md] | import PATH | agent ROLE [clear]]";
+const USAGE: &str = "/memory [list [--type T] [--tag K] [--stale] | remember TEXT | search QUERY | show ID | \
+merge KEEP DROP | rename ID TEXT | accept ID | delete ID [--purge] | export [PATH] [--md] | import PATH | \
+agent ROLE [clear]]";
 
 pub struct CompileCommand {
     spec: CommandSpec,
@@ -143,7 +148,7 @@ impl MemoryCommand {
                 "Browse and edit the project's compiled memories",
                 USAGE,
             )
-            .with_args(&["list", "search", "show", "merge", "rename", "accept", "delete", "export", "import", "agent"]),
+            .with_args(&["list", "remember", "search", "show", "merge", "rename", "accept", "delete", "export", "import", "agent"]),
             store,
             sot,
             models,
@@ -361,6 +366,7 @@ impl MemoryCommand {
                 let found = self.store.list(&f).map_err(|e| e.to_string())?;
                 Ok(if found.is_empty() { vec!["no memories".to_string()] } else { found.iter().map(line).collect() })
             }),
+            "remember" if !rest.is_empty() => self.remember(rest),
             "search" if !rest.is_empty() => self
                 .store
                 .search(rest, SEARCH_LIMIT)
@@ -389,6 +395,20 @@ impl MemoryCommand {
         let (keep, drop) = (self.store.resolve(keep).map_err(|e| e.to_string())?, self.store.resolve(drop).map_err(|e| e.to_string())?);
         self.store.merge(&keep.id, &drop.id).map_err(|e| e.to_string())?;
         Ok(vec![format!("merged {} into {}", drop.short_id(), keep.short_id())])
+    }
+
+    fn remember(&self, rest: &str) -> Result<Vec<String>, String> {
+        let content = rest.trim();
+        check_content(content)?;
+        let mut n = NewMemory::new(content, MemoryType::Fact);
+        n.trust = Trust::User;
+        n.sources = vec!["user".to_string()];
+        let (id, reply) = match self.store.insert_unique(n).map_err(|e| e.to_string())? {
+            InsertOutcome::Created(id) => (id, "remembered"),
+            InsertOutcome::Duplicate { existing, .. } => (existing, "already remembered as"),
+        };
+        let m = self.store.get(&id).map_err(|e| e.to_string())?.ok_or_else(|| format!("memory {id} is gone"))?;
+        Ok(vec![format!("{reply} {}", mem_display(&m.id, m.created_at))])
     }
 
     fn rename(&self, rest: &str) -> Result<Vec<String>, String> {
