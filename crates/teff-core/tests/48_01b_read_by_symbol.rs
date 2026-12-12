@@ -27,8 +27,9 @@ fn previous_schema() -> Value {
         "properties": {
             "path": {"type": "string", "description": "File path"},
             "blob": {"type": "string", "description": "sha256 of a stored blob"},
-            "start_line": {"type": "integer", "minimum": 1},
-            "end_line": {"type": "integer", "minimum": 1}
+            "start_line": {"type": "integer", "minimum": 1,
+                           "description": "First line, 1-based and inclusive; a whole read is capped at 2000 lines and a repeat read of an unchanged file returns a pointer"},
+            "end_line": {"type": "integer", "minimum": 1, "description": "Last line, 1-based and inclusive"}
         }
     })
 }
