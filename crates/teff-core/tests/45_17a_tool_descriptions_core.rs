@@ -6,7 +6,7 @@ mod tools_common;
 use serde_json::{Value, json};
 use teff_core::code_tool::CodeTools;
 use teff_core::tokens;
-use teff_core::tool::{Tool, ToolProvider};
+use teff_core::tool::ToolProvider;
 use tools_common::{Env, session_agent, session_tools, tool};
 
 const NAMES: [&str; 6] = ["read", "search", "edit", "write", "shell", "code"];
