@@ -239,7 +239,7 @@ impl Direct {
     }
 
     fn orch(&self) -> Arc<dyn Tool> {
-        self.tools.tools(&AgentInfo { role: Role::Orchestrator, depth: 0, writes: true, mcp: vec![] }).pop().unwrap()
+        self.tools.tools(&AgentInfo { role: Role::Orchestrator, depth: 0, writes: true, mcp: vec![], skills: None }).pop().unwrap()
     }
 
     fn post(&self, from: &str, kind: MessageKind, subject: &str, body: &str, blocking: bool) -> i64 {

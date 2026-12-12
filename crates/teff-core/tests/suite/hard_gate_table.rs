@@ -317,7 +317,7 @@ fn run(rows: &[Row], shell: ShellKind, cx: &HardCx<'_>, seen: &mut BTreeSet<&'st
         assert_eq!(got.as_ref().map(|r| r.rule), *want, "#{i} {shell:?} `{cmd}` got {got:?}");
         if let Some(r) = &got {
             assert!(!r.reason.contains('\n'), "#{i} `{cmd}` reason has a newline");
-            assert!(r.reason.ends_with(", hard gate)"), "#{i} `{cmd}` reason {:?}", r.reason);
+            assert!(r.reason.contains(", hard gate)") && r.reason.contains("; next: "), "#{i} `{cmd}` reason {:?}", r.reason);
             seen.insert(r.rule);
         }
     }
@@ -350,9 +350,9 @@ fn reason_names_the_command_and_the_place() {
     let cx = cx(&e);
     let got = refuse(&shell_action("rm -rf /"), ShellKind::Posix, &cx).unwrap();
     assert_eq!(got.rule, "hard.catastrophic-delete");
-    assert_eq!(got.reason, "rm / (filesystem root, hard gate)");
+    assert_eq!(got.reason, "rm / (filesystem root, hard gate); next: do it outside the session, this action is never allowed here");
     let got = refuse(&shell_action("sudo ls"), ShellKind::Posix, &cx).unwrap();
-    assert_eq!(got.reason, "sudo (privilege escalation, hard gate)");
+    assert_eq!(got.reason, "sudo (privilege escalation, hard gate); next: do it outside the session, this action is never allowed here");
     let got = refuse(&shell_action("echo x > /etc/hosts"), ShellKind::Posix, &cx).unwrap();
     assert!(got.reason.starts_with("> /etc/hosts (system path "), "{}", got.reason);
 }

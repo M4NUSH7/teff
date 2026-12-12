@@ -11,7 +11,9 @@ mod access;
 pub mod bundled;
 mod ceiling;
 pub mod files;
+pub mod layers;
 mod resolve;
+pub mod trust;
 
 pub use access::{Access, Network};
 pub use ceiling::ceiling;
@@ -132,15 +134,15 @@ pub struct AgentDef {
     pub deviation: Option<DeviationOverride>,
     pub may_spawn: Option<Vec<String>>,
     pub id_prefix: Option<char>,
-    /// Set by the agent file parser; a table never carries these four.
-    #[serde(skip)]
+    /// Set by the agent file parser; the layers carry them to `resolve` as JSON, so they are not skipped.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub returns: Option<ReturnShape>,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub slash: Option<bool>,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub spawnable: Option<bool>,
     /// Inline prompt text of an agent file (`prompt`); `prompt` above stays the prompt file path.
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt_text: Option<String>,
 }
 
