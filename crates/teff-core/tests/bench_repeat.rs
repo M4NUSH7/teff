@@ -520,11 +520,11 @@ async fn judge_arms_survive_prompt_reload_and_record_remote_and_fallback_tiers()
     assert_eq!(rows[0].judge_tiers.remote, 0);
     for row in &rows[1..] {
         assert!(row.judge_tiers.remote > 0);
-        assert_eq!(row.judge_tiers.laya, 0);
+        assert_eq!(row.judge_tiers.scripted, 0);
         assert!(row.roles.iter().any(|r| r.agent_type == "judge"));
     }
     let report = fs::read_to_string(&out).unwrap();
-    assert!(report.contains("Judge remote | Judge laya | Judge fallback"));
+    assert!(report.contains("Judge remote | Judge scripted | Judge fallback"));
     let restored = bench_resume::load(&out).unwrap();
     assert_eq!(
         restored.rows[1].judge_tiers.remote,
@@ -582,7 +582,7 @@ fn repeat_metrics_round_trip_and_legacy_records_default_to_no_samples() {
     }];
     row.judge_tiers = JudgeCounts {
         remote: 2,
-        laya: 3,
+        scripted: 3,
         fallback: 4,
     };
     let value = serde_json::to_value(RowRecord::from(&row)).unwrap();
@@ -600,7 +600,7 @@ fn repeat_metrics_round_trip_and_legacy_records_default_to_no_samples() {
     assert_eq!(
         (
             restored.judge_tiers.remote,
-            restored.judge_tiers.laya,
+            restored.judge_tiers.scripted,
             restored.judge_tiers.fallback
         ),
         (0, 0, 0)

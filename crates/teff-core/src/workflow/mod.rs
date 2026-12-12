@@ -26,7 +26,7 @@ mod store;
 pub mod artifacts;
 pub mod waves;
 
-pub use difficulty::{DifficultyCx, Signals, confidence, laya_difficulty, static_difficulty};
+pub use difficulty::{DifficultyCx, Signals, confidence, judge_difficulty, static_difficulty};
 pub use direct::DirectTurns;
 pub use menu::{WorkflowCommand, reachable};
 pub use pipeline::WorkflowPipeline;
