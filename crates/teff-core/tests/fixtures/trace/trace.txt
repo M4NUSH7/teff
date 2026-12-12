@@ -31,7 +31,8 @@ StepDone   1      1
 Judge by tier
 tier      total  unknown
 fallback  1      1
-remote    2      1
+laya      1      0
+remote    1      1
 
 Loops
 kind              tool  count  first_turn
@@ -69,7 +70,7 @@ Timeline
 00:00:01.500 t1 State [child-se child C-ESSION] mode=manual model=m effort=low branch=main harness={}
 00:00:01.500 t1 Gate [root-ses orchestrator O-ESSION] plan verdict=no weight=0.5 behaviour=fill_gaps missing=1
 00:00:01.600 t- Judge [root-ses orchestrator O-ESSION] NeedsPlan decoded="unknown" tier=remote model=r context_sha=123456789012 latency_ms=9
-00:00:01.601 t- Judge [root-ses orchestrator O-ESSION] Deviation decoded="yes" tier=remote model=l context_sha= latency_ms=3
+00:00:01.601 t- Judge [root-ses orchestrator O-ESSION] Deviation decoded="yes" tier=laya model=l context_sha= latency_ms=3
 00:00:01.602 t- Judge [child-se child C-ESSION] StepDone decoded="unknown" tier=fallback model= context_sha= latency_ms=0
 00:00:01.700 t- Message [root-ses orchestrator O-ESSION] deviation Change: Use the local path from=child to=root
 00:00:01.700 t- Deviation [root-ses orchestrator O-ESSION] Change: Use the local path decision=approve decided_by=user default_applied=1 answer=

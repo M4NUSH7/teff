@@ -813,22 +813,22 @@ async fn an_easy_task_runs_as_worker_and_an_auth_task_as_implementor() {
 
 #[tokio::test]
 async fn judge_difficulty_can_raise_a_task_and_unsure_uses_the_static_signal() {
-    for (judge, want_role, want_judge) in [(Some(4), "implementor", Some(1.0)), (Some(1), "worker", Some(0.25)), (None, "worker", None)] {
+    for (laya, want_role, want_laya) in [(Some(4), "implementor", Some(1.0)), (Some(1), "worker", Some(0.25)), (None, "worker", None)] {
         let env = Env::new();
         configure(&env.home(), false, "", None);
         let ask: Ask = Arc::new(move |use_, _, _| match use_ {
             Use::NeedsPlan => choice(2),
-            Use::Difficulty => judge.map_or_else(unsure, score),
+            Use::Difficulty => laya.map_or_else(unsure, score),
             Use::Coverage | Use::Scope | Use::Requirement => noul(0.9, true),
             _ => unsure(),
         });
         let script = vec![plan_call("p", "change a", vec![task("T1", &["a.txt"])]), done("planned"), done("task done")];
         let (events, _, _) = planned(&env, script, ask).await;
-        assert_eq!(labelled(&events), [("T1".into(), want_role.into())], "{judge:?}");
+        assert_eq!(labelled(&events), [("T1".into(), want_role.into())], "{laya:?}");
         let stored = rows(&env, "SELECT difficulty, static_difficulty, laya_difficulty FROM routing_outcomes");
         let difficulty: f32 = stored[0][0].parse().unwrap();
-        assert!((difficulty - want_judge.unwrap_or(0.035)).abs() < 1e-3, "{stored:?}");
-        assert_eq!(stored[0][2] == "NULL", want_judge.is_none(), "{stored:?}");
+        assert!((difficulty - want_laya.unwrap_or(0.035)).abs() < 1e-3, "{stored:?}");
+        assert_eq!(stored[0][2] == "NULL", want_laya.is_none(), "{stored:?}");
     }
 }
 

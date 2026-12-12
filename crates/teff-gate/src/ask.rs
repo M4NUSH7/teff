@@ -18,19 +18,19 @@ struct Counts {
     epoch: u64,
     questions: u64,
     unknown: u64,
-    by_use: BTreeMap<Use, ScriptedUseCount>,
+    by_use: BTreeMap<Use, LayaUseCount>,
     tiers: BTreeMap<Use, TierCount>,
     cascade: BTreeMap<Use, CascadeCount>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct ScriptedUseCount {
+pub struct LayaUseCount {
     pub questions: u64,
     pub unknown: u64,
     pub skipped: u64,
 }
 
-impl std::ops::AddAssign for ScriptedUseCount {
+impl std::ops::AddAssign for LayaUseCount {
     fn add_assign(&mut self, other: Self) {
         self.questions += other.questions;
         self.unknown += other.unknown;
@@ -42,19 +42,19 @@ impl std::ops::AddAssign for ScriptedUseCount {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct TierCount {
     pub remote: u64,
-    pub scripted: u64,
+    pub laya: u64,
     pub fallback: u64,
     pub remote_unknown: u64,
-    pub scripted_unknown: u64,
+    pub laya_unknown: u64,
 }
 
 impl std::ops::AddAssign for TierCount {
     fn add_assign(&mut self, other: Self) {
         self.remote += other.remote;
-        self.scripted += other.scripted;
+        self.laya += other.laya;
         self.fallback += other.fallback;
         self.remote_unknown += other.remote_unknown;
-        self.scripted_unknown += other.scripted_unknown;
+        self.laya_unknown += other.laya_unknown;
     }
 }
 
@@ -87,12 +87,12 @@ fn counts() -> std::sync::MutexGuard<'static, Counts> {
     COUNTS.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-pub fn scripted_counts() -> (u64, u64) {
+pub fn laya_counts() -> (u64, u64) {
     let c = counts();
     (c.questions, c.unknown)
 }
 
-pub fn scripted_use_counts() -> Vec<(Use, ScriptedUseCount)> {
+pub fn laya_use_counts() -> Vec<(Use, LayaUseCount)> {
     counts().by_use.iter().map(|(&use_, &count)| (use_, count)).collect()
 }
 
@@ -104,7 +104,7 @@ pub fn judge_cascade_counts() -> Vec<(Use, CascadeCount)> {
     counts().cascade.iter().map(|(&use_, &count)| (use_, count)).collect()
 }
 
-pub fn reset_scripted_counts() {
+pub fn reset_laya_counts() {
     let mut c = counts();
     c.epoch += 1;
     c.questions = 0;
@@ -253,7 +253,7 @@ impl Asker {
     pub fn set_reviewer(&self, reviewer: Arc<dyn Reviewer>) {
         write(&self.reviewer, Some(reviewer));
     }
-    /// `judge.cascade`: whether unsure remote answers go to the reviewer.
+    /// `local.judge_cascade`: whether unsure remote answers go to the reviewer.
     pub fn set_cascade(&self, on: bool) {
         self.cascade.store(on, Ordering::Relaxed);
     }
@@ -360,8 +360,8 @@ impl Asker {
                             tier_count.remote_unknown += unknown;
                         }
                         _ => {
-                            tier_count.scripted += 1;
-                            tier_count.scripted_unknown += unknown;
+                            tier_count.laya += 1;
+                            tier_count.laya_unknown += unknown;
                         }
                     }
                 }
@@ -376,7 +376,7 @@ impl Asker {
             c.unknown += unknown;
             if questions != 0 {
                 let skipped = tier_count.fallback;
-                *c.by_use.entry(use_).or_default() += ScriptedUseCount { questions, unknown, skipped };
+                *c.by_use.entry(use_).or_default() += LayaUseCount { questions, unknown, skipped };
                 *c.tiers.entry(use_).or_default() += tier_count;
             }
             if cascade_count != CascadeCount::default() {

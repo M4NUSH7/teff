@@ -93,8 +93,8 @@ fn consent_decides_whether_auto_and_remote_can_ask_anyone() {
 }
 
 #[test]
-fn the_old_scripted_name_is_refused_and_no_mode_prints_it() {
-    assert!(serde_json::from_str::<JudgeMode>(r#""laya""#).is_err());
+fn the_old_laya_value_is_refused_and_no_mode_prints_laya() {
+    assert!(serde_json::from_str::<JudgeMode>("\"laya\"").is_err());
     for (text, mode) in [("auto", JudgeMode::Auto), ("remote", JudgeMode::Remote), ("off", JudgeMode::Off)] {
         assert_eq!(serde_json::from_str::<JudgeMode>(&format!("\"{text}\"")).unwrap(), mode);
         assert_eq!(mode.as_str(), text);
@@ -132,7 +132,7 @@ fn with_no_remote_tier_auto_and_remote_are_not_available_either() {
         assert!(!ask.has_remote());
         assert_eq!(ask.ask(Use::Coverage, &card(), &[q()])[0].decoded, Decoded::Unknown);
     }
-    // The warning about a missing local model is gone: nothing is warned about a missing local model.
+    // The old "laya absent" warning is gone: nothing is warned about a missing local model.
     assert!(sink.warnings.lock().unwrap().is_empty(), "{:?}", sink.warnings.lock().unwrap());
 }
 

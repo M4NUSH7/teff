@@ -2,9 +2,12 @@ mod common;
 
 use common::{Sandbox, stderr, stdout};
 
+const TYPED: &str = "laya-typed-decisions-fp32";
+
 #[test]
 fn doctor_prints_one_security_line_that_never_fails_for_absent_tools() {
-    let sb = Sandbox::new(&[]);
+    let sb = Sandbox::new(&[TYPED]);
+    sb.install_fixture_models(&[TYPED]);
     let setup = sb.setup_offline();
     assert!(setup.status.success(), "setup failed: {}", stderr(&setup));
     let out = stdout(&sb.teff(&["doctor"], &[("PATH", &sb.path_with_bin())]));

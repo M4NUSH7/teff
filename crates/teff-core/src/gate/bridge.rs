@@ -575,7 +575,7 @@ impl Hook for GateBridge {
                     let chars = self.narration(session, *turn).await;
                     let mut f = Fact::new(FactKind::Hook);
                     f.tool = Some("gate".into());
-                    f.detail = Some(json!({"narration_judge":chars}));
+                    f.detail = Some(json!({"narration_laya":chars}));
                     self.record_fact(session, *turn, f);
                 }
                 _ => {}

@@ -120,7 +120,7 @@ fn the_rules_table_is_built_from_the_registry() {
     for k in registry().all() {
         assert_eq!(rules::rule(k.path).unwrap().kind, k.kind.0, "{}", k.path);
     }
-    assert!(rules::rule("local.threads").is_none() && rules::rule("workflow.roles").is_none());
+    assert!(rules::rule("local.laya").is_none() && rules::rule("workflow.roles").is_none());
 }
 
 #[test]
@@ -181,7 +181,7 @@ fn the_version_preset_and_policy_rows_are_the_spec_ones() {
 }
 
 #[test]
-fn judge_mode_refuses_the_old_scripted_name_and_unfiltered_max_lives_in_config_toml() {
+fn judge_mode_refuses_laya_and_unfiltered_max_lives_in_config_toml() {
     assert!(rules::check("judge.mode", &serde_json::json!("laya")).is_err());
     assert_eq!(registry().get("memory.unfiltered_max").unwrap().file, ConfigFile::Config);
 }
