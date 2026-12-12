@@ -1673,6 +1673,12 @@ async fn run_turn(
             io.emit(Event::Error { message }).await;
         }
     }
+    if let Some(s) = shared.get::<crate::subagents::slash::Skipped>() {
+        let lines = std::mem::take(&mut *s.0.lock().unwrap_or_else(|p| p.into_inner()));
+        for message in lines {
+            io.emit(Event::Error { message }).await;
+        }
+    }
     let number = io.turn();
     io.emit(Event::TurnStarted {
         turn: TurnId(number.to_string()),

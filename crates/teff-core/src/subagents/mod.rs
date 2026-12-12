@@ -291,10 +291,14 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared) {
     }
     b.call_guard(Arc::new(Binder(manager.clone())));
     b.hook(Arc::new(ManagerHook(manager.clone())));
+    let mut skipped = Vec::new();
     if let Some(registry) = b.get::<Registry>() {
         registry.register(Arc::new(AgentsCommand::new(manager.clone(), p.home.root().to_path_buf(), p.project.root.clone())));
-        slash::register(&registry, &p.settings, &manager);
+        skipped = slash::register(&registry, &p.settings, &manager);
         b.commands(Arc::new(BindCommands { inner: registry, manager: manager.clone() }));
+    }
+    if !skipped.is_empty() {
+        b.put(Arc::new(slash::Skipped(std::sync::Mutex::new(skipped))));
     }
     b.put(manager);
     hook_agent::register(b, p);
