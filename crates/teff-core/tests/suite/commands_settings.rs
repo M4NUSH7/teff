@@ -63,7 +63,7 @@ async fn the_screen_opens_with_a_search_box_a_title_line_and_its_keys() {
     let env = Env::new();
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
-    let opened = command(&mut front, "config", "").await;
+    let opened = open_advanced(&mut front).await;
     let menu = menu_event(&opened, "config").expect("a menu");
     let Event::Menu { keys, search, .. } = menu else { unreachable!() };
     assert_eq!(title_of(menu), "Settings  [all]  changed only: off");
@@ -78,9 +78,9 @@ async fn the_screen_opens_with_a_search_box_a_title_line_and_its_keys() {
     assert_eq!(rows[0], "judge.batch_timeout_ms");
     assert_eq!(selected_of(menu).as_deref(), Some("judge.batch_timeout_ms"));
     // a default row is dim and says so
-    let row = row_of(menu, "context.compact_at");
+    let row = row_of(menu, "workflow.budget.session_usd");
     assert!(row.dim);
-    assert_eq!(row.cells, ["Compact at", "0.6", "default", "context.compact_at"]);
+    assert_eq!(row.cells, ["Session budget", "$5.00", "default", "workflow.budget.session_usd"]);
     finish(front, handle).await;
 }
 
@@ -89,13 +89,13 @@ async fn the_footer_shows_the_description_the_allowed_values_and_where_an_edit_g
     let env = Env::new();
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
-    command(&mut front, "config", "").await;
+    open_advanced(&mut front).await;
     let found = search(&mut front, "compact_at").await;
     let menu = menu_event(&found, "config").unwrap();
     assert_eq!(keys_of(menu)[0], "context.compact_at");
     assert_eq!(
         footer_of(menu),
-        "Share of the context window at which history is compacted [0-1] - edits go to the file that sets the key (the user file for defaults)"
+        "Share of the context window at which history is compacted [0-1] - stored 0.6 - edits go to the file that sets the key (the user file for defaults)"
     );
     finish(front, handle).await;
 }
@@ -105,7 +105,7 @@ async fn typing_narrows_and_ranks_and_a_keyword_finds_a_setting_its_title_lacks(
     let env = Env::new();
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
-    let opened = command(&mut front, "config", "").await;
+    let opened = open_advanced(&mut front).await;
     let all = keys_of(menu_event(&opened, "config").unwrap());
 
     // `judge`: the judge rows come first
@@ -145,7 +145,7 @@ async fn the_current_value_is_searched_last() {
     let env = Env::new();
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
-    command(&mut front, "config", "").await;
+    open_advanced(&mut front).await;
     // `400` is no word of any title, keyword or description: only a value holds it
     let found = search(&mut front, "400").await;
     let keys = keys_of(menu_event(&found, "config").unwrap());
@@ -160,7 +160,7 @@ async fn tab_keeps_the_changed_rows_only_and_tab_again_lists_everything() {
     let env = Env::new();
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
-    let opened = command(&mut front, "config", "").await;
+    let opened = open_advanced(&mut front).await;
     let all = keys_of(menu_event(&opened, "config").unwrap());
     menu_action(&mut front, "config", Some("context.compact_at"), "enter", Some("0.5")).await;
 
@@ -186,7 +186,7 @@ async fn left_and_right_move_the_category_and_the_query_stays() {
     let env = Env::new();
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
-    command(&mut front, "config", "").await;
+    open_advanced(&mut front).await;
 
     let right = menu_action(&mut front, "config", Some("judge.mode"), "right", None).await;
     let menu = menu_event(&right, "config").unwrap();
@@ -243,7 +243,7 @@ async fn settings_opens_in_a_category_or_on_a_key_or_on_words_and_every_open_sta
 
     // a bare open forgets the earlier query, category and switch
     menu_action(&mut front, "config", None, "tab", None).await;
-    let bare = command(&mut front, "config", "").await;
+    let bare = open_advanced(&mut front).await;
     let menu = menu_event(&bare, "config").unwrap();
     assert_eq!(title_of(menu), "Settings  [all]  changed only: off");
     assert_eq!(query_of(menu), "");
@@ -255,13 +255,13 @@ async fn a_write_keeps_the_query_and_the_row() {
     let env = Env::new();
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
-    command(&mut front, "config", "").await;
-    search(&mut front, "compact").await;
-    let set = menu_action(&mut front, "config", Some("context.compact_at"), "enter", Some("0.5")).await;
+    open_advanced(&mut front).await;
+    search(&mut front, "budget").await;
+    let set = menu_action(&mut front, "config", Some("workflow.budget.session_usd"), "enter", Some("2.5")).await;
     let menu = menu_event(&set, "config").unwrap();
-    assert_eq!(query_of(menu), "compact");
-    assert_eq!(selected_of(menu).as_deref(), Some("context.compact_at"));
-    assert_eq!(config_value(menu, "context.compact_at").0, "0.5");
+    assert_eq!(query_of(menu), "budget");
+    assert_eq!(selected_of(menu).as_deref(), Some("workflow.budget.session_usd"));
+    assert_eq!(config_value(menu, "workflow.budget.session_usd").0, "$2.50");
     finish(front, handle).await;
 }
 
@@ -270,29 +270,29 @@ async fn config_shows_each_bound_and_refuses_a_value_outside_it() {
     let env = Env::new();
     let (mut front, handle, models) = override_session(&env);
     start(&mut front).await;
-    let opened = command(&mut front, "config", "").await;
+    let opened = open_advanced(&mut front).await;
     let menu = menu_event(&opened, "config").unwrap();
     let Event::Menu { columns, .. } = menu else { unreachable!() };
     assert_eq!(columns, &["setting", "value", "where", "key"]);
-    let row = row_of(menu, "routing.difficulty.files");
-    assert_eq!(row.cells[3], "routing.difficulty.files");
+    let row = row_of(menu, "workflow.budget.session_usd");
+    assert_eq!(row.cells[3], "workflow.budget.session_usd");
     let prompt = row.prompt.clone().expect("a typed key opens the editor");
-    assert_eq!(prompt.label, "Difficulty files (0-1)", "the title and its bound");
+    assert_eq!(prompt.label, "Session budget (0-10000)", "the title and its bound");
     assert!(prompt.choices.is_empty());
     let row = row_of(menu, "workflow.checks.test_at_end");
     assert_eq!(row.prompt.as_ref().unwrap().label, "Run tests at the end (affected|full|off)");
 
-    let refused = menu_action(&mut front, "config", Some("routing.difficulty.files"), "enter", Some("123124")).await;
+    let refused = menu_action(&mut front, "config", Some("workflow.budget.session_usd"), "enter", Some("123124")).await;
     let err = errors(&refused);
     assert_eq!(err.len(), 1, "{refused:?}");
-    assert!(err[0].contains("routing.difficulty.files") && err[0].contains("between 0 and 1"), "{err:?}");
-    assert!(!env.home().join("config.toml").exists(), "nothing written");
+    assert!(err[0].contains("workflow.budget.session_usd") && err[0].contains("between 0 and 10000"), "{err:?}");
+    assert!(!env.home().join("workflow.toml").exists(), "nothing written");
     assert_eq!(*models.reloads.lock().unwrap(), 0, "no reload without a write");
     assert!(menu_event(&refused, "config").is_some(), "the menu stays");
 
-    let ok = menu_action(&mut front, "config", Some("routing.difficulty.files"), "enter", Some("0.3")).await;
+    let ok = menu_action(&mut front, "config", Some("workflow.budget.session_usd"), "enter", Some("2.5")).await;
     assert!(errors(&ok).is_empty(), "{ok:?}");
-    assert!(findings(&ok).contains(&"applies next session".to_string()), "routing is read at start");
+    assert!(findings(&ok).contains(&"applies next session".to_string()), "the budget is read at start");
     assert!(!findings(&ok).contains(&"applies now".to_string()));
     assert_eq!(*models.reloads.lock().unwrap(), 1);
     finish(front, handle).await;
@@ -313,7 +313,7 @@ key_env = \"X_API_KEY\"
     .unwrap();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
-    let opened = command(&mut front, "config", "").await;
+    let opened = open_advanced(&mut front).await;
     let keys: Vec<String> = menu_rows(menu_event(&opened, "config").unwrap()).into_iter().map(|r| r.0).collect();
     for hidden in ["providers.x.base_url", "providers.x.format", "permissions.mode", "permissions.deny", "permissions.ask", "permissions.allow"] {
         assert!(!keys.iter().any(|k| k == hidden), "{hidden} is a row");
@@ -343,7 +343,7 @@ async fn enter_on_a_short_choice_carries_a_cycle_and_writes_the_value_with_a_sen
     let env = Env::new();
     let (mut front, handle, models) = override_session(&env);
     start(&mut front).await;
-    let opened = command(&mut front, "config", "").await;
+    let opened = open_advanced(&mut front).await;
     let prompt = row_of(menu_event(&opened, "config").unwrap(), "workflow.checks.test_at_end").prompt.clone().unwrap();
     assert_eq!(prompt.choices, ["affected", "full", "off"]);
     assert_eq!(prompt.initial, "affected", "the current value");
@@ -367,7 +367,7 @@ async fn enter_on_a_long_choice_opens_a_picker_that_writes_the_option_and_esc_re
     let env = Env::new();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
-    let opened = command(&mut front, "config", "").await;
+    let opened = open_advanced(&mut front).await;
     assert!(
         row_of(menu_event(&opened, "config").unwrap(), "workflow.ci.provider").prompt.is_none(),
         "seven options are too many to cycle"
@@ -404,7 +404,7 @@ async fn enter_on_bool_and_model_keys_cycle_or_open_pickers_and_a_typed_key_carr
     let env = Env::new();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
-    let opened = command(&mut front, "config", "").await;
+    let opened = open_advanced(&mut front).await;
     let menu = menu_event(&opened, "config").unwrap();
 
     // a boolean cycles true and false
@@ -414,10 +414,10 @@ async fn enter_on_bool_and_model_keys_cycle_or_open_pickers_and_a_typed_key_carr
     let off = menu_action(&mut front, "config", Some("general.update_check"), "enter", Some("false")).await;
     assert_eq!(findings(&off)[0], "Set Update check to false (saved to user)");
 
-    // an integer opens the editor with the old value
-    let prompt = row_of(menu, "subagents.max").prompt.clone().expect("an editor");
-    assert_eq!(prompt.initial, "3");
-    assert_eq!(prompt.label, "Most subagents at once (1-16)");
+    // a number opens the editor with the old value
+    let prompt = row_of(menu, "workflow.budget.session_usd").prompt.clone().expect("an editor");
+    assert_eq!(prompt.initial, "$5.00");
+    assert_eq!(prompt.label, "Session budget (0-10000)");
     assert!(prompt.choices.is_empty() && !prompt.secret);
 
     // a role list has no editor: it opens the model picker, then the bare provider/model is written as a list
@@ -435,9 +435,9 @@ async fn enter_on_bool_and_model_keys_cycle_or_open_pickers_and_a_typed_key_carr
     assert_eq!(workflow_file(&env.home().join("workflow.toml"))["agents"]["worker"]["models"], json!(["other/free-model:free"]));
 
     // a typed key sent without a value opens no picker
-    let text = menu_action(&mut front, "config", Some("context.compact_at"), "enter", None).await;
+    let text = menu_action(&mut front, "config", Some("workflow.budget.session_usd"), "enter", None).await;
     assert!(menu_event(&text, "config.pick").is_none());
-    assert_eq!(footer_of(menu_event(&text, "config").unwrap()), "Compact at takes a typed value");
+    assert_eq!(footer_of(menu_event(&text, "config").unwrap()), "Session budget takes a typed value");
     finish(front, handle).await;
 }
 
@@ -493,7 +493,7 @@ async fn a_role_set_through_config_is_used_by_the_next_prompt() {
     let first = until(&mut front, |e| matches!(e, Event::TurnEnded { .. })).await;
     assert!(answers(&first).contains("answer from one"), "{first:?}");
 
-    command(&mut front, "config", "").await;
+    open_advanced(&mut front).await;
     // the value arrives as the editor's answer; a role list is normally picked from the model picker
     let set = menu_action(&mut front, "config", Some("workflow.roles.orchestrator"), "enter", Some("fb/two")).await;
     assert!(errors(&set).is_empty(), "{set:?}");
@@ -511,7 +511,7 @@ async fn config_echoes_a_credential_header_masked() {
     let env = Env::new();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
-    command(&mut front, "config", "").await;
+    open_advanced(&mut front).await;
     let secret = "Bearer sk-or-v1-0123456789abcdefWXYZ";
     let key = "providers.openrouter.headers.authorization";
     let set = menu_action(&mut front, "config", Some(key), "enter", Some(secret)).await;
@@ -535,40 +535,40 @@ async fn config_lists_every_leaf_and_enter_writes_the_key_keeping_comments() {
     let env = Env::new();
     std::fs::create_dir_all(env.home()).unwrap();
     std::fs::write(
-        env.home().join("config.toml"),
-        "# my settings\n[context]\n# when to compact\ncompact_at = 0.6  # share of the window\n",
+        env.home().join("workflow.toml"),
+        "# my settings\nversion = 2\n[budget]\n# when to stop\nsession_usd = 6.0  # dollars per session\n",
     )
     .unwrap();
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
 
-    let opened = command(&mut front, "config", "").await;
+    let opened = open_advanced(&mut front).await;
     let menu = menu_event(&opened, "config").expect("a menu");
     let Event::Menu { columns, rows, .. } = menu else { unreachable!() };
     assert_eq!(columns, &["setting", "value", "where", "key"]);
-    assert_eq!(row_of(menu, "context.compact_at").prompt.as_ref().unwrap().initial, "0.6");
+    assert_eq!(row_of(menu, "workflow.budget.session_usd").prompt.as_ref().unwrap().initial, "$6.00");
     assert!(rows.len() > 30, "every merged leaf, workflow keys included: {}", rows.len());
     assert!(rows.iter().any(|r| r.key.starts_with("workflow.")));
-    let (value, source) = config_value(menu, "context.compact_at");
-    assert_eq!(value, "0.6");
+    let (value, source) = config_value(menu, "workflow.budget.session_usd");
+    assert_eq!(value, "$6.00");
     assert_eq!(source, "user", "the global file sets it");
 
     // edit: the global file sets the key, so it is written there
-    let events = menu_action(&mut front, "config", Some("context.compact_at"), "enter", Some("0.5")).await;
+    let events = menu_action(&mut front, "config", Some("workflow.budget.session_usd"), "enter", Some("2.5")).await;
     assert!(errors(&events).is_empty(), "{events:?}");
     let said = findings(&events);
-    assert_eq!(said[0], "Set Compact at to 0.5 (saved to user)");
+    assert_eq!(said[0], "Set Session budget to 2.5 (saved to user)");
     assert!(said.contains(&"applies next session".to_string()), "{said:?}");
     assert!(!said.contains(&"applies now".to_string()), "{said:?}");
     assert!(!said.iter().any(|l| l.contains("next start")), "{said:?}");
     let menu = menu_event(&events, "config").expect("the menu is drawn again");
-    assert_eq!(config_value(menu, "context.compact_at").0, "0.5");
-    assert_eq!(selected_of(menu).as_deref(), Some("context.compact_at"));
+    assert_eq!(config_value(menu, "workflow.budget.session_usd").0, "$2.50");
+    assert_eq!(selected_of(menu).as_deref(), Some("workflow.budget.session_usd"));
 
-    let file = std::fs::read_to_string(env.home().join("config.toml")).unwrap();
+    let file = std::fs::read_to_string(env.home().join("workflow.toml")).unwrap();
     assert!(file.contains("# my settings"), "{file}");
-    assert!(file.contains("# when to compact"), "{file}");
-    assert!(file.contains("compact_at = 0.5  # share of the window"), "{file}");
+    assert!(file.contains("# when to stop"), "{file}");
+    assert!(file.contains("session_usd = 2.5  # dollars per session"), "{file}");
     finish(front, handle).await;
 }
 
@@ -577,35 +577,35 @@ async fn config_validates_before_writing_and_ctrl_g_switches_to_the_project_file
     let env = Env::new();
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
-    command(&mut front, "config", "").await;
+    open_advanced(&mut front).await;
 
     // a value the key does not accept is refused and nothing is written
-    let bad = menu_action(&mut front, "config", Some("context.compact_at"), "enter", Some("plenty")).await;
+    let bad = menu_action(&mut front, "config", Some("workflow.budget.session_usd"), "enter", Some("plenty")).await;
     assert!(!errors(&bad).is_empty(), "{bad:?}");
-    assert!(!env.home().join("config.toml").exists());
+    assert!(!env.home().join("workflow.toml").exists());
     assert!(menu_event(&bad, "config").is_some(), "the menu stays");
 
     // ctrl+g: the next edit goes to the project's file
-    let toggled = menu_action(&mut front, "config", Some("context.compact_at"), "ctrl+g", None).await;
+    let toggled = menu_action(&mut front, "config", Some("workflow.budget.session_usd"), "ctrl+g", None).await;
     let menu = menu_event(&toggled, "config").unwrap();
     assert!(footer_of(menu).ends_with("edits go to the project file (.teff/)"), "{}", footer_of(menu));
-    assert_eq!(selected_of(menu).as_deref(), Some("context.compact_at"), "the row stays");
-    let edited = menu_action(&mut front, "config", Some("context.compact_at"), "enter", Some("0.4")).await;
+    assert_eq!(selected_of(menu).as_deref(), Some("workflow.budget.session_usd"), "the row stays");
+    let edited = menu_action(&mut front, "config", Some("workflow.budget.session_usd"), "enter", Some("1.5")).await;
     assert!(errors(&edited).is_empty(), "{edited:?}");
-    assert_eq!(findings(&edited)[0], "Set Compact at to 0.4 (saved to project)");
-    let project_file = std::fs::read_to_string(env.root.join(".teff/config.toml")).unwrap();
-    assert!(project_file.contains("compact_at = 0.4"), "{project_file}");
-    assert!(!env.home().join("config.toml").exists(), "the global file was not touched");
-    let (value, source) = config_value(menu_event(&edited, "config").unwrap(), "context.compact_at");
-    assert_eq!(value, "0.4");
+    assert_eq!(findings(&edited)[0], "Set Session budget to 1.5 (saved to project)");
+    let project_file = std::fs::read_to_string(env.root.join(".teff/workflow.toml")).unwrap();
+    assert!(project_file.contains("session_usd = 1.5"), "{project_file}");
+    assert!(!env.home().join("workflow.toml").exists(), "the global file was not touched");
+    let (value, source) = config_value(menu_event(&edited, "config").unwrap(), "workflow.budget.session_usd");
+    assert_eq!(value, "$1.50");
     assert_eq!(source, "project");
 
     // ctrl+g again: back to the user file
-    let flipped = menu_action(&mut front, "config", Some("context.compact_at"), "ctrl+g", None).await;
+    let flipped = menu_action(&mut front, "config", Some("workflow.budget.session_usd"), "ctrl+g", None).await;
     assert!(footer_of(menu_event(&flipped, "config").unwrap()).ends_with("edits go to the user file"));
-    let again = menu_action(&mut front, "config", Some("context.compact_at"), "enter", Some("0.2")).await;
-    assert_eq!(findings(&again)[0], "Set Compact at to 0.2 (saved to user)");
-    assert!(env.home().join("config.toml").exists());
+    let again = menu_action(&mut front, "config", Some("workflow.budget.session_usd"), "enter", Some("2.5")).await;
+    assert_eq!(findings(&again)[0], "Set Session budget to 2.5 (saved to user)");
+    assert!(env.home().join("workflow.toml").exists());
 
     // a key of the approved surface written to the project file says approval is coming
     menu_action(&mut front, "config", Some("workflow.checks.test_at_end"), "ctrl+g", None).await;
@@ -621,35 +621,35 @@ async fn config_validates_before_writing_and_ctrl_g_switches_to_the_project_file
 async fn search_tab_and_category_keys_filter_the_loaded_list_without_reading_the_files_again() {
     let env = Env::new();
     std::fs::create_dir_all(env.home()).unwrap();
-    let file = env.home().join("config.toml");
-    std::fs::write(&file, "[context]\ncompact_at = 0.6\n").unwrap();
+    let file = env.home().join("workflow.toml");
+    std::fs::write(&file, "version = 2\n[budget]\nsession_usd = 6.0\n").unwrap();
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
-    let opened = command(&mut front, "config", "").await;
-    assert_eq!(config_value(menu_event(&opened, "config").unwrap(), "context.compact_at").0, "0.6");
+    let opened = open_advanced(&mut front).await;
+    assert_eq!(config_value(menu_event(&opened, "config").unwrap(), "workflow.budget.session_usd").0, "$6.00");
 
     // the file changes behind the screen: a key press that only filters does not see it
-    std::fs::write(&file, "[context]\ncompact_at = 0.9\n").unwrap();
+    std::fs::write(&file, "version = 2\n[budget]\nsession_usd = 9.0\n").unwrap();
     let mut query = String::new();
-    for c in "compact_at".chars() {
+    for c in "budget".chars() {
         query.push(c);
         let found = search(&mut front, &query).await;
         let menu = menu_event(&found, "config").unwrap();
-        assert_eq!(config_value(menu, "context.compact_at").0, "0.6", "the list was loaded once: {query}");
+        assert_eq!(config_value(menu, "workflow.budget.session_usd").0, "$6.00", "the list was loaded once: {query}");
     }
     let tab = menu_action(&mut front, "config", None, "tab", None).await;
     let tab_menu = menu_event(&tab, "config").unwrap();
-    assert_eq!(config_value(tab_menu, "context.compact_at").0, "0.6", "the cached value stays");
+    assert_eq!(config_value(tab_menu, "workflow.budget.session_usd").0, "$6.00", "the cached value stays");
     menu_action(&mut front, "config", None, "tab", None).await;
     let right = menu_action(&mut front, "config", None, "right", None).await;
     assert!(menu_event(&right, "config").is_some());
     menu_action(&mut front, "config", None, "left", None).await;
 
     // a write loads the layers again, and so does a fresh open
-    let set = menu_action(&mut front, "config", Some("context.compact_at"), "enter", Some("0.5")).await;
-    assert_eq!(config_value(menu_event(&set, "config").unwrap(), "context.compact_at").0, "0.5");
-    std::fs::write(&file, "[context]\ncompact_at = 0.7\n").unwrap();
-    let reopened = command(&mut front, "config", "compact_at").await;
-    assert_eq!(config_value(menu_event(&reopened, "config").unwrap(), "context.compact_at").0, "0.7");
+    let set = menu_action(&mut front, "config", Some("workflow.budget.session_usd"), "enter", Some("2.5")).await;
+    assert_eq!(config_value(menu_event(&set, "config").unwrap(), "workflow.budget.session_usd").0, "$2.50");
+    std::fs::write(&file, "version = 2\n[budget]\nsession_usd = 7.0\n").unwrap();
+    let reopened = command(&mut front, "config", "workflow.budget.session_usd").await;
+    assert_eq!(config_value(menu_event(&reopened, "config").unwrap(), "workflow.budget.session_usd").0, "$7.00");
     finish(front, handle).await;
 }

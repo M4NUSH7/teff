@@ -3,7 +3,7 @@
 #[path = "suite/commands_common/mod.rs"]
 mod commands_common;
 
-use commands_common::{Env, command, errors, finish, menu_action, menu_event, menu_rows, override_session, start};
+use commands_common::{Env, errors, finish, menu_action, menu_event, menu_rows, open_advanced, override_session, start};
 use serde_json::json;
 use teff_core::commands::settings_units::{human, parse};
 use teff_core::protocol::{Event, FrontEnd, MenuRow};
@@ -17,7 +17,7 @@ const LONG: &str = "workflow.ci.provider";
 /// The screen opened, then Enter on the long choice: the `config.pick` events.
 async fn open_picker(front: &mut FrontEnd) -> Vec<Event> {
     start(front).await;
-    command(front, "config", "").await;
+    open_advanced(front).await;
     menu_action(front, "config", Some(LONG), "enter", None).await
 }
 
@@ -96,7 +96,7 @@ async fn short_choice_still_cycles() {
     let env = Env::new();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
-    let opened = command(&mut front, "config", "").await;
+    let opened = open_advanced(&mut front).await;
     let screen = menu_event(&opened, "config").expect("the screen");
     let three = row_of(screen, "workflow.checks.test_at_end").prompt.clone().expect("a cycle");
     assert_eq!(three.choices, ["affected", "full", "off"]);
