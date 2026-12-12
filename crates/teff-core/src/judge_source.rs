@@ -520,6 +520,18 @@ pub fn activate(
     true
 }
 
+pub fn build_router(
+    _settings: &Settings,
+    _deps: &Deps,
+    _chosen: Option<&Chosen>,
+    _handle: Handle,
+    _ask: &Arc<Asker>,
+    _sink: &Arc<DecisionSink>,
+    _consent: Arc<dyn Fn(Source) -> bool + Send + Sync>,
+) -> Option<SourceRouter> {
+    unimplemented!("44-04b: build_router")
+}
+
 /// Records `resolution` for the menu and, unless `roles.judge` is set, puts its choice on the session's asker.
 pub fn use_resolution(
     cx: &crate::engine::CommandCx<'_>,
@@ -705,7 +717,7 @@ impl Hook for PromptStart {
 
 pub fn install(b: &mut EngineBuilder, p: &Prepared, ask: &Arc<Asker>, sink: &Arc<DecisionSink>) {
     let home = p.home.clone();
-    install_with(b, p, ask, sink, Arc::new(move || Deps::real(&home)));
+    install_with(b, p, ask, sink, Arc::new(move || Deps::real(&home)), Arc::new(|_| false));
 }
 
 /// [`install`] with the catalogue, keys and clock supplied by the caller (tests). It makes no network call and returns at once.
@@ -715,6 +727,7 @@ pub fn install_with(
     ask: &Arc<Asker>,
     sink: &Arc<DecisionSink>,
     deps: DepsFn,
+    _consent: Arc<dyn Fn(Source) -> bool + Send + Sync>,
 ) {
     let state = Arc::new(SourceState::default());
     b.put(state.clone());

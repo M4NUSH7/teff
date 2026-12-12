@@ -5,6 +5,155 @@ use teff_gate::judge::{JudgeMode, Tier};
 use teff_store::Db;
 
 use crate::judge_privacy::destination;
+use crate::judge_router::{LaneReport, LaneReportState};
+use crate::judge_transport::Source;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LaneState {
+    Ok,
+    Open { reason: String, retry_in_s: u64 },
+    Probe,
+    NotConfigured,
+    NoConsent,
+}
+
+// [SOT:judge:source-rows] One row per source: what it is, whether it may answer, and how it has done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceRow {
+    pub source: Source,
+    pub configured: bool,
+    pub consent: bool,
+    pub state: LaneState,
+    pub serving: bool,
+    pub calibrated: Vec<Use>,
+    pub rate_limited: u64,
+    pub requests: u64,
+}
+
+pub fn source_rows(
+    report: &[LaneReport],
+    serving: Option<Source>,
+    consent: &dyn Fn(Source) -> bool,
+    shares: &dyn Fn(Source) -> (u64, u64),
+) -> Vec<SourceRow> {
+    [Source::Google, Source::Jev]
+        .into_iter()
+        .map(|source| {
+            let (rate_limited, requests) = shares(source);
+            let Some(lane) = report.iter().find(|lane| lane.source == source) else {
+                return SourceRow {
+                    source,
+                    configured: false,
+                    consent: false,
+                    state: LaneState::NotConfigured,
+                    serving: serving == Some(source),
+                    calibrated: Vec::new(),
+                    rate_limited,
+                    requests,
+                };
+            };
+            let allowed = consent(source);
+            let state = if allowed {
+                match &lane.state {
+                    LaneReportState::Closed => LaneState::Ok,
+                    LaneReportState::Open { reason } => LaneState::Open {
+                        reason: reason.clone(),
+                        retry_in_s: 0,
+                    },
+                    LaneReportState::Probe => LaneState::Probe,
+                }
+            } else {
+                LaneState::NoConsent
+            };
+            SourceRow {
+                source,
+                configured: true,
+                consent: allowed,
+                state,
+                serving: serving == Some(source),
+                calibrated: lane.calibrated.clone(),
+                rate_limited,
+                requests,
+            }
+        })
+        .collect()
+}
+
+fn state_text(state: &LaneState) -> String {
+    match state {
+        LaneState::Ok => "ok".into(),
+        LaneState::Open {
+            reason,
+            retry_in_s,
+        } => format!("unavailable ({reason}), probe in {} s", (*retry_in_s).max(1)),
+        LaneState::Probe => "probing".into(),
+        LaneState::NotConfigured => "no key".into(),
+        LaneState::NoConsent => "no consent".into(),
+    }
+}
+
+pub fn decisions_line(rows: &[SourceRow]) -> Option<String> {
+    let configured: Vec<&SourceRow> = rows.iter().filter(|row| row.configured).collect();
+    if configured.is_empty() {
+        return None;
+    }
+    let active = rows
+        .iter()
+        .find(|row| row.serving)
+        .or_else(|| rows.iter().find(|row| row.state == LaneState::Ok));
+    let active = active.map_or("none", |row| row.source.as_str());
+    let states = configured
+        .iter()
+        .map(|row| format!("{}: {}", row.source.as_str(), state_text(&row.state)))
+        .collect::<Vec<_>>()
+        .join("   ");
+    Some(format!("decisions   active: {active}   {states}"))
+}
+
+pub fn row_text(row: &SourceRow) -> String {
+    let uses = if row.calibrated.is_empty() {
+        "none".to_string()
+    } else {
+        row.calibrated
+            .iter()
+            .map(|use_| format!("{use_:?}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let share = if row.requests == 0 {
+        "no requests in the last day".to_string()
+    } else {
+        format!(
+            "rate-limited {} of {} requests in the last day",
+            rate(row.rate_limited, row.requests),
+            row.requests
+        )
+    };
+    format!(
+        "{}: {}, consent {}, calibrated for {}, {share}, {}",
+        row.source.as_str(),
+        if row.configured {
+            "configured"
+        } else {
+            "not configured"
+        },
+        if row.consent { "yes" } else { "no" },
+        uses,
+        state_text(&row.state)
+    )
+}
+
+pub fn source_change_text(from: Option<Source>, to: Source, reason: Option<&str>) -> String {
+    match (from, reason) {
+        (Some(from), Some(reason)) if from != to => {
+            format!("decisions: {} ({} unavailable: {reason})", to.as_str(), from.as_str())
+        }
+        (Some(from), None) if from == to => {
+            format!("decisions: {} (available again)", to.as_str())
+        }
+        _ => format!("decisions: {}", to.as_str()),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredTier {
@@ -174,4 +323,9 @@ pub(super) fn snapshot(cx: &crate::engine::CommandCx<'_>) -> (JudgeStatus, bool,
         .get::<RegexRedactor>()
         .map_or((0, 0), |r| (r.redactions(), r.pattern_count()));
     (status, consent, redactions, patterns)
+}
+
+pub(super) fn lanes(cx: &crate::engine::CommandCx<'_>) -> (Vec<LaneReport>, Option<Source>) {
+    cx.get::<crate::judge_source::SourceState>()
+        .map_or_else(|| (Vec::new(), None), |state| (state.report(), state.serving()))
 }
