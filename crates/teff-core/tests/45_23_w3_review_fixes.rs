@@ -222,7 +222,7 @@ fn incomparable_weakening_is_dropped() {
     rig.project(".teff/workflow.toml", "preset = \"mine\"\n");
     rig.project(".teff/workflows/mine.toml", "[agents.orchestrator.deviation]\nrequire_reason = [\"off\"]\n");
     let settings = rig.load();
-    assert_eq!(settingmain_policy(&s).require_reason, Enforce::Warn);
+    assert_eq!(main_policy(&settings).require_reason, Enforce::Warn);
     let dropped: Vec<&String> = settings.warnings.iter().filter(|w| w.ends_with(WEAKEN_TAIL)).collect();
     assert_eq!(dropped.len(), 1, "{:?}", settings.warnings);
     assert!(dropped[0].contains("deviation.require_reason"), "{}", dropped[0]);
