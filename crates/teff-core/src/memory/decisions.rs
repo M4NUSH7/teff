@@ -7,9 +7,20 @@ use std::sync::{Arc, Mutex};
 use futures_util::future::BoxFuture;
 use teff_store::{Db, StoreError, new_id, now_ms};
 
+use super::store::{MemoryType, MemoryStore, NewMemory, Trust};
 use super::{MAX_CONTENT, MemoryError, Result};
 use crate::hooks::{Hook, HookEvent, HookKind, HookReply};
 use crate::protocol::SessionId;
+
+/// The text after a `remember that ` or `remember: ` prefix; the compare case-folds only.
+fn remember_rest(prompt: &str) -> Option<&str> {
+    let trimmed = prompt.trim();
+    let folded = trimmed.to_lowercase();
+    ["remember that ", "remember: "]
+        .into_iter()
+        .find(|p| folded.starts_with(*p))
+        .map(|p| trimmed[p.len()..].trim())
+}
 
 pub struct DecisionLog {
     db: Arc<Db>,
@@ -74,6 +85,18 @@ impl DecisionLog {
             Ok(())
         });
     }
+
+    /// A prompt that starts with `remember that ` or `remember: ` stores the rest as a trust-User fact.
+    fn remember_prompt(&self, decision: &str, prompt: &str) {
+        let Some(rest) = remember_rest(prompt) else { return };
+        if rest.is_empty() || rest.chars().count() > MAX_CONTENT {
+            return;
+        }
+        let mut n = NewMemory::new(rest, MemoryType::Fact);
+        n.trust = Trust::User;
+        n.sources = vec![format!("dec:{decision}")];
+        let _ = MemoryStore::new(self.db.clone()).insert_unique(n);
+    }
 }
 
 // The plan tool caps the understanding at 200 characters, so an error here means no decision row.
@@ -99,7 +122,12 @@ impl Hook for DecisionLog {
                     session,
                     turn,
                     prompt,
-                } => self.record(session, *turn, prompt),
+                } => {
+                    self.record(session, *turn, prompt);
+                    if let Some(id) = self.current(session) {
+                        self.remember_prompt(&id, prompt);
+                    }
+                }
                 HookEvent::SessionEnd { session } => {
                     self.slots().remove(&session.0);
                 }
