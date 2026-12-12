@@ -1,0 +1,16 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff --all-targets",
+    "cargo clippy -p teff --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo accept -p teff --test 44_12a_models_removed",
+    "cargo accept -p teff --test 44_12c_judge_section_cli",
+    "cargo accept -p teff --bin teff t44_07b",
+    "cargo accept -p teff --bin teff cmd::doctor"
+  ],
+  "shards": 4,
+  "windows": false
+}

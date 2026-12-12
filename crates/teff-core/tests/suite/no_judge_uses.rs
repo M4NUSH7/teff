@@ -319,7 +319,7 @@ async fn narration_off_counts_tool_text_as_a_finding() {
         let db = env.db();
         db.flush().unwrap();
         let counts = db.read(|c| {
-            let facts = c.query_row("SELECT count(*), coalesce(sum(json_extract(detail,'$.narration_laya')),0) FROM turn_facts WHERE json_extract(detail,'$.narration_laya') IS NOT NULL", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+            let facts = c.query_row("SELECT count(*), coalesce(sum(json_extract(detail,'$.narration_judge')),0) FROM turn_facts WHERE json_extract(detail,'$.narration_judge') IS NOT NULL", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
             let blocks = c.query_row("SELECT count(*) FROM messages WHERE role='assistant' AND content LIKE '%I will inspect the component.%' AND blocks IS NOT NULL", [], |r| r.get::<_, i64>(0))?;
             Ok((facts, blocks))
         }).unwrap();

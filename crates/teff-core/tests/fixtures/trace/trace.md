@@ -58,8 +58,7 @@
 | tier | total | unknown |
 | --- | --- | --- |
 | fallback | 1 | 1 |
-| laya | 1 | 0 |
-| remote | 1 | 1 |
+| remote | 2 | 1 |
 
 ### Loops
 
@@ -106,7 +105,7 @@
 - `00:00:01.500` t1 **State** [child-session child C-ESSION] mode=manual model=m effort=low branch=main harness={}
 - `00:00:01.500` t1 **Gate** [root-session orchestrator O-ESSION] plan verdict=no weight=0.5 behaviour=fill\_gaps missing=1
 - `00:00:01.600` t- **Judge** [root-session orchestrator O-ESSION] NeedsPlan decoded="unknown" tier=remote model=r context\_sha=123456789012 latency\_ms=9
-- `00:00:01.601` t- **Judge** [root-session orchestrator O-ESSION] Deviation decoded="yes" tier=laya model=l context\_sha= latency\_ms=3
+- `00:00:01.601` t- **Judge** [root-session orchestrator O-ESSION] Deviation decoded="yes" tier=remote model=l context\_sha= latency\_ms=3
 - `00:00:01.602` t- **Judge** [child-session child C-ESSION] StepDone decoded="unknown" tier=fallback model= context\_sha= latency\_ms=0
 - `00:00:01.700` t- **Message** [root-session orchestrator O-ESSION] deviation Change: Use the local path from=child to=root
 - `00:00:01.700` t- **Deviation** [root-session orchestrator O-ESSION] Change: Use the local path decision=approve decided\_by=user default\_applied=1 answer=
