@@ -154,7 +154,7 @@ async fn prompt(db: &Arc<Db>, text: &str) {
 
 fn decision_ids(db: &Db) -> Vec<String> {
     db.read(|c| {
-        let mut stmt = c.prepare("SELECT id FROM decisions")?;
+        let mut stmt = c.prepare("SELECT id FROM prompts")?;
         Ok(stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?)
     })
     .unwrap()

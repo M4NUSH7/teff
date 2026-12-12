@@ -218,14 +218,14 @@ fn run_export(library: &Library, name_or_id: &str, out: Option<&Path>) -> ExitCo
                 );
             }
 
-            // decisions_fts
+            // prompts_fts
             let res = exported_conn.execute(
-                "INSERT INTO decisions_fts(decisions_fts) VALUES('integrity-check')",
+                "INSERT INTO prompts_fts(prompts_fts) VALUES('integrity-check')",
                 [],
             );
             if res.is_err() {
                 let _ = exported_conn.execute(
-                    "INSERT INTO decisions_fts(decisions_fts) VALUES('rebuild')",
+                    "INSERT INTO prompts_fts(prompts_fts) VALUES('rebuild')",
                     [],
                 );
             }

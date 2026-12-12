@@ -106,7 +106,7 @@ fn no_drift_against_the_registry() {
 #[test]
 fn all_agent_keys_and_hook_events_appear() {
     let text = body();
-    assert_eq!(AGENT_FILE_KEYS.len(), 19);
+    assert_eq!(AGENT_FILE_KEYS.len(), 21);
     assert_eq!(HookKind::ALL.len(), 13);
     for (key, _) in AGENT_FILE_KEYS {
         assert!(text.contains(key), "agent key `{key}` is missing");

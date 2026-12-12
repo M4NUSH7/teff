@@ -15,7 +15,7 @@ pub(super) struct Source {
 pub(super) const SOURCES: [Source; 4] = [
     Source {
         name: "decisions",
-        table: "decisions",
+        table: "prompts",
         kind: "decision",
         select: "SELECT 'dec:' || s.id,
         'decision',
@@ -31,7 +31,7 @@ pub(super) const SOURCES: [Source; 4] = [
         '',
         coalesce((SELECT group_concat(value, ' ') FROM json_each(CASE WHEN json_valid(s.sot_tags) THEN s.sot_tags ELSE '[]' END) WHERE typeof(value) = 'text'), ''),
         strftime('%Y-%m-%d %Y-%m', s.created_at / 1000, 'unixepoch') || ' decision' || coalesce((SELECT ' role:' || role FROM sessions WHERE id = s.session_id), '')
-         FROM decisions s WHERE s.rowid > ?1",
+         FROM prompts s WHERE s.rowid > ?1",
     },
     Source {
         name: "turn_summaries",

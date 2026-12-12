@@ -253,7 +253,7 @@ async fn the_usage_row_stores_the_response_id_and_whether_the_cache_write_is_kno
     finish(front, handle).await;
     assert!(errors(&events).is_empty(), "{events:?}");
     assert_eq!(
-        rows(&env.db(), "SELECT response_id, cache_write_known FROM usage_log WHERE agent_type = 'orchestrator'"),
+        rows(&env.db(), "SELECT response_id, cache_write_known FROM usage_log WHERE role = 'orchestrator'"),
         vec![vec!["resp_42".to_string(), "0".into()]]
     );
 }
@@ -309,7 +309,7 @@ fn seeded(known: &[(&'static str, &'static str, &'static str, i64, bool)]) -> (t
         for (i, (id, agent, model, write, is_known)) in rows.iter().enumerate() {
             tx.execute(
                 "INSERT INTO usage_log (id, session_id, turn, provider, model_requested, input, output, cache_read, cache_write,
-                   cost_usd, outcome, agent_type, created_at, cache_write_known)
+                   cost_usd, outcome, role, created_at, cache_write_known)
                  VALUES (?1, 's1', 1, 'p', ?2, 100, 10, 20, ?3, 0.1, 'ok', ?4, ?5, ?6)",
                 rusqlite::params![id, model, write, agent, m + H * (i as i64 + 1), is_known],
             )?;

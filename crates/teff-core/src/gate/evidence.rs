@@ -23,9 +23,9 @@ impl MemorySource for Decisions {
         }
         self.0.read(|c| {
             let mut stmt = c.prepare("SELECT d.id,d.understanding,COALESCE(s.sot_tags,'[]')
-                FROM decisions_fts f JOIN decisions d ON d.rowid=f.rowid
+                FROM prompts_fts f JOIN prompts d ON d.rowid=f.rowid
                 LEFT JOIN turn_summaries s ON s.session_id=d.session_id AND s.turn=d.turn
-                WHERE decisions_fts MATCH ?1 AND d.understanding IS NOT NULL ORDER BY rank LIMIT ?2")?;
+                WHERE prompts_fts MATCH ?1 AND d.understanding IS NOT NULL ORDER BY rank LIMIT ?2")?;
             Ok(stmt.query_map((terms.join(" OR "), n as i64), |r| {
                 let tags: String = r.get(2)?;
                 Ok(MemoryRef { id:r.get(0)?, content:r.get(1)?, kind:"decision".into(), tags:serde_json::from_str(&tags).unwrap_or_default() })
@@ -361,7 +361,7 @@ mod tests {
         let db = Arc::new(Db::open(&tmp.path().join("test.db")).unwrap());
         db.write(|tx| {
             tx.execute_batch("INSERT INTO sessions(id,role,mode,output_style,created_at,updated_at) VALUES('s','orchestrator','manual','efficient',0,0);
-                INSERT INTO decisions(id,session_id,turn,input,understanding,created_at,updated_at) VALUES('d','s',1,'component','preserve component',0,0);
+                INSERT INTO prompts(id,session_id,turn,input,understanding,created_at,updated_at) VALUES('d','s',1,'component','preserve component',0,0);
                 INSERT INTO turn_summaries(session_id,turn,status,summary,sot_tags,created_at) VALUES('s',1,'FAILURE','component failed','[\"UI\"]',0);
                 INSERT INTO turn_facts(id,session_id,turn,seq,kind,paths,created_at) VALUES('f','s',1,1,'tool','[\"src/a.rs\"]',0);")?;Ok(())
         }).unwrap();

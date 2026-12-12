@@ -49,7 +49,7 @@ fn seed(db: &Db) {
                 None => ("[0.5]".into(), "\"unknown\"".into()),
             };
             tx.execute(
-                "INSERT INTO laya_answers (id,session_id,use_no,card_sha,card,question,kind,options,
+                "INSERT INTO judge_answers(id,session_id,use_no,card_sha,card,question,kind,options,
                 probabilities,decoded,checkpoint,cached,gate_decision_id,created_at)
                 VALUES (?1,'s',?2,'sha',?3,?4,'noul','[]',?5,?6,'ck',0,?7,?8)",
                 rusqlite::params![format!("a{n}"), use_no, card, question, probabilities, decoded, decision, n as i64],

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::merge::{Parsed, normalise_path, parse_error, strip_unknown};
-use super::{ConfigError, Result, removed, to_json};
+use super::{ConfigError, Result, removed, renamed, to_json};
 
 /// Arrays that concatenate global then project instead of replacing.
 pub(crate) const CONCAT: [&str; 2] = ["hooks", "permissions.deny"];
@@ -784,6 +784,7 @@ pub(crate) fn parse(path: &Path, text: &str) -> Result<Parsed> {
     if removed::ENFORCED {
         removed::check(path, text, removed::ENFORCED)?;
     }
+    renamed::check(path, text)?;
     let yolo = doc
         .get("permissions")
         .and_then(|p| p.get("mode"))

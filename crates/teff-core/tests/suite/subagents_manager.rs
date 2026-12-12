@@ -715,13 +715,19 @@ impl RolePrompts for Skilled {
     }
 }
 
-const DOCS_ENTRY: &str = "version = 2\n[agents.docs-writer]\nbase = \"worker\"\nprompt = \"docs-prompt.md\"\nskills = [\"style\"]\nmodels = [\"fleet/docs\"]\neffort = \"high\"\n";
+const DOCS_ENTRY: &str = "prompt_file = \"docs-prompt.md\"\nskills = [\"style\"]\nmodels = [\"fleet/docs\"]\neffort = \"high\"\n";
+
+/// Writes the docs-writer agent file and the orchestrator's spawn list.
+fn docs_agents(home: &std::path::Path, docs: &str, may_spawn: &str) {
+    write_agent(home, "worker.docs-writer.toml", docs);
+    write_agent(home, "orchestrator.orchestrator.toml", &format!("may_spawn = {may_spawn}\n"));
+}
 
 #[tokio::test]
 async fn an_entry_prompt_file_and_skills_replace_the_role_ones_and_a_plain_worker_is_unchanged() {
     let env = Env::new();
     configure(&env.home(), "manual", "", None);
-    std::fs::write(env.home().join("workflow.toml"), format!("{DOCS_ENTRY}[agents.orchestrator]\nmay_spawn = [\"worker\", \"docs-writer\"]\n")).unwrap();
+    docs_agents(&env.home(), DOCS_ENTRY, r#"["worker", "docs-writer"]"#);
     std::fs::write(env.root.join("docs-prompt.md"), "---\nrole: x\n---\nWRITE ONLY DOCS\n").unwrap();
     let script = ScriptedProvider::new(vec![
         spawn_call(
@@ -757,7 +763,7 @@ async fn an_entry_prompt_file_and_skills_replace_the_role_ones_and_a_plain_worke
 async fn an_entry_whose_prompt_file_is_missing_fails_the_spawn_and_names_the_key() {
     let env = Env::new();
     configure(&env.home(), "manual", "", None);
-    std::fs::write(env.home().join("workflow.toml"), format!("{DOCS_ENTRY}[agents.orchestrator]\nmay_spawn = [\"docs-writer\"]\n")).unwrap();
+    docs_agents(&env.home(), DOCS_ENTRY, r#"["docs-writer"]"#);
     let script = ScriptedProvider::new(vec![
         spawn_call("s1", vec![json!({"agent": "docs-writer", "goal": "write", "context": [], "write_set": ["docs/a.md"]})]),
         text_reply("giving up"),
@@ -782,8 +788,7 @@ async fn an_entry_prompt_outside_the_project_and_the_home_fails_the_spawn_and_na
         let outside = env.tmp.path().join("escape.md");
         std::fs::write(&outside, "LEAKED PROMPT\n").unwrap();
         let path = if n == "abs" { outside.to_string_lossy().into_owned() } else { prompt };
-        let entry = format!("version = 2\n[agents.docs-writer]\nbase = \"worker\"\nprompt = '{path}'\n[agents.orchestrator]\nmay_spawn = [\"docs-writer\"]\n");
-        std::fs::write(env.home().join("workflow.toml"), entry).unwrap();
+        docs_agents(&env.home(), &format!("prompt_file = '{path}'\n"), r#"["docs-writer"]"#);
         let script = ScriptedProvider::new(vec![
             spawn_call("s1", vec![json!({"agent": "docs-writer", "goal": "write", "context": [], "write_set": ["docs/a.md"]})]),
             text_reply("giving up"),
@@ -830,7 +835,7 @@ impl Models for Spy {
 async fn an_entry_with_models_or_effort_runs_inside_its_model_scope_and_no_other_agent_does() {
     let env = Env::new();
     configure(&env.home(), "manual", "", None);
-    std::fs::write(env.home().join("workflow.toml"), format!("{DOCS_ENTRY}[agents.orchestrator]\nmay_spawn = [\"worker\", \"docs-writer\"]\n")).unwrap();
+    docs_agents(&env.home(), DOCS_ENTRY, r#"["worker", "docs-writer"]"#);
     std::fs::write(env.root.join("docs-prompt.md"), "WRITE ONLY DOCS\n").unwrap();
     let script = ScriptedProvider::new(vec![
         spawn_call(

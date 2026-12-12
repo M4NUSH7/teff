@@ -1,0 +1,2 @@
+write = ["src/**", "tests/**"]
+exec = ["cargo check*", "cargo clippy*"]
