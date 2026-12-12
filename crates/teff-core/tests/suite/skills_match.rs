@@ -31,7 +31,7 @@ fn rig() -> Rig {
     let home = TeffHome::at(env.home.clone());
     install_valid(&home);
     write_skill(&home.skills(), "big-body", "big-body", "Zebracorn handling for the oversized notes.", "", &"word ".repeat(3000));
-    let (skills, warnings) = Skills::load(&home, &env.root, &[]);
+    let (skills, warnings) = Skills::load(&home, &env.root, &["workflow-reference".to_string()]);
     assert!(warnings.is_empty(), "{warnings:?}");
     Rig {
         log: Arc::new(InvocationLog::new(Some(env.db.clone()))),

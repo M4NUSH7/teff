@@ -275,16 +275,16 @@ impl Mailbox {
         let has_text = !text.trim().is_empty();
         let allowed = match message.kind {
             MessageKind::Question if decision == Decision::Answer && has_text => Ok(()),
-            MessageKind::Question => Err("a question takes: answer, with text"),
+            MessageKind::Question => Err("a question takes answer; next: answer with one of them"),
             MessageKind::Deviation => match decision {
                 Decision::Approve | Decision::Deny => Ok(()),
                 Decision::Adjust if has_text => Ok(()),
-                _ => Err("a deviation takes: approve, deny, adjust (adjust needs text)"),
+                _ => Err("a deviation takes approve or deny or adjust; next: answer with one of them"),
             },
             MessageKind::NeedsOverride => match decision {
                 Decision::Deny => Ok(()),
                 Decision::Answer if has_text => Ok(()),
-                _ => Err("an override request takes: answer (with text), deny"),
+                _ => Err("an override request takes answer or deny; next: answer with one of them"),
             },
             MessageKind::Progress | MessageKind::Redirect | MessageKind::Stop => return Err(AnswerError::NotAnswerable),
         };

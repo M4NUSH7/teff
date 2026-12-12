@@ -43,7 +43,7 @@ impl ToolProvider for PlanTools {
         }
         vec![Arc::new(PlanTool { gate: self.0.clone(), tasks, def: ToolDef {
             name: "plan".into(), read_only: true, schema,
-            description: "State your plan before changing anything. Required before the first write, edit, shell command that is not read-only, or spawn of each turn. Call again to revise; the latest plan counts.".into(),
+            description: r#"State your plan before changing anything; call again to revise it. Example: {"summary":"add a retry helper in retry.rs"}."#.into(),
         } })]
     }
 }

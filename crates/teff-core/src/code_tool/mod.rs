@@ -69,12 +69,9 @@ struct CodeTool {
 
 impl CodeTool {
     fn new(builtin: Option<Arc<BuiltinTools>>, nav_tools: bool) -> Self {
-        let mut description = "Query the code index. `map` ranks the project's symbols to a \
-                              token budget (optionally under `path`); `find` looks symbols up \
-                              by name or signature; `show` prints one symbol's source by id; \
-                              `callers` and `callees` list its call graph (a lower bound). \
-                              `pattern` finds code by shape; metavariables `$X` one node, \
-                              `$$$X` a list, `$_` any."
+        let mut description = "Query the code index with one operation: map, find, show, \
+                               callers, callees or pattern. Example: {\"op\": \"find\", \
+                               \"query\": \"main\"}."
             .to_string();
         let mut schema = json!({
                     "type": "object",

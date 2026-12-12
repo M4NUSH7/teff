@@ -13,7 +13,7 @@ use crate::tool::{Action, ActionError, ActionKind, Tool, ToolCx, ToolDef, ToolOu
 
 const PROGRESS_WINDOW: Duration = Duration::from_secs(10);
 const QUESTION_DEFAULT: &str = "no answer in time; continue with your best judgement and state the assumption in your return";
-const OVERRIDE_DEFAULT: &str = "no override given; do not attempt the action";
+pub const OVERRIDE_DEFAULT: &str = "no override given; do not attempt the action";
 const HEADLESS_DEFAULT: &str = "no one can answer in a headless run; finish what you can and say what you could not do in your summary";
 const ADJUSTED: &str = "orchestrator: ";
 
@@ -26,9 +26,7 @@ impl AgentMessage {
     pub fn new(core: Core) -> Self {
         let def = ToolDef {
             name: "message".into(),
-            description: "Tell the orchestrator something. question: ask and wait for the answer. deviation: ask to \
-                do something outside your brief (list the files in paths) and wait for the decision. needs_override: \
-                report that a rule blocks the task and wait. progress: a short note, no wait."
+            description: r#"Tell the orchestrator something: a question, a deviation, a progress note or a blocked rule. Example: {"kind":"question","subject":"which config file?"}."#
                 .into(),
             schema: json!({
                 "type": "object",

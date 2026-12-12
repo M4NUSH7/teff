@@ -1,0 +1,13 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo test -p teff-core --lib --test 45_03a_slash_agent_command --test 45_14b_agent_hooks_run --test 45_15a_help_tool --test 45_15b_prompt_lines_status_line --test 45_16c_refusals_agents_mcp --test 45_17c_skills_loaded_by_rule --test 45_18_workflow_reference_skill --no-fail-fast",
+    "cargo test -p teff-core --test suite --no-fail-fast -- mcp_session:: no_judge_uses:: skills_index:: skills_load:: skills_match:: skills_tool:: skills_trust:: skills_wired::"
+  ],
+  "shards": 4,
+  "windows": false
+}

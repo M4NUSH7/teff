@@ -272,7 +272,7 @@ pub(crate) fn resolve(
     };
     let floor_preset = preset.as_ref().is_some_and(|(_, _, kind)| *kind == LayerKind::Global);
     if let Some((name, from, named_by)) = &preset {
-        let files = match workflow_file::chain(name, home.root(), root) {
+        let mut files = match workflow_file::chain(name, home.root(), root) {
             Ok(files) => files,
             Err(problems) => {
                 let (file, line, msg) = match problems.iter().find(|p| p.key != "(name)") {
@@ -296,6 +296,10 @@ pub(crate) fn resolve(
         // A user's own `none.toml` is not the shipped alias, so it gets no note.
         if files.last().is_some_and(|f| f.origin == FileOrigin::Shipped) {
             notes.extend(presets::legacy_note(name).map(str::to_string));
+        }
+        if filter_project {
+            let global = wf_layers.iter().find(|l| l.kind == LayerKind::Global).map(|l| &l.value);
+            trust::filter_weakening(&mut files, global, (&builtin_cfg, &builtin_wf), registry, &mut warnings);
         }
         let shipped = workflow_file::merged(&files);
         let from_project = files.iter().any(|f| f.origin == FileOrigin::Project);
