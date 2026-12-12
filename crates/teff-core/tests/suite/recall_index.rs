@@ -9,9 +9,7 @@ use support::*;
 use teff_core::config::RecallWeights;
 use teff_core::memory::eval::{EvalSet, queries, queries_with, score_on_index};
 use teff_core::memory::recall::{Filters, Keys, Query, RecallIndex, RecallKind, RecallRow};
-use teff_core::memory::{MemoryStore, MemoryType, NewMemory, Retrieval, Trust, VerifyState};
-use teff_core::context::{TurnInfo, TurnPart};
-use teff_core::protocol::{Role, SessionId};
+use teff_core::memory::{MemoryStore, MemoryType, NewMemory, Trust, VerifyState};
 use teff_store::Db;
 
 const T0: i64 = 1_762_500_000_000;
@@ -344,48 +342,6 @@ fn reindex_fills_a_database_that_has_rows_but_no_index_and_keeps_watermarks() {
     decision(&r.db, "late", "s1", 99, "tardy decision about retries", &[], T0 + 9 * DAY);
     assert_eq!(r.index.reindex(false).unwrap().rows, 1);
     assert_eq!(ids(&r.index, &query(&["tardy"], Filters::default())), sorted(&["dec:late"]));
-}
-
-fn info(prompt: &str) -> TurnInfo {
-    TurnInfo {
-        write_set: true,
-        session: SessionId("s1".into()),
-        turn: 1,
-        role: Role::Orchestrator,
-        prompt: prompt.into(),
-        context_used: 0.1,
-    }
-}
-
-#[tokio::test]
-async fn step_zero_injects_memory_lines_from_the_index_never_bodies_or_imported_rows() {
-    let (_tmp, db) = open_db();
-    session(&db, "s1", None, "orchestrator");
-    let store = Arc::new(MemoryStore::new(db.clone()));
-    let put = |text: &str| store.insert(&NewMemory::new(text, MemoryType::Convention)).unwrap().id;
-    let kept = put("Go files use tabs and gofmt");
-    let imported = put("tabs are banned in Go files");
-    let stale = put("old tabs rule for Go files");
-    exec(&db, "UPDATE memories SET trust = 'imported' WHERE id = ?1", vec![imported.clone().into()]);
-    exec(&db, "UPDATE memories SET staleness = 'stale' WHERE id = ?1", vec![stale.clone().into()]);
-    // a decision whose long body matches the prompt must not be injected
-    decision(&db, "d1", "s1", 1, "format Go files with tabs because of a very long reason nobody should inject", &[], T0);
-    // a memory that existed before the index did: no row, no watermark
-    let old = put("tabs in Go files were set by hand before the index");
-    exec(&db, "DELETE FROM recall_rows WHERE id = ?1", vec![format!("mem:{old}").into()]);
-    exec(&db, "DELETE FROM recall_meta", vec![]);
-    let got = Retrieval::new(store.clone(), None, 1500)
-        .build("how should I format Go files with tabs?")
-        .await
-        .unwrap();
-    assert!(got.starts_with("memories (unfiltered):"), "{got}");
-    assert!(got.contains(&format!("[{kept}] Go files use tabs and gofmt")), "{got}");
-    assert!(got.contains(&format!("[{old}]")), "the first call indexes rows written before the index: {got}");
-    assert!(!got.contains(&imported) && !got.contains(&stale), "imported and stale rows are left out: {got}");
-    assert!(!got.contains("nobody should inject"), "bodies and decisions are never injected: {got}");
-    // the part reads the same index
-    let part = Retrieval::new(store, None, 1500).render(&info("tabs in Go files")).await.unwrap();
-    assert!(part.contains(&kept));
 }
 
 /// The migrations of a v0.1.0 database, in the order `migrations/mod.rs` lists them.

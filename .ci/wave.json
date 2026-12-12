@@ -1,0 +1,14 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings -D clippy::todo -D clippy::unimplemented"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo test -p teff-core --lib --test 47_04b_scribe_triggers --test 47_12_harness_lookups --test 47_17_eval_tiers --test 47_28_checkpoint_running_turn --test 47_30_hook_events_fired --test harness_controls --no-fail-fast",
+    "cargo test -p teff-core --test suite --no-fail-fast -- memory_no_judge:: memory_retrieve:: memory_verify:: recall_index::",
+    "cargo test -p teff --bins --test 41_09b_tier_command --test 47_06b_memory_cli --no-fail-fast"
+  ],
+  "shards": 4,
+  "windows": false
+}
