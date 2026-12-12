@@ -150,7 +150,7 @@ async fn starting_size(t: &Turn<'_>, prompt: &str) -> Size {
         gate.depth_for(t.session(), t.number(), prompt).await;
         p_plan = gate
             .decision(t.session(), t.number())
-            .and_then(|decision| decision.laya)
+            .and_then(|decision| decision.judge)
             .filter(|answer| answer.need.is_some_and(|need| need.depth() == Depth::Steps))
             .and_then(|answer| answer.p);
     }

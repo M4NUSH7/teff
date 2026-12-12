@@ -44,7 +44,7 @@ fn every_summary_part_matches_the_rows() {
     assert_eq!(t.summary.judge, JudgeSummary {
         total: 3, unknown: 2,
         by_use: vec![JudgeUse { name: "Deviation".into(), total: 1, unknown: 0 }, JudgeUse { name: "NeedsPlan".into(), total: 1, unknown: 1 }, JudgeUse { name: "StepDone".into(), total: 1, unknown: 1 }],
-        by_tier: vec![JudgeTier { tier: "fallback".into(), total: 1, unknown: 1 }, JudgeTier { tier: "laya".into(), total: 1, unknown: 0 }, JudgeTier { tier: "remote".into(), total: 1, unknown: 1 }],
+        by_tier: vec![JudgeTier { tier: "fallback".into(), total: 1, unknown: 1 }, JudgeTier { tier: "remote".into(), total: 2, unknown: 1 }],
     });
     assert_eq!(use_name(17), "OverrideIntent"); assert_eq!(use_name(99), "use 99");
     assert_eq!(t.summary.deviations, DeviationCounts { total: 1, allowed: 1, denied: 0, escalated: 1, defaulted: 1 });

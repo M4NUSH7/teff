@@ -248,19 +248,7 @@ impl FakeRtk {
     }
 }
 
-/// The bytes of one old model file (`models/laya/<name>/model.onnx`).
-#[allow(dead_code)]
-pub fn old_model_bytes(name: &str) -> Vec<u8> {
-    format!("old model file {name}").repeat(64).into_bytes()
-}
-
-fn write_old_model(models: &Path, name: &str) {
-    let dir = models.join("laya").join(name);
-    std::fs::create_dir_all(&dir).expect("mkdir");
-    std::fs::write(dir.join("model.onnx"), old_model_bytes(name)).expect("write model file");
-}
-
-/// One test installation: a `TEFF_HOME`, an offline source holding the fixture models and the
+/// One test installation: a `TEFF_HOME`, an offline source holding the
 /// synthetic RTK, and the pins file.
 #[allow(dead_code)]
 pub struct Sandbox {
@@ -271,8 +259,8 @@ pub struct Sandbox {
 
 #[allow(dead_code)]
 impl Sandbox {
-    /// `entries`: old model folder names written into the offline source's `models/laya/`.
-    pub fn new(entries: &[&str]) -> Sandbox {
+    /// The argument is unused: no model folders exist any more; callers pass `&[]`.
+    pub fn new(_entries: &[&str]) -> Sandbox {
         let home = tempfile::tempdir().expect("tempdir");
         let offline = tempfile::tempdir().expect("tempdir");
         let rtk = FakeRtk::new(offline.path());
@@ -280,22 +268,11 @@ impl Sandbox {
 
         let models = offline.path().join("models");
         std::fs::create_dir_all(&models).expect("mkdir models");
-        for name in entries {
-            write_old_model(&models, name);
-        }
         Sandbox { home, offline, rtk }
     }
 
     pub fn models_dir(&self) -> PathBuf {
         self.home.path().join("models")
-    }
-
-    /// Writes old model folders into the home's `models/laya/`, as a 0.1.x install left them.
-    pub fn install_fixture_models(&self, entries: &[&str]) {
-        let models = self.models_dir();
-        for name in entries {
-            write_old_model(&models, name);
-        }
     }
 
     /// Runs `teff` with this sandbox's `TEFF_HOME` and RTK pins.

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use teff_core::bench_live::{Arm, BenchError, LiveRow, write_results};
 use teff_core::bench_record::{CheckResult, Outcome, Reason, RunFacts, classify, task_set_revision};
-use teff_gate::ask::{LayaUseCount, Use};
+use teff_gate::ask::{ScriptedUseCount, Use};
 
 fn completed() -> RunFacts {
     RunFacts { session_started: true, turn_ended: true, check: Some(CheckResult::Passed), ..Default::default() }
@@ -148,9 +148,9 @@ fn row(arm: Arm, run: u32, outcome: Outcome, amount: u64) -> LiveRow {
     row.cache_write = 40 * amount;
     row.cost_usd = amount as f64;
     row.tool_bytes = 40 * amount;
-    row.laya_questions = 2 * amount;
-    row.laya_unknown = amount;
-    row.laya_use_counts = vec![(Use::NeedsPlan, LayaUseCount { questions: 2 * amount, unknown: amount, skipped: 0 })];
+    row.scripted_questions = 2 * amount;
+    row.scripted_unknown = amount;
+    row.scripted_use_counts = vec![(Use::NeedsPlan, ScriptedUseCount { questions: 2 * amount, unknown: amount, skipped: 0 })];
     row
 }
 
@@ -203,6 +203,6 @@ fn report_with_only_unscored_runs_has_no_rate_or_delta() {
     write_results(&out, "fixture", &rows[..1]).unwrap();
     let report = fs::read_to_string(out).unwrap();
     assert!(report.contains("| Baseline | 1 | 0 | 1 | 0 | n/a | 0 | 2.000000 | 0.000000 |"));
-    assert!(report.contains("Laya per use: none counted."));
+    assert!(report.contains("Scripted per use: none counted."));
     assert!(!report.contains("| NoCompression |"));
 }

@@ -1,0 +1,15 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings -D clippy::todo -D clippy::unimplemented"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo test -p teff-core --lib --test 44_12b_judge_section --test 44_13b_no_laya --test bench_arms --test bench_live --test bench_repeat --test bench_run --no-fail-fast",
+    "cargo test -p teff-core --test suite --no-fail-fast -- bench_outcome:: config_deprecated:: config_schema:: gate_bridge:: judge_choice:: judge_store:: judge_view:: no_judge_uses:: plan_gate_depth:: trace_collect:: w10_fixes:: workflow_pipeline:: workflow_route::",
+    "cargo test -p teff-gate --lib --test 44_13a_scripted_names --test judge_cascade --test judge_chain --test judge_modes --test scripted_switch --no-fail-fast",
+    "cargo test -p teff --test 44_13c_no_laya --test doctor_test --test security_doctor --test setup_no_model --test upgrade_010 --no-fail-fast"
+  ],
+  "shards": 4,
+  "windows": true
+}

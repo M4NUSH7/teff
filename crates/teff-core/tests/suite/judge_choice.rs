@@ -76,7 +76,7 @@ async fn a_low_confidence_request_type_uses_the_rule_score() {
 #[tokio::test]
 async fn a_confident_request_type_picks_the_depth() {
     let (depth, source) = depth_with(answering(2, 0.80), "fix the typo in README.md").await;
-    assert_eq!((depth, source), (Depth::Steps, DepthSource::Laya));
+    assert_eq!((depth, source), (Depth::Steps, DepthSource::Judge));
 }
 
 type SeenOptions = Arc<Mutex<Vec<(Use, Vec<String>)>>>;
