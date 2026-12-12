@@ -84,10 +84,10 @@ fn dotted_key(span: &str) -> Option<String> {
     }
     let name = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '*'));
     let placeholder = |s: &str| s.len() > 2 && s.starts_with('<') && s.ends_with('>') && s[1..s.len() - 1].chars().all(|c| c.is_ascii_lowercase() || matches!(c, '_' | '-'));
-    if !segments[0].starts_with(|c: char| c.is_ascii_lowercase()) || !segments.iter().enumerate().all(|(i, s)| name(*s) || (i > 0 && placeholder(*s))) {
+    if !segments[0].starts_with(|c: char| c.is_ascii_lowercase()) || !segments.iter().enumerate().all(|(i, s)| name(s) || (i > 0 && placeholder(s))) {
         return None;
     }
-    let wild: Vec<&str> = segments.iter().map(|s| if placeholder(*s) { "*" } else { *s }).collect();
+    let wild: Vec<&str> = segments.iter().map(|s| if placeholder(s) { "*" } else { *s }).collect();
     Some(wild.join("."))
 }
 

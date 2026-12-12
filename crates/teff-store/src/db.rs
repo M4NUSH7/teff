@@ -158,15 +158,23 @@ fn backup_before_upgrade(conn: &Connection, path: &Path) -> Result<()> {
     let mut name = path.as_os_str().to_owned();
     name.push(".bak");
     let bak = PathBuf::from(name);
+    let mut name = bak.as_os_str().to_owned();
+    name.push(".tmp");
+    let tmp = PathBuf::from(name);
     // `VACUUM INTO` refuses an existing file.
-    match std::fs::remove_file(&bak) {
-        Err(e) if e.kind() != ErrorKind::NotFound => return Err(io("replace", bak)(e)),
+    match std::fs::remove_file(&tmp) {
+        Err(e) if e.kind() != ErrorKind::NotFound => return Err(io("replace", tmp)(e)),
         _ => {}
     }
-    if let Err(e) = conn.execute("VACUUM INTO ?1", [bak.to_string_lossy()]) {
+    if let Err(e) = conn.execute("VACUUM INTO ?1", [tmp.to_string_lossy()]) {
         // A half-written copy must not pass for a good one.
-        let _ = std::fs::remove_file(&bak);
+        let _ = std::fs::remove_file(&tmp);
         return Err(io("back up to", bak)(std::io::Error::other(e)));
+    }
+    // Only a complete copy replaces the previous one.
+    if let Err(e) = std::fs::rename(&tmp, &bak) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(io("replace", bak)(e));
     }
     Ok(())
 }
