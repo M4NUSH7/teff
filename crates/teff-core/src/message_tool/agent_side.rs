@@ -26,9 +26,7 @@ impl AgentMessage {
     pub fn new(core: Core) -> Self {
         let def = ToolDef {
             name: "message".into(),
-            description: "Tell the orchestrator something. question: ask and wait for the answer. deviation: ask to \
-                do something outside your brief (list the files in paths) and wait for the decision. needs_override: \
-                report that a rule blocks the task and wait. progress: a short note, no wait."
+            description: r#"Tell the orchestrator something: a question, a deviation, a progress note or a blocked rule. Example: {"kind":"question","subject":"which config file?"}."#
                 .into(),
             schema: json!({
                 "type": "object",

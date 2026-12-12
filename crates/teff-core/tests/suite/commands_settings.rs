@@ -80,7 +80,7 @@ async fn the_screen_opens_with_a_search_box_a_title_line_and_its_keys() {
     // a default row is dim and says so
     let row = row_of(menu, "context.compact_at");
     assert!(row.dim);
-    assert_eq!(row.cells, ["Compact at", "0.6", "default", "context.compact_at"]);
+    assert_eq!(row.cells, ["Compact at", "60%", "default", "context.compact_at"]);
     finish(front, handle).await;
 }
 
@@ -95,7 +95,7 @@ async fn the_footer_shows_the_description_the_allowed_values_and_where_an_edit_g
     assert_eq!(keys_of(menu)[0], "context.compact_at");
     assert_eq!(
         footer_of(menu),
-        "Share of the context window at which history is compacted [0-1] - edits go to the file that sets the key (the user file for defaults)"
+        "Share of the context window at which history is compacted [0-1] - stored 0.6 - edits go to the file that sets the key (the user file for defaults)"
     );
     finish(front, handle).await;
 }
@@ -261,7 +261,7 @@ async fn a_write_keeps_the_query_and_the_row() {
     let menu = menu_event(&set, "config").unwrap();
     assert_eq!(query_of(menu), "compact");
     assert_eq!(selected_of(menu).as_deref(), Some("context.compact_at"));
-    assert_eq!(config_value(menu, "context.compact_at").0, "0.5");
+    assert_eq!(config_value(menu, "context.compact_at").0, "50%");
     finish(front, handle).await;
 }
 
@@ -546,11 +546,11 @@ async fn config_lists_every_leaf_and_enter_writes_the_key_keeping_comments() {
     let menu = menu_event(&opened, "config").expect("a menu");
     let Event::Menu { columns, rows, .. } = menu else { unreachable!() };
     assert_eq!(columns, &["setting", "value", "where", "key"]);
-    assert_eq!(row_of(menu, "context.compact_at").prompt.as_ref().unwrap().initial, "0.6");
+    assert_eq!(row_of(menu, "context.compact_at").prompt.as_ref().unwrap().initial, "60%");
     assert!(rows.len() > 30, "every merged leaf, workflow keys included: {}", rows.len());
     assert!(rows.iter().any(|r| r.key.starts_with("workflow.")));
     let (value, source) = config_value(menu, "context.compact_at");
-    assert_eq!(value, "0.6");
+    assert_eq!(value, "60%");
     assert_eq!(source, "user", "the global file sets it");
 
     // edit: the global file sets the key, so it is written there
@@ -562,7 +562,7 @@ async fn config_lists_every_leaf_and_enter_writes_the_key_keeping_comments() {
     assert!(!said.contains(&"applies now".to_string()), "{said:?}");
     assert!(!said.iter().any(|l| l.contains("next start")), "{said:?}");
     let menu = menu_event(&events, "config").expect("the menu is drawn again");
-    assert_eq!(config_value(menu, "context.compact_at").0, "0.5");
+    assert_eq!(config_value(menu, "context.compact_at").0, "50%");
     assert_eq!(selected_of(menu).as_deref(), Some("context.compact_at"));
 
     let file = std::fs::read_to_string(env.home().join("config.toml")).unwrap();
@@ -597,7 +597,7 @@ async fn config_validates_before_writing_and_ctrl_g_switches_to_the_project_file
     assert!(project_file.contains("compact_at = 0.4"), "{project_file}");
     assert!(!env.home().join("config.toml").exists(), "the global file was not touched");
     let (value, source) = config_value(menu_event(&edited, "config").unwrap(), "context.compact_at");
-    assert_eq!(value, "0.4");
+    assert_eq!(value, "40%");
     assert_eq!(source, "project");
 
     // ctrl+g again: back to the user file
@@ -626,7 +626,7 @@ async fn search_tab_and_category_keys_filter_the_loaded_list_without_reading_the
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
     let opened = command(&mut front, "config", "").await;
-    assert_eq!(config_value(menu_event(&opened, "config").unwrap(), "context.compact_at").0, "0.6");
+    assert_eq!(config_value(menu_event(&opened, "config").unwrap(), "context.compact_at").0, "60%");
 
     // the file changes behind the screen: a key press that only filters does not see it
     std::fs::write(&file, "[context]\ncompact_at = 0.9\n").unwrap();
@@ -635,11 +635,11 @@ async fn search_tab_and_category_keys_filter_the_loaded_list_without_reading_the
         query.push(c);
         let found = search(&mut front, &query).await;
         let menu = menu_event(&found, "config").unwrap();
-        assert_eq!(config_value(menu, "context.compact_at").0, "0.6", "the list was loaded once: {query}");
+        assert_eq!(config_value(menu, "context.compact_at").0, "60%", "the list was loaded once: {query}");
     }
     let tab = menu_action(&mut front, "config", None, "tab", None).await;
     let tab_menu = menu_event(&tab, "config").unwrap();
-    assert_eq!(config_value(tab_menu, "context.compact_at").0, "0.6", "the cached value stays");
+    assert_eq!(config_value(tab_menu, "context.compact_at").0, "60%", "the cached value stays");
     menu_action(&mut front, "config", None, "tab", None).await;
     let right = menu_action(&mut front, "config", None, "right", None).await;
     assert!(menu_event(&right, "config").is_some());
@@ -647,9 +647,9 @@ async fn search_tab_and_category_keys_filter_the_loaded_list_without_reading_the
 
     // a write loads the layers again, and so does a fresh open
     let set = menu_action(&mut front, "config", Some("context.compact_at"), "enter", Some("0.5")).await;
-    assert_eq!(config_value(menu_event(&set, "config").unwrap(), "context.compact_at").0, "0.5");
+    assert_eq!(config_value(menu_event(&set, "config").unwrap(), "context.compact_at").0, "50%");
     std::fs::write(&file, "[context]\ncompact_at = 0.7\n").unwrap();
     let reopened = command(&mut front, "config", "compact_at").await;
-    assert_eq!(config_value(menu_event(&reopened, "config").unwrap(), "context.compact_at").0, "0.7");
+    assert_eq!(config_value(menu_event(&reopened, "config").unwrap(), "context.compact_at").0, "70%");
     finish(front, handle).await;
 }
