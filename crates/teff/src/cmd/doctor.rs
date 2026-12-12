@@ -563,9 +563,9 @@ impl JudgeCheck {
         }
         let consented: Vec<Source> = rows.iter().filter(|row| row.configured && row.consent).map(|row| row.source).collect();
         if judge.mode.as_str() == "off" {
-            results.push(CheckResult::ok(self.name(), "judge off: rules and fallbacks answer; nothing leaves this machine"));
+            results.push(CheckResult::ok(self.name(), "judge off: rules and fallbacks answer"));
         } else if !valid || consented.is_empty() {
-            results.push(CheckResult::ok(self.name(), "no source in use: rules and fallbacks answer; nothing leaves this machine"));
+            results.push(CheckResult::ok(self.name(), "no source in use: rules and fallbacks answer"));
         } else {
             let detail = match consented.as_slice() {
                 [Source::Google] => "cards leave this machine for Gemini Decision on Google",
@@ -640,14 +640,14 @@ mod judge_tests {
         let results = JudgeCheck.check_with(&ctx, &|entry| entry.id == "google");
         assert_result(&results, CheckStatus::Warn, "google: configured, consent no");
         assert_result(&results, CheckStatus::Warn, "teff config judge.consent.google true");
-        assert_result(&results, CheckStatus::Ok, "no source in use: rules and fallbacks answer; nothing leaves this machine");
+        assert_result(&results, CheckStatus::Ok, "no source in use: rules and fallbacks answer");
     }
 
     #[test]
     fn judge_off_says_rules_and_fallbacks_answer() {
         let (_temp, ctx) = fixture("[]", "off", true);
         let results = JudgeCheck.check_with(&ctx, &|_| true);
-        assert_result(&results, CheckStatus::Ok, "judge off: rules and fallbacks answer; nothing leaves this machine");
+        assert_result(&results, CheckStatus::Ok, "judge off: rules and fallbacks answer");
         assert_result(&results, CheckStatus::Ok, "google: configured");
         assert_result(&results, CheckStatus::Ok, "jev: configured");
         assert!(!results.iter().any(|r| r.detail.starts_with("cards leave this machine")));

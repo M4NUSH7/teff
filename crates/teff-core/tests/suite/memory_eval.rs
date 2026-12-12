@@ -2,7 +2,23 @@
 
 use std::cell::RefCell;
 
+use teff_core::memory::ask::{AskAnswer, AskPipeline, AskRequest, Packet};
 use teff_core::memory::eval::{Category, EvalSet, Phrasing, queries, queries_with, score_tier1, score_tier1_with, wilson};
+
+/// A pipeline answering a question that holds a needle with that text, else nothing.
+struct Answers(Vec<(&'static str, String)>);
+
+impl AskPipeline for Answers {
+    fn ask(&self, req: &AskRequest, _budget: usize) -> std::result::Result<AskAnswer, String> {
+        let text = self
+            .0
+            .iter()
+            .find(|(needle, _)| req.question.contains(*needle))
+            .map(|(_, text)| text.to_string())
+            .unwrap_or_default();
+        Ok(AskAnswer { packet: Packet::default(), text })
+    }
+}
 
 const FIXTURE: &str = r#"
 [[question]]
@@ -111,6 +127,7 @@ fn agentic_setup() -> (tempfile::TempDir, teff_core::memory::tools::MemoryTools,
 #[tokio::test]
 async fn agentic_mode_uses_real_tools_and_counts_turns_to_first_gold() {
     use serde_json::json;
+    use std::sync::Arc;
     use teff_core::memory::eval::score_agentic;
     use teff_core::memory::{MemoryStore, MemoryType, NewMemory};
     use teff_core::testing::{ScriptedProvider, text_reply, tool_reply};
@@ -123,13 +140,14 @@ async fn agentic_mode_uses_real_tools_and_counts_turns_to_first_gold() {
     set.questions = vec![set.questions[0].clone(), set.questions[1].clone(), set.questions[5].clone()];
     set.questions[0].gold = vec!["mem:gold".into()];
     let provider = ScriptedProvider::new(vec![
-        tool_reply("", &[("c1", "memory_find", json!({"words": ["absentword"]}))]),
-        tool_reply("", &[("c2", "memory_show", json!({"id": "mem:gold"}))]),
+        tool_reply("", &[("c1", "memory", json!({"op": "ask", "question": "absentword"}))]),
+        tool_reply("", &[("c2", "memory", json!({"op": "ask", "question": "gold evidence"}))]),
         text_reply("adr:0019 is the answer"),
-        tool_reply("", &[("c3", "memory_find", json!({"words": ["mars"]}))]),
+        tool_reply("", &[("c3", "memory", json!({"op": "ask", "question": "mars"}))]),
         text_reply("not found"),
     ]);
-    let tools = memory.tools(&AgentInfo { role: cx.role, depth: 0, writes: false, mcp: Vec::new(), skills: None });
+    let answers = Arc::new(Answers(vec![("gold", "mem:gold 2026-11-07 memory\nGold evidence".to_string())]));
+    let tools = memory.with_pipeline(answers).tools(&AgentInfo { role: cx.role, depth: 0, writes: false, mcp: Vec::new(), skills: None });
     let report = tokio::time::timeout(std::time::Duration::from_secs(5), score_agentic(&set, 40, &provider, "scripted-1", &tools, &cx)).await.unwrap().unwrap();
     assert_eq!((report.tier, report.overall.hits, report.overall.n), (2, 2, 3));
     assert_eq!(report.questions[0].turns_to_first_gold, Some(2));
@@ -140,7 +158,7 @@ async fn agentic_mode_uses_real_tools_and_counts_turns_to_first_gold() {
     assert_eq!(report.questions[2].turns_to_first_gold, None);
     let requests = provider.requests();
     assert_eq!(requests.len(), 5);
-    assert_eq!(requests[0].tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["memory_find", "memory_show"]);
+    assert_eq!(requests[0].tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["memory"]);
     assert!(requests[0].messages[0].parts.iter().all(|p| !matches!(p, teff_provider::Part::Text(t) if t.contains("mem:gold"))));
     assert!(matches!(&requests[1].messages[2].parts[0], teff_provider::Part::ToolResult { id, is_error: false, .. } if id == "c1"));
     assert!(report.render().contains("q1 2 2 true"));
@@ -151,6 +169,7 @@ async fn agentic_mode_uses_real_tools_and_counts_turns_to_first_gold() {
 #[tokio::test]
 async fn agentic_sample_is_bounded_and_a_gold_find_counts_on_the_first_turn() {
     use serde_json::json;
+    use std::sync::Arc;
     use teff_core::memory::eval::score_agentic;
     use teff_core::memory::{MemoryStore, MemoryType, NewMemory};
     use teff_core::testing::{ScriptedProvider, tool_reply};
@@ -159,8 +178,9 @@ async fn agentic_sample_is_bounded_and_a_gold_find_counts_on_the_first_turn() {
     let gold = MemoryStore::new(memory.db.clone()).insert(&NewMemory::new("Compile retries evidence", MemoryType::Fact)).unwrap();
     let mut set = fixture();
     set.questions[0].gold = vec![format!("mem:{}", gold.id)];
-    let tools = memory.tools(&AgentInfo { role: cx.role, depth: 0, writes: false, mcp: Vec::new(), skills: None });
-    let provider = ScriptedProvider::new(vec![tool_reply("", &[("find", "memory_find", json!({"words": ["compile"]}))])]);
+    let answers = Arc::new(Answers(vec![("compile", format!("mem:{} compile retries\nCompile retries evidence", gold.id))]));
+    let tools = memory.with_pipeline(answers).tools(&AgentInfo { role: cx.role, depth: 0, writes: false, mcp: Vec::new(), skills: None });
+    let provider = ScriptedProvider::new(vec![tool_reply("", &[("find", "memory", json!({"op": "ask", "question": "compile"}))])]);
     let report = tokio::time::timeout(std::time::Duration::from_secs(5), score_agentic(&set, 1, &provider, "scripted-1", &tools, &cx)).await.unwrap().unwrap();
     assert_eq!(report.overall.n, 1);
     assert_eq!(report.questions[0].id, "q1");
@@ -180,7 +200,7 @@ async fn agentic_mode_stops_after_eight_turns_and_does_not_count_tool_errors_as_
     set.questions.truncate(1);
     set.questions[0].gold = vec!["mem:missing".into()];
     let tools = memory.tools(&AgentInfo { role: cx.role, depth: 0, writes: false, mcp: Vec::new(), skills: None });
-    let provider = ScriptedProvider::new((0..8).map(|_| tool_reply("mem:missing", &[("bad", "memory_show", json!({"id": "mem:missing"}))])).collect());
+    let provider = ScriptedProvider::new((0..8).map(|_| tool_reply("mem:missing", &[("bad", "memory", json!({"op": "open", "id": "mem:missing"}))])).collect());
     let report = tokio::time::timeout(std::time::Duration::from_secs(5), score_agentic(&set, 1, &provider, "scripted-1", &tools, &cx)).await.unwrap().unwrap();
     assert_eq!(report.questions[0].turns, 8);
     assert_eq!(report.questions[0].turns_to_first_gold, None);
