@@ -17,12 +17,14 @@ use crate::protocol::{Event, Role};
 use crate::workflow::{WorkflowState, parse_tasks};
 
 use super::boundary::{self, BoundaryCx, BoundaryOutcome};
+use super::escalate::{self, Action, Failed};
+use super::model_gate::ModelGate;
 use super::resume::RESUME_PROMPT;
 use super::size::{Signal, initial_size, promote};
 use super::types::{
     CheckOutcome, CheckpointRecord, Finding, KernelState, Milestone, Outcome, PauseReason, Size, Stage, VerifyOutcome, WorkDone,
 };
-use super::{check, checkpoint, evidence, milestone, plan_file, revert, steer, verify};
+use super::{check, checkpoint, evidence, milestone, plan_file, revert, stage_effort, steer, verify};
 
 /// The diff base of a repository with no commit.
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -196,12 +198,19 @@ impl Run<'_, '_, '_> {
     }
 
     async fn status(&self, stage: Stage, id: Option<&str>) {
+        stage_effort::apply(self.t, stage);
         let target = match id {
             Some(id) => format!("{} {id}", stage.as_str()),
             None => stage.as_str().to_string(),
         };
         let event = Event::Status { role: Role::Orchestrator, task: None, verb: "kernel".into(), target, reason: None };
         self.t.io().emit(event).await;
+    }
+
+    /// The ladder's answer to a round limit: `None` keeps the pause, `Some` is what it did instead.
+    async fn climb(&mut self, failed: Failed<'_>) -> Option<Action> {
+        let mut cx = StageCx { t: &mut *self.t, st: &mut self.st };
+        escalate::on_round_failed(&mut cx, failed).await
     }
 
     /// The boundary after a stage: the pause request is read before the save overwrites the row.
@@ -345,7 +354,17 @@ impl Run<'_, '_, '_> {
         match found {
             CheckOutcome::Passed => Ok(None),
             CheckOutcome::Failed { tail } => Ok(Some(tail)),
-            CheckOutcome::Pause { reason, text } => Err(self.pause(reason, Some(text)).await),
+            CheckOutcome::Pause { reason, text } => {
+                let tried = if reason == PauseReason::CheckFailed { self.climb(Failed::Check(&text)).await } else { None };
+                match tried {
+                    None => Err(self.pause(reason, Some(text)).await),
+                    Some(Action::Pause(why)) => Err(self.pause(PauseReason::Failure, Some(why)).await),
+                    Some(_) => {
+                        self.st.check_round = 0;
+                        Ok(Some(text))
+                    }
+                }
+            }
         }
     }
 
@@ -357,7 +376,17 @@ impl Run<'_, '_, '_> {
         };
         self.after(Stage::Verify).await?;
         match found {
-            VerifyOutcome::Pause { reason, open } => Err(self.pause(reason, Some(findings_text(&open))).await),
+            VerifyOutcome::Pause { reason, open } => {
+                let tried = if reason == PauseReason::VerifyRounds { self.climb(Failed::Verify(&open)).await } else { None };
+                match tried {
+                    None => Err(self.pause(reason, Some(findings_text(&open))).await),
+                    Some(Action::Pause(why)) => Err(self.pause(PauseReason::Failure, Some(why)).await),
+                    Some(_) => {
+                        self.st.verify_round = 0;
+                        Ok(VerifyOutcome::Findings(open))
+                    }
+                }
+            }
             other => Ok(other),
         }
     }
@@ -471,7 +500,14 @@ impl Pipeline for KernelPipeline {
                     && (st.milestones == 0 || st.milestone < st.milestones)
                     && (st.paused.is_some() || prompt == RESUME_PROMPT)
             });
+            let gate = t.get::<ModelGate>();
+            if let Some(gate) = &gate {
+                gate.begin_run();
+            }
             drive(&RealStages, t, &prompt, open).await;
+            if let Some(gate) = &gate {
+                gate.end_run();
+            }
             Ok(())
         })
     }
