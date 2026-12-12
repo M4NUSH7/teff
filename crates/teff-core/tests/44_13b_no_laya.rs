@@ -13,7 +13,7 @@ use std::time::Duration;
 use loop_common::{Env, finish, run_turn, started};
 use teff_core::bench_live::{Arm, LiveRow, write_results};
 use teff_core::bench_record::Outcome;
-use teff_core::context::TurnInfo;
+use teff_core::context::{TurnInfo, TurnPart};
 use teff_core::facts::Facts;
 use teff_core::plan_gate::{DepthAnswer, DepthOracle, Need, PlanGate};
 use teff_core::protocol::{FrontEnd, Role};
