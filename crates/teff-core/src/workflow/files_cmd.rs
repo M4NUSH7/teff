@@ -21,7 +21,7 @@ pub fn new(name: &str, from: &str, global: bool, home_root: &Path, project_root:
     if !fits(name) {
         return refused(format!("{name}: a workflow name is {NAME_RULE}"));
     }
-    if presets::names().iter().any(|known| *known == name) {
+    if presets::names().contains(&name) {
         return refused(format!("{name} is a shipped workflow; pick another name"));
     }
     if let Err(problems) = workflow_file::chain(from, home_root, project_root) {
