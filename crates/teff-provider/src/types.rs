@@ -118,6 +118,7 @@ pub enum Effort {
     Low,
     Medium,
     High,
+    None,
 }
 
 impl Effort {
@@ -126,6 +127,7 @@ impl Effort {
             Effort::Low => "low",
             Effort::Medium => "medium",
             Effort::High => "high",
+            Effort::None => unimplemented!("46-04a: Effort::None as_str"),
         }
     }
 }

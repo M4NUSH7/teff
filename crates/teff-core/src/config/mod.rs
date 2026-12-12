@@ -15,6 +15,8 @@ pub mod layers;
 mod merge;
 pub mod migrate;
 mod output;
+pub mod profile;
+pub mod removed;
 pub mod rules;
 pub mod schema;
 mod trust;
@@ -76,8 +78,25 @@ pub enum ConfigError {
     },
     #[error("unknown key `{key}`{}", nearest_hint(nearest))]
     UnknownKey { key: String, nearest: Vec<String> },
+    #[error("{}:{line}:{col}: {key} was removed; {}; run teff config upgrade", file.display(), removed_hint(to.as_deref(), note))]
+    Removed {
+        file: PathBuf,
+        line: u32,
+        col: u32,
+        key: String,
+        to: Option<String>,
+        note: String,
+    },
     #[error(transparent)]
     Store(#[from] teff_store::StoreError),
+}
+
+/// `use <to>` when the key has a replacement, else its note.
+fn removed_hint(to: Option<&str>, note: &str) -> String {
+    match to {
+        Some(to) => format!("use {to}"),
+        None => note.to_string(),
+    }
 }
 
 fn nearest_hint(nearest: &[String]) -> String {

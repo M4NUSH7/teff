@@ -80,9 +80,9 @@ fn t1_runs_and_reports_the_store_id() {
 #[test]
 fn an_unknown_tier_is_exit_2() {
     let sandbox = Sandbox::new();
-    let out = sandbox.run(&["--tier", "zz", "--questions", "one.toml"]);
+    let out = sandbox.run(&["--tier", "t2", "--questions", "one.toml"]);
     assert_eq!(out.status.code(), Some(2));
-    assert!(stderr(&out).contains("unknown tier zz"), "stderr: {}", stderr(&out));
+    assert!(stderr(&out).contains("unknown tier t2"), "stderr: {}", stderr(&out));
 }
 
 #[test]

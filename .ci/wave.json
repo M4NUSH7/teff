@@ -1,0 +1,14 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo test -p teff-core --lib --test 46_01_profile_structure --test 46_03a_settings_units --test 46_07a_removed_key_loader --no-fail-fast",
+    "cargo build -p teff-provider --examples",
+    "cargo test -p teff-provider --lib --test 46_04a_effort_none_wires --no-fail-fast"
+  ],
+  "shards": 4,
+  "windows": false
+}
