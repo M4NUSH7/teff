@@ -134,15 +134,22 @@ pub fn open(p: Prepared, o: SessionOptions) -> Result<(FrontEnd, SessionHandle),
     let cfg = &p.settings.config.index;
     let opts = crate::index::IndexOptions { exclude: cfg.exclude.clone(), languages: cfg.languages.clone() };
     let (max_files, is_git) = (cfg.max_files, p.project.is_git);
+    let on_touch = cfg.when == "touch";
     // The file count walks the folder, so it runs in the background task, not here.
-    let (index, index_note) = open_index_with(&db, &p.project, cfg.enabled, 0, std::env::home_dir().as_deref(), opts);
+    let (index, mut index_note) = open_index_with(&db, &p.project, cfg.enabled, 0, std::env::home_dir().as_deref(), opts);
     b.index = index.clone();
     if let Some(i) = &index {
-        // ids print bare until the `index.typed_ids` setting exists.
-        i.set_typed_ids(false);
+        i.set_typed_ids(cfg.typed_ids);
+        i.set_is_git(is_git);
         match crate::index::parse_cache::ParseCache::open(&p.home.library().join("parse-cache.db")) {
             Ok(cache) => i.set_parse_cache(Arc::new(cache)),
             Err(e) => log_index_error(&db, format!("parse cache unavailable: {e}")),
+        }
+        if let Err(e) = i.arm_fill(on_touch) {
+            log_index_error(&db, format!("code index fill state failed: {e}"));
+        }
+        if on_touch {
+            index_note = Some("index: idle until a file is used".into());
         }
     }
     let build_db = db.clone();
@@ -220,7 +227,10 @@ pub fn open(p: Prepared, o: SessionOptions) -> Result<(FrontEnd, SessionHandle),
     let notes = engine.events.clone();
     let join = tokio::spawn(crate::engine::run(launch, engine.ops, engine.events));
     let stopper = index.clone();
-    let build = index.map(|i| build_index(i, build_db, max_files, is_git, notes));
+    let build = index.map(|i| {
+        let start = if on_touch { fill_index } else { build_index };
+        start(i, build_db, max_files, is_git, notes)
+    });
     Ok((front, SessionHandle { join, index: build, stopper, db: held }))
 }
 
@@ -418,18 +428,102 @@ fn build_index(
     notes: tokio::sync::mpsc::Sender<protocol::Event>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::task::spawn_blocking(move || {
-        if let crate::index::Verdict::Skip { state, reason, note } = crate::index::check_count(index.root(), is_git, max_files) {
-            index.disable();
-            crate::index::record_state(&db, state, reason);
-            let _ = notes.try_send(protocol::Event::StatusNote { key: "index".into(), text: note });
+        // The sender goes before the build so a closed channel is not held open by it.
+        if !admit_count(&index, &db, max_files, is_git, notes) {
             return;
         }
-        // The sender goes before the build so a closed channel is not held open by it.
-        drop(notes);
         if let Err(e) = index.ensure() {
             log_index_error(&db, format!("code index build failed: {e}"));
         }
     })
+}
+
+/// The file-count guard: false when the folder is too large, after turning the index off and saying so.
+fn admit_count(
+    index: &CodeIndex,
+    db: &Db,
+    max_files: u64,
+    is_git: bool,
+    notes: tokio::sync::mpsc::Sender<protocol::Event>,
+) -> bool {
+    let crate::index::Verdict::Skip { state, reason, note } = crate::index::check_count(index.root(), is_git, max_files) else {
+        return true;
+    };
+    index.disable();
+    crate::index::record_state(db, state, reason);
+    let _ = notes.try_send(protocol::Event::StatusNote { key: "index".into(), text: note });
+    false
+}
+
+/// How often the fill looks for the first use and for the end of a turn.
+const FILL_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+/// Files the fill reads between two looks at the gate.
+const FILL_STEP: usize = 32;
+
+/// `index.when = "touch"`: waits for the first use of a file, then fills the index while no turn runs.
+fn fill_index(
+    index: Arc<CodeIndex>,
+    db: Arc<Db>,
+    max_files: u64,
+    is_git: bool,
+    notes: tokio::sync::mpsc::Sender<protocol::Event>,
+) -> tokio::task::JoinHandle<()> {
+    // An async task: one that waits for a first use must not hold up a runtime shutdown.
+    tokio::spawn(async move {
+        let (counted, held) = (index.clone(), db.clone());
+        let admitted = tokio::task::spawn_blocking(move || admit_count(&counted, &held, max_files, is_git, notes));
+        if !matches!(admitted.await, Ok(true)) {
+            return;
+        }
+        while !index.touched() {
+            if index.stop_requested() {
+                return;
+            }
+            tokio::time::sleep(FILL_POLL).await;
+        }
+        if let Err(e) = fill(&index).await {
+            log_index_error(&db, format!("code index fill failed: {e}"));
+            if let Err(e) = off_runtime(&index, CodeIndex::fill_failed).await {
+                log_index_error(&db, format!("code index fill state failed: {e}"));
+            }
+        }
+    })
+}
+
+/// Walks first, then reads the plan step by step, each step only between turns.
+async fn fill(index: &Arc<CodeIndex>) -> Result<(), String> {
+    let plan = off_runtime(index, CodeIndex::fill_plan).await?;
+    for step in plan.chunks(FILL_STEP) {
+        if !idle(index).await {
+            break;
+        }
+        let step = step.to_vec();
+        off_runtime(index, move |i| i.fill_step(step)).await?;
+    }
+    if idle(index).await {
+        off_runtime(index, CodeIndex::fill_finish).await
+    } else {
+        off_runtime(index, |i| i.fill_state("partial")).await
+    }
+}
+
+/// Waits out a running turn; false once the index was asked to stop.
+async fn idle(index: &CodeIndex) -> bool {
+    while index.gate().busy() && !index.stop_requested() {
+        tokio::time::sleep(FILL_POLL).await;
+    }
+    !index.stop_requested()
+}
+
+async fn off_runtime<T: Send + 'static>(
+    index: &Arc<CodeIndex>,
+    work: impl FnOnce(&CodeIndex) -> crate::index::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    let index = index.clone();
+    tokio::task::spawn_blocking(move || work(&index))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 fn log_index_error(db: &Db, message: String) {

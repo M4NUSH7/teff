@@ -8,6 +8,7 @@ use rusqlite::Transaction;
 use teff_store::now_ms;
 
 use super::extract::{FileFacts, RawSymbol, StoredRefs};
+use super::gitblob::Blobs;
 use super::ids::{self, IdRow, assign};
 use super::incr::{Parsed, mentions, save_mentions};
 use super::lang::Lang;
@@ -258,15 +259,34 @@ pub(crate) fn reference_dump(
     root: &Path,
     opts: &IndexOptions,
     cache: Option<&ParseCache>,
+    is_git: bool,
 ) -> super::Result<String> {
     let walked = walk_stat(root, opts, &AtomicBool::new(false), &AtomicU64::new(0))?;
+    let blobs = cache.map(|c| Blobs::load(root, opts, c, is_git, walked.iter()));
     let mut snap = Vec::new();
     for f in &walked {
+        if let Some(hit) = blobs.as_ref().and_then(|b| b.cached(f)) {
+            snap.push(FileSnap {
+                path: f.rel.clone(),
+                lang: f.lang,
+                hash: Some(hit.hash),
+                lines: i64::from(hit.lines),
+                error: hit.extracted.error,
+                facts: hit.extracted.facts,
+                mtime: None,
+                size: None,
+                dirty: 0,
+            });
+            continue;
+        }
         let Some(w) = read_walked(root, f) else {
             continue;
         };
         let text = String::from_utf8_lossy(&w.bytes).into_owned();
         let extracted = extract_cached(cache, &w.hash, w.lang, &text, &AtomicU64::new(0));
+        if let Some(b) = &blobs {
+            b.link(f, &w.hash, w.lines);
+        }
         snap.push(FileSnap {
             path: w.rel,
             lang: w.lang,
