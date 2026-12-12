@@ -447,6 +447,14 @@ fn written_queue(db: &Arc<Db>) -> Written {
     queues.entry(Arc::as_ptr(db) as usize).or_insert_with(|| (Arc::downgrade(db), Written::default())).1.clone()
 }
 
+/// What a successful `insert` or `add_agent` tells the notifier: the memory id and kind, and the session its first `session:turn` source names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryWritten {
+    pub id: String,
+    pub kind: String,
+    pub session: Option<String>,
+}
+
 pub struct MemoryStore {
     db: Arc<Db>,
     root: Option<PathBuf>,
@@ -458,6 +466,12 @@ impl MemoryStore {
     pub fn new(db: Arc<Db>) -> Self {
         let written = written_queue(&db);
         MemoryStore { db, root: None, last_written: std::sync::Mutex::new(None), written }
+    }
+
+    // [SOT:hooks:memory-write] The notifier called after each successful `insert` and `add_agent`.
+    pub fn set_notifier(&self, notifier: Arc<dyn Fn(MemoryWritten) + Send + Sync>) {
+        let _ = notifier;
+        unimplemented!("45-14b: MemoryStore::set_notifier")
     }
 
     /// The project root cited `file:line` sources are read under; the working folder without one.

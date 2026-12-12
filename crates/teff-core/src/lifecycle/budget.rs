@@ -147,6 +147,12 @@ impl BudgetGuard {
         }
     }
 
+    /// The run's spend, limit and pause state as `snapshot` reads them, for the status line.
+    pub fn state(&self, session: &SessionId) -> Result<BudgetState, LifecycleError> {
+        let _ = session;
+        unimplemented!("45-15b: BudgetGuard::state")
+    }
+
     async fn check(&self, session: &SessionId, io: &TurnIo, kernel: bool) -> Result<(), LifecycleError> {
         if self.initial <= 0.0 {
             return Ok(());
