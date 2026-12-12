@@ -50,15 +50,6 @@ impl Rig {
         self.store.get(&m.id).unwrap().unwrap()
     }
 
-    fn sql(&self, sql: &'static str, arg: String) {
-        self.db
-            .write(move |tx| {
-                tx.execute(sql, [arg])?;
-                Ok(())
-            })
-            .unwrap();
-    }
-
     fn recall_verify(&self, id: &str) -> String {
         self.db.flush().unwrap();
         let id = format!("mem:{id}");
