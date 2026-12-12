@@ -115,11 +115,11 @@ fn field<'v>(input: &'v Value, key: &str) -> Result<&'v str, ActionError> {
 fn check_server(hub: &McpHub, visible: &Option<Vec<String>>, server: &str) -> Result<(), ActionError> {
     if !sees(visible, server) {
         return Err(ActionError::Refused {
-            reason: format!("mcp server {server} is not available to this role"),
+            reason: format!("mcp server {server} is not available to this role; next: ask the lead to call it"),
         });
     }
     if hub.def(server).is_none() {
-        return Err(ActionError::Invalid(format!("no mcp server named {server}")));
+        return Err(ActionError::Invalid(format!("no mcp server named {server}; next: list the servers with mcp_schema")));
     }
     Ok(())
 }
@@ -129,7 +129,9 @@ fn check_server(hub: &McpHub, visible: &Option<Vec<String>>, server: &str) -> Re
 fn check_network(hub: &McpHub, cx: &ToolCx, server: &str, asks: bool) -> Result<Option<String>, ActionError> {
     let Some(access) = &cx.access else { return Ok(None) };
     match &access.network {
-        Network::Off => Err(ActionError::Refused { reason: format!("network is off for this agent: mcp server {server}") }),
+        Network::Off => Err(ActionError::Refused {
+            reason: format!("network is off for this agent: mcp server {server}; next: ask the user to allow network for this agent"),
+        }),
         Network::Ask => Ok(asks.then(|| format!("network: mcp server {server} needs approval for this agent"))),
         Network::Hosts(_) => {
             let host = hub.def(server).and_then(|d| d.url.as_deref().and_then(Access::host_of)).unwrap_or_default();
@@ -137,7 +139,9 @@ fn check_network(hub: &McpHub, cx: &ToolCx, server: &str, asks: bool) -> Result<
                 Ok(None)
             } else {
                 let shown = if host.is_empty() { server } else { &host };
-                Err(ActionError::Refused { reason: format!("network: {shown} is not in this agent's hosts (mcp server {server})") })
+                Err(ActionError::Refused {
+                    reason: format!("network: {shown} is not in this agent's hosts (mcp server {server}); next: use a listed host or ask the user to add it"),
+                })
             }
         }
     }
@@ -282,7 +286,7 @@ impl Tool for CallTool {
         }
         if self.hub.def(server).is_some_and(|d| !d.enabled) {
             return Err(ActionError::Refused {
-                reason: format!("server {server} disabled"),
+                reason: format!("server {server} disabled; next: ask the user to enable it with /mcp"),
             });
         }
         let mut a = Action::new(ActionKind::Mcp, format!("mcp {server}/{tool}"));

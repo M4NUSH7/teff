@@ -132,16 +132,16 @@ fn strings(item: &Value, key: &str) -> Result<Vec<String>, String> {
         None | Some(Value::Null) => Ok(Vec::new()),
         Some(Value::Array(a)) => a
             .iter()
-            .map(|v| v.as_str().map(String::from).ok_or_else(|| format!("`{key}` must be an array of strings")))
+            .map(|v| v.as_str().map(String::from).ok_or_else(|| format!("`{key}` must be an array of strings; next: pass a JSON array of strings")))
             .collect(),
-        Some(_) => Err(format!("`{key}` must be an array of strings")),
+        Some(_) => Err(format!("`{key}` must be an array of strings; next: pass a JSON array of strings")),
     }
 }
 
 fn parse(input: &Value, cx: &ToolCx) -> Result<Vec<SpawnRequest>, String> {
     let agents = input.get("agents").and_then(Value::as_array).ok_or("missing `agents`")?;
     if agents.is_empty() || agents.len() > MAX_AGENTS {
-        return Err(format!("`agents` takes 1 to {MAX_AGENTS} entries, got {}", agents.len()));
+        return Err(format!("`agents` takes 1 to {MAX_AGENTS} entries, got {}; next: send between 1 and {MAX_AGENTS} entries", agents.len()));
     }
     agents
         .iter()
@@ -190,16 +190,20 @@ fn pick_agent(name: &str, by_name: bool, said: Option<SubRole>, settings: &Setti
     let orchestrator = agents::resolve("orchestrator", settings).map_err(|e| e.to_string())?;
     let plain = ["explore", "worker", "implementor", "reviewer"];
     if orchestrator.may_spawn != plain && !orchestrator.may_spawn.iter().any(|n| n == name) {
-        return Err(format!("`{name}` is not in may_spawn of the orchestrator ({})", orchestrator.may_spawn.join(", ")));
+        let allowed = orchestrator.may_spawn.join(", ");
+        return Err(format!("`{name}` is not in may_spawn of the orchestrator ({allowed}); next: spawn one of {allowed}"));
     }
     let kind = entry
         .base
         .sub_role()
         .ok_or_else(|| format!("`{name}` has base {} and cannot be spawned", entry.base.name()))?;
     match said {
-        Some(role) if by_name && role != kind => {
-            Err(format!("`role` says {} but agent `{name}` is a {}", role.label(), kind.label()))
-        }
+        Some(role) if by_name && role != kind => Err(format!(
+            "`role` says {} but agent `{name}` is a {}; next: set role to {}",
+            role.label(),
+            kind.label(),
+            kind.label()
+        )),
         _ => Ok(kind),
     }
 }

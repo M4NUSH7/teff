@@ -30,7 +30,7 @@ fn env() -> Env {
 
 impl Env {
     fn load(&self) -> (Skills, Vec<String>) {
-        Skills::load_pinned(&self.home, &self.root, &[], &self.library, &self.project.id)
+        Skills::load_pinned(&self.home, &self.root, &["workflow-reference".to_string()], &self.library, &self.project.id)
     }
 
     fn project_skills(&self) -> PathBuf {

@@ -22,7 +22,7 @@ fn one_line_per_enabled_skill_in_name_order() {
     write_skill(&home.skills(), "zeta", "zeta", "Z skill. More text.", "", "z");
     write_skill(&home.skills(), "alpha", "alpha", "A skill.", "hook: Do the alpha thing\n", "a");
     write_skill(&home.skills(), "mid", "mid", "M skill.", "invocation: user\n", "m");
-    let (skills, _) = Skills::load(&home, &root, &["mid".to_string()]);
+    let (skills, _) = Skills::load(&home, &root, &["mid".to_string(), "workflow-reference".to_string()]);
     assert_eq!(skills.index(), "skills (invoke with the skill tool):\nalpha: Do the alpha thing\nzeta: Z skill");
     assert_eq!(INDEX_HEADER, "skills (invoke with the skill tool):");
 }
@@ -30,7 +30,7 @@ fn one_line_per_enabled_skill_in_name_order() {
 #[test]
 fn no_enabled_skill_gives_no_index() {
     let tmp = tempfile::tempdir().unwrap();
-    let (skills, _) = Skills::load(&home(&tmp), &tmp.path().join("proj"), &[]);
+    let (skills, _) = Skills::load(&home(&tmp), &tmp.path().join("proj"), &["workflow-reference".to_string()]);
     assert_eq!(skills.index(), "");
 }
 
@@ -39,7 +39,7 @@ fn twenty_seven_skills_cost_under_a_thousand_tokens_and_every_hook_fits_fifteen_
     let tmp = tempfile::tempdir().unwrap();
     let (home, root) = (home(&tmp), tmp.path().join("proj"));
     install_valid(&home);
-    let (skills, warnings) = Skills::load(&home, &root, &[]);
+    let (skills, warnings) = Skills::load(&home, &root, &["workflow-reference".to_string()]);
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(skills.enabled().count(), 27);
     for s in skills.enabled() {
