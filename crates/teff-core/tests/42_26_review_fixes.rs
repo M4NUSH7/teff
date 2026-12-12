@@ -123,7 +123,7 @@ async fn small_first_success_keeps_the_assumed_window() {
 const MAIN_MARK: &str = "only the main agent said this";
 
 fn helper(t: &mut Turn<'_>) -> Agent {
-    let info = AgentInfo { role: Role::Implementor, depth: 1, writes: true, mcp: Vec::new() };
+    let info = AgentInfo { role: Role::Implementor, depth: 1, writes: true, mcp: Vec::new(), skills: None };
     let spec = AgentSpec { role: Role::Implementor, info, session: t.session().clone(), agent: None, write_set: None };
     let prefix = t.agent().context().prefix().clone();
     t.spawn_agent(spec, prefix)

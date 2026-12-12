@@ -295,7 +295,7 @@ async fn verifier_has_no_write_tool() {
         Box::pin(async move {
             let mut st = KernelState::new(&t.session().0, Size::Large);
             verify_run(t, &mut st, &milestone(), &base, "cargo test: exit 0").await;
-            let info = AgentInfo { role: Role::Implementor, depth: 0, writes: true, mcp: Vec::new() };
+            let info = AgentInfo { role: Role::Implementor, depth: 0, writes: true, mcp: Vec::new(), skills: None };
             let (tools, _) = t.shared().tools_for(&info);
             tools.iter().filter(|tool| !tool.def().read_only).map(|tool| tool.def().name.clone()).collect::<Vec<String>>()
         })

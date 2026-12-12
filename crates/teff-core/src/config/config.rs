@@ -400,26 +400,6 @@ pub struct MemoryConfig {
     pub failures: FailuresConfig,
     /// Whether the model sees the memory tool: `auto`, `on_request` or `off` (47-06a).
     pub mode: MemoryMode,
-    /// `[memory.sieve]`: the relevance pass point and the question shape (47-09).
-    pub sieve: SieveConfig,
-    /// Stores of at most this many cards are sieved whole (47-09).
-    pub exhaustive_max_cards: u32,
-}
-
-/// `[memory.sieve]`: how the sieve asks and where it cuts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SieveConfig {
-    /// A card passes at this probability of yes or more.
-    pub pass_at: f64,
-    /// `instructions` or `input`: where the card text goes in the request.
-    pub shape: String,
-}
-
-impl Default for SieveConfig {
-    fn default() -> Self {
-        Self { pass_at: 0.30, shape: "instructions".into() }
-    }
 }
 
 /// `memory.mode`: how the memory tool is offered to the model.
@@ -453,8 +433,6 @@ impl Default for MemoryConfig {
             support_check: false,
             failures: FailuresConfig::default(),
             mode: MemoryMode::Auto,
-            sieve: SieveConfig::default(),
-            exhaustive_max_cards: 1000,
         }
     }
 }
@@ -485,13 +463,11 @@ pub struct CompileConfig {
     pub session_end: bool,
     /// Compile before the context is compacted.
     pub before_compaction: bool,
-    /// Write memory at each checkpoint (47-04b).
-    pub at_checkpoint: bool,
 }
 
 impl Default for CompileConfig {
     fn default() -> Self {
-        Self { idle_minutes: 10, every_turns: 0, session_end: true, before_compaction: true, at_checkpoint: true }
+        Self { idle_minutes: 10, every_turns: 20, session_end: true, before_compaction: true }
     }
 }
 
