@@ -31,7 +31,7 @@ use crate::workflow::{GitFlow, Issue, RoutedTask, TaskReport, TaskRunner, WaveBr
 struct Seen {
     routed: RoutedTask,
     static_part: f32,
-    judge_part: Option<f32>,
+    laya_part: Option<f32>,
     report: Option<TaskReport>,
 }
 
@@ -123,30 +123,30 @@ impl<'a, 's> TurnExec<'a, 's> {
         }
     }
 
-    async fn record(&self, routed: &RoutedTask, static_part: f32, judge_part: Option<f32>, outcome: &'static str) {
+    async fn record(&self, routed: &RoutedTask, static_part: f32, laya_part: Option<f32>, outcome: &'static str) {
         let guard = self.t.read().await;
-        let row = Row { session: &self.session, turn: self.turn, task: routed, static_difficulty: static_part, judge_difficulty: judge_part, outcome };
+        let row = Row { session: &self.session, turn: self.turn, task: routed, static_difficulty: static_part, laya_difficulty: laya_part, outcome };
         store::record(guard.db(), row);
     }
 
     async fn first(&self, task: &TaskPlan) -> TaskReport {
-        let (difficulty, static_part, judge_part, conf, role) = {
+        let (difficulty, static_part, laya_part, conf, role) = {
             let guard = self.t.read().await;
             let t: &Turn<'_> = &guard;
             if t.cancelled() {
                 self.gate.set_outcome(&task.id, Outcome::Aborted, None);
                 return stopped("cancelled");
             }
-            let (difficulty, static_part, judge_part) = rate(t, &self.gate, task).await;
+            let (difficulty, static_part, laya_part) = rate(t, &self.gate, task).await;
             let conf = confidence(self.result, &task.id);
             let role = route(conf, difficulty, &t.settings().workflow.routing);
             status(t, task, role, format!("difficulty {difficulty:.2} confidence {conf:.2}")).await;
-            (difficulty, static_part, judge_part, conf, role)
+            (difficulty, static_part, laya_part, conf, role)
         };
         let mut routed = RoutedTask { task: task.clone(), role, difficulty, confidence: conf, attempt: 1, fix: None };
         let mut report = self.call(&routed).await;
         if !self.cancelled() && failed(&report) && (!reviewer_error(&report) || writer_faults(&report)) {
-            self.record(&routed, static_part, judge_part, "failure").await;
+            self.record(&routed, static_part, laya_part, "failure").await;
             routed.attempt = 2;
             routed.role = Role::Implementor;
             routed.fix = Some(issues(&report));
@@ -159,25 +159,25 @@ impl<'a, 's> TurnExec<'a, 's> {
             }
         }
         if self.cancelled() {
-            self.record(&routed, static_part, judge_part, "aborted").await;
+            self.record(&routed, static_part, laya_part, "aborted").await;
             self.gate.set_outcome(&task.id, Outcome::Aborted, None);
         } else {
             let bad = failed(&report);
-            self.record(&routed, static_part, judge_part, if bad { "failure" } else { "success" }).await;
+            self.record(&routed, static_part, laya_part, if bad { "failure" } else { "success" }).await;
             self.gate.set_outcome(&task.id, if bad { Outcome::Failure } else { Outcome::Success }, None);
             if bad {
                 let how = if reviewer_error(&report) { "failed, the reviewer erred twice" } else { "failed review twice" };
                 self.error(format!("task {} {how}:\n{}", task.id, issues(&report).join("\n"))).await;
             }
         }
-        self.seen(|m| m.insert(task.id.clone(), Seen { routed, static_part, judge_part, report: Some(report.clone()) }));
+        self.seen(|m| m.insert(task.id.clone(), Seen { routed, static_part, laya_part, report: Some(report.clone()) }));
         report
     }
 
     /// The wave's fix pass for one task: the implementor answers the issues once.
     async fn fix(&self, task: &TaskPlan, found: Vec<String>) -> TaskReport {
-        let prior = self.seen(|m| m.get(&task.id).map(|s| (s.routed.clone(), s.static_part, s.judge_part)));
-        let (mut routed, static_part, judge_part) = prior.unwrap_or_else(|| (RoutedTask { task: task.clone(), role: Role::Implementor, difficulty: 1.0, confidence: 0.0, attempt: 1, fix: None }, 0.0, None));
+        let prior = self.seen(|m| m.get(&task.id).map(|s| (s.routed.clone(), s.static_part, s.laya_part)));
+        let (mut routed, static_part, laya_part) = prior.unwrap_or_else(|| (RoutedTask { task: task.clone(), role: Role::Implementor, difficulty: 1.0, confidence: 0.0, attempt: 1, fix: None }, 0.0, None));
         routed.attempt = 2;
         routed.role = Role::Implementor;
         routed.fix = Some(found);
@@ -191,13 +191,13 @@ impl<'a, 's> TurnExec<'a, 's> {
         let report = self.call(&routed).await;
         if !self.cancelled() {
             let bad = failed(&report);
-            self.record(&routed, static_part, judge_part, if bad { "failure" } else { "success" }).await;
+            self.record(&routed, static_part, laya_part, if bad { "failure" } else { "success" }).await;
             self.gate.set_outcome(&task.id, if bad { Outcome::Failure } else { Outcome::Success }, None);
             if bad {
                 self.error(format!("task {} failed its fix pass:\n{}", task.id, issues(&report).join("\n"))).await;
             }
         }
-        self.seen(|m| m.insert(task.id.clone(), Seen { routed, static_part, judge_part, report: Some(report.clone()) }));
+        self.seen(|m| m.insert(task.id.clone(), Seen { routed, static_part, laya_part, report: Some(report.clone()) }));
         report
     }
 

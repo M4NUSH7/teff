@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use teff_gate::ask::{ScriptedUseCount, Use, judge_tier_counts, scripted_counts, scripted_use_counts, reset_scripted_counts};
+use teff_gate::ask::{LayaUseCount, Use, judge_tier_counts, laya_counts, laya_use_counts, reset_laya_counts};
 use teff_gate::judge::JudgeMode;
 use teff_provider::Registry;
 use teff_store::{Db, Library, TeffHome};
@@ -78,9 +78,9 @@ pub struct LiveRow {
     pub cost_usd: f64,
     pub tool_bytes: u64,
     pub seconds: f64,
-    pub scripted_questions: u64,
-    pub scripted_unknown: u64,
-    pub scripted_use_counts: Vec<(Use, ScriptedUseCount)>,
+    pub laya_questions: u64,
+    pub laya_unknown: u64,
+    pub laya_use_counts: Vec<(Use, LayaUseCount)>,
     pub unpriced_calls: u64,
     pub ttft_ms: Vec<u64>,
     pub roles: Vec<RoleUsage>,
@@ -107,7 +107,7 @@ pub struct RoleUsage {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct JudgeCounts {
     pub remote: u64,
-    pub scripted: u64,
+    pub laya: u64,
     pub fallback: u64,
 }
 
@@ -120,8 +120,8 @@ impl LiveRow {
         Self { task: task.into(), arm, run, success: false, outcome: Outcome::Unscored(Reason::SessionNotStarted), input: 0, output: 0, cache_read: 0,
             reasoning: 0, model_calls: 0, tool_calls: 0, narration_chars: 0, stripped_chars: 0,
             continued: 0, duplicate_reads: 0, failed_edits: 0, cut_replies: 0, cache_misses: 0, prefix_changes: 0,
-            cache_write: 0, cost_usd: 0.0, tool_bytes: 0, seconds, scripted_questions: 0,
-            scripted_unknown: 0, scripted_use_counts: Vec::new(), unpriced_calls: 0,
+            cache_write: 0, cost_usd: 0.0, tool_bytes: 0, seconds, laya_questions: 0,
+            laya_unknown: 0, laya_use_counts: Vec::new(), unpriced_calls: 0,
             ttft_ms: Vec::new(), roles: Vec::new(), judge_tiers: JudgeCounts::default(), failure: None,
             tool_schema_tokens: 0, prefix_tokens: 0, first_turn_tokens: 0 }
     }
@@ -587,7 +587,7 @@ async fn run_one(task: &LiveTask, arm: Arm, run: u32, root: &Path, mut p: Prepar
         approvals: Approvals::DenyAll, mode: Some(PermissionMode::Auto), builder, ..Default::default()
     })?;
     // Questions asked while the session opened (the warm-up) are not the task's.
-    reset_scripted_counts();
+    reset_laya_counts();
     let mut id = None;
     let mut answer = String::new();
     let mut ended = false;
@@ -674,7 +674,7 @@ async fn run_one(task: &LiveTask, arm: Arm, run: u32, root: &Path, mut p: Prepar
     row.cut_replies = cut_replies;
     for (_, counts) in judge_tier_counts() {
         row.judge_tiers.remote += counts.remote;
-        row.judge_tiers.scripted += counts.scripted;
+        row.judge_tiers.laya += counts.laya;
         row.judge_tiers.fallback += counts.fallback;
     }
     let Some(id) = id else {
@@ -683,8 +683,8 @@ async fn run_one(task: &LiveTask, arm: Arm, run: u32, root: &Path, mut p: Prepar
         row.seconds = start.elapsed().as_secs_f64();
         return Ok(row);
     };
-    (row.scripted_questions, row.scripted_unknown) = scripted_counts();
-    row.scripted_use_counts = scripted_use_counts();
+    (row.laya_questions, row.laya_unknown) = laya_counts();
+    row.laya_use_counts = laya_use_counts();
     if failure.is_none() {
         let answer_file = root.join(".git").join("teff-bench-answer.txt");
         let checked = match fs::write(&answer_file, &answer) {
@@ -783,10 +783,10 @@ fn write_results_for_runs(out: &Path, metadata: &str, rows: &[LiveRow], runs: u3
     }
     text.push_str("Tokens include uncached input, output, cache reads and cache writes. Cost sums recorded usage; unpriced calls are excluded and marked. Success requires a completed turn and a passing check. A run without a verdict is unscored: setup failed, session not started, turn timeout, turn error, session ended early, shutdown timeout, or check not run. It keeps its usage and failure text in its row and is excluded from rates, totals and deltas except Spend USD, which includes every run. A check that exits non-zero or times out is failed and scored.\n\n");
     if runs == 1 { text.push_str("single run, not quotable\n\n"); }
-    text.push_str("| Task | Arm | Run | Outcome | Input | Output | Cache read | Cache write | Cost USD | Tool bytes | Seconds | Scripted questions | Scripted unknown | Unpriced calls | Failure | TTFT median ms | Model requests | Tool calls | Judge remote | Judge scripted | Judge fallback |\n|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|\n");
+    text.push_str("| Task | Arm | Run | Outcome | Input | Output | Cache read | Cache write | Cost USD | Tool bytes | Seconds | Laya questions | Laya unknown | Unpriced calls | Failure | TTFT median ms | Model requests | Tool calls | Judge remote | Judge laya | Judge fallback |\n|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|\n");
     for r in rows {
         let failure: String = r.failure.as_deref().unwrap_or("").chars().take(200).collect();
-        let _ = writeln!(text, "| {} | {} | {} | {} | {} | {} | {} | {} | {:.6} | {} | {:.3} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |", r.task.replace(['|', '\n', '\r'], " "), r.arm.name(), r.run, r.outcome.label(), r.input, r.output, r.cache_read, r.cache_write, r.cost_usd, r.tool_bytes, r.seconds, r.scripted_questions, r.scripted_unknown, r.unpriced_calls, failure.replace(['|', '\n', '\r'], " "), median_ms(r.ttft_ms.clone()), r.model_calls, r.tool_calls, r.judge_tiers.remote, r.judge_tiers.scripted, r.judge_tiers.fallback);
+        let _ = writeln!(text, "| {} | {} | {} | {} | {} | {} | {} | {} | {:.6} | {} | {:.3} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |", r.task.replace(['|', '\n', '\r'], " "), r.arm.name(), r.run, r.outcome.label(), r.input, r.output, r.cache_read, r.cache_write, r.cost_usd, r.tool_bytes, r.seconds, r.laya_questions, r.laya_unknown, r.unpriced_calls, failure.replace(['|', '\n', '\r'], " "), median_ms(r.ttft_ms.clone()), r.model_calls, r.tool_calls, r.judge_tiers.remote, r.judge_tiers.laya, r.judge_tiers.fallback);
     }
     text.push_str("\nRepeat summary (all measured attempts, including unscored runs). Pass-all-runs requires every planned run to pass. Tokens mean and min-max use recorded attempts; TTFT median pools usage_log.ttft_ms samples. Cost per success divides all spend by passes and is unavailable with unpriced calls.\n\n| Task | Arm | Pass count | Pass-all-runs | Tokens mean | Tokens min-max | Wall seconds | TTFT median ms | Model requests | Tool calls | Unpriced calls | Cost per success USD |\n|---|---|---|---|---:|---|---:|---:|---:|---:|---:|---:|\n");
     for arm in Arm::EVERY {
@@ -819,14 +819,14 @@ fn write_results_for_runs(out: &Path, metadata: &str, rows: &[LiveRow], runs: u3
                 role.replace(['|', '\n', '\r'], " "), model.replace(['|', '\n', '\r'], " "));
         }
     }
-    text.push_str("\nArm totals\n\n| Arm | Runs | Scored | Unscored | Successes | Success rate | Tokens | Spend USD | Cost USD | Tool bytes | Seconds | Scripted questions | Scripted unknown | Unpriced calls |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n");
+    text.push_str("\nArm totals\n\n| Arm | Runs | Scored | Unscored | Successes | Success rate | Tokens | Spend USD | Cost USD | Tool bytes | Seconds | Laya questions | Laya unknown | Unpriced calls |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n");
     for arm in Arm::EVERY {
         let group: Vec<_> = rows.iter().filter(|r| r.arm == arm).collect();
         if group.is_empty() { continue; }
         let scored: Vec<_> = group.iter().copied().filter(|r| r.outcome.is_scored()).collect();
         let successes = scored.iter().filter(|r| r.success).count();
         let rate = if scored.is_empty() { "n/a".into() } else { format!("{:.1}%", successes as f64 * 100.0 / scored.len() as f64) };
-        let _ = writeln!(text, "| {} | {} | {} | {} | {} | {rate} | {} | {:.6} | {:.6} | {} | {:.3} | {} | {} | {} |", arm.name(), group.len(), scored.len(), group.len() - scored.len(), successes, scored.iter().map(|r| r.tokens()).sum::<u64>(), group.iter().map(|r| r.cost_usd).sum::<f64>(), scored.iter().fold(0.0, |sum, r| sum + r.cost_usd), scored.iter().map(|r| r.tool_bytes).sum::<u64>(), scored.iter().fold(0.0, |sum, r| sum + r.seconds), scored.iter().map(|r| r.scripted_questions).sum::<u64>(), scored.iter().map(|r| r.scripted_unknown).sum::<u64>(), scored.iter().map(|r| r.unpriced_calls).sum::<u64>());
+        let _ = writeln!(text, "| {} | {} | {} | {} | {} | {rate} | {} | {:.6} | {:.6} | {} | {:.3} | {} | {} | {} |", arm.name(), group.len(), scored.len(), group.len() - scored.len(), successes, scored.iter().map(|r| r.tokens()).sum::<u64>(), group.iter().map(|r| r.cost_usd).sum::<f64>(), scored.iter().fold(0.0, |sum, r| sum + r.cost_usd), scored.iter().map(|r| r.tool_bytes).sum::<u64>(), scored.iter().fold(0.0, |sum, r| sum + r.seconds), scored.iter().map(|r| r.laya_questions).sum::<u64>(), scored.iter().map(|r| r.laya_unknown).sum::<u64>(), scored.iter().map(|r| r.unpriced_calls).sum::<u64>());
     }
     let samples: Vec<crate::bench_summary::Sample> = rows.iter().map(crate::bench_summary::Sample::from).collect();
     let block = crate::bench_summary::render(&samples);
@@ -847,8 +847,8 @@ fn write_results_for_runs(out: &Path, metadata: &str, rows: &[LiveRow], runs: u3
     }
     let mut per_use = String::new();
     for arm in Arm::EVERY {
-        let mut totals: BTreeMap<Use, ScriptedUseCount> = BTreeMap::new();
-        for (use_, count) in rows.iter().filter(|r| r.arm == arm && r.outcome.is_scored()).flat_map(|r| &r.scripted_use_counts) {
+        let mut totals: BTreeMap<Use, LayaUseCount> = BTreeMap::new();
+        for (use_, count) in rows.iter().filter(|r| r.arm == arm && r.outcome.is_scored()).flat_map(|r| &r.laya_use_counts) {
             *totals.entry(*use_).or_default() += *count;
         }
         for (use_, count) in totals {
@@ -858,9 +858,9 @@ fn write_results_for_runs(out: &Path, metadata: &str, rows: &[LiveRow], runs: u3
         }
     }
     if per_use.is_empty() {
-        text.push_str("\nScripted per use: none counted.\n");
+        text.push_str("\nLaya per use: none counted.\n");
     } else {
-        text.push_str("\nScripted per use\n\n| Arm | Use | Questions | Unknown | Skipped |\n|---|---|---:|---:|---:|\n");
+        text.push_str("\nLaya per use\n\n| Arm | Use | Questions | Unknown | Skipped |\n|---|---|---:|---:|---:|\n");
         text.push_str(&per_use);
     }
     text.push_str("\nDeltas against Baseline, measured on this task set (arm minus Baseline, matched task/run pairs). Pairs with either run unscored are excluded. A negative token delta uses fewer tokens.\n\n| Arm | Pairs | Excluded pairs | Token delta | Output token delta | Tokens per session delta | Cost delta USD | Success delta (percentage points) |\n|---|---:|---:|---:|---:|---:|---:|---:|\n");

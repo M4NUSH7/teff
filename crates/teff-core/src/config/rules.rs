@@ -307,7 +307,7 @@ mod tests {
         assert!(check("plan.steps_at", &json!(2)).is_err());
         assert!(check("plan.judge_wait_ms", &json!(20_000)).is_err());
         assert!(check("plan.judge_wait_ms", &json!(0)).is_ok());
-        assert!(rule("local.threads").is_none());
+        assert!(rule("local.laya").is_none() && rule("plan.laya_wait_ms").is_none());
         assert!(check("judge.mode", &json!("laya")).is_err());
     }
 

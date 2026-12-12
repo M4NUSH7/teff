@@ -7,7 +7,7 @@ use serde_json::json;
 use teff_core::config::{Difficulty, WorkflowRouting};
 use teff_core::plan_gate::TasksExt;
 use teff_core::protocol::Role;
-use teff_core::workflow::{DifficultyCx, Tasks, confidence, judge_difficulty, parse_tasks, route, static_difficulty};
+use teff_core::workflow::{DifficultyCx, Tasks, confidence, laya_difficulty, parse_tasks, route, static_difficulty};
 use teff_gate::ask::{Asker, Use};
 use teff_gate::plan::TaskPlan;
 use teff_gate::result::{Behaviour, CheckOutcome, GateResult, GateVerdict, Phase};
@@ -138,12 +138,12 @@ fn scripted(answer: Decoded) -> Asker {
 fn judge_levels_are_normalised_and_unsure_is_none() {
     let t = task(&["a"]);
     for (level, want) in [(0, 0.0), (1, 0.25), (2, 0.5), (3, 0.75), (4, 1.0)] {
-        assert_eq!(judge_difficulty(&scripted(Decoded::Score(level)), &t), Some(want));
+        assert_eq!(laya_difficulty(&scripted(Decoded::Score(level)), &t), Some(want));
     }
-    assert_eq!(judge_difficulty(&scripted(Decoded::Unknown), &t), None);
+    assert_eq!(laya_difficulty(&scripted(Decoded::Unknown), &t), None);
     let off = scripted(Decoded::Score(4));
     off.set_mode(teff_gate::judge::JudgeMode::Off);
-    assert_eq!(judge_difficulty(&off, &t), None, "no model tier");
+    assert_eq!(laya_difficulty(&off, &t), None, "no model tier");
     let static_score = score(&Difficulty::default(), &t, 0, false);
     assert_eq!(route(1.0, static_score, &routing()), Role::Worker);
 }

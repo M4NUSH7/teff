@@ -70,7 +70,7 @@ pub fn static_difficulty(task: &TaskPlan, cx: &DifficultyCx<'_>) -> (f32, Signal
 }
 
 /// The judge's five-level score as `level / 4`; `None` without a tier or answer.
-pub fn judge_difficulty(asker: &Asker, task: &TaskPlan) -> Option<f32> {
+pub fn laya_difficulty(asker: &Asker, task: &TaskPlan) -> Option<f32> {
     if !asker.has_model_tier() {
         return None;
     }

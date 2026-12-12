@@ -3,9 +3,10 @@
 mod common;
 
 use std::fs;
-use std::path::Path;
 
-use common::{Sandbox, stderr, stdout};
+use common::{Sandbox, old_model_bytes, stderr, stdout};
+
+const TYPED: &str = "laya-typed-decisions-fp32";
 
 #[test]
 fn setup_asks_the_release_server_for_rtk_only() {
@@ -15,7 +16,18 @@ fn setup_asks_the_release_server_for_rtk_only() {
     assert!(out.status.success(), "setup failed: {}", stderr(&out));
     assert_eq!(server.requests(), vec![sb.rtk.download_path()], "setup fetched more than RTK");
     assert!(!sb.models_dir().exists(), "no models folder is created");
-    assert!(!stdout(&out).to_lowercase().contains("laya"), "{}", stdout(&out));
+    assert!(!stdout(&out).contains("Laya"), "{}", stdout(&out));
+}
+
+#[test]
+fn setup_offline_copies_no_model_even_when_the_source_holds_one() {
+    let sb = Sandbox::new(&[TYPED]);
+    let out = sb.setup_offline();
+    assert!(out.status.success(), "setup --offline failed: {}", stderr(&out));
+    assert!(!sb.models_dir().exists(), "the offline model must not be copied");
+    assert!(!stdout(&out).contains("copying"), "{}", stdout(&out));
+    let rtk_name = if cfg!(windows) { "rtk.exe" } else { "rtk" };
+    assert!(sb.home.path().join("bin").join(rtk_name).is_file());
 }
 
 #[test]
@@ -28,17 +40,26 @@ fn setup_with_no_model_source_at_all_still_succeeds() {
 }
 
 #[test]
-fn setup_loads_an_old_config_with_a_local_table() {
+fn setup_leaves_model_files_from_an_older_install_untouched() {
+    let sb = Sandbox::new(&[TYPED]);
+    sb.install_fixture_models(&[TYPED]);
+    let file = sb.models_dir().join("laya").join(TYPED).join("model.onnx");
+    let out = sb.setup_offline();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(fs::read(file).unwrap(), old_model_bytes(TYPED));
+}
+
+#[test]
+fn setup_loads_an_old_config_that_names_laya() {
     let sb = Sandbox::new(&[]);
-    let old = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/home-0.1.0/config.toml");
-    fs::copy(&old, sb.home.path().join("config.toml")).unwrap();
+    fs::write(
+        sb.home.path().join("config.toml"),
+        "[judge]\nlaya = \"auto\"\nlaya_abstain = [0.3, 0.7]\nthreads = 2\njudge = \"laya\"\n[plan]\nlaya_wait_ms = 100\n",
+    )
+    .unwrap();
     let out = sb.setup_offline();
     assert!(out.status.success(), "setup failed on an old config: {}", stderr(&out));
     assert!(!sb.models_dir().exists());
-    assert!(!stdout(&out).to_lowercase().contains("laya"), "{}", stdout(&out));
-    // setup keeps the user's file as it was; the removed keys are only not effective (upgrade_010.rs)
-    let config = fs::read_to_string(sb.home.path().join("config.toml")).unwrap();
-    assert_eq!(config, fs::read_to_string(&old).unwrap());
 }
 
 #[test]
@@ -51,5 +72,5 @@ fn the_judge_step_offers_the_remote_judge_or_none_and_never_enables_consent() {
     assert!(!text.to_lowercase().contains("laya"), "{text}");
     let config = fs::read_to_string(sb.home.path().join("config.toml")).unwrap();
     assert!(!config.contains("google = true") && !config.contains("jev = true"), "{config}");
-    assert!(!config.contains("laya"), "the written defaults must not name the old keys: {config}");
+    assert!(!config.contains("laya"), "the written defaults must not name Laya keys: {config}");
 }

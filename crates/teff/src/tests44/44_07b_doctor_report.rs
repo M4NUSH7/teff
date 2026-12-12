@@ -26,7 +26,7 @@ use crate::commands_decision::DecisionSource;
 type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 
 const KEY: &str = "fixture-key-07b-must-never-appear";
-const NO_SOURCE: &str = "no source in use: rules and fallbacks answer";
+const NO_SOURCE: &str = "no source in use: rules and fallbacks answer; nothing leaves this machine";
 const CONSENT_BOTH: &str = "[judge.consent]\ngoogle=true\njev=true\n";
 const CONSENT_JEV: &str = "[judge.consent]\njev=true\n";
 const CONSENT_GOOGLE: &str = "[judge.consent]\ngoogle=true\n";
@@ -142,7 +142,7 @@ fn t44_07b_mode_off_says_so() {
     let f = fixture(MODE_OFF);
     let results = run(&f, BOTH_KEYS);
     assert!(
-        has_line(&results, CheckStatus::Ok, "judge off: rules and fallbacks answer"),
+        has_line(&results, CheckStatus::Ok, "judge off: rules and fallbacks answer; nothing leaves this machine"),
         "{:?}",
         details(&results)
     );
@@ -163,7 +163,7 @@ fn t44_07b_no_local_only_text_and_no_tier_words() {
     ];
     for (f, keys) in &cases {
         let text = details(&run(f, keys)).join("\n").to_lowercase();
-        for word in ["laya", "free tier", "paid tier", "tier"] {
+        for word in ["local only", "local.judge", "laya", "free tier", "paid tier", "tier"] {
             assert!(!text.contains(word), "`{word}` in\n{text}");
         }
     }

@@ -46,13 +46,13 @@ pub struct AskAnswer {
     pub text: String,
 }
 
-/// The counts of each stage and the ids that reached the packet.
+/// The ids each stage of the pipeline left: examined, gathered, passed by the sieve, kept by the passage check, in the packet.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Trace {
-    pub searched: usize,
-    pub candidates: usize,
-    pub sieved: usize,
-    pub kept: usize,
+    pub searched: Vec<String>,
+    pub candidates: Vec<String>,
+    pub sieved: Vec<String>,
+    pub kept: Vec<String>,
     pub in_packet: Vec<String>,
 }
 

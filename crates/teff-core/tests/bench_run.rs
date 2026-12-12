@@ -9,7 +9,7 @@ use teff_core::bench_resume::{self, Manifest, RowRecord};
 use teff_core::engine::DirectPipeline;
 use teff_core::session::{BuilderFn, Prepared, prepare_in};
 use teff_core::testing::{ScriptedProvider, StaticModels, text_reply};
-use teff_gate::ask::{ScriptedUseCount, Use};
+use teff_gate::ask::{LayaUseCount, Use};
 use teff_provider::StreamEvent;
 use teff_store::TeffHome;
 
@@ -192,9 +192,9 @@ fn row_record_round_trip_preserves_every_field() {
     let mut row = LiveRow {
         task: "round trip".into(), arm: Arm::NoCompression, run: 7, success: true, outcome: Outcome::Passed,
         input: 11, output: 12, cache_read: 13, cache_write: 14, cost_usd: 0.125,
-        tool_bytes: 15, seconds: 1.75, scripted_questions: 16, scripted_unknown: 17,
-        scripted_use_counts: vec![(Use::NeedsPlan, ScriptedUseCount { questions: 18, unknown: 19, skipped: 20 }),
-            (Use::ShellRisk, ScriptedUseCount { questions: 21, unknown: 22, skipped: 23 })],
+        tool_bytes: 15, seconds: 1.75, laya_questions: 16, laya_unknown: 17,
+        laya_use_counts: vec![(Use::NeedsPlan, LayaUseCount { questions: 18, unknown: 19, skipped: 20 }),
+            (Use::ShellRisk, LayaUseCount { questions: 21, unknown: 22, skipped: 23 })],
         unpriced_calls: 24, failure: Some("failure text\nsecond line".into()),
         reasoning: 25,
         model_calls: 26,
@@ -209,7 +209,7 @@ fn row_record_round_trip_preserves_every_field() {
         prefix_changes: 35,
         ttft_ms: vec![36, 37],
         roles: vec![teff_core::bench_live::RoleUsage { agent_type: "worker".into(), model: "fixture/model".into(), tokens: 50, cost_usd: 0.125, unpriced_calls: 24 }],
-        judge_tiers: teff_core::bench_live::JudgeCounts { remote: 38, scripted: 39, fallback: 40 },
+        judge_tiers: teff_core::bench_live::JudgeCounts { remote: 38, laya: 39, fallback: 40 },
         tool_schema_tokens: 41, prefix_tokens: 42, first_turn_tokens: 43,
     };
     for outcome in [Outcome::Passed, Outcome::Failed, Outcome::Unscored(Reason::CheckNotRun)] {
