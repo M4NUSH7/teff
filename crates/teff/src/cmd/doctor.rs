@@ -519,7 +519,7 @@ impl JudgeCheck {
         };
         let table = teff_provider::decisions::DecisionsData::default();
         let configured = |source: Source| match source {
-            Source::Google => registry.provider("google").is_some_and(|entry| key(entry)),
+            Source::Google => registry.provider("google").is_some_and(key),
             Source::Jev => table.sources.iter().filter_map(|source| registry.provider(&source.provider)).any(|entry| !entry.local && key(entry))
                 || registry.providers().any(|entry| !entry.local && teff_provider::provider::is_decisions(entry) && key(entry)),
         };
