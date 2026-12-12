@@ -15,7 +15,7 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | key | type | default | range | file | lockable | template | doc |
 |---|---|---|---|---|---|---|---|
 | workflow.version | int | 1 | 1-2 | workflow.toml | no | no | File format: 1 is read only from workflow.json, above 2 is refused |
-| workflow.preset | enum | "classic" | classic\|standard\|solo\|strict\|docs | workflow.toml | no | no | Built-in preset under the files; the highest layer that sets it wins |
+| workflow.preset | enum | "none" | none\|standard\|solo\|strict\|docs | workflow.toml | no | no | Built-in preset under the files; the highest layer that sets it wins |
 | workflow.policy.default_enforce | enum | "warn" | off\|warn\|block | workflow.toml | yes (off<warn<block) | no | Enforcement for rules that do not set one |
 | workflow.policy.lock | string[] | [] |  | workflow.toml | no | no | Keys a project or session may only tighten; read from the global file only |
 | workflow.merge.append | string[] | [] |  | workflow.toml | no | no | Dotted array keys whose values in this file are appended to the lower result |
@@ -27,6 +27,7 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | workflow.cache.*.ttl | enum |  | 5m\|1h | workflow.toml | no | no | How long a cached prefix lives for this agent type |
 | workflow.cache.*.breakpoints | enum |  | auto\|tools\|tools+system\|off | workflow.toml | no | no | Where cache breakpoints are placed for this agent type |
 | workflow.cache.*.min_prefix_tokens | int |  | 0-1000000 | workflow.toml | no | no | Smallest prefix worth caching for this agent type |
+| workflow.profile | enum | "balanced" | economy\|balanced\|quality | workflow.toml | no | no | Which roles use the lead model and which the worker model; never a model name |
 | workflow.roles.orchestrator | model[] | [] | provider/model | workflow.toml | no | no | Models of the orchestrator, first to last |
 | workflow.roles.implementor | model[] | [] | provider/model | workflow.toml | no | no | Models of the implementor |
 | workflow.roles.worker | model[] | [] | provider/model | workflow.toml | no | no | Models of the worker |
@@ -182,14 +183,6 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | workflow.kernel.idle_min_use | float | 0.3 | 0-1 | workflow.toml | no | no | Share of the window in use from which idle compaction runs |
 | workflow.kernel.parallel_reads | int | 8 | 1-64 | workflow.toml | no | no | Most read-only tool calls run at once |
 | workflow.kernel.evidence_blob_kib | int | 64 | 1-4096 | workflow.toml | no | no | KiB of the end of a command's output kept in an evidence row |
-| workflow.stage.id | string |  |  | workflow.toml | no | no | Name of the extra stage |
-| workflow.stage.after | enum |  | plan\|work\|check\|verify | workflow.toml | no | no | Built-in point the stage follows |
-| workflow.stage.run | string |  |  | workflow.toml | no | no | Command the stage runs |
-| workflow.stage.agent | string |  |  | workflow.toml | no | no | Agent the stage starts instead of a command |
-| workflow.stage.sizes | enum |  | small\|medium\|large | workflow.toml | no | no | Run sizes the stage applies to; empty means all |
-| workflow.stage.gate | enum | "block" | block\|advise | workflow.toml | no | no | Whether a failing stage blocks the run or only advises |
-| workflow.stage.max_rounds | int | 3 | 1-10 | workflow.toml | no | no | Rounds a failing blocking stage gets |
-| workflow.stage.timeout | duration | "10m" | 1000-3600000 ms | workflow.toml | no | no | Time a stage command may take |
 <!-- schema:end -->
 
 ## config.toml

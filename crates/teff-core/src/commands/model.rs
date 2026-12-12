@@ -98,6 +98,7 @@ fn effort_cell(effort: Option<Effort>) -> &'static str {
         Effort::Low => "low",
         Effort::Medium => "med",
         Effort::High => "high",
+        Effort::None => "none",
     }
 }
 
@@ -107,6 +108,7 @@ pub(super) fn next_effort(effort: Option<Effort>) -> Effort {
         Effort::Low => Effort::Medium,
         Effort::Medium => Effort::High,
         Effort::High => Effort::Low,
+        Effort::None => Effort::Low,
     }
 }
 

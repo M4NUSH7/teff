@@ -65,12 +65,11 @@ async fn an_edit_writing_an_unknown_or_inactive_tag_is_denied_and_a_valid_one_pa
     start(&mut front).await;
 
     let first = turn(&mut front).await;
-    let next = "; next: change the action the hook named, or ask the user";
-    assert_eq!(denied(&first), [format!("sot: src/a.rs:1 unknown keyword [SOT:NOPE]{next}")]);
+    assert_eq!(denied(&first), ["sot: src/a.rs:1 unknown keyword [SOT:NOPE]"]);
     let second = turn(&mut front).await;
-    assert_eq!(denied(&second), [format!("sot: src/a.rs:1 inactive keyword [SOT:LEGACY]{next}")]);
+    assert_eq!(denied(&second), ["sot: src/a.rs:1 inactive keyword [SOT:LEGACY]"]);
     let third = turn(&mut front).await;
-    assert_eq!(denied(&third), [format!("sot: src/new.rs:1 new file needs a [SOT:...] tag{next}")]);
+    assert_eq!(denied(&third), ["sot: src/new.rs:1 new file needs a [SOT:...] tag"]);
     assert!(!env.root.join("src/new.rs").exists());
     assert_eq!(std::fs::read_to_string(env.root.join("src/a.rs")).unwrap(), "fn a() {}\n");
 
@@ -236,7 +235,6 @@ fn sot_propose_is_only_for_the_session_agent() {
         depth,
         writes: true,
         mcp: Vec::new(),
-        skills: None,
     };
     let names: Vec<String> = tools.tools(&info(0)).iter().map(|t| t.def().name.clone()).collect();
     assert_eq!(names, ["sot_propose"]);

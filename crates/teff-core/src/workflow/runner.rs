@@ -52,7 +52,7 @@ impl TaskRunner for DefaultRunner {
             if !commands_only {
                 let spec = AgentSpec {
                     role: task.role,
-                    info: AgentInfo { role: task.role, depth: 1, writes: true, mcp: Vec::new(), skills: None },
+                    info: AgentInfo { role: task.role, depth: 1, writes: true, mcp: Vec::new() },
                     session: t.session().clone(),
                     agent: None,
                     write_set: Some(Arc::new(WriteSet { entries: task.task.write_set.clone() })),

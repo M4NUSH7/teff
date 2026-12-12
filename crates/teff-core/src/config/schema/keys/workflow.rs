@@ -19,7 +19,9 @@ pub fn rows() -> Vec<Key> {
 }
 
 fn roles() -> Vec<Key> {
-    let mut rows = Vec::new();
+    let mut rows = vec![
+        Key::workflow("workflow.profile", ValueKind::Choice(&["economy", "balanced", "quality"]), "Which roles use the lead model and which the worker model; never a model name").d_text("balanced"),
+    ];
     for (path, doc) in [
         ("workflow.roles.orchestrator", "Models of the orchestrator, first to last"),
         ("workflow.roles.implementor", "Models of the implementor"),

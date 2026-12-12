@@ -71,7 +71,7 @@ impl Env {
 
     fn search(&self) -> Arc<dyn Tool> {
         let provider = BuiltinTools::new(self.home.clone(), self.home.join("no-such-rtk"), Vec::new());
-        let agent = AgentInfo { role: Role::Orchestrator, depth: 0, writes: true, mcp: Vec::new(), skills: None };
+        let agent = AgentInfo { role: Role::Orchestrator, depth: 0, writes: true, mcp: Vec::new() };
         provider.tools(&agent).into_iter().find(|t| t.def().name == "search").expect("a search tool")
     }
 

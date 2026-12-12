@@ -381,7 +381,6 @@ fn info(role: Role) -> AgentInfo {
         depth: 1,
         writes: true,
         mcp: Vec::new(),
-        skills: None,
     }
 }
 

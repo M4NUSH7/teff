@@ -195,6 +195,7 @@ impl Messages {
                     Effort::Low => 2048,
                     Effort::Medium => 8192,
                     Effort::High => 24576,
+                    Effort::None => unimplemented!("46-04a: messages budget for none"),
                 };
                 let budget = wanted.min(max_tokens.saturating_sub(MIN_ANSWER));
                 let thinking = (budget >= MIN_BUDGET)

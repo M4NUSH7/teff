@@ -624,13 +624,14 @@ impl Inner {
 /// The session's turns with a prompt and no summary, in order.
 /// `span` cut before the first prompt of a turn above `ended`; its facts and mark follow the kept prompts.
 fn ended_part(mut span: ScribeSpan, ended: u32) -> ScribeSpan {
-    let top = span.prompts.iter().map(|p| p.turn).max().unwrap_or(0);
-    if top <= ended {
+    // no turn end seen in this process (a resumed session): the span is left whole
+    if ended == 0 {
         return span;
     }
-    // turns run one at a time, so all below the highest pending one have ended, seen here or not
-    let upto = ended.max(top - 1);
-    let keep = span.prompts.iter().take_while(|p| p.turn <= upto).count();
+    let keep = span.prompts.iter().take_while(|p| p.turn <= ended).count();
+    if keep == span.prompts.len() {
+        return span;
+    }
     span.prompts.truncate(keep);
     span.turns = span.prompts.iter().map(|p| p.turn).collect();
     span.turns.dedup();

@@ -33,13 +33,12 @@ impl MemoryStore {
         let found = self.db().write(move |tx| {
             let hit = tx
                 .query_row(
-                    "SELECT id, trust, why, type FROM memories WHERE norm_sha = ?1 AND deleted_at IS NULL
+                    "SELECT id, trust, why FROM memories WHERE norm_sha = ?1 AND deleted_at IS NULL
                      ORDER BY created_at, id LIMIT 1",
                     [&sha],
                     |r| {
                         let trust: String = r.get(1)?;
-                        let trust = Trust::parse(&trust).unwrap_or_default();
-                        Ok((r.get::<_, String>(0)?, trust, r.get::<_, Option<String>>(2)?, r.get::<_, String>(3)?))
+                        Ok((r.get::<_, String>(0)?, Trust::parse(&trust).unwrap_or_default(), r.get::<_, Option<String>>(2)?))
                     },
                 )
                 .optional()?;
@@ -48,10 +47,10 @@ impl MemoryStore {
                 None => Ok(Err(insert_in(tx, &prepared)?)),
             }
         })?;
-        let (existing, trust, why, kind) = match found {
+        let (existing, trust, why) = match found {
             Ok(hit) => hit,
             Err(m) => {
-                self.remember_written(&m.id, m.kind.as_str());
+                self.remember_written(&m.id);
                 return Ok(InsertOutcome::Created(m.id));
             }
         };
@@ -71,7 +70,7 @@ impl MemoryStore {
             })?;
         }
         if upgraded {
-            self.remember_written(&existing, &kind);
+            self.remember_written(&existing);
         }
         Ok(InsertOutcome::Duplicate { existing, upgraded })
     }
@@ -81,13 +80,7 @@ impl MemoryStore {
         self.last_written.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
-    /// Drains the `(id, kind)` of every entry written since the last call, oldest first.
-    pub fn take_written(&self) -> Vec<(String, String)> {
-        std::mem::take(&mut *self.written.lock().unwrap_or_else(|p| p.into_inner()))
-    }
-
-    fn remember_written(&self, id: &str, kind: &str) {
+    fn remember_written(&self, id: &str) {
         *self.last_written.lock().unwrap_or_else(|p| p.into_inner()) = Some(id.to_string());
-        self.queue_written(id, kind);
     }
 }
