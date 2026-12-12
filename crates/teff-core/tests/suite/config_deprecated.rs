@@ -51,7 +51,7 @@ fn removed_keys_have_no_rule_no_default_line_and_no_leaf() {
     let (s, sources) = env.load();
     let keys: Vec<String> = leaves(&s, &sources).into_iter().map(|l| l.key).collect();
     for key in removed() {
-        assert!(!keys.iter().any(|k| *k == key), "{key} is still a leaf");
+        assert!(!keys.contains(&key), "{key} is still a leaf");
     }
     assert!(keys.iter().any(|k| k == "judge.mode"));
     assert!(keys.iter().any(|k| k == "plan.judge_wait_ms"));

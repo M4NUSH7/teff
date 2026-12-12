@@ -38,7 +38,8 @@ fn setup_loads_an_old_config_with_a_local_table() {
     assert!(!stdout(&out).to_lowercase().contains("laya"), "{}", stdout(&out));
     let config = fs::read_to_string(sb.home.path().join("config.toml")).unwrap();
     assert!(!config.to_lowercase().contains("laya"), "{config}");
-    assert!(config.contains("[judge]") && !config.contains("[local]"), "{config}");
+    let tables: toml::Table = config.parse().unwrap();
+    assert!(tables.contains_key("judge") && !tables.contains_key("local"), "{config}");
 }
 
 #[test]
