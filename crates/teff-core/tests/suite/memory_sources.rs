@@ -102,10 +102,9 @@ fn standard_preset_indexes_the_configured_adr_folder() {
     );
     let index = RecallIndex::new(db, settings.config.memory.recall.weights);
     sources::reindex_all(&index, root.path(), &settings, true).unwrap();
-    assert_eq!(
-        find(&index, "rationale"),
-        ["md:architecture/decisions/0019-search.md", "adr:0019"]
-    );
+    let found = find(&index, "rationale");
+    assert!(found.contains(&"md:architecture/decisions/0019-search.md#copper-rationale".to_string()), "{found:?}");
+    assert!(found.contains(&"adr:0019".to_string()), "{found:?}");
 }
 
 #[test]
@@ -133,14 +132,17 @@ fn markdown_globs_index_descriptions_headings_dates_and_superseded_links() {
     let index = RecallIndex::new(db.clone(), settings.config.memory.recall.weights);
     let report = sources::reindex_all(&index, root.path(), &settings, true).unwrap();
     assert!(report.lines.contains(&"markdown: 3 rows".into()));
-    assert_eq!(find(&index, "Copper"), ["md:docs/decisions/0019-index.md", "adr:0019"]);
-    assert_eq!(find(&index, "ledger"), ["md:records/entry.md"]);
+    let copper = find(&index, "Copper");
+    assert!(copper.contains(&"md:docs/decisions/0019-index.md#other-heading".to_string()), "{copper:?}");
+    assert!(copper.contains(&"adr:0019".to_string()), "{copper:?}");
+    assert_eq!(find(&index, "ledger"), ["md:records/entry.md#handoff-ledger"]);
     assert!(!find(&index, "Hidden").contains(&"md:private/hidden.md".to_string()));
     db.flush().unwrap();
     let (line, at, meta, end): (String, i64, String, Option<i64>) = db.read(|c| {
-        Ok(c.query_row("SELECT line, at, keys_meta, valid_to FROM recall_rows WHERE id = 'md:docs/decisions/0019-index.md'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?)
+        Ok(c.query_row("SELECT line, at, keys_meta, valid_to FROM recall_rows WHERE id = 'md:docs/decisions/0019-index.md#other-heading'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?)
     }).unwrap();
-    assert_eq!(line, "Copper recall index");
+    assert_eq!(line, "Other heading");
+    assert!(meta.contains("fm.description:Copper_recall_index"));
     let modified = std::fs::metadata(root.path().join("docs/decisions/0019-index.md"))
         .unwrap()
         .modified()
@@ -247,7 +249,7 @@ fn markdown_incremental_updates_removed_files_and_full_rebuilds_every_store() {
         "---\ndescription: Silver guide\n---\n# New heading\nnew body\n",
     );
     sources::reindex_all(&index, root.path(), &settings, false).unwrap();
-    assert_eq!(find(&index, "Silver"), ["md:docs/notes.md"]);
+    assert_eq!(find(&index, "Silver"), ["md:docs/notes.md#new-heading"]);
     std::fs::remove_file(root.path().join("docs/notes.md")).unwrap();
     sources::reindex_all(&index, root.path(), &settings, false).unwrap();
     assert!(find(&index, "Silver").is_empty());
@@ -348,7 +350,7 @@ fn empty_repo_and_non_git_roots_are_safe_sources() {
     let plain = tempfile::tempdir().unwrap();
     write(plain.path(), "TEFF.md", "# Plain handbook\n");
     sources::reindex_all(&index, plain.path(), &settings, true).unwrap();
-    assert_eq!(find(&index, "handbook"), ["md:TEFF.md"]);
+    assert_eq!(find(&index, "handbook"), ["md:TEFF.md#plain-handbook"]);
 }
 
 #[test]
@@ -363,6 +365,6 @@ fn a_markdown_file_that_cannot_be_read_is_skipped_and_named_while_the_rest_is_in
         let skipped: Vec<_> = report.lines.iter().filter(|l| l.starts_with("markdown: skipped")).collect();
         assert_eq!(skipped.len(), 1, "full {full}: {:?}", report.lines);
         assert!(skipped[0].contains("records/notes.md"), "{skipped:?}");
-        assert_eq!(find(&index, "ledger"), ["md:records/good.md"], "full {full}");
+        assert_eq!(find(&index, "ledger"), ["md:records/good.md#copper-ledger"], "full {full}");
     }
 }

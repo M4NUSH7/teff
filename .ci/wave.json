@@ -1,0 +1,15 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff-core --all-targets",
+    "cargo clippy -p teff-core --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo accept -p teff-core --test 47_11_typed_lookups",
+    "cargo accept -p teff-core --test 47_02a_recall_query",
+    "cargo accept -p teff-core --test suite -- memory_sources::"
+  ],
+  "shards": 4,
+  "windows": false
+}
