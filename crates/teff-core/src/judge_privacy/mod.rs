@@ -245,7 +245,16 @@ impl Hook for ConsentGate {
 
 pub fn install(b: &mut EngineBuilder, p: &Prepared, ask: &Arc<Asker>, sink: &Arc<DecisionSink>) {
     let judge = &p.settings.config.judge;
-    let valid = match RegexRedactor::new(&judge.redact, &p.project.root, vec![]) {
+    let redactor = RegexRedactor::new(&judge.redact, &p.project.root, vec![]);
+    let gate = Arc::new(ConsentGate {
+        home: p.home.clone(),
+        project: p.project.clone(),
+        launch: p.launch.clone(),
+        ask: ask.clone(),
+        valid: redactor.is_ok(),
+        consent: Arc::new(ConsentFlags::new(judge.consent)),
+    });
+    match redactor {
         Ok(redactor) => {
             let redactor = Arc::new(redactor);
             ask.set_redactor(redactor.clone());
@@ -257,9 +266,8 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared, ask: &Arc<Asker>, sink: &Arc
                 remote.route_warnings(ask);
                 ask.set_remote(Arc::new(remote));
             }
-            crate::judge_source::install(b, p, ask, sink);
+            crate::judge_source::install(b, p, ask, sink, gate.checker());
             crate::judge_cascade::install(b, p, ask);
-            true
         }
         Err(errors) => {
             let error = &errors[0];
@@ -269,17 +277,8 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared, ask: &Arc<Asker>, sink: &Arc
                 error.message
             ));
             ask.set_mode(invalid_pattern_mode(judge.mode));
-            false
         }
-    };
-    let gate = Arc::new(ConsentGate {
-        home: p.home.clone(),
-        project: p.project.clone(),
-        launch: p.launch.clone(),
-        ask: ask.clone(),
-        valid,
-        consent: Arc::new(ConsentFlags::new(judge.consent)),
-    });
+    }
     b.hook(gate.clone());
     b.put(gate);
 }
