@@ -149,7 +149,13 @@ fn parse_since(text: &str) -> Result<i64, String> {
     let parts: Vec<&str> = text.split('-').collect();
     let [y, m, d] = parts.as_slice() else { return Err(bad()) };
     let (Ok(y), Ok(m), Ok(d)) = (y.parse::<i64>(), m.parse::<i64>(), d.parse::<i64>()) else { return Err(bad()) };
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let month_days = match m {
+        2 => 28 + i64::from(leap),
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if !(1..=12).contains(&m) || !(1..=month_days).contains(&d) {
         return Err(bad());
     }
     Ok(days_from_civil(y, m, d) * 86_400_000)
@@ -192,6 +198,7 @@ fn ask_in(request: AskRequest, json: bool) -> Result<String, String> {
     let config = &prepared.settings.config;
     let root = prepared.project.root.clone();
     let index = Arc::new(RecallIndex::new(db.clone(), config.memory.recall.weights).with_floor(config.memory.recall.floor));
+    index.reindex(false).map_err(|e| e.to_string())?;
     let sot = Arc::new(SotState::load(root.clone(), Some(db.clone())));
     let asker = cli_asker(&prepared, db.clone());
     let pipeline = DefaultPipeline::new(
@@ -337,11 +344,11 @@ fn eval_run(seed: u64, size: Option<usize>, set: Option<PathBuf>) -> Result<Eval
     Ok(EvalRun { ctx, _scratch: Some(scratch) })
 }
 
-/// `eval-tier`: t0 and t1 stay with the earlier runner; t2, t3 and ta run `eval_tiers`; any other word is exit 2.
+/// `eval-tier`: t0 stays with the earlier runner; t1, t2, t3 and ta run `eval_tiers`; any other word is exit 2.
 pub fn eval_tier(args: EvalTierArgs) -> ExitCode {
     let word = args.tier.clone();
     let tier = match word.as_str() {
-        "t0" | "t1" => {
+        "t0" => {
             return super::memory_tier::run(super::memory_tier::TierArgs {
                 tier: args.tier,
                 set: args.set,
@@ -349,6 +356,7 @@ pub fn eval_tier(args: EvalTierArgs) -> ExitCode {
                 against: args.against,
             });
         }
+        "t1" => Tier::T1,
         "t2" => Tier::T2,
         "t3" => Tier::T3,
         "ta" => Tier::Ta,

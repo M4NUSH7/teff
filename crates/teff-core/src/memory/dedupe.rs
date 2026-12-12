@@ -88,6 +88,6 @@ impl MemoryStore {
 
     fn remember_written(&self, id: &str, kind: &str) {
         *self.last_written.lock().unwrap_or_else(|p| p.into_inner()) = Some(id.to_string());
-        self.written.lock().unwrap_or_else(|p| p.into_inner()).push((id.to_string(), kind.to_string()));
+        self.queue_written(id, kind);
     }
 }

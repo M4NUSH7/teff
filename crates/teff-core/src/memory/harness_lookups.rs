@@ -106,14 +106,21 @@ impl PathTouch {
         let new: Vec<String> = {
             let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
             let known = seen.entry(session.0.clone()).or_default();
-            paths.iter().filter(|p| known.insert((*p).clone())).cloned().collect()
+            let mut once = HashSet::new();
+            paths.iter().filter(|p| !known.contains(*p) && once.insert(p.as_str())).cloned().collect()
         };
         if new.is_empty() {
             return none;
         }
         let days = self.settings.config.memory.failures.days;
-        let mut hits = decisions(&self.db, &new).unwrap_or_default();
-        hits.extend(failure_hits(&self.db, &new, days).unwrap_or_default());
+        let (decided, failed) = (decisions(&self.db, &new), failure_hits(&self.db, &new, days));
+        // A failed lookup leaves the paths unmarked, so the next touch retries.
+        if decided.is_ok() && failed.is_ok() {
+            let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+            seen.entry(session.0.clone()).or_default().extend(new.iter().cloned());
+        }
+        let mut hits = decided.unwrap_or_default();
+        hits.extend(failed.unwrap_or_default());
         let Some(first) = hits.first() else { return none };
         let mut line: String = format!("memory: {} {}", first.id, first.line).chars().take(LINE_CHARS).collect();
         if hits.len() > 1 {
@@ -154,7 +161,11 @@ impl<M: MemorySource> MemorySource for PlanMemory<M> {
 
     fn failures(&self, paths: &[String]) -> Vec<String> {
         let mut lines = self.delegate.failures(paths);
-        lines.extend(plan_notes(&self.db, paths));
+        for note in plan_notes(&self.db, paths) {
+            if !lines.contains(&note) {
+                lines.push(note);
+            }
+        }
         lines
     }
 }

@@ -9,10 +9,10 @@ use teff_gate::ask::{Asker, Use};
 use teff_gate::card::{CardBuilder, Counter};
 use teff_gate::protocol::{Decoded, Kind, Question};
 
-use super::ask::{AskPipeline, AskRequest};
+use super::ask::{AskAnswer, AskPipeline, AskRequest};
 use super::keywords::{has_short_word, keywords_with};
 use super::recall::RecallIndex;
-use super::store::MemoryStore;
+use super::store::{MemoryStore, VerifyState};
 use super::verify::{PROMPT_GIT_CHECKS, Verifier};
 use crate::config::RecallWeights;
 use crate::context::{DynamicSection, TurnInfo, TurnPart};
@@ -94,12 +94,38 @@ impl Retrieval {
             return None;
         }
         let (request, budget) = (AskRequest { question: prompt.to_string(), ..AskRequest::default() }, self.budget);
-        let answer = tokio::task::spawn_blocking(move || pipeline.ask(&request, budget)).await.ok()?.ok()?;
-        if answer.packet.no_record || crate::tokens::count(&answer.text) > self.budget {
-            return None;
-        }
-        Some(answer.text)
+        let verifier = self.verifier.clone();
+        let text = tokio::task::spawn_blocking(move || pipeline.ask(&request, budget).ok().and_then(|a| verified(&verifier, a, budget)))
+            .await
+            .ok()??;
+        (crate::tokens::count(&text) <= self.budget).then_some(text)
     }
+}
+
+// [SOT:mem:verify] A stale memory, or one that cannot be checked, is never injected (D5).
+fn verified(verifier: &Verifier, mut answer: AskAnswer, budget: usize) -> Option<String> {
+    if answer.packet.no_record {
+        return None;
+    }
+    verifier.begin_prompt();
+    let store = MemoryStore::new(verifier.db.clone());
+    let before = answer.packet.items.len();
+    answer.packet.items.retain(|item| holds(verifier, &store, &item.id));
+    if answer.packet.items.len() == before {
+        return Some(answer.text);
+    }
+    if answer.packet.items.is_empty() {
+        return None;
+    }
+    answer.packet.coverage.passed = answer.packet.items.len();
+    let exhaustive = answer.text.lines().next().is_some_and(|line| line.contains(", exhaustive"));
+    Some(answer.packet.render_marked(budget, exhaustive))
+}
+
+/// Whether the record `id` may be injected: a record that is no stored memory carries no citations to check.
+fn holds(verifier: &Verifier, store: &MemoryStore, id: &str) -> bool {
+    let Some(key) = id.strip_prefix("mem:") else { return true };
+    matches!(store.get(key), Ok(None)) || verifier.check_id(id).is_ok_and(|state| state != VerifyState::Stale)
 }
 
 /// True when the prompt has a keyword the index can match; the first call also indexes older rows.

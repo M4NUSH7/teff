@@ -654,7 +654,14 @@ impl MemoryStore {
 
     pub fn insert(&self, n: &NewMemory) -> Result<Memory> {
         let n = self.prepared(n)?;
-        Ok(self.db.write(move |tx| insert_in(tx, &n))?)
+        let made = self.db.write(move |tx| insert_in(tx, &n))?;
+        self.queue_written(&made.id, made.kind.as_str());
+        Ok(made)
+    }
+
+    /// Queues one written entry for `take_written`.
+    pub(super) fn queue_written(&self, id: &str, kind: &str) {
+        self.written.lock().unwrap_or_else(PoisonError::into_inner).push((id.to_string(), kind.to_string()));
     }
 
     /// Fills `norm_sha` of every live row that lacks it; the count of rows filled.
