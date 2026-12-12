@@ -1,6 +1,7 @@
 //! A project's `teff.db`: one writer thread fed by a channel, readers on their own connections.
 
 use std::collections::HashSet;
+use std::io::ErrorKind;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
@@ -37,10 +38,15 @@ impl Db {
             std::fs::create_dir_all(parent).map_err(io("create", parent))?;
         }
         let mut conn = connect(path)?;
+        let backup = backup_before_upgrade(&conn, path);
         migrations::project().to_latest(&mut conn)?;
         let wal = wal_path(path);
 
         let sink: Arc<Mutex<ErrorSink>> = Arc::new(Mutex::new(default_sink()));
+        // A failed copy never stops the open.
+        if let Err(e) = backup {
+            lock(&sink)(e);
+        }
         let (jobs, rx) = mpsc::channel::<Job>();
         let writer = std::thread::Builder::new()
             .name(WRITER_THREAD.into())
@@ -141,6 +147,28 @@ pub(crate) fn connect(path: &Path) -> Result<Connection> {
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "journal_size_limit", WAL_SIZE_LIMIT as i64)?;
     Ok(conn)
+}
+
+/// [SOT:store:rename-batch] Copies a database that holds data to `<file>.bak`, replacing an older one, when a migration is pending.
+fn backup_before_upgrade(conn: &Connection, path: &Path) -> Result<()> {
+    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version == 0 || migrations::project().pending_migrations(conn)? <= 0 {
+        return Ok(());
+    }
+    let mut name = path.as_os_str().to_owned();
+    name.push(".bak");
+    let bak = PathBuf::from(name);
+    // `VACUUM INTO` refuses an existing file.
+    match std::fs::remove_file(&bak) {
+        Err(e) if e.kind() != ErrorKind::NotFound => return Err(io("replace", bak)(e)),
+        _ => {}
+    }
+    if let Err(e) = conn.execute("VACUUM INTO ?1", [bak.to_string_lossy()]) {
+        // A half-written copy must not pass for a good one.
+        let _ = std::fs::remove_file(&bak);
+        return Err(io("back up to", bak)(std::io::Error::other(e)));
+    }
+    Ok(())
 }
 
 fn wal_path(db: &Path) -> PathBuf {

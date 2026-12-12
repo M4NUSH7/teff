@@ -15,7 +15,7 @@ use super::layers::Span;
 use super::merge::{Directives, Parsed, normalise_path, parse_error, strip_unknown};
 use super::profile::Profile;
 use super::schema::Registry;
-use super::{ConfigError, Result, removed, to_json};
+use super::{ConfigError, Result, removed, renamed, to_json};
 
 /// Arrays that concatenate global then project instead of replacing.
 pub(crate) const CONCAT: [&str; 1] = ["stage"];
@@ -875,6 +875,7 @@ pub(crate) fn parse_toml(path: &Path, text: &str, registry: &Registry) -> Result
     if removed::ENFORCED {
         removed::check(&path, text, removed::ENFORCED)?;
     }
+    renamed::check(&path, text)?;
     let spans = collect_spans(&doc, text);
     let table: toml::Table = toml::from_str(text).map_err(|e| toml_error(e.span(), e.message()))?;
     let mut value = serde_json::to_value(&table).map_err(|e| ConfigError::Invalid {

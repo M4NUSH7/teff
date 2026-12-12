@@ -270,7 +270,7 @@ pub fn insert_usage(c: &Connection, u: &Usage) -> Result<()> {
     c.execute(
         "INSERT INTO usage_log (id, session_id, turn, provider, model_requested, model_served,
            input, output, cache_read, cache_write, reasoning, cost_usd, latency_ms, created_at,
-           cache_miss, agent_type, outcome, error_kind, retries, ttft_ms, fallback, cost_uncached_usd,
+           cache_miss, role, outcome, error_kind, retries, ttft_ms, fallback, cost_uncached_usd,
            response_id, cache_write_known)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19,
            ?20, ?21, ?22, ?23, ?24)",
@@ -310,7 +310,7 @@ pub fn usage(c: &Connection, session_id: &str) -> Result<Vec<Usage>> {
         c,
         "SELECT id, session_id, turn, provider, model_requested, model_served, input, output,
            cache_read, cache_write, reasoning, cost_usd, latency_ms, created_at, cache_miss,
-           agent_type, outcome, error_kind, retries, ttft_ms, fallback, cost_uncached_usd,
+           role, outcome, error_kind, retries, ttft_ms, fallback, cost_uncached_usd,
            response_id, cache_write_known
          FROM usage_log WHERE session_id = ?1 ORDER BY turn, created_at, id",
         session_id,
@@ -412,7 +412,7 @@ pub struct Decision {
 
 pub fn insert_decision(c: &Connection, d: &Decision) -> Result<()> {
     c.execute(
-        "INSERT INTO decisions (id, session_id, turn, input, understanding, created_at, updated_at)
+        "INSERT INTO prompts (id, session_id, turn, input, understanding, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             d.id,
@@ -432,7 +432,7 @@ pub fn decisions(c: &Connection, session_id: &str) -> Result<Vec<Decision>> {
     query(
         c,
         "SELECT id, session_id, turn, input, understanding, created_at, updated_at
-         FROM decisions WHERE session_id = ?1 ORDER BY turn, created_at, id",
+         FROM prompts WHERE session_id = ?1 ORDER BY turn, created_at, id",
         session_id,
         |r| {
             Ok(Decision {

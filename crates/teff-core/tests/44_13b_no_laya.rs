@@ -43,8 +43,8 @@ fn offences(root: &Path, paths: &[PathBuf]) -> (usize, Vec<String>) {
     let (mut scanned, mut hits) = (0, Vec::new());
     for path in paths {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        // Every frozen test file of phase 44 is exempt: some of them name the words they ban.
-        if name.starts_with("44_") && name.ends_with(".rs") {
+        // Every frozen test file of phases 44 and 49 is exempt: some of them name the words they ban.
+        if (name.starts_with("44_") || name.starts_with("49_")) && name.ends_with(".rs") {
             continue;
         }
         let shown = path.strip_prefix(root).unwrap().display().to_string().replace('\\', "/");
