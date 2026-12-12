@@ -856,41 +856,6 @@ why = "Raise it to see older failures; lower it to hide failures that no longer 
 example = 'memory.failures.days = 14'
 
 [[key]]
-path = "memory.mode"
-tier = "advanced"
-help = "Whether the model can look up and save project memory itself"
-why = "Set it to off to remove the memory tool, or on_request to keep the tool and skip the automatic lookups when a file is read."
-example = 'memory.mode = "off"'
-
-[[key]]
-path = "memory.sieve.pass_at"
-tier = "file"
-help = "How likely a record must be relevant before a memory question keeps it"
-why = "Lower it if real answers are missed; raise it if too many unrelated records come back."
-example = 'memory.sieve.pass_at = 0.2'
-
-[[key]]
-path = "memory.sieve.shape"
-tier = "advanced"
-help = "Where a memory question puts the record text it asks about"
-why = "Switch to input if your judge ignores the separate record field."
-example = 'memory.sieve.shape = "input"'
-
-[[key]]
-path = "memory.exhaustive_max_cards"
-tier = "file"
-help = "Project memories up to this size are read whole when you ask a question"
-why = "Raise it for a bigger store that should still be read in full; 0 reads whole only when asked."
-example = 'memory.exhaustive_max_cards = 5000'
-
-[[key]]
-path = "memory.compile.at_checkpoint"
-tier = "advanced"
-help = "Write notes from the work done when a checkpoint is made"
-why = "Turn it off if notes should only be written when the session ends."
-example = 'memory.compile.at_checkpoint = false'
-
-[[key]]
 path = "workflow.roles.orchestrator"
 tier = "advanced"
 help = "Models for the agent that coordinates the work"

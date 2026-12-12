@@ -423,7 +423,7 @@ impl Manager {
         };
         let child = Arc::new(io.child(id.clone(), cancel_rx));
 
-        let info = AgentInfo { role, depth: 1, writes, mcp: entry.access.mcp.clone() };
+        let info = AgentInfo { role, depth: 1, writes, mcp: entry.access.mcp.clone(), skills: None };
         let tools = tools_of(&shared, &info, &entry, access.as_deref());
         let tool_names: Vec<String> = tools.iter().map(|t| t.def().name.clone()).collect();
         let style = parent_style(&shared, &parent);
