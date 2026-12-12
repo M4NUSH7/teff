@@ -261,7 +261,7 @@ impl Manager {
         Arc::new_cyclic(|me| Manager {
             me: me.clone(),
             sem: Arc::new(Semaphore::new(max.max(1))),
-            leases: Arc::new(Leases::new()),
+            leases: Arc::new(Leases::single_writer()),
             state: Mutex::new(State::default()),
             shared: Mutex::new(None),
             io: Mutex::new(None),
@@ -335,6 +335,13 @@ impl Manager {
         Some(SpawnCx { shared, io, parent: cx.session.clone(), tool_call_id: Some(cx.call.0.clone()), read_root: None })
     }
 
+    /// The spawn context of a session by id, as `cx_of_tool` builds it with no tool call; `None` before the engine has bound the manager.
+    pub fn cx_of_session(&self, session: &SessionId) -> Option<SpawnCx> {
+        let shared = self.shared.lock().unwrap_or_else(|p| p.into_inner()).as_ref()?.upgrade()?;
+        let io = self.io.lock().unwrap_or_else(|p| p.into_inner()).clone()?;
+        Some(SpawnCx { shared, io, parent: session.clone(), tool_call_id: None, read_root: None })
+    }
+
     // -------------------------------------------------------------------------------
     // Spawning
 
@@ -369,6 +376,13 @@ impl Manager {
         let SpawnCx { shared, io, parent, tool_call_id, read_root } = cx;
         if self.lock().stopping {
             return refused(AgentId(format!("{}-0", req.role.label())), "the engine is shutting down");
+        }
+        // An agent's own session never starts another agent.
+        if self.is_agent_session(&parent) {
+            return refused(
+                AgentId(format!("{}-0", req.agent.as_deref().unwrap_or(req.role.label()))),
+                "agents run at depth 1: an agent never starts another agent; return your findings to the lead instead",
+            );
         }
         // The entry is resolved once here, clamped to its base ceiling, and kept with the run.
         let (kind, entry, def) = match entry_for(&shared, &req) {

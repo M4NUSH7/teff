@@ -257,6 +257,7 @@ fn project(kernel: bool) -> (tempfile::TempDir, teff_core::session::Prepared) {
     std::fs::create_dir(&root).unwrap();
     let mut prepared = prepare_in(TeffHome::at(temp.path().join("home")), &root).unwrap();
     prepared.settings.workflow.kernel.enabled = kernel;
+    prepared.settings.workflow.kernel.escalate = "off".into();
     (temp, prepared)
 }
 

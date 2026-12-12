@@ -74,9 +74,15 @@ pub fn state(library: &Library, project: &ProjectRef) -> Result<TrustState> {
 
 /// Pins the current hash for the project and returns it.
 pub fn approve(library: &Library, project: &ProjectRef) -> Result<String> {
-    let Some(hash) = hash(&project.root) else {
+    approve_files(library, project, &read(&project.root).unwrap_or_default())
+}
+
+/// Pins the hash of `files`, the bytes the user was shown, not of what is on disk now.
+pub(super) fn approve_files(library: &Library, project: &ProjectRef, files: &Files) -> Result<String> {
+    if files.is_empty() {
         return Err(ConfigError::Invalid { path: project_dir(&project.root), message: "no agent file to approve".into() });
-    };
+    }
+    let hash = digest(files);
     library.touch(project)?;
     library.pin(&project.id, AGENT_PIN, &hash)?;
     Ok(hash)

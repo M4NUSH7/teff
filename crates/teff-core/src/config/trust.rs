@@ -10,7 +10,12 @@ use sha2::{Digest, Sha256};
 use teff_store::{Library, ProjectRef};
 
 use super::Result;
-use super::schema::Registry;
+use super::layers::{looser, registry_find};
+use super::merge::{flatten, get_path};
+use super::rules::ValueKind;
+use super::schema::{Registry, Strict};
+use super::workflow::collect_spans;
+use super::workflow_file::{self, FileOrigin, WorkflowFile};
 
 /// The pin's file name in the library.
 pub const TRUST_PIN: &str = "project-trust";
@@ -76,6 +81,70 @@ pub(crate) fn filter_registry(value: &mut Value, registry: &Registry, prefix: &s
         };
         let segs: Vec<&str> = rel.split('.').collect();
         super::merge::remove_pattern(value, &segs);
+    }
+}
+
+// [SOT:workflow:weaken] Drops from unapproved project workflow files what is looser than the value below, one warning each.
+pub(crate) fn filter_weakening(
+    files: &mut [WorkflowFile],
+    global: Option<&Value>,
+    builtin: (&Value, &Value),
+    registry: &Registry,
+    warnings: &mut Vec<String>,
+) {
+    for i in 0..files.len() {
+        if files[i].origin != FileOrigin::Project {
+            continue;
+        }
+        let lower = workflow_file::merged(&files[..i]);
+        let file = &mut files[i];
+        let text = std::fs::read_to_string(&file.path).unwrap_or_default();
+        let spans = toml_edit::Document::parse(text.as_str()).map(|doc| collect_spans(&doc, &text)).unwrap_or_default();
+        for (table, lower, base, prefix, span_prefix) in [
+            (&mut file.workflow, lower.workflow, builtin.1, "workflow.", ""),
+            (&mut file.config, lower.config, builtin.0, "", "config."),
+        ] {
+            let below = serde_json::to_value(lower).unwrap_or_default();
+            let under = |key: &str| [&below, base].into_iter().find_map(|v| get_path(v, key).filter(|v| !v.is_null()));
+            let own = serde_json::to_value(&*table).unwrap_or_default();
+            for (key, now) in flatten(&own, "") {
+                // A text key is not lockable; the same rows as a `[policy].lock` entry.
+                let def = registry_find(registry, &format!("{prefix}{key}")).filter(|d| {
+                    matches!(d.strict, Strict::Subset | Strict::Superset)
+                        || (d.strict != Strict::None && !matches!(d.kind.0, ValueKind::Text))
+                });
+                let Some(def) = def else { continue };
+                // An unset per-agent deviation key inherits the top-level one.
+                let top = key.strip_prefix("agents.").and_then(|r| r.split_once('.')).map(|(_, f)| f).filter(|f| f.starts_with("deviation."));
+                let locked = under(&key)
+                    .or_else(|| top.and_then(|t| global.and_then(|g| get_path(g, t)).or_else(|| under(t))))
+                    .cloned()
+                    .or_else(|| def.default.as_ref().and_then(|d| serde_json::to_value(d).ok()));
+                let Some(locked) = locked else { continue };
+                if matches!(looser(def.strict, &locked, &now), Ok(false)) {
+                    continue;
+                }
+                remove_leaf(table, &key);
+                let line = spans.get(&format!("{span_prefix}{key}")).map_or(1, |s| s.line);
+                warnings.push(format!(
+                    "{}:{line}: {key} = {now} would weaken a blocking rule; ignored until the project is trusted",
+                    file.path.display()
+                ));
+            }
+        }
+    }
+}
+
+/// Removes the dotted `key` and every table it leaves empty.
+fn remove_leaf(table: &mut toml::Table, key: &str) {
+    let Some((head, rest)) = key.split_once('.') else {
+        table.remove(key);
+        return;
+    };
+    let Some(toml::Value::Table(inner)) = table.get_mut(head) else { return };
+    remove_leaf(inner, rest);
+    if inner.is_empty() {
+        table.remove(head);
     }
 }
 

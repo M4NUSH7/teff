@@ -51,19 +51,19 @@ impl SearchTool {
         SearchTool {
             def: ToolDef {
                 name: "search".into(),
-                description: "Search file contents with a regex (Rust syntax). Respects \
-                              .gitignore. Hits are path:line: text, at most `max` (default \
-                              100, up to 500)."
+                description: "Search file contents with a regex in Rust syntax. Example: \
+                              {\"pattern\": \"fn main\", \"max\": 20}."
                     .into(),
                 schema: json!({
                     "type": "object",
                     "properties": {
                         "pattern": {"type": "string"},
                         "path": {"type": "string", "description": "Folder or file to search"},
-                        "glob": {"type": "string", "description": "File glob, relative to the project"},
+                        "glob": {"type": "string", "description": "File glob, relative to the project; the walk respects .gitignore"},
                         "literal": {"type": "boolean", "description": "Match the pattern as plain text"},
                         "ignore_case": {"type": "boolean"},
-                        "max": {"type": "integer", "minimum": 1, "maximum": 500}
+                        "max": {"type": "integer", "minimum": 1, "maximum": 500,
+                                "description": "Most hits, default 100, at most 500"}
                     },
                     "required": ["pattern"]
                 }),

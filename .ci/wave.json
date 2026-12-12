@@ -5,7 +5,7 @@
   ],
   "tests": [
     "cargo build -p teff-core --examples",
-    "cargo test -p teff-core --lib --test 46_02_settings_first_view --test 46_03a_settings_units --test 46_04b_stage_effort --test 46_05_escalation_ladder --test 46_06_model_change_at_checkpoint --no-fail-fast",
+    "cargo test -p teff-core --lib --test 42_02c_kernel_driver --test 46_02_settings_first_view --test 46_03a_settings_units --test 46_04b_stage_effort --test 46_05_escalation_ladder --test 46_06_model_change_at_checkpoint --test 46_09_w2_review_fixes --no-fail-fast",
     "cargo test -p teff-core --test suite --no-fail-fast"
   ],
   "shards": 4,

@@ -86,6 +86,11 @@ impl Shared {
         *self.mode.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    /// Stores the settings of a reload and returns the ones they replace.
+    pub(crate) fn swap_loaded(&self, settings: Arc<Settings>) -> Arc<Settings> {
+        std::mem::replace(&mut *self.loaded.lock().unwrap_or_else(|p| p.into_inner()), settings)
+    }
+
     pub(crate) fn store_mode(&self, mode: PermissionMode) {
         *self.mode.lock().unwrap_or_else(|p| p.into_inner()) = mode;
     }
@@ -681,6 +686,11 @@ impl<'s> CommandCx<'s> {
             .map(config::TeffHome::at)
             .ok_or_else(|| format!("no teff home above {}", self.shared.folder.display()))?;
         let project = &self.state.project;
+        // Read before the load, so an edit made during it is still seen at the next turn boundary.
+        let reload = self.shared.get::<crate::workflow::reload::ReloadState>().map(|state| {
+            let seen = crate::workflow::reload::fingerprint(state.home.root(), &state.project.root);
+            (state, seen)
+        });
         let (settings, _) =
             config::load_with_sources(&home, project, &self.state.library, &project.root)
                 .map_err(|e| e.to_string())?;
@@ -688,12 +698,12 @@ impl<'s> CommandCx<'s> {
             .map_err(|e| e.to_string())?;
         let warnings = settings.warnings.clone();
         let settings = Arc::new(settings);
-        let previous = {
-            let mut loaded = self.shared.loaded.lock().unwrap_or_else(|p| p.into_inner());
-            std::mem::replace(&mut *loaded, settings.clone())
-        };
+        let previous = self.shared.swap_loaded(settings.clone());
         let changed = changed_keys(&previous, &settings);
         self.shared.models.reload(settings);
+        if let Some((state, seen)) = reload {
+            *state.fingerprint.lock().unwrap_or_else(|p| p.into_inner()) = seen;
+        }
         Ok((warnings, changed))
     }
 
@@ -738,7 +748,7 @@ pub fn harness_note(h: &config::Harness) -> Option<String> {
 }
 
 /// The merged keys whose value differs between two loads.
-fn changed_keys(before: &Settings, after: &Settings) -> Vec<String> {
+pub(crate) fn changed_keys(before: &Settings, after: &Settings) -> Vec<String> {
     let none = config::Sources::default();
     let old: HashMap<String, serde_json::Value> =
         config::leaves(before, &none).into_iter().map(|l| (l.key, l.value)).collect();
@@ -1621,6 +1631,14 @@ async fn run_turn(
     prompt: String,
 ) -> SessionState {
     st.agent.context_mut().set_harness(shared.harness.clone());
+    if let Some(state) = shared.get::<crate::workflow::reload::ReloadState>()
+        && let Some(done) = crate::workflow::reload::at_boundary(&shared, &state)
+    {
+        io.emit(done.event()).await;
+        for message in done.warnings {
+            io.emit(Event::Error { message }).await;
+        }
+    }
     let number = io.turn();
     io.emit(Event::TurnStarted {
         turn: TurnId(number.to_string()),

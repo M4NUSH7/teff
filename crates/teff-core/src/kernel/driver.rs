@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
@@ -363,7 +364,12 @@ impl Run<'_, '_, '_> {
                 let tried = if reason == PauseReason::CheckFailed { self.climb(Failed::Check(&text)).await } else { None };
                 match tried {
                     None => Err(self.pause(reason, Some(text)).await),
-                    Some(Action::Pause(why)) => Err(self.pause(PauseReason::Failure, Some(why)).await),
+                    Some(Action::Pause(why)) => {
+                        // The answer gets every round again; saved here because `pause` reloads the row.
+                        self.st.check_round = 0;
+                        self.persist().await?;
+                        Err(self.pause(PauseReason::Failure, Some(why)).await)
+                    }
                     Some(_) => {
                         self.st.check_round = 0;
                         Ok(Some(text))
@@ -385,7 +391,11 @@ impl Run<'_, '_, '_> {
                 let tried = if reason == PauseReason::VerifyRounds { self.climb(Failed::Verify(&open)).await } else { None };
                 match tried {
                     None => Err(self.pause(reason, Some(findings_text(&open))).await),
-                    Some(Action::Pause(why)) => Err(self.pause(PauseReason::Failure, Some(why)).await),
+                    Some(Action::Pause(why)) => {
+                        self.st.verify_round = 0;
+                        self.persist().await?;
+                        Err(self.pause(PauseReason::Failure, Some(why)).await)
+                    }
                     Some(_) => {
                         self.st.verify_round = 0;
                         Ok(VerifyOutcome::Findings(open))
@@ -493,6 +503,26 @@ pub async fn at_checkpoint(t: &mut Turn<'_>) -> BoundaryOutcome {
     boundary::apply(BoundaryCx { agent, io, turn, at_checkpoint: true, model_changed: false }).await
 }
 
+/// The model gate's run for one turn; `Drop` ends it, so a dropped or panicking turn does too.
+struct GateRun(Option<Arc<ModelGate>>);
+
+impl GateRun {
+    fn begin(gate: Option<Arc<ModelGate>>) -> GateRun {
+        if let Some(gate) = &gate {
+            gate.begin_run();
+        }
+        GateRun(gate)
+    }
+}
+
+impl Drop for GateRun {
+    fn drop(&mut self) {
+        if let Some(gate) = &self.0 {
+            gate.end_run();
+        }
+    }
+}
+
 // [SOT:kernel:pipeline] The pipeline installed when `workflow.kernel.enabled` is true.
 pub struct KernelPipeline;
 
@@ -506,14 +536,8 @@ impl Pipeline for KernelPipeline {
                     && (st.milestones == 0 || st.milestone < st.milestones)
                     && (st.paused.is_some() || prompt == RESUME_PROMPT)
             });
-            let gate = t.get::<ModelGate>();
-            if let Some(gate) = &gate {
-                gate.begin_run();
-            }
+            let _run = GateRun::begin(t.get::<ModelGate>());
             drive(&RealStages, t, &prompt, open).await;
-            if let Some(gate) = &gate {
-                gate.end_run();
-            }
             Ok(())
         })
     }
