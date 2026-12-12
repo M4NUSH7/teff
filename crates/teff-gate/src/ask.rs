@@ -264,6 +264,12 @@ impl Asker {
     pub fn warn_once(&self, cause: &'static str) {
         self.warn(cause);
     }
+    /// Passes a notice's own text to the sink each time, with no once-per-cause set.
+    pub fn warn_text(&self, text: &str) {
+        if let Some(sink) = &self.sink {
+            sink.warning(text);
+        }
+    }
     pub fn has_remote(&self) -> bool {
         read(&self.remote).is_some()
     }
@@ -628,5 +634,30 @@ pub fn unknown(_n_options: usize) -> Answer {
         decoded: Decoded::Unknown,
         checkpoint: "none".into(),
         cached: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Recording(Mutex<Vec<String>>);
+
+    impl AnswerSink for Recording {
+        fn record(&self, _use_: Use, _card: &Card, _q: &Question, _a: &Answer) {}
+        fn warning(&self, cause: &str) {
+            self.0.lock().unwrap().push(cause.to_string());
+        }
+    }
+
+    #[test]
+    fn warn_text_reaches_the_sink_each_time() {
+        let sink = Arc::new(Recording::default());
+        let ask = Asker::new(Arc::new(|s| s.split_whitespace().count()), Some(sink.clone()));
+        ask.warn_text("a");
+        ask.warn_text("a");
+        ask.warn_text("b");
+        assert_eq!(*sink.0.lock().unwrap(), vec!["a", "a", "b"]);
     }
 }

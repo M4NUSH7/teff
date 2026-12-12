@@ -9,6 +9,7 @@ use teff_core::commands::{
 };
 use teff_core::config::{Settings, Target, TeffHome};
 use teff_core::engine::{CommandCx, EngineBuilder};
+use teff_core::gate::view::judge::{LaneState, source_rows};
 use teff_core::judge_source::{
     self, Chosen, Deps, DepsFn, Outcome, Resolution, SourceState, unix_now,
 };
@@ -390,6 +391,35 @@ impl DecisionSource {
         } else {
             "no source in use yet; k sets a key, p probes".to_string()
         };
+        let active = state.as_ref().map(|state| {
+            let panel_rows = source_rows(
+                &state.report(),
+                state.serving(),
+                &|source| settings.config.judge.consent_for(source),
+                &|_| (0, 0),
+            );
+            let chosen = panel_rows
+                .iter()
+                .find(|row| row.serving)
+                .or_else(|| panel_rows.iter().find(|row| row.state == LaneState::Ok));
+            let Some(chosen) = chosen else {
+                return "Active source: none (rules and fallbacks answer)".to_string();
+            };
+            let detail = match panel_rows.iter().find(|row| row.source != chosen.source) {
+                Some(row) => match &row.state {
+                    LaneState::Open { reason, .. } => format!("{} unavailable: {reason}", row.source.as_str()),
+                    LaneState::Probe => format!("{} probing", row.source.as_str()),
+                    LaneState::NotConfigured => format!("{} not configured", row.source.as_str()),
+                    LaneState::NoConsent => format!("{} no consent", row.source.as_str()),
+                    LaneState::Ok => format!("{} ok", row.source.as_str()),
+                },
+                None => "rules and fallbacks answer".to_string(),
+            };
+            format!("Active source: {} ({detail})", chosen.source.as_str())
+        });
+        if let Some(active) = active {
+            say(cx, &active);
+        }
         open_menu(
             cx,
             "providers-decisions",

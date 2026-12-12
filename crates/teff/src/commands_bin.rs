@@ -766,9 +766,10 @@ impl Provider {
                 let quiet = Deps { ui: &Mute, keychain: deps.keychain, env: deps.env };
                 let found = runtime.block_on(checked(ctx, &quiet, &target));
                 deps.ui.say(&check_text(&found, true));
-                if deps.keychain.active(&target) != stored_name {
+                let active = deps.keychain.active(&target);
+                if active != stored_name {
                     deps.ui.say(&format!(
-                        "Key {stored_name} is not checked: it is not the active key; next: press enter on it to switch, then c to check"
+                        "Key {stored_name} is not checked: the check above used the active key {active}; next: press enter on it to switch, then c to check"
                     ));
                 }
                 ask_consent(ctx, deps, &target);
@@ -1632,7 +1633,7 @@ key_env = \"OPENROUTER_API_KEY\"
         menu_of(&named, "provider-key");
         let out = lines(&s.menu("provider-key", "mine work", "enter", Some(other)).await);
         assert!(out.iter().any(|l| l.starts_with("Key work saved for mine")), "{out:?}");
-        let sentence = "Key work is not checked: it is not the active key; next: press enter on it to switch, then c to check";
+        let sentence = "Key work is not checked: the check above used the active key default; next: press enter on it to switch, then c to check";
         assert!(out.iter().any(|l| l == sentence), "{out:?}");
         assert_eq!(out.iter().filter(|l| l.starts_with("Check")).count(), 1, "the check ran once, on the active key: {out:?}");
         assert_eq!(s.keychain.active("mine"), DEFAULT_KEY);

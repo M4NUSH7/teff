@@ -1,0 +1,15 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings -D clippy::todo -D clippy::unimplemented"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo test -p teff-core --lib --test 44_04b_source_wiring --test 44_07a_status_rows --no-fail-fast",
+    "cargo test -p teff-core --test suite --no-fail-fast -- judge_source::",
+    "cargo test -p teff-gate --lib --no-fail-fast",
+    "cargo test -p teff --bins --no-fail-fast"
+  ],
+  "shards": 4,
+  "windows": false
+}
