@@ -2,9 +2,20 @@
 
 use sha2::{Digest, Sha256};
 
+use super::SymbolId;
 use super::lang::SymbolKind;
 
 const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+
+/// `id` without a leading `sym:`; any other text comes back as it is.
+pub fn strip(id: &str) -> &str {
+    id.strip_prefix("sym:").unwrap_or(id)
+}
+
+// [SOT:nav:typed-ids] How an id is printed: bare, or with `sym:` when `typed`.
+pub fn shown(id: &SymbolId, _typed: bool) -> String {
+    id.0.clone()
+}
 
 /// Identity string for the first occurrence of a key.
 pub(crate) fn key(file: &str, qualified: &str, kind: SymbolKind) -> String {

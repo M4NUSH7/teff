@@ -12,8 +12,10 @@ pub mod bundled;
 mod ceiling;
 pub mod files;
 pub mod layers;
+pub mod migrate;
 mod resolve;
 pub mod trust;
+pub mod trust_cmd;
 
 pub use access::{Access, Network};
 pub use ceiling::ceiling;

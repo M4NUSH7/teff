@@ -67,7 +67,7 @@ fn query_for(lang: Lang) -> &'static Query {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RawSymbol {
     pub name: String,
     pub qualified: String,
@@ -80,7 +80,7 @@ pub(crate) struct RawSymbol {
     pub exported: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RawCall {
     pub caller_idx: Option<usize>,
     pub name: String,
@@ -89,13 +89,13 @@ pub(crate) struct RawCall {
     pub byte: usize,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RawImport {
     pub source: String,
     pub names: Vec<(String, String)>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct FileFacts {
     pub symbols: Vec<RawSymbol>,
     pub calls: Vec<RawCall>,
@@ -189,6 +189,7 @@ impl StoredRefs {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Extracted {
     pub facts: FileFacts,
     pub error: Option<String>,
