@@ -24,8 +24,8 @@ impl WriteTool {
         WriteTool {
             def: ToolDef {
                 name: "write".into(),
-                description: "Write a whole file, creating folders as needed. Replaces an \
-                              existing file."
+                description: "Write a whole file, replacing it if it exists. Example: \
+                              {\"path\": \"notes.txt\", \"content\": \"hello\"}."
                     .into(),
                 schema: json!({
                     "type": "object",
