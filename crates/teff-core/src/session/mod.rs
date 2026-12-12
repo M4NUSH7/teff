@@ -138,8 +138,7 @@ pub fn open(p: Prepared, o: SessionOptions) -> Result<(FrontEnd, SessionHandle),
     let (index, index_note) = open_index_with(&db, &p.project, cfg.enabled, 0, std::env::home_dir().as_deref(), opts);
     b.index = index.clone();
     if let Some(i) = &index {
-        // ids print bare until the `index.typed_ids` setting exists.
-        i.set_typed_ids(false);
+        i.set_typed_ids(cfg.typed_ids);
         match crate::index::parse_cache::ParseCache::open(&p.home.library().join("parse-cache.db")) {
             Ok(cache) => i.set_parse_cache(Arc::new(cache)),
             Err(e) => log_index_error(&db, format!("parse cache unavailable: {e}")),
