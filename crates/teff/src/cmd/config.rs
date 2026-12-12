@@ -31,12 +31,19 @@ pub enum Sub {
         #[arg(long)]
         md: bool,
     },
+    /// Print the command table as Markdown (the generated block of docs/commands.md)
+    Commands {
+        /// Print Markdown (the only format)
+        #[arg(long)]
+        md: bool,
+    },
 }
 
 // W18 seam: `config schema` (20/03 fills).
 pub fn run(key: Option<&str>, value: Option<&str>, project: bool, origin: bool, sub: Option<Sub>) -> ExitCode {
     let result = match sub {
         Some(Sub::Schema { md }) => return super::config_schema::run(md),
+        Some(Sub::Commands { md }) => return super::config_commands::run(md),
         Some(Sub::Migrate { global, dry_run }) => migrate(global, dry_run),
         Some(Sub::Upgrade { global, dry_run }) => super::config_upgrade::run(global, dry_run),
         None => run_inner(key, value, project, origin),
