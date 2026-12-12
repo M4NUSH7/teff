@@ -13,6 +13,7 @@ use teff_store::{Db, new_id, now_ms};
 use tokio::sync::mpsc::Sender;
 
 use super::Outcome;
+use crate::judge_router::RequestLog;
 use crate::judge_transport::{Source, source_of};
 
 thread_local! {
@@ -51,6 +52,7 @@ struct WarningState {
     initial: Option<String>,
     seen: HashSet<String>,
     pending: BTreeMap<String, String>,
+    notices: Vec<String>,
 }
 impl DecisionSink {
     pub fn new(db: Arc<Db>) -> Self {
@@ -106,18 +108,25 @@ impl DecisionSink {
                 .submit(move |tx| teff_store::rows::insert_error(tx, &row));
         }
     }
-    pub(crate) fn set_events(&self, events: Sender<Event>) {
+    pub fn set_events(&self, events: Sender<Event>) {
         *self.events.lock().unwrap_or_else(|p| p.into_inner()) = Some(events);
     }
-    pub(crate) async fn show_warnings(&self) {
+    pub async fn show_warnings(&self) {
         let events = self
             .events
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
         let Some(events) = events else { return };
-        let warnings =
-            std::mem::take(&mut self.state.lock().unwrap_or_else(|p| p.into_inner()).pending);
+        let (warnings, notices) = {
+            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            (std::mem::take(&mut state.pending), std::mem::take(&mut state.notices))
+        };
+        for text in notices {
+            let _ = events
+                .send(Event::Text { kind: TextKind::Finding, text: format!("{text}\n"), done: true })
+                .await;
+        }
         for message in warnings.into_values() {
             let _ = events
                 .send(Event::Text {
@@ -127,6 +136,33 @@ impl DecisionSink {
                 })
                 .await;
         }
+    }
+}
+/// Writes one `judge_requests` row per wire request on the sink's database.
+struct DbRequestLog(Arc<Db>);
+impl RequestLog for DbRequestLog {
+    fn record(&self, source: Source, status: RequestStatus, questions: u32) {
+        record_request(&self.0, source, status, questions);
+    }
+}
+impl DecisionSink {
+    // [SOT:judge:notice-sink] A router notice is one transcript line; it waits when the event channel is not set.
+    pub fn notice(&self, text: &str) {
+        let events = self.events.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let sent = events.is_some_and(|events| {
+            events
+                .try_send(Event::Text { kind: TextKind::Finding, text: format!("{text}\n"), done: true })
+                .is_ok()
+        });
+        if !sent {
+            self.state.lock().unwrap_or_else(|p| p.into_inner()).notices.push(text.into());
+        }
+    }
+    pub fn request_log(&self) -> Arc<dyn RequestLog> {
+        Arc::new(DbRequestLog(self.db.clone()))
+    }
+    pub(crate) fn db(&self) -> Arc<Db> {
+        self.db.clone()
     }
 }
 impl AnswerSink for DecisionSink {

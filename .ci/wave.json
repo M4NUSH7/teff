@@ -1,0 +1,15 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff-gate -p teff-core -p teff --all-targets",
+    "cargo clippy -p teff-gate -p teff-core -p teff --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo accept -p teff-core --test 44_23_w5_review_fixes --test 44_04a_source_router --test 44_04b_source_wiring --test 44_07a_status_rows",
+    "cargo accept -p teff-core --lib judge_router::",
+    "cargo accept -p teff --bin teff tests44::"
+  ],
+  "shards": 4,
+  "windows": false
+}
