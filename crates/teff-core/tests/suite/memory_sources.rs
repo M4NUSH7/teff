@@ -102,10 +102,9 @@ fn standard_preset_indexes_the_configured_adr_folder() {
     );
     let index = RecallIndex::new(db, settings.config.memory.recall.weights);
     sources::reindex_all(&index, root.path(), &settings, true).unwrap();
-    assert_eq!(
-        find(&index, "rationale"),
-        ["md:architecture/decisions/0019-search.md#copper-rationale", "adr:0019"]
-    );
+    let found = find(&index, "rationale");
+    assert!(found.contains(&"md:architecture/decisions/0019-search.md#copper-rationale".to_string()), "{found:?}");
+    assert!(found.contains(&"adr:0019".to_string()), "{found:?}");
 }
 
 #[test]

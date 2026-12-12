@@ -507,7 +507,10 @@ impl RecallIndex {
                 }
             }
             let created = rows::ensure_tri(tx)?;
-            let stem_created = rows::ensure_stem(tx)?;
+            // a table just created is filled before the refresh writes reach its triggers
+            if rows::ensure_stem(tx)? {
+                rows::stem_fill(tx)?;
+            }
             let mut count = 0;
             for s in &rows::SOURCES {
                 let from: i64 = tx
@@ -530,8 +533,8 @@ impl RecallIndex {
             } else if rows::tri_drifted(tx)? {
                 rows::tri_repair(tx)?;
             }
-            // the stemmed table is rebuilt when its triggers were just created, on a full reindex, or on a drifted count
-            if stem_created || full {
+            // the stemmed table is rebuilt on a full reindex, else repaired on a drifted count
+            if full {
                 rows::stem_fill(tx)?;
             } else if rows::stem_drifted(tx)? {
                 rows::stem_repair(tx)?;
