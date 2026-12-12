@@ -437,10 +437,11 @@ pub(super) fn insert_in(tx: &rusqlite::Transaction, n: &NewMemory) -> teff_store
 
 /// Entries written and not yet taken, oldest first: `(id, kind)`.
 type Written = Arc<Mutex<Vec<(String, String)>>>;
+type Queues = Mutex<HashMap<usize, (Weak<Db>, Written)>>;
 
 // [SOT:mem:written-queue] Stores over one database share one queue, so the engine's store sees every store's writes.
 fn written_queue(db: &Arc<Db>) -> Written {
-    static QUEUES: LazyLock<Mutex<HashMap<usize, (Weak<Db>, Written)>>> = LazyLock::new(Default::default);
+    static QUEUES: LazyLock<Queues> = LazyLock::new(Default::default);
     let mut queues = QUEUES.lock().unwrap_or_else(PoisonError::into_inner);
     queues.retain(|_, (db, _)| db.strong_count() > 0);
     queues.entry(Arc::as_ptr(db) as usize).or_insert_with(|| (Arc::downgrade(db), Written::default())).1.clone()
