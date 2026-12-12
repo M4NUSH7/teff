@@ -97,6 +97,7 @@ impl Pipeline for RolePipeline {
                         depth: 0,
                         writes: false,
                         mcp: Vec::new(),
+                        skills: None,
                     },
                     session: turn.session().clone(),
                     agent: None,

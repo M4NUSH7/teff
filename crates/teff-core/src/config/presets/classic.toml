@@ -1,0 +1,24 @@
+# classic: self-sizing; the default.
+
+[policy]
+default_enforce = "warn"
+
+[review]
+when = "per_task"
+independent_model = true
+diff_check = "warn"
+
+[checks]
+test_at_end = "affected"
+
+[git]
+commit = "per_task"
+push = "ask"
+protect_default = false
+on_base = ["docs", "chore"]
+
+[config.judge]
+mode = "auto"
+
+[config.plan]
+enforce = true
