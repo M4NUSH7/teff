@@ -388,10 +388,55 @@ fn need(c: &Connection, id: &str) -> teff_store::Result<Memory> {
     get_in(c, id)?.ok_or_else(|| StoreError::NotFound(id.to_string()))
 }
 
+/// Inserts `n` (already checked and stamped) inside the caller's write transaction.
+pub(super) fn insert_in(tx: &rusqlite::Transaction, n: &NewMemory) -> teff_store::Result<Memory> {
+    let now = now_ms();
+    let taken = match &n.id {
+        Some(id) => get_in(tx, id)?.is_some(),
+        None => false,
+    };
+    let id = n.id.clone().filter(|_| !taken).unwrap_or_else(new_id);
+    if let Some(old) = &n.supersedes {
+        need(tx, old)?;
+    }
+    tx.execute(
+        "INSERT INTO memories (id, content, type, confidence, sources, supersedes, staleness,
+           sot_tags, symbols, origin, created_at, updated_at, compiled_at, trust, verify, valid_from,
+           why, norm_sha, file_sha)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14, ?11, ?15, ?16, ?17)",
+        params![
+            id,
+            n.content,
+            n.kind.as_str(),
+            f64::from(n.confidence),
+            to_json(&n.sources),
+            n.supersedes,
+            n.staleness.as_str(),
+            to_json(&n.sot_tags),
+            to_json(&n.symbols),
+            n.origin,
+            n.created_at.unwrap_or(now),
+            n.compiled.then_some(now),
+            n.trust.as_str(),
+            n.verify.as_str(),
+            n.why,
+            norm_sha(&n.content),
+            n.file_sha,
+        ],
+    )?;
+    if let Some(old) = &n.supersedes {
+        // The old row closes where the new one opens; nothing is deleted.
+        tx.execute(
+            "UPDATE memories SET valid_to = ?1, staleness = 'stale', updated_at = ?2 WHERE id = ?3",
+            params![n.created_at.unwrap_or(now), now, old],
+        )?;
+    }
+    need(tx, &id)
+}
+
 pub struct MemoryStore {
     db: Arc<Db>,
     root: Option<PathBuf>,
-    #[allow(dead_code)] // stub: 47-16 sets and reads the last written id
     pub(super) last_written: std::sync::Mutex<Option<String>>,
 }
 
@@ -575,7 +620,8 @@ impl MemoryStore {
         })?)
     }
 
-    pub fn insert(&self, n: &NewMemory) -> Result<Memory> {
+    /// Checks `n` and stamps its cited sources and file hash; the copy `insert_in` writes.
+    pub(super) fn prepared(&self, n: &NewMemory) -> Result<NewMemory> {
         check_content(&n.content).map_err(StoreError::Invalid)?;
         if let Some(why) = &n.why {
             check_why(why).map_err(StoreError::Invalid)?;
@@ -588,50 +634,12 @@ impl MemoryStore {
             let cited = n.sources.iter().find_map(|s| super::verify::cited_path(s));
             n.file_sha = cited.and_then(|path| super::verify::read_cited(&root, &path)).map(|bytes| sha256_hex(&bytes));
         }
-        Ok(self.db.write(move |tx| {
-            let now = now_ms();
-            let taken = match &n.id {
-                Some(id) => get_in(tx, id)?.is_some(),
-                None => false,
-            };
-            let id = n.id.clone().filter(|_| !taken).unwrap_or_else(new_id);
-            if let Some(old) = &n.supersedes {
-                need(tx, old)?;
-            }
-            tx.execute(
-                "INSERT INTO memories (id, content, type, confidence, sources, supersedes, staleness,
-                   sot_tags, symbols, origin, created_at, updated_at, compiled_at, trust, verify, valid_from,
-                   why, norm_sha, file_sha)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14, ?11, ?15, ?16, ?17)",
-                params![
-                    id,
-                    n.content,
-                    n.kind.as_str(),
-                    f64::from(n.confidence),
-                    to_json(&n.sources),
-                    n.supersedes,
-                    n.staleness.as_str(),
-                    to_json(&n.sot_tags),
-                    to_json(&n.symbols),
-                    n.origin,
-                    n.created_at.unwrap_or(now),
-                    n.compiled.then_some(now),
-                    n.trust.as_str(),
-                    n.verify.as_str(),
-                    n.why,
-                    norm_sha(&n.content),
-                    n.file_sha,
-                ],
-            )?;
-            if let Some(old) = &n.supersedes {
-                // The old row closes where the new one opens; nothing is deleted.
-                tx.execute(
-                    "UPDATE memories SET valid_to = ?1, staleness = 'stale', updated_at = ?2 WHERE id = ?3",
-                    params![n.created_at.unwrap_or(now), now, old],
-                )?;
-            }
-            need(tx, &id)
-        })?)
+        Ok(n)
+    }
+
+    pub fn insert(&self, n: &NewMemory) -> Result<Memory> {
+        let n = self.prepared(n)?;
+        Ok(self.db.write(move |tx| insert_in(tx, &n))?)
     }
 
     /// Fills `norm_sha` of every live row that lacks it; the count of rows filled.
