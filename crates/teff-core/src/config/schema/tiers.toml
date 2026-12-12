@@ -2037,3 +2037,59 @@ tier = "file"
 help = "KiB of the end of a command's output kept in an evidence row"
 why = "Raise it to keep more of long output as proof, lower it to keep rows small."
 example = 'kernel.evidence_blob_kib = 128'
+
+[[key]]
+path = "workflow.stage.id"
+tier = "advanced"
+help = "The name of the extra stage"
+why = "Messages and notes name the stage by it."
+example = 'stage.id = "e2e"'
+
+[[key]]
+path = "workflow.stage.after"
+tier = "advanced"
+help = "The built-in point the stage follows"
+why = "Set it to plan, work, check or verify to place the stage in the run."
+example = 'stage.after = "check"'
+
+[[key]]
+path = "workflow.stage.run"
+tier = "advanced"
+help = "The command the stage runs"
+why = "Use it for a check of your own, such as an end-to-end test."
+example = 'stage.run = "npm run e2e"'
+
+[[key]]
+path = "workflow.stage.agent"
+tier = "advanced"
+help = "The agent the stage starts instead of a command"
+why = "Use it when the check needs judgement and no command can give it."
+example = 'stage.agent = "reviewer"'
+
+[[key]]
+path = "workflow.stage.sizes"
+tier = "advanced"
+help = "The run sizes the stage applies to"
+why = "Limit a slow stage to large runs; an empty list means every size."
+example = 'stage.sizes = ["large"]'
+
+[[key]]
+path = "workflow.stage.gate"
+tier = "advanced"
+help = "Whether a failing stage blocks the run or only advises"
+why = "Choose advise for a check whose failure should not stop the work."
+example = 'stage.gate = "advise"'
+
+[[key]]
+path = "workflow.stage.max_rounds"
+tier = "file"
+help = "The rounds a failing blocking stage gets"
+why = "Raise it when the writer usually needs more than one attempt to fix a failure."
+example = 'stage.max_rounds = 5'
+
+[[key]]
+path = "workflow.stage.timeout"
+tier = "file"
+help = "The time a stage command may take"
+why = "Lower it to fail fast on a command that hangs."
+example = 'stage.timeout = "5m"'
