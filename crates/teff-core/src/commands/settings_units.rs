@@ -44,10 +44,10 @@ pub fn parse(key: &str, text: &str) -> Result<Value, String> {
         }
         _ if key.ends_with("_usd") => {
             let n = parse_money(text).ok_or_else(|| not_a_number(key))?;
-            if let Some(kind @ ValueKind::Float { min, max }) = kind {
-                if !(min..=max).contains(&n) {
-                    return Err(bound_error(key, kind));
-                }
+            if let Some(kind @ ValueKind::Float { min, max }) = kind
+                && !(min..=max).contains(&n)
+            {
+                return Err(bound_error(key, kind));
             }
             Ok(json!(n))
         }
@@ -75,11 +75,11 @@ fn whole_percent(n: f64) -> bool {
 fn duration_text(ms: u64) -> String {
     if ms < 1000 {
         format!("{ms} ms")
-    } else if ms % 60_000 == 0 {
+    } else if ms.is_multiple_of(60_000) {
         format!("{} min", ms / 60_000)
-    } else if ms % 1000 == 0 {
+    } else if ms.is_multiple_of(1000) {
         format!("{} s", ms / 1000)
-    } else if ms % 100 == 0 {
+    } else if ms.is_multiple_of(100) {
         format!("{:.1} s", ms as f64 / 1000.0)
     } else {
         format!("{ms} ms")
