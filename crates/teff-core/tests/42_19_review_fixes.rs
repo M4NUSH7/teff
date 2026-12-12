@@ -59,7 +59,7 @@ async fn search_keeps_at_most_max_hits_per_file_and_the_exact_more_count() {
         access: None,
     };
     let provider = BuiltinTools::new(home.clone(), home.join("no-such-rtk"), Vec::new());
-    let agent = AgentInfo { role: Role::Orchestrator, depth: 0, writes: true, mcp: Vec::new() };
+    let agent = AgentInfo { role: Role::Orchestrator, depth: 0, writes: true, mcp: Vec::new(), skills: None };
     let tool = provider.tools(&agent).into_iter().find(|t| t.def().name == "search").expect("a search tool");
     let input = json!({"pattern": "needle", "max": MAX});
     tool.actions(&input, &cx).expect("actions");

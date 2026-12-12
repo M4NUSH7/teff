@@ -73,7 +73,7 @@ fn scout_spec_has_no_write_tool() {
     assert_eq!(scout.base, Base::Explore);
     assert!(!scout.access.tools.is_empty() && scout.access.write.is_empty());
     let provider = BuiltinTools::new("home".into(), "rtk".into(), Vec::new());
-    let tools = provider.tools(&AgentInfo { role: Role::Worker, depth: 1, writes: false, mcp: Vec::new() });
+    let tools = provider.tools(&AgentInfo { role: Role::Worker, depth: 1, writes: false, mcp: Vec::new(), skills: None });
     let granted: Vec<_> = tools.iter().filter(|t| scout.access.tools.contains(&t.def().name)).collect();
     assert_eq!(granted.len(), scout.access.tools.len());
     for tool in granted {

@@ -19,7 +19,8 @@ use crate::subagents::Leases;
 use crate::tool::{Action, ActionKind, ToolCx, WriteSet};
 
 const SUBJECT_CUT: usize = 100;
-const NO_DECISION: &str = "no decision in time";
+const NO_DECISION: &str = "no decision in time; next: do the part your write set allows and say what you could not do";
+const CANCELLED: &str = "cancelled; next: retry the call when you are ready";
 const WRITE_REFUSAL: &str = "outside write_set:";
 const NO_REASON: &str = "deviation refused: give a reason; add a `reason` string argument of 10 characters or more to the call";
 const NO_REASON_APPEAL: &str = "deviation refused: give a reason; put it in the message body (10 characters or more)";
@@ -174,7 +175,10 @@ impl DeviationGate {
             Ok(None) => return None,
             Err(e) => return Some(refuse(e.to_string())),
         };
-        let rel = cx.rel(Path::new(reason.strip_prefix(WRITE_REFUSAL)?.trim())).filter(|r| r.as_str() != ".")?;
+        let named = reason.strip_prefix(WRITE_REFUSAL)?;
+        // the guard text ends in `; next: ...`, which is not part of the path
+        let named = named.rsplit_once("; next:").map_or(named, |(path, _)| path);
+        let rel = cx.rel(Path::new(named.trim())).filter(|r| r.as_str() != ".")?;
         if c.allows_write(&rel) {
             return Some(Outcome::Allow { by: DecidedBy::Default });
         }
@@ -215,10 +219,10 @@ impl DeviationGate {
 
     /// An agent's own request to the orchestrator: no judge step; an approval grants `paths`.
     pub async fn appeal(&self, cx: &ToolCx, subject: &str, body: &str, paths: &[String]) -> Outcome {
-        let Some(agent) = cx.agent.as_ref() else { return refuse("no task contract") };
+        let Some(agent) = cx.agent.as_ref() else { return refuse("no task contract; next: ask the lead to start the task with a contract") };
         let c = match self.book.lookup(agent) {
             Ok(Some(c)) => c,
-            Ok(None) => return refuse("no task contract"),
+            Ok(None) => return refuse("no task contract; next: ask the lead to start the task with a contract"),
             Err(e) => return refuse(e.to_string()),
         };
         let policy = self.policy(&c);
@@ -242,7 +246,7 @@ impl DeviationGate {
         for rel in &rels {
             if let Err(holder) = self.leases.extend(agent, rel) {
                 self.rollback(agent, c);
-                return refuse(format!("leased by {}", holder.0));
+                return refuse(format!("leased by {}; next: wait for {} to finish or write another file", holder.0, holder.0));
             }
         }
         let detail = json!({ "action": "appeal", "paths": rels, "judge": "none", "has_reason": DeviationPolicy::reason_ok(Some(body)) });
@@ -271,7 +275,7 @@ impl DeviationGate {
     // [SOT:contract:stop] A refusal counts as unapproved; at `stop_after` the agent is stopped or killed.
     async fn tally(&self, c: &Contract, policy: &DeviationPolicy, what: &str, no_reason: bool, outcome: Outcome) -> Outcome {
         let Outcome::Refuse { reason } = &outcome else { return outcome };
-        if reason == "cancelled" {
+        if reason == "cancelled" || reason == CANCELLED {
             return outcome;
         }
         let n = self.book.note_unapproved(&c.agent, what, no_reason);
@@ -314,7 +318,7 @@ impl DeviationGate {
         }
         let cfg = &self.settings.workflow.agents;
         if self.book.bump_deviations(&c.agent) > cfg.max_deviations_per_agent {
-            return refuse(format!("deviation budget used ({})", cfg.max_deviations_per_agent));
+            return refuse(format!("deviation budget used ({}); next: finish what your write set allows and say what you could not do", cfg.max_deviations_per_agent));
         }
         // The main agent holds no lease: its write set is the guard's, not the lease table's.
         let leased = matches!(who, Who::Orchestrator);
@@ -322,7 +326,7 @@ impl DeviationGate {
             && let Some(rel) = dev.rel()
             && let Err(holder) = self.leases.extend(&c.agent, rel)
         {
-            return refuse(format!("leased by {}", holder.0));
+            return refuse(format!("leased by {}; next: wait for {} to finish or write another file", holder.0, holder.0));
         }
         let (outcome, denial) = self.settle(cx, c, dev, said, who).await;
         if let Some(reason) = denial {
@@ -410,11 +414,11 @@ impl DeviationGate {
             Ok(Reply::Answered { decision: Decision::Adjust, text, .. }) => (refuse(format!("orchestrator: {text}")), None),
             Ok(Reply::Answered { decision: Decision::Deny, text, by }) => {
                 let reason = if text.is_empty() { format!("denied by the {}", by.as_str()) } else { format!("denied by the {}: {text}", by.as_str()) };
-                (refuse(reason.clone()), Some(reason))
+                (refuse(format!("{reason}; next: choose another step inside your write set")), Some(reason))
             }
-            Ok(Reply::Answered { .. }) => (refuse("denied"), None),
+            Ok(Reply::Answered { .. }) => (refuse("denied; next: choose another step inside your write set"), None),
             Ok(Reply::Defaulted { .. }) => (refuse(NO_DECISION), None),
-            Ok(Reply::Cancelled) => (refuse("cancelled"), None),
+            Ok(Reply::Cancelled) => (refuse(CANCELLED), None),
             Err(e) => (refuse(format!("mailbox: {e}")), None),
         }
     }

@@ -188,7 +188,7 @@ async fn block_lets_a_reason_of_ten_characters_through_to_the_ask() {
     let k = kit(0);
     let (_, cx) = k.worker("worker-1", Some(policy(Enforce::Block, OnUnapproved::Refuse, 3)));
     let text = refusal(k.run(&cx, "make deploy", Some("the deploy script is the only way to build")).await);
-    assert_eq!(text, "no decision in time", "asked, and the zero timeout refused it");
+    assert_eq!(text, "no decision in time; next: do the part your write set allows and say what you could not do", "asked, and the zero timeout refused it");
     let rows = k.rows();
     assert_eq!(rows.len(), 1);
     assert!(rows[0].body.contains("agent said (untrusted): the deploy script"), "{}", rows[0].body);
@@ -200,7 +200,7 @@ async fn warn_lets_a_reason_less_deviation_proceed_and_marks_its_row() {
         let k = kit(0);
         let (_, cx) = k.worker("worker-1", Some(policy(level, OnUnapproved::Refuse, 3)));
         let text = refusal(k.run(&cx, "make deploy", None).await);
-        assert_eq!(text, "no decision in time", "{level:?}: not refused for the missing reason");
+        assert_eq!(text, "no decision in time; next: do the part your write set allows and say what you could not do", "{level:?}: not refused for the missing reason");
         let rows = k.rows();
         assert_eq!(rows.len(), 1, "{level:?}: the orchestrator was asked");
         let detail: serde_json::Value = serde_json::from_str(rows[0].detail.as_deref().unwrap()).unwrap();
@@ -231,7 +231,7 @@ async fn refuse_never_stops_however_many_deviations_are_refused() {
     let (agent, cx) = k.worker("worker-1", Some(policy(Enforce::Warn, OnUnapproved::Refuse, 1)));
     for i in 0..5 {
         let text = refusal(k.run(&cx, &format!("make step-{i}"), Some("a reason that is long enough")).await);
-        assert_eq!(text, "no decision in time");
+        assert_eq!(text, "no decision in time; next: do the part your write set allows and say what you could not do");
     }
     assert_eq!(k.book.unapproved(&agent).len(), 5);
     assert_eq!(k.book.halted(&agent), None, "refuse keeps the v0.1 behaviour");
@@ -243,7 +243,7 @@ async fn stop_after_n_unapproved_deviations_sets_a_stop_verdict_and_posts_a_noti
     let k = kit(0);
     let (agent, cx) = k.worker("worker-1", Some(policy(Enforce::Warn, OnUnapproved::Stop, 2)));
     let first = refusal(k.run(&cx, "make one", Some("a reason that is long enough")).await);
-    assert_eq!(first, "no decision in time");
+    assert_eq!(first, "no decision in time; next: do the part your write set allows and say what you could not do");
     assert_eq!(k.book.halted(&agent), None, "one is below stop_after");
     let second = refusal(k.run(&cx, "make two", Some("a reason that is long enough")).await);
     assert!(second.starts_with("stopped: 2 unapproved deviations"), "{second}");
@@ -277,7 +277,7 @@ async fn clearing_a_halt_starts_the_unapproved_count_again() {
     assert_eq!(k.book.halted(&agent), None);
     assert!(k.book.unapproved(&agent).is_empty(), "the count restarts with the halt cleared");
     let third = refusal(k.run(&cx, "make three", Some("a reason that is long enough")).await);
-    assert_eq!(third, "no decision in time", "one new refusal is below stop_after");
+    assert_eq!(third, "no decision in time; next: do the part your write set allows and say what you could not do", "one new refusal is below stop_after");
     assert_eq!(k.book.halted(&agent), None);
     let fourth = refusal(k.run(&cx, "make four", Some("a reason that is long enough")).await);
     assert!(fourth.starts_with("stopped: 2 unapproved deviations"), "{fourth}");
@@ -616,7 +616,7 @@ struct Confined {
 impl teff_core::engine::Pipeline for Confined {
     fn turn<'a>(&'a self, t: &'a mut teff_core::engine::Turn<'_>, prompt: String) -> BoxFuture<'a, Result<(), teff_core::engine::EngineError>> {
         Box::pin(async move {
-            let info = teff_core::tool::AgentInfo { role: Role::Worker, depth: 1, writes: true, mcp: vec![] };
+            let info = teff_core::tool::AgentInfo { role: Role::Worker, depth: 1, writes: true, mcp: vec![], skills: None };
             let agent = AgentId("T1".into());
             let req = SpawnRequest {
                 role: SubRole::Worker,

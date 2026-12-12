@@ -238,10 +238,14 @@ async fn loop_hook_deny_stops_the_call_with_a_denied_event() {
     assert_eq!(probe.calls.load(Ordering::SeqCst), 0);
     assert!(events.iter().any(|e| matches!(
         e,
-        Event::Denied { action, reason } if reason == "not here" && action == "{}"
+        Event::Denied { action, reason }
+            if reason == "not here; next: change the action the hook named, or ask the user" && action == "{}"
     )), "the action is the tool's target alone, without the tool name");
     let back = script.requests()[1].messages.iter().find(|m| m.role == MsgRole::Tool).cloned().unwrap();
-    assert_eq!(results(&back)[0].1, "denied: not here");
+    assert_eq!(
+        results(&back)[0].1,
+        "denied: not here; next: change the action the hook named, or ask the user"
+    );
 }
 
 #[tokio::test]

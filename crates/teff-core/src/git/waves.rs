@@ -160,7 +160,7 @@ impl WaveGit<'_> {
         let mut stash = false;
         if !dirty.is_empty() {
             let refused = || {
-                GitError::Refused(format!("working tree has {} uncommitted files (workflow.git.dirty_tree = {})", dirty.len(), self.cfg.dirty_tree))
+                GitError::Refused(format!("working tree has {} uncommitted files (workflow.git.dirty_tree = {}); next: commit or stash the changes, or set workflow.git.dirty_tree to stash", dirty.len(), self.cfg.dirty_tree))
             };
             stash = match self.cfg.dirty_tree.as_str() {
                 "stash" => true,
