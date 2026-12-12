@@ -285,7 +285,7 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | memory.sources.markdown | string[] | ["TEFF.md", "docs/**/*.md"] |  | config.toml | no | no | Globs under the project root indexed as markdown recall sources |
 | memory.recall.weights.keys_meta | float | 1.0 | 0-100 | config.toml | no | no | bm25 weight of the role, run and kind keys |
 | memory.compile.idle_minutes | int | 10 | 0-1440 | config.toml | no | no | Compile memory after this many idle minutes; 0 is off |
-| memory.compile.every_turns | int | 20 | 0-10000 | config.toml | no | no | Compile memory every this many turns; 0 is off |
+| memory.compile.every_turns | int | 0 | 0-10000 | config.toml | no | no | Compile memory every this many turns; 0 is off |
 | memory.compile.session_end | bool | true | true\|false | config.toml | no | no | Compile memory when the session ends |
 | memory.compile.before_compaction | bool | true | true\|false | config.toml | no | no | Compile memory before the context is compacted |
 | memory.archive.enabled | bool | true | true\|false | config.toml | no | no | Move raw memory files older than after_days into a zip |
@@ -299,6 +299,10 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | memory.support_check | bool | false | true\|false | config.toml | no | no | Check an answer's claims against the notes recalled in the turn |
 | memory.failures.days | int | 30 | 1-365 | config.toml | no | no | Days a failure stays in the failures view |
 | memory.mode | enum | "auto" | auto\|on_request\|off | config.toml | no | no | Whether the model gets the memory tool: auto, on_request or off |
+| memory.sieve.pass_at | float | 0.3 | 0.01-0.99 | config.toml | no | no | Lowest probability of yes at which the sieve keeps a record |
+| memory.sieve.shape | enum | "instructions" | instructions\|input | config.toml | no | no | Where the sieve puts a record: its own field or inside the question input |
+| memory.exhaustive_max_cards | int | 1000 | 0-100000 | config.toml | no | no | Stores of at most this many records are read whole by memory ask |
+| memory.compile.at_checkpoint | bool | true | true\|false | config.toml | no | no | Write memory from the span at each checkpoint |
 | harness.rtk | bool | true | true\|false | config.toml | no | no | Rewrite shell commands to reduce output |
 | harness.cut | bool | true | true\|false | config.toml | no | no | Shape long tool and shell output within hard caps |
 | harness.read_trim | bool | true | true\|false | config.toml | no | no | Outline and point to unchanged file reads |
