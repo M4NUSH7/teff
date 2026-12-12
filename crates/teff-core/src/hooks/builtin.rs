@@ -9,7 +9,7 @@ use teff_store::{Db, new_id, now_ms, rows};
 use super::{Hook, HookEvent, HookKind, HookReply};
 use crate::facts::{Fact, FactKind, Facts};
 use crate::index::CodeIndex;
-use crate::protocol::SessionId;
+use crate::protocol::{SessionId, ToolStatus};
 
 /// `PostTool`: one `tool` fact per call.
 pub struct FactWriter {
@@ -38,6 +38,7 @@ impl Hook for FactWriter {
                 turn,
                 call,
                 tool,
+                status,
                 exit_code,
                 error,
                 paths,
@@ -51,8 +52,13 @@ impl Hook for FactWriter {
                 fact.tool = Some(tool.clone());
                 fact.call = Some(call.clone());
                 fact.paths = paths.clone();
-                fact.exit_code = *exit_code;
-                fact.error = error.clone();
+                if *status == ToolStatus::Denied {
+                    let reason: String = error.as_deref().unwrap_or_default().chars().take(200).collect();
+                    fact.detail = Some(serde_json::json!({"denied": true, "reason": reason}));
+                } else {
+                    fact.exit_code = *exit_code;
+                    fact.error = error.clone();
+                }
                 fact.bytes_before = *bytes_before;
                 fact.bytes_after = *bytes_after;
                 fact.compression = compression.clone();
