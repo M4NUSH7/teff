@@ -11,6 +11,7 @@ use teff_store::{Db, now_ms};
 
 use super::extract::{FileFacts, RawCall, RawImport, StoredRefs};
 use super::full::{apply_full, natural_identity};
+use super::gitblob::Blobs;
 use super::ids::{IdRow, assign};
 use super::lang::{Lang, SymbolKind};
 use super::parse_cache::{ParseCache, extract_cached};
@@ -34,8 +35,12 @@ pub(crate) struct Run<'a> {
     pub stats: &'a AtomicU64,
     /// Files this handle passed to the extractor.
     pub parses: &'a AtomicU64,
+    /// Git blob maps this handle's builds asked for.
+    pub blob_maps: &'a AtomicU64,
     /// The shared parse cache, when one is attached.
     pub cache: Option<&'a ParseCache>,
+    /// Whether the folder is a git repository.
+    pub is_git: bool,
 }
 
 /// What a reconcile looks at.
@@ -43,8 +48,10 @@ pub(crate) struct Run<'a> {
 pub(crate) enum Scope {
     /// Walk and stat the whole tree: finds edits made outside this session.
     Tree,
-    /// Only the paths marked dirty, as a turn end does.
+    /// Only the paths marked dirty, as a turn end does: they were edited here, so git is not asked.
     Marked,
+    /// The marked paths a touch or the idle fill asks for; one never read may take its hash from git.
+    Asked,
 }
 
 pub(crate) struct Outcome {
@@ -96,7 +103,7 @@ pub(crate) fn reconcile(run: &Run<'_>, scope: Scope) -> super::Result<Outcome> {
             let gone = stored.iter().filter(|s| !on_disk.contains(s.path.as_str())).map(|s| s.path.clone()).collect();
             (walked, stored, gone)
         }
-        Scope::Marked => {
+        Scope::Marked | Scope::Asked => {
             let stored = run.db.read(|c| sql::stored_files(c, true))?;
             let mut walked = Vec::new();
             let mut gone = Vec::new();
@@ -117,6 +124,26 @@ pub(crate) fn reconcile(run: &Run<'_>, scope: Scope) -> super::Result<Outcome> {
             Some(s) => s.dirty || s.mtime != Some(w.mtime) || s.size != Some(w.size) || racy(s.indexed_at, w.mtime),
         })
         .collect();
+    // Only a file with no row, or a clean row of another time or size, may take its hash from git.
+    let unfilled: Vec<&StatFile> = todo
+        .iter()
+        .copied()
+        .filter(|w| {
+            by_path.get(w.rel.as_str()).is_none_or(|s| {
+                if s.dirty {
+                    scope == Scope::Asked && s.mtime.is_none()
+                } else {
+                    s.mtime != Some(w.mtime) || s.size != Some(w.size)
+                }
+            })
+        })
+        .collect();
+    let blobs = run.cache.filter(|_| !unfilled.is_empty()).map(|cache| {
+        if run.is_git {
+            run.blob_maps.fetch_add(1, Ordering::Relaxed);
+        }
+        Blobs::load(run.root, run.opts, cache, run.is_git, unfilled.iter().copied())
+    });
     let total = todo.len();
     let mut outcome = Outcome { removed: 0 };
     let mut done = 0usize;
@@ -131,7 +158,7 @@ pub(crate) fn reconcile(run: &Run<'_>, scope: Scope) -> super::Result<Outcome> {
             stopped = true;
             break;
         }
-        let items = parse_batch(run.root, chunk, run.stop, run.reads, run.parses, run.cache);
+        let items = parse_batch(run.root, chunk, run.stop, run.reads, run.parses, run.cache, blobs.as_ref());
         let mut parsed: Vec<Parsed> = Vec::new();
         let mut rejected: Vec<Rejected> = Vec::new();
         let mut gone: Vec<String> = std::mem::take(&mut removed);
@@ -179,6 +206,7 @@ fn parse_batch(
     reads: &AtomicU64,
     parses: &AtomicU64,
     cache: Option<&ParseCache>,
+    blobs: Option<&Blobs<'_>>,
 ) -> Vec<Option<Item>> {
     let n = chunk.len();
     let threads = std::thread::available_parallelism()
@@ -196,8 +224,7 @@ fn parse_batch(
             if i >= n {
                 break;
             }
-            reads.fetch_add(1, Ordering::Relaxed);
-            let item = parse_one(root, chunk[i], parses, cache);
+            let item = parse_one(root, chunk[i], reads, parses, cache, blobs);
             if let Ok(mut slot) = slots[i].lock() {
                 *slot = Some(item);
             }
@@ -218,12 +245,35 @@ fn parse_batch(
         .collect()
 }
 
-fn parse_one(root: &Path, f: &StatFile, parses: &AtomicU64, cache: Option<&ParseCache>) -> Item {
+fn parse_one(
+    root: &Path,
+    f: &StatFile,
+    reads: &AtomicU64,
+    parses: &AtomicU64,
+    cache: Option<&ParseCache>,
+    blobs: Option<&Blobs<'_>>,
+) -> Item {
+    if let Some(hit) = blobs.and_then(|b| b.cached(f)) {
+        return Item::Parsed(Box::new(Parsed {
+            rel: f.rel.clone(),
+            lang: f.lang,
+            hash: hit.hash,
+            lines: i64::from(hit.lines),
+            mtime: f.mtime,
+            size: f.size,
+            error: hit.extracted.error,
+            facts: hit.extracted.facts,
+        }));
+    }
+    reads.fetch_add(1, Ordering::Relaxed);
     let Some(w) = read_walked(root, f) else {
         return Item::Rejected(Rejected { rel: f.rel.clone(), mtime: f.mtime, size: f.size });
     };
     let text = String::from_utf8_lossy(&w.bytes);
     let extracted = extract_cached(cache, &w.hash, w.lang, &text, parses);
+    if let Some(b) = blobs {
+        b.link(f, &w.hash, w.lines);
+    }
     Item::Parsed(Box::new(Parsed {
         rel: w.rel,
         lang: w.lang,
