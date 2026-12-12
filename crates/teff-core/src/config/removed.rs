@@ -69,8 +69,8 @@ pub const TABLE: &[Removed] = &[
     Removed { key: "workflow.deviation.main_contract", to: None, note: DEVIATION },
 ];
 
-// [SOT:config:removed-enforced] Whether a load refuses the removed keys; off until the last reader of one is gone.
-pub const ENFORCED: bool = false;
+// [SOT:config:removed-enforced] Whether a load refuses the removed keys; no reader of one is left.
+pub const ENFORCED: bool = true;
 
 /// The entry for a concrete key (`*` matches one segment), if it is one of the sixteen.
 pub fn find(key: &str) -> Option<&'static Removed> {

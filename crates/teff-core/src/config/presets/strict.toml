@@ -36,7 +36,7 @@ mode = "off"
 [config.plan]
 enforce = true
 
-[deviation]
+[agents.orchestrator.deviation]
 require_reason = "block"
 on_unapproved = "kill"
 stop_after = 1

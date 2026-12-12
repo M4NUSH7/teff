@@ -1,6 +1,6 @@
 //! `/cache` in a scripted session: rows with values and sources, `c` and `d` at project and
-//! global scope, the `default` row on `config.toml`, and a write that reaches the next request
-//! together with the miss reason it records.
+//! global scope on `config.toml`, and a write that reaches the next request together with the
+//! miss reason it records.
 
 use crate::commands_common;
 
@@ -31,6 +31,11 @@ fn session(env: &Env) -> (FrontEnd, SessionHandle, Arc<OverrideModels>) {
 
 fn json_file(path: &std::path::Path) -> Value {
     serde_json::to_value(toml::from_str::<toml::Table>(&std::fs::read_to_string(path).unwrap()).unwrap()).unwrap()
+}
+
+/// Whether the `config.toml` in `dir` has a `[cache]` table.
+fn sets_cache(dir: &std::path::Path) -> bool {
+    std::fs::read_to_string(dir.join("config.toml")).unwrap_or_default().contains("[cache]")
 }
 
 fn row(events: &[Event], agent: &str) -> (Vec<String>, bool) {
@@ -93,7 +98,7 @@ async fn cache_shows_every_agent_type_with_values_and_sources() {
 }
 
 #[tokio::test]
-async fn c_and_d_at_project_scope_write_and_clear_the_project_workflow() {
+async fn c_and_d_at_project_scope_write_and_clear_the_project_config() {
     let env = Env::new();
     let (mut front, handle, models) = session(&env);
     start(&mut front).await;
@@ -102,20 +107,20 @@ async fn c_and_d_at_project_scope_write_and_clear_the_project_workflow() {
     let done = customize(&mut front, "worker", "project", "ttl", "1h").await;
     assert!(errors(&done).is_empty(), "{done:?}");
     assert!(findings(&done).contains(&"applies now".to_string()), "{done:?}");
-    assert!(findings(&done).contains(&confirm::set("Worker caching ttl", "1h", Scope::Project)), "{done:?}");
+    assert!(findings(&done).contains(&confirm::set("Default caching ttl", "1h", Scope::Project)), "{done:?}");
     assert_eq!(*models.reloads.lock().unwrap(), 1);
-    let project = env.root.join(".teff").join("workflow.toml");
-    assert_eq!(json_file(&project)["cache"]["worker"], json!({"ttl": "1h"}));
-    assert!(!env.home().join("workflow.json").exists(), "the global file is untouched");
+    let project = env.root.join(".teff").join("config.toml");
+    assert_eq!(json_file(&project)["cache"], json!({"ttl": "1h"}));
+    assert!(!sets_cache(&env.home()), "the global file is untouched");
     let (cells, dim) = row(&done, "worker");
-    assert_eq!(cells[2], "1h (project)");
+    assert_eq!(cells[2], "1h (project config)");
     assert!(!dim);
     let Some(Event::Menu { selected, .. }) = menu_event(&done, "cache") else { unreachable!() };
     assert_eq!(selected.as_deref(), Some("worker"), "the menu re-renders on the row");
 
     let cleared = inherit(&mut front, "worker", "project").await;
     assert!(errors(&cleared).is_empty(), "{cleared:?}");
-    assert!(findings(&cleared).contains(&confirm::cleared("Worker caching", Scope::Project)), "{cleared:?}");
+    assert!(findings(&cleared).contains(&confirm::cleared("Default caching", Scope::Project)), "{cleared:?}");
     assert!(findings(&cleared).contains(&"applies now".to_string()));
     assert!(json_file(&project).get("cache").is_none(), "{}", json_file(&project));
     let (cells, dim) = row(&cleared, "worker");
@@ -123,13 +128,13 @@ async fn c_and_d_at_project_scope_write_and_clear_the_project_workflow() {
     assert!(dim);
 
     let again = inherit(&mut front, "worker", "project").await;
-    assert_eq!(findings(&again), ["Worker caching is not set in the project file"]);
+    assert_eq!(findings(&again), ["Default caching is not set in the project file"]);
     assert_eq!(*models.reloads.lock().unwrap(), 2, "no reload without a write");
     finish(front, handle).await;
 }
 
 #[tokio::test]
-async fn global_scope_and_the_default_row_write_config_toml() {
+async fn every_row_writes_the_one_config_table_at_global_scope() {
     let env = Env::new();
     let (mut front, handle, _) = session(&env);
     start(&mut front).await;
@@ -137,8 +142,9 @@ async fn global_scope_and_the_default_row_write_config_toml() {
 
     let done = customize(&mut front, "reviewer", "global", "enabled", "false").await;
     assert!(errors(&done).is_empty(), "{done:?}");
-    assert_eq!(json_file(&env.home().join("workflow.toml"))["cache"]["reviewer"], json!({"enabled": false}));
-    assert_eq!(row(&done, "reviewer").0[1], "off (global)");
+    assert_eq!(json_file(&env.home().join("config.toml"))["cache"], json!({"enabled": false}));
+    assert_eq!(row(&done, "reviewer").0[1], "off (global config)");
+    assert_eq!(row(&done, "worker").0[1], "off (global config)", "it holds for every agent type");
 
     let done = customize(&mut front, "default", "global", "breakpoints", "tools").await;
     assert!(errors(&done).is_empty(), "{done:?}");
@@ -175,8 +181,8 @@ async fn min_prefix_is_typed_checked_against_its_bound_and_esc_goes_back() {
     let refused = menu_action(&mut front, "cache.value", Some("min_prefix_tokens"), "enter", Some("2000000")).await;
     let err = errors(&refused);
     assert_eq!(err.len(), 1, "{refused:?}");
-    assert!(err[0].contains("workflow.cache.worker.min_prefix_tokens") && err[0].contains("between 0 and 1000000"), "{err:?}");
-    assert!(!env.root.join(".teff").join("workflow.json").exists(), "nothing written");
+    assert!(err[0].contains("cache.min_prefix_tokens") && err[0].contains("between 0 and 1000000"), "{err:?}");
+    assert!(!sets_cache(&env.root.join(".teff")), "nothing written");
     assert_eq!(*models.reloads.lock().unwrap(), 0);
     assert!(menu_event(&refused, "cache").is_some(), "back to the rows");
 
@@ -190,7 +196,7 @@ async fn min_prefix_is_typed_checked_against_its_bound_and_esc_goes_back() {
     let back = menu_action(&mut front, "cache.value", Some("1h"), "esc", None).await;
     let Some(Event::Menu { selected, .. }) = menu_event(&back, "cache") else { panic!("{back:?}") };
     assert_eq!(selected.as_deref(), Some("worker"));
-    assert!(!env.home().join("workflow.json").exists());
+    assert!(!sets_cache(&env.home()));
     finish(front, handle).await;
 }
 
@@ -216,12 +222,12 @@ async fn a_ttl_set_through_cache_reaches_the_next_request_and_misses_are_recorde
     std::fs::create_dir_all(env.home()).unwrap();
     std::fs::write(
         env.home().join("config.toml"),
-        "[providers.fa]\nbase_url = \"http://127.0.0.1:1/v1\"\nformat = \"chat_completions\"\n",
+        "[providers.fa]\nbase_url = \"http://127.0.0.1:1/v1\"\nformat = \"chat_completions\"\n[cache]\nttl = \"5m\"\n",
     )
     .unwrap();
     std::fs::write(
         env.home().join("workflow.json"),
-        r#"{"version": 1, "roles": {"orchestrator": ["fa/one"]}, "cache": {"orchestrator": {"ttl": "5m"}}}"#,
+        r#"{"version": 1, "roles": {"orchestrator": ["fa/one"]}}"#,
     )
     .unwrap();
     let settings = Arc::new(config::load(&env.teff_home(), &env.project(), &env.library()).unwrap());
