@@ -28,6 +28,8 @@ mod models_screen;
 pub(crate) mod primaries;
 mod registry;
 mod resume;
+pub mod settings_decisions;
+pub mod settings_first;
 pub mod settings_index;
 pub mod settings_units;
 mod stats_cmd;

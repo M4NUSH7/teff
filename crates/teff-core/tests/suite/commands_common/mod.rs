@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use teff_core::commands::settings_first::FIRST_MENU;
 use teff_core::config::Settings;
 use teff_core::models::{ModelChoice, Models, PickError, Picked};
 use teff_core::protocol::{Event, FrontEnd, Op, Role, SessionId, TextKind};
@@ -137,6 +138,15 @@ pub async fn menu_action(
         .await
         .unwrap();
     fence(front).await
+}
+
+/// `/settings`, then its `a` key when the first view opens: the advanced view with an empty query.
+pub async fn open_advanced(front: &mut FrontEnd) -> Vec<Event> {
+    let opened = command(front, "config", "").await;
+    if menu_event(&opened, FIRST_MENU).is_none() {
+        return opened;
+    }
+    menu_action(front, FIRST_MENU, None, "a", None).await
 }
 
 /// The findings (`Text` blocks) among `events`.

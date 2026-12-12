@@ -12,9 +12,11 @@ use super::confirm::{self, Scope};
 use super::menu::{applied, close_menu, complain, menu_key, menu_row, open_menu, say};
 use super::model::{choice_columns, choice_rows};
 use super::registry::{Command, CommandSpec};
+use super::settings_first::{self, FIRST_MENU, Next};
 use super::settings_index::{self, CATEGORIES, CHIPS, Setting};
 use super::settings_units;
 use crate::config::rules::{self, ValueKind};
+use crate::config::schema::{ConfigFile, Key, Registry, Tier};
 use crate::config::{self, Leaf, Target, TeffHome};
 use crate::engine::CommandCx;
 use crate::protocol::{Menu, MenuAct, MenuPrompt, MenuSearch};
@@ -140,12 +142,14 @@ impl ConfigCommand {
         let rows: Vec<_> = listed
             .iter()
             .map(|(setting, l, _)| {
+                let in_file = file_only(&l.key).is_some();
+                let value = if in_file { "file".to_string() } else { settings_units::human(&l.key, &l.value) };
                 let mut row = menu_row(
                     &l.key,
-                    vec![setting.title.clone(), settings_units::human(&l.key, &l.value), where_cell(&l.source, &root), l.key.clone()],
+                    vec![setting.title.clone(), value, where_cell(&l.source, &root), l.key.clone()],
                 );
                 row.dim = l.source == "default";
-                row.prompt = row_prompt(&l.key, &setting.title, &l.value);
+                row.prompt = if in_file { None } else { row_prompt(&l.key, &setting.title, &l.value) };
                 row
             })
             .collect();
@@ -325,6 +329,25 @@ impl ConfigCommand {
         );
     }
 
+    /// A key of the first view: a model row opens its picker, the rest is `settings_first`'s.
+    fn on_first(&self, act: &MenuAct, cx: &mut CommandCx<'_>) {
+        if act.key == "enter" && act.input.is_none() {
+            let model = settings_first::controls()
+                .into_iter()
+                .filter(|c| matches!(c.id, "lead" | "worker") && Some(c.id) == act.row.as_deref())
+                .find_map(|c| c.keys.first().copied());
+            if let Some(leaf) = model.and_then(|key| self.leaf(cx, key)) {
+                return self.open_picker(cx, &leaf);
+            }
+        }
+        let next = settings_first::act(act, cx, &self.home, &self.launch, self.pinned());
+        self.reload();
+        if next == Next::Advanced {
+            self.screen(|s| *s = Screen::default());
+            self.open(cx);
+        }
+    }
+
     /// A key in the picker: `enter` writes the option, a row label chooses it, `esc` goes back.
     fn on_pick(&self, act: &MenuAct, cx: &mut CommandCx<'_>) {
         let Some(key) = self.picking.lock().unwrap_or_else(|p| p.into_inner()).clone() else {
@@ -368,7 +391,11 @@ impl Command for ConfigCommand {
     fn run<'a>(&'a self, args: &'a str, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             self.start(args);
-            self.open(cx);
+            if args.trim().is_empty() {
+                settings_first::open(cx, &self.home, &self.launch, None);
+            } else {
+                self.open(cx);
+            }
         })
     }
 
@@ -376,6 +403,9 @@ impl Command for ConfigCommand {
         Box::pin(async move {
             if act.menu == PICK_MENU {
                 return self.on_pick(act, cx);
+            }
+            if act.menu == FIRST_MENU {
+                return self.on_first(act, cx);
             }
             match act.key.as_str() {
                 // a change of the list resets the selection to its first row
@@ -413,13 +443,29 @@ impl Command for ConfigCommand {
                         self.write(cx, &key, value.trim(), l);
                         self.open_with(cx, Some(key), None);
                     }
-                    (None, Some(l)) => self.open_picker(cx, l),
+                    (None, Some(l)) => match file_only(&key) {
+                        Some(row) => {
+                            let file = match row.file {
+                                ConfigFile::Config => "config.toml",
+                                ConfigFile::Workflow => "workflow.toml",
+                            };
+                            say(cx, &format!("{key} is set in {file} as {}", row.file_path()));
+                            say(cx, &format!("teff config {key} <value>"));
+                            self.open_with(cx, Some(key), None);
+                        }
+                        None => self.open_picker(cx, l),
+                    },
                     (None, None) => self.open_with(cx, Some(key), None),
                 },
                 _ => {}
             }
         })
     }
+}
+
+/// The registry row of a key only a file sets; `None` for a key the screen edits.
+fn file_only(key: &str) -> Option<&'static Key> {
+    Registry::shared().get(key).filter(|k| k.tier == Some(Tier::File))
 }
 
 /// The editor a row's Enter opens: a cycle for a boolean or up to `CYCLE_MAX` options, the

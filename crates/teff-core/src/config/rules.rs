@@ -63,7 +63,7 @@ pub struct KeyRule {
 
 pub(crate) const RATIO: ValueKind = ValueKind::Float { min: 0.0, max: 1.0 };
 pub(crate) const STYLES: ValueKind = ValueKind::Choice(&["efficient", "descriptive"]);
-pub(crate) const EFFORT: ValueKind = ValueKind::Choice(&["low", "medium", "high"]);
+pub(crate) const EFFORT: ValueKind = ValueKind::Choice(&["low", "medium", "high", "none"]);
 pub(crate) const SUBAGENTS: ValueKind = ValueKind::Int { min: 1, max: 16 };
 pub(crate) const HOOK_EVENTS: ValueKind = ValueKind::Choice(&[
     "session_start",

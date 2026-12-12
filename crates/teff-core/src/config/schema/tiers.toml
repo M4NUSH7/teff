@@ -2102,6 +2102,13 @@ why = "Raise it to keep more of long output as proof, lower it to keep rows smal
 example = 'kernel.evidence_blob_kib = 128'
 
 [[key]]
+path = "workflow.kernel.escalate"
+tier = "advanced"
+help = "Whether a failing milestone climbs effort, a consult and a model switch before it pauses"
+why = "Turn it off to pause at the round limit as before, without raising effort or switching models."
+example = 'kernel.escalate = "off"'
+
+[[key]]
 path = "workflow.stage.id"
 tier = "advanced"
 help = "The name of the extra stage"

@@ -64,6 +64,8 @@ pub fn decide(i: &BoundaryInput) -> BoundaryAction {
 pub async fn apply(cx: BoundaryCx<'_>) -> BoundaryOutcome {
     let BoundaryCx { agent, io, turn, at_checkpoint, model_changed } = cx;
     let shared = agent.shared().clone();
+    // A model chosen during the run takes effect at a checkpoint, and a changed model compacts there.
+    let model_changed = model_changed || (at_checkpoint && super::model_gate::apply_pending(&shared, io).await);
     let session = agent.session().clone();
     let role = agent.role();
     let before = agent.context_used();

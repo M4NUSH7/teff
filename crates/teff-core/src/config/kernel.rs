@@ -21,6 +21,8 @@ pub struct KernelCfg {
     pub idle_min_use: f64,
     pub parallel_reads: u32,
     pub evidence_blob_kib: u32,
+    /// `on` climbs the escalation ladder when a milestone's rounds run out; `off` pauses as before.
+    pub escalate: String,
 }
 
 impl Default for KernelCfg {
@@ -39,6 +41,7 @@ impl Default for KernelCfg {
             idle_min_use: 0.30,
             parallel_reads: 8,
             evidence_blob_kib: 64,
+            escalate: "on".into(),
         }
     }
 }

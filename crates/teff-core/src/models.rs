@@ -59,12 +59,13 @@ impl AgentModels {
         AGENT_MODELS.try_with(Clone::clone).ok().filter(|m| !m.models.is_empty())
     }
 
-    /// The effort word of an entry (`low`, `medium`, `high`).
+    /// The effort word of an entry (`low`, `medium`, `high`, `none`).
     pub fn parse_effort(text: &str) -> Option<Effort> {
         match text {
             "low" => Some(Effort::Low),
             "medium" => Some(Effort::Medium),
             "high" => Some(Effort::High),
+            "none" => Some(Effort::None),
             _ => None,
         }
     }
@@ -408,6 +409,7 @@ impl RoleModels {
             "low" => Some(Effort::Low),
             "medium" => Some(Effort::Medium),
             "high" => Some(Effort::High),
+            "none" => Some(Effort::None),
             _ => None,
         }
     }

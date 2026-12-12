@@ -168,6 +168,14 @@ pub fn open(p: Prepared, o: SessionOptions) -> Result<(FrontEnd, SessionHandle),
                 .map_err(|e| EngineError::Build(e.to_string()))?,
         ),
     };
+    // The kernel's gate holds a model change made during a run until a checkpoint.
+    let models: Arc<dyn crate::models::Models> = if settings.workflow.kernel.enabled {
+        let gate = Arc::new(crate::kernel::model_gate::ModelGate::new(models));
+        b.put(gate.clone());
+        gate
+    } else {
+        models
+    };
     let built = b.finish(BuildInputs {
         models,
         facts,

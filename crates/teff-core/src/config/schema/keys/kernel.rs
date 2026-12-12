@@ -18,5 +18,6 @@ pub fn rows() -> Vec<Key> {
         Key::workflow("workflow.kernel.idle_min_use", RATIO, "Share of the window in use from which idle compaction runs").d_float(0.30),
         Key::workflow("workflow.kernel.parallel_reads", ValueKind::Int { min: 1, max: 64 }, "Most read-only tool calls run at once").d_int(8),
         Key::workflow("workflow.kernel.evidence_blob_kib", ValueKind::Int { min: 1, max: 4096 }, "KiB of the end of a command's output kept in an evidence row").d_int(64),
+        Key::workflow("workflow.kernel.escalate", ValueKind::Choice(&["on", "off"]), "Climb the escalation ladder when a milestone keeps failing: more effort, a consult, a model switch, a pause").d_text("on"),
     ]
 }

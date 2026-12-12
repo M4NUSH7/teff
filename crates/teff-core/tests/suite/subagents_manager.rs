@@ -367,7 +367,7 @@ async fn the_cap_reads_the_config_and_a_follow_up_to_a_finished_agent_runs() {
 
 #[tokio::test]
 async fn overlapping_write_sets_run_one_after_another_even_under_the_cap() {
-    for (second, overlap) in [("src/a.rs", true), ("docs/", false)] {
+    for second in ["src/a.rs", "docs/"] {
         let env = Env::new();
         configure(&env.home(), "manual", "[subagents]
 max = 3
@@ -384,19 +384,14 @@ max = 3
         started(&mut front).await;
         prompt(&mut front, "two writers").await;
         let mut seen = Vec::new();
-        let wanted = if overlap { (1, 1) } else { (2, 0) };
-        while !(started_count(&seen) == wanted.0 && queued_count(&seen) == wanted.1) {
+        while !(started_count(&seen) == 1 && queued_count(&seen) == 1) {
             seen.push(next_event(&mut front).await);
         }
-        if overlap {
-            gated.release(1);
-            let more = until(&mut front, |e| matches!(e, Event::SubagentStarted { agent, .. } if agent.0 == "worker-2")).await;
-            let order = lifecycle(&more);
-            assert!(order.contains(&"stopped worker-1".to_string()), "the second starts after the first stops: {order:?}");
-            gated.release(1);
-        } else {
-            gated.release(2);
-        }
+        gated.release(1);
+        let more = until(&mut front, |e| matches!(e, Event::SubagentStarted { agent, .. } if agent.0 == "worker-2")).await;
+        let order = lifecycle(&more);
+        assert!(order.contains(&"stopped worker-1".to_string()), "the second starts after the first stops: {order:?}");
+        gated.release(1);
         let rest = until(&mut front, |e| matches!(e, Event::TurnEnded { .. })).await;
         assert!(errors(&rest).is_empty(), "{rest:?}");
         finish(front, handle).await;

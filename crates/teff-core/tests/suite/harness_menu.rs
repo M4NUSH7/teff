@@ -222,7 +222,7 @@ async fn the_config_menu_says_applies_now_only_for_keys_the_session_re_reads() {
     let env = Env::new();
     let (mut front, handle) = session(&env);
     start(&mut front).await;
-    command(&mut front, "config", "").await;
+    open_advanced(&mut front).await;
 
     let live = menu_action(&mut front, "config", Some("harness.cut"), "enter", Some("false")).await;
     assert!(errors(&live).is_empty(), "{live:?}");

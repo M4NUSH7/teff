@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
@@ -17,12 +18,14 @@ use crate::protocol::{Event, Role};
 use crate::workflow::{WorkflowState, parse_tasks};
 
 use super::boundary::{self, BoundaryCx, BoundaryOutcome};
+use super::escalate::{self, Action, Failed};
+use super::model_gate::ModelGate;
 use super::resume::RESUME_PROMPT;
 use super::size::{Signal, initial_size, promote};
 use super::types::{
     CheckOutcome, CheckpointRecord, Finding, KernelState, Milestone, Outcome, PauseReason, Size, Stage, VerifyOutcome, WorkDone,
 };
-use super::{check, checkpoint, evidence, milestone, plan_file, revert, steer, verify};
+use super::{check, checkpoint, evidence, milestone, plan_file, revert, stage_effort, steer, verify};
 
 /// The diff base of a repository with no commit.
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -92,6 +95,11 @@ impl RunNote {
     fn diff_base(&self) -> &str {
         if self.base.is_empty() { EMPTY_TREE } else { &self.base }
     }
+}
+
+/// The request of the run, for the ladder's consult when there is no plan file.
+pub(super) fn run_request(root: &Path, session: &str) -> String {
+    RunNote::load(root, session).request
 }
 
 fn open_git(root: &Path) -> Option<Git> {
@@ -196,12 +204,19 @@ impl Run<'_, '_, '_> {
     }
 
     async fn status(&self, stage: Stage, id: Option<&str>) {
+        stage_effort::apply(self.t, stage);
         let target = match id {
             Some(id) => format!("{} {id}", stage.as_str()),
             None => stage.as_str().to_string(),
         };
         let event = Event::Status { role: Role::Orchestrator, task: None, verb: "kernel".into(), target, reason: None };
         self.t.io().emit(event).await;
+    }
+
+    /// The ladder's answer to a round limit: `None` keeps the pause, `Some` is what it did instead.
+    async fn climb(&mut self, failed: Failed<'_>) -> Option<Action> {
+        let mut cx = StageCx { t: &mut *self.t, st: &mut self.st };
+        escalate::on_round_failed(&mut cx, failed).await
     }
 
     /// The boundary after a stage: the pause request is read before the save overwrites the row.
@@ -345,7 +360,22 @@ impl Run<'_, '_, '_> {
         match found {
             CheckOutcome::Passed => Ok(None),
             CheckOutcome::Failed { tail } => Ok(Some(tail)),
-            CheckOutcome::Pause { reason, text } => Err(self.pause(reason, Some(text)).await),
+            CheckOutcome::Pause { reason, text } => {
+                let tried = if reason == PauseReason::CheckFailed { self.climb(Failed::Check(&text)).await } else { None };
+                match tried {
+                    None => Err(self.pause(reason, Some(text)).await),
+                    Some(Action::Pause(why)) => {
+                        // The answer gets every round again; saved here because `pause` reloads the row.
+                        self.st.check_round = 0;
+                        self.persist().await?;
+                        Err(self.pause(PauseReason::Failure, Some(why)).await)
+                    }
+                    Some(_) => {
+                        self.st.check_round = 0;
+                        Ok(Some(text))
+                    }
+                }
+            }
         }
     }
 
@@ -357,7 +387,21 @@ impl Run<'_, '_, '_> {
         };
         self.after(Stage::Verify).await?;
         match found {
-            VerifyOutcome::Pause { reason, open } => Err(self.pause(reason, Some(findings_text(&open))).await),
+            VerifyOutcome::Pause { reason, open } => {
+                let tried = if reason == PauseReason::VerifyRounds { self.climb(Failed::Verify(&open)).await } else { None };
+                match tried {
+                    None => Err(self.pause(reason, Some(findings_text(&open))).await),
+                    Some(Action::Pause(why)) => {
+                        self.st.verify_round = 0;
+                        self.persist().await?;
+                        Err(self.pause(PauseReason::Failure, Some(why)).await)
+                    }
+                    Some(_) => {
+                        self.st.verify_round = 0;
+                        Ok(VerifyOutcome::Findings(open))
+                    }
+                }
+            }
             other => Ok(other),
         }
     }
@@ -417,6 +461,7 @@ impl Run<'_, '_, '_> {
                     approved => break approved,
                 }
             };
+            escalate::on_milestone_passed(&mut StageCx { t: &mut *self.t, st: &mut self.st });
             if self.st.size == Size::Small {
                 self.st.milestone += 1;
             } else {
@@ -458,6 +503,26 @@ pub async fn at_checkpoint(t: &mut Turn<'_>) -> BoundaryOutcome {
     boundary::apply(BoundaryCx { agent, io, turn, at_checkpoint: true, model_changed: false }).await
 }
 
+/// The model gate's run for one turn; `Drop` ends it, so a dropped or panicking turn does too.
+struct GateRun(Option<Arc<ModelGate>>);
+
+impl GateRun {
+    fn begin(gate: Option<Arc<ModelGate>>) -> GateRun {
+        if let Some(gate) = &gate {
+            gate.begin_run();
+        }
+        GateRun(gate)
+    }
+}
+
+impl Drop for GateRun {
+    fn drop(&mut self) {
+        if let Some(gate) = &self.0 {
+            gate.end_run();
+        }
+    }
+}
+
 // [SOT:kernel:pipeline] The pipeline installed when `workflow.kernel.enabled` is true.
 pub struct KernelPipeline;
 
@@ -471,6 +536,7 @@ impl Pipeline for KernelPipeline {
                     && (st.milestones == 0 || st.milestone < st.milestones)
                     && (st.paused.is_some() || prompt == RESUME_PROMPT)
             });
+            let _run = GateRun::begin(t.get::<ModelGate>());
             drive(&RealStages, t, &prompt, open).await;
             Ok(())
         })
