@@ -145,18 +145,16 @@ fn a_duplicate_name_drops_both_files() {
 }
 
 #[test]
-fn a_file_overrides_a_table_with_a_warning() {
+fn a_table_beside_a_file_is_refused() {
     let rig = Rig::new();
     put(
         &rig.home.root().join("workflow.toml"),
         "version = 2\n[agents.docs-writer]\nbase = \"worker\"\ndescription = \"from the table\"\n",
     );
     rig.global("worker.docs-writer.toml", "description = \"from the file\"\n");
-    let settings = rig.load();
-    assert_eq!(agents::resolve("docs-writer", &settings).unwrap().description, "from the file");
-    let named: Vec<&String> = settings.warnings.iter().filter(|w| w.contains("docs-writer")).collect();
-    assert_eq!(named.len(), 1, "{:?}", settings.warnings);
-    assert!(named[0].contains("table"), "{}", named[0]);
+    let loaded = config::load_with_session(&rig.home, &rig.project, &rig.library, &rig.project.root, &[]);
+    let message = loaded.expect_err("the table was loaded").to_string();
+    assert!(message.contains("teff agents migrate"), "{message}");
 }
 
 #[test]
@@ -186,12 +184,12 @@ fn skills_is_not_widening() {
 }
 
 #[test]
-fn load_with_session_fills_agent_defs() {
+fn load_with_session_fills_the_agent_entries() {
     let rig = Rig::new();
     rig.project_file("explore.scout.toml", "description = \"project scout\"\n");
     rig.project_file("worker.fresh.toml", "description = \"only in the project\"\nslash = true\nreturns = \"text\"\n");
     let settings = rig.load();
-    assert!(settings.workflow.agent_defs.contains_key("scout") && settings.workflow.agent_defs.contains_key("fresh"));
+    assert!(settings.workflow.agent_entries.contains_key("scout") && settings.workflow.agent_entries.contains_key("fresh"));
     assert_eq!(agents::resolve("scout", &settings).unwrap().description, "project scout");
     let fresh = agents::resolve("fresh", &settings).unwrap();
     assert_eq!(fresh.description, "only in the project");

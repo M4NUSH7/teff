@@ -44,6 +44,8 @@ fn sample(key: &str) -> &'static str {
         "returns" => "returns = \"text\"",
         "slash" => "slash = true",
         "spawnable" => "spawnable = false",
+        "may_spawn" => "may_spawn = [\"explore\"]",
+        "id_prefix" => "id_prefix = \"f\"",
         other => panic!("no sample for `{other}`"),
     }
 }
@@ -211,7 +213,7 @@ fn load_dir_keeps_good_files_and_reports_bad_ones() {
 
 #[test]
 fn the_key_table_matches_the_accepted_keys() {
-    assert_eq!(AGENT_FILE_KEYS.len(), 19);
+    assert_eq!(AGENT_FILE_KEYS.len(), 21);
     for (key, doc) in AGENT_FILE_KEYS {
         assert!(!doc.trim().is_empty(), "`{key}` has no doc");
         assert!(!doc.contains('\n'), "`{key}` doc is not one line");
@@ -220,7 +222,7 @@ fn the_key_table_matches_the_accepted_keys() {
     let mut keys: Vec<&str> = AGENT_FILE_KEYS.iter().map(|(k, _)| *k).collect();
     keys.sort_unstable();
     keys.dedup();
-    assert_eq!(keys.len(), 19, "a key is listed twice");
+    assert_eq!(keys.len(), 21, "a key is listed twice");
     let text = refused("worker.table-one.toml", "not_a_listed_key = 1\n");
     assert!(text.contains("not_a_listed_key"), "{text}");
 }

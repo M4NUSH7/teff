@@ -1,0 +1,14 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff-core --all-targets",
+    "cargo clippy -p teff-core --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo accept -p teff-core --test 42_07b_scout_limits --test 44_12b_judge_section --test 45_01_agent_file_loader --test 45_06_agents_migrate --test 45_16c_refusals_agents_mcp --test 45_18_workflow_reference_skill --test 45_22_w2_review_fixes --test 45_23_w3_review_fixes --test 46_11_w3_review_fixes --test 49_01f_old_config_names_refused"
+  ],
+  "shards": 4,
+  "windows": false
+}

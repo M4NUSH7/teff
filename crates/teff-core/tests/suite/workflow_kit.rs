@@ -199,3 +199,10 @@ pub fn routed(events: &[Event]) -> Vec<(String, String)> {
         })
         .collect()
 }
+
+/// Writes one global agent file.
+pub fn write_agent(home: &Path, file: &str, text: &str) {
+    let dir = home.join("agents");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(file), text).unwrap();
+}

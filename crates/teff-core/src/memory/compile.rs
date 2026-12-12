@@ -644,7 +644,7 @@ fn gather(store: &MemoryStore, mark: &RunMark) -> Result<(Vec<DecisionRow>, Vec<
             _ => false,
         };
         let mut stmt = c.prepare(
-            "SELECT d.id, d.input, d.understanding, d.sot_tags, s.sot_tags FROM decisions d
+            "SELECT d.id, d.input, d.understanding, d.sot_tags, s.sot_tags FROM prompts d
              LEFT JOIN turn_summaries s ON s.session_id = d.session_id AND s.turn = d.turn
              WHERE (?1 IS NULL OR d.id > ?1) ORDER BY d.id",
         )?;

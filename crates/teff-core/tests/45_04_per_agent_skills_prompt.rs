@@ -136,8 +136,8 @@ async fn spawn_helper(def: serde_json::Value) -> (String, Vec<AgentInfo>) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let capture = Arc::new(Capture(seen.clone()));
     let tweak = move |settings: &mut teff_core::config::Settings| {
-        settings.workflow.agent_defs.insert("helper".into(), def);
-        settings.workflow.agent_defs.insert("orchestrator".into(), json!({"may_spawn": ["helper"]}));
+        settings.workflow.agent_entries.insert("helper".into(), def);
+        settings.workflow.agent_entries.insert("orchestrator".into(), json!({"may_spawn": ["helper"]}));
     };
     let opened = open_with(&env.home(), &env.root, Fleet::single(script.clone()), direct_ask(), Approvals::DenyAll, tweak, move |b| {
         b.tools(capture);

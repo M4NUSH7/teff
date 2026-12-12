@@ -504,7 +504,7 @@ impl Archiver {
         Ok(self.db.read(|c| {
             let mut decisions = Vec::new();
             let mut stmt = c.prepare(
-                "SELECT id, created_at, coalesce(nullif(understanding, ''), input) FROM decisions WHERE created_at < ?1 ORDER BY created_at, id",
+                "SELECT id, created_at, coalesce(nullif(understanding, ''), input) FROM prompts WHERE created_at < ?1 ORDER BY created_at, id",
             )?;
             for row in stmt.query_map([cutoff], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)))? {
                 let (id, at, text) = row?;

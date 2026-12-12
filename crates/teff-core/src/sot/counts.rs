@@ -13,7 +13,7 @@ use super::check::tags_in;
 const MAX_SCAN_BYTES: u64 = 1024 * 1024;
 
 /// The tables whose rows carry `sot_tags`, as far as they exist.
-const TAGGED_TABLES: &[&str] = &["decisions", "turn_summaries", "memories"];
+const TAGGED_TABLES: &[&str] = &["prompts", "turn_summaries", "memories"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Usage {
@@ -99,7 +99,7 @@ fn tagged_rows(c: &Connection, table: &str, name: &str) -> usize {
 pub fn usage(files: &BTreeMap<String, Vec<String>>, db: Option<&Db>, name: &str) -> Usage {
     let (decisions, memories) = db
         .and_then(|db| {
-            db.read(|c| Ok((tagged_rows(c, "decisions", name), tagged_rows(c, "memories", name))))
+            db.read(|c| Ok((tagged_rows(c, "prompts", name), tagged_rows(c, "memories", name))))
                 .ok()
         })
         .unwrap_or((0, 0));
