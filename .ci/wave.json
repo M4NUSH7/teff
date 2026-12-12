@@ -1,0 +1,13 @@
+{
+  "lint": [
+    "cargo check -p teff -p teff-core --all-targets",
+    "cargo clippy -p teff -p teff-core --all-targets -- -D warnings",
+    "cargo check -p teff-core --all-targets",
+    "cargo clippy -p teff-core --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo accept -p teff-core --test 48_03a_index_ignore_list"
+  ],
+  "shards": 4,
+  "windows": false
+}

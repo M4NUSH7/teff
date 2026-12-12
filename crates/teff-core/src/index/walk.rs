@@ -16,6 +16,7 @@ const MINIFIED_LINE: usize = 1000;
 
 /// Default exclusion globs, applied as ignore overrides (a leading `!` in
 /// `OverrideBuilder` ignores). Shared with the search tool.
+// [SOT:nav:ignore] Default folds the walk never enters; a `!glob` in `index.exclude` re-includes one.
 pub const DEFAULT_EXCLUDES: &[&str] = &[
     "target/",
     "node_modules/",
@@ -28,6 +29,11 @@ pub const DEFAULT_EXCLUDES: &[&str] = &[
     "__pycache__/",
     ".next/",
     "coverage/",
+    ".scratch/",
+    ".teff/",
+    "evidence/",
+    "generated/",
+    ".cache/",
     "*.min.js",
     "*.min.mjs",
     "*.bundle.js",
@@ -105,7 +111,7 @@ fn mtime_ns(meta: &std::fs::Metadata) -> i64 {
 /// One marked file as the index would hold it: `None` when it is gone, excluded, not a language file or too big.
 pub(crate) fn stat_one(root: &Path, rel: &str, opts: &IndexOptions, stats: &AtomicU64) -> Option<StatFile> {
     let lang = opts.lang_of(rel)?;
-    if rel.split('/').any(|c| c == ".git") || default_excluded(rel) || user_excluded(root, rel, &opts.exclude) {
+    if rel.split('/').any(|c| c == ".git") || default_excluded(rel, &opts.exclude) || user_excluded(root, rel, &opts.exclude) {
         return None;
     }
     stats.fetch_add(1, Ordering::Relaxed);
@@ -119,10 +125,23 @@ fn user_excluded(root: &Path, rel: &str, exclude: &[String]) -> bool {
         return false;
     }
     let mut ov = OverrideBuilder::new(root);
-    for g in exclude {
+    for g in exclude.iter().filter(|g| !g.starts_with('!')) {
         let _ = ov.add(&format!("!{g}"));
     }
     ov.build().is_ok_and(|o| o.matched(rel, false).is_ignore())
+}
+
+// [SOT:nav:ignore] Whether the walk would skip `rel`: default excludes, ignore files and `index.exclude`.
+pub fn is_excluded(root: &Path, rel: &str, opts: &IndexOptions) -> bool {
+    let rel = normalize_rel(rel);
+    if rel.split('/').any(|c| c == ".git")
+        || default_excluded(&rel, &opts.exclude)
+        || user_excluded(root, &rel, &opts.exclude)
+        || ignore_missing(root, &rel)
+    {
+        return true;
+    }
+    abs(root, &rel).is_file() && !survives_ignore(root, &rel, &opts.exclude)
 }
 
 /// Files under `root` (any language), counted with an early stop at `cap + 1`.
@@ -154,7 +173,7 @@ pub(crate) fn path_included(root: &Path, path: &str, opts: &IndexOptions) -> boo
     if rel.split('/').any(|c| c == ".git") {
         return false;
     }
-    if default_excluded(&rel) || user_excluded(root, &rel, &opts.exclude) {
+    if default_excluded(&rel, &opts.exclude) || user_excluded(root, &rel, &opts.exclude) {
         return false;
     }
     if ignore_missing(root, &rel) {
@@ -197,10 +216,17 @@ pub fn walker(root: &Path) -> WalkBuilder {
     walker_with(root, &[])
 }
 
+/// Whether the user's `exclude` holds `!` plus `glob`: a re-include of that default (`!evidence/` for `evidence/`).
+fn reincluded(exclude: &[String], glob: &str) -> bool {
+    exclude.iter().any(|g| g.strip_prefix('!').is_some_and(|rest| rest.trim() == glob))
+}
+
 /// [`walker`] with the extra `index.exclude` globs ignored as well.
 pub(crate) fn walker_with(root: &Path, exclude: &[String]) -> WalkBuilder {
     let mut ov = OverrideBuilder::new(root);
-    for g in DEFAULT_EXCLUDES.iter().copied().chain(exclude.iter().map(String::as_str)) {
+    let mut globs: Vec<&str> = DEFAULT_EXCLUDES.iter().copied().filter(|d| !reincluded(exclude, d)).collect();
+    globs.extend(exclude.iter().map(String::as_str).filter(|g| !g.starts_with('!')));
+    for g in globs {
         // Override globs invert gitignore `!`: a leading `!` ignores.
         // A glob without `!` is a whitelist, and any whitelist makes
         // non-matching files ignored.
@@ -255,7 +281,7 @@ fn ignore_missing(root: &Path, rel: &str) -> bool {
     ignored
 }
 
-fn default_excluded(rel: &str) -> bool {
+fn default_excluded(rel: &str, exclude: &[String]) -> bool {
     let parts: Vec<&str> = rel.split('/').collect();
     if parts.iter().any(|p| {
         matches!(
@@ -271,7 +297,12 @@ fn default_excluded(rel: &str) -> bool {
                 | "__pycache__"
                 | ".next"
                 | "coverage"
-        )
+                | ".scratch"
+                | ".teff"
+                | "evidence"
+                | "generated"
+                | ".cache"
+        ) && !reincluded(exclude, &format!("{p}/"))
     }) {
         return true;
     }
