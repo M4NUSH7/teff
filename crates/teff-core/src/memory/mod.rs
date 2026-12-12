@@ -64,7 +64,7 @@ pub use keywords::{fts_query, jaccard, keywords};
 pub use retrieve::Retrieval;
 pub use snapshot::{ImportContext, ImportReport, export_jsonl, export_markdown, import_jsonl, snapshot_path};
 pub use store::{
-    AgentMemory, Filter, Hit, HitKind, Link, LinkKind, Memory, MemoryStore, MemoryType, NewMemory,
+    AgentMemory, Filter, Hit, HitKind, Link, LinkKind, Memory, MemoryStore, MemoryType, MemoryWritten, NewMemory,
     RunMark, RunRecord, Staleness, Trust, VerifyState, check_content, short_id,
 };
 

@@ -47,6 +47,12 @@ impl CommandSpec {
         self
     }
 
+    // [SOT:commands:agent-row] The same spec marked as an agent row: `/name task` starts that agent.
+    pub fn agent(mut self) -> Self {
+        self.kind = CommandKind::Agent;
+        self
+    }
+
     /// The same spec with `args` as its first-argument options.
     pub fn with_args(mut self, args: &[&str]) -> Self {
         self.args = args.iter().map(|a| (*a).to_string()).collect();
@@ -121,7 +127,7 @@ impl Table {
     }
 
     /// Typed names that stand for a visible command, each with the name the list shows: the
-    /// visible primaries (their aliases show as the primary) and the skill commands.
+    /// visible primaries (their aliases show as the primary) and the skill and agent commands.
     fn visible(&self) -> Vec<(String, String)> {
         let mut out = Vec::new();
         for p in primaries::table().iter().filter(|p| self.shows(p)) {
@@ -130,7 +136,7 @@ impl Table {
             }
         }
         for (name, c) in &self.by_name {
-            if c.spec().kind == CommandKind::Skill {
+            if matches!(c.spec().kind, CommandKind::Skill | CommandKind::Agent) {
                 out.push((name.clone(), name.clone()));
                 out.extend(c.spec().aliases.iter().map(|a| (a.clone(), name.clone())));
             }
@@ -299,12 +305,19 @@ impl Registry {
                 ..CommandInfo::new(c.name, c.summary)
             }));
         }
-        let (skills, others): (Vec<_>, Vec<_>) =
+        let (skills, rest): (Vec<_>, Vec<_>) =
             table.by_name.values().map(|c| c.spec()).partition(|s| s.kind == CommandKind::Skill);
+        let (agents, others): (Vec<_>, Vec<_>) =
+            rest.into_iter().partition(|s| s.kind == CommandKind::Agent);
         rows.extend(others.into_iter().filter(|s| !shown.iter().any(|p| p.name == s.name)).map(|s| CommandInfo {
             args: s.args.clone(),
             hidden: true,
             canonical: primaries::place_of(&s.name).map(|(p, c)| primaries::typed(p, c)),
+            ..CommandInfo::new(&s.name, &s.summary)
+        }));
+        rows.extend(agents.into_iter().map(|s| CommandInfo {
+            args: s.args.clone(),
+            kind: CommandKind::Agent,
             ..CommandInfo::new(&s.name, &s.summary)
         }));
         rows.extend(skills.into_iter().map(|s| CommandInfo {
