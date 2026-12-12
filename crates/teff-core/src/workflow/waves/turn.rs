@@ -23,7 +23,8 @@ use crate::gate::{GateBridge, Outcome};
 use crate::git::waves::DirtyAnswer;
 use crate::git::{Git, GitPolicy};
 use crate::protocol::{ApprovalDecision, Event, Role, SessionId, TextKind};
-use crate::workflow::pipeline::{failed, issues, rate, reviewer_error, status, writer_faults};
+use crate::workflow::pipeline::{failed, issues, planned_size, rate, reviewer_error, stages_pass, status, writer_faults};
+use crate::workflow::stages::Point;
 use crate::workflow::store::{self, Row};
 use crate::workflow::{GitFlow, Issue, RoutedTask, TaskReport, TaskRunner, WaveBrief, confidence, failure_detail, route};
 
@@ -70,6 +71,8 @@ pub struct TurnExec<'a, 's> {
     cancel: watch::Receiver<bool>,
     seen: Mutex<HashMap<String, Seen>>,
     iso: Option<Iso>,
+    /// A blocking extra stage held the run.
+    held: AtomicBool,
 }
 
 fn stopped(summary: &str) -> TaskReport {
@@ -88,7 +91,7 @@ impl<'a, 's> TurnExec<'a, 's> {
             let folder = &t.shared().folder;
             Iso { library: folder.parent().unwrap_or(folder).to_path_buf(), units: Mutex::new(HashMap::new()), listed: AtomicBool::new(false) }
         });
-        Self { t: RwLock::new(t), runner, gate, flow, git, plan, result, settings, root, session, turn, plan_id, cancel, seen: Mutex::new(HashMap::new()), iso }
+        Self { t: RwLock::new(t), runner, gate, flow, git, plan, result, settings, root, session, turn, plan_id, cancel, seen: Mutex::new(HashMap::new()), iso, held: AtomicBool::new(false) }
     }
 
     pub fn plan_id(&self) -> &str {
@@ -104,6 +107,9 @@ impl<'a, 's> TurnExec<'a, 's> {
                 Some(report) => reports.push(report),
                 None => break,
             }
+        }
+        if self.held.load(Ordering::SeqCst) {
+            reports.iter_mut().for_each(|r| r.ok = false);
         }
         (self.t.into_inner(), reports)
     }
@@ -279,6 +285,18 @@ impl WaveExec for TurnExec<'_, '_> {
 
     fn aborted<'a>(&'a self, task: &'a str) -> BoxFuture<'a, ()> {
         Box::pin(async move { self.gate.set_outcome(task, Outcome::Aborted, None) })
+    }
+
+    fn stages<'a>(&'a self) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            let size = planned_size(self.plan);
+            let mut guard = self.t.write().await;
+            if stages_pass(&mut guard, Point::Work, size).await && stages_pass(&mut guard, Point::Check, size).await {
+                return Ok(());
+            }
+            self.held.store(true, Ordering::SeqCst);
+            Err("a blocking stage held the run".into())
+        })
     }
 
     fn gate_commands<'a>(&'a self, wave: &'a Wave, changed: &'a [String]) -> BoxFuture<'a, GateCommands> {

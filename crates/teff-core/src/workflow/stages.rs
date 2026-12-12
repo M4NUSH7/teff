@@ -271,8 +271,14 @@ fn render(t: &Turn<'_>, source: &str) -> Result<String, String> {
     let checks = &t.settings().workflow.checks;
     let mut text = source.to_string();
     for (name, value) in [("typecheck", &checks.typecheck), ("test", &checks.test), ("lint", &checks.lint)] {
-        let command = value.clone().unwrap_or_default().replace("${", "$${");
-        text = text.replace(&format!("${{cfg.checks.{name}}}"), &command);
+        let reference = format!("${{cfg.checks.{name}}}");
+        if !source.contains(&reference) {
+            continue;
+        }
+        let Some(command) = value.as_deref().filter(|c| !c.trim().is_empty()) else {
+            return Err(format!("check {name} is not configured; next: set checks.{name} or remove it from the stage"));
+        };
+        text = text.replace(&reference, &command.replace("${", "$${"));
     }
     let shell = if cfg!(windows) { Shell::PowerShell } else { Shell::Posix };
     Template::parse(&text, Default::default())

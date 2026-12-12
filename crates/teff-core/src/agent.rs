@@ -1767,6 +1767,7 @@ impl Agent {
                 compression: out.compression.as_ref().map(|c| c.method.as_str().to_string()),
             })
             .await;
+        crate::engine::fire_memory_writes(&self.shared, &self.spec.session).await;
         ctx.extend(post.context);
         CallDone {
             part: Part::ToolResult {

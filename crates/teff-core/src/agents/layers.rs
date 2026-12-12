@@ -35,32 +35,58 @@ fn shipped() -> (Vec<AgentFile>, Vec<AgentFileError>) {
     (found, errors)
 }
 
+/// The project layer parsed from the bytes the pin is checked against; no file is read again.
+fn project_layer(dir: &Path, read: &pin::Files) -> (Vec<AgentFile>, Vec<AgentFileError>) {
+    let mut found = Vec::new();
+    let mut errors = Vec::new();
+    for (name, bytes) in read {
+        let path = dir.join(name);
+        let parsed = match bytes.as_deref().map(std::str::from_utf8) {
+            Some(Ok(text)) => files::parse_file(&path, text, AgentScope::Project),
+            _ => Err(AgentFileError { path, line: None, message: "cannot read the file".into() }),
+        };
+        match parsed {
+            Ok(file) => found.push(file),
+            Err(e) => errors.push(e),
+        }
+    }
+    (found, errors)
+}
+
 /// The keys the file writes: the parser fills defaults, so the def alone does not tell them.
-fn written_keys(file: &AgentFile) -> Option<toml::Table> {
-    let text = if file.scope == AgentScope::Bundled {
-        bundled::files().into_iter().find(|(name, _)| file.path == Path::new(name))?.1.to_string()
-    } else {
-        std::fs::read_to_string(&file.path).ok()?
+fn written_keys(file: &AgentFile, project: &pin::Files) -> Option<toml::Table> {
+    let text = match file.scope {
+        AgentScope::Bundled => bundled::files().into_iter().find(|(name, _)| file.path == Path::new(name))?.1.to_string(),
+        AgentScope::Global => std::fs::read_to_string(&file.path).ok()?,
+        AgentScope::Project => String::from_utf8(project.get(file.path.file_name()?.to_str()?)?.clone()?).ok()?,
     };
     toml::from_str(&text).ok()
 }
 
 // [SOT:agents:layers] The one load path of agent files: layer order, replace-by-key, the pin filter.
 pub fn load_all(home_root: &Path, project_root: &Path, trust: &TrustState) -> LoadedAgents {
-    let pinned = *trust == TrustState::Trusted;
     let mut out = LoadedAgents::default();
     let mut merged: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
+    let dir = pin::project_dir(project_root);
+    // Project files are read once: the bytes checked against the pin are the bytes applied.
+    let project = pin::read(project_root).unwrap_or_else(|e| {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            out.warnings.push(format!("{}: cannot read the folder: {e}", dir.display()));
+        }
+        pin::Files::new()
+    });
+    let pinned = *trust == TrustState::Trusted && (project.is_empty() || pin::covers(home_root, project_root, &project));
     let layers = [
         shipped(),
         files::load_dir(&home_root.join("agents"), AgentScope::Global),
-        files::load_dir(&pin::project_dir(project_root), AgentScope::Project),
+        project_layer(&dir, &project),
     ];
     for (found, errors) in layers {
         out.warnings.extend(errors.iter().chain(&files::check_unique(&found)).map(ToString::to_string));
         let mut seen = BTreeSet::new();
         let twice: BTreeSet<&str> = found.iter().map(|f| f.name.as_str()).filter(|n| !seen.insert(*n)).collect();
         for file in found.iter().filter(|f| !twice.contains(f.name.as_str())) {
-            let Some(keys) = written_keys(file) else {
+            let Some(keys) = written_keys(file, &project) else {
                 out.warnings.push(format!("{}: changed while loading; skipped", file.path.display()));
                 continue;
             };
