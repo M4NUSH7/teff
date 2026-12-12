@@ -289,7 +289,7 @@ async fn gate_bridge_stores_decisions_answers_outcomes_events_hooks_and_touched_
     db.flush().unwrap();
     db.read(|c| {
         let rows:i64=c.query_row("SELECT count(*) FROM gate_decisions WHERE outcome='success' AND outcome_notes='verified' AND task_id='T1'",[],|r|r.get(0))?;assert_eq!(rows,2);
-        let answers:i64=c.query_row("SELECT count(*) FROM laya_answers a JOIN gate_decisions g ON a.gate_decision_id=g.id WHERE a.probabilities='[0.9]' AND g.outcome='success'",[],|r|r.get(0))?;assert_eq!(answers,3);
+        let answers:i64=c.query_row("SELECT count(*) FROM judge_answers a JOIN gate_decisions g ON a.gate_decision_id=g.id WHERE a.probabilities='[0.9]' AND g.outcome='success'",[],|r|r.get(0))?;assert_eq!(answers,3);
         let evidence:String=c.query_row("SELECT evidence FROM gate_decisions WHERE phase='review'",[],|r|r.get(0))?;let evidence:Value=serde_json::from_str(&evidence).unwrap();
         assert_eq!(evidence["changed"],json!(["a.txt"]));assert!(evidence["diff_summary"].as_str().unwrap().contains("+1 -0"));
         let narration:i64=c.query_row("SELECT count(*) FROM turn_facts WHERE json_extract(detail,'$.narration_judge')>0",[],|r|r.get(0))?;assert_eq!(narration,1);
@@ -513,7 +513,7 @@ async fn gate_off_has_no_judge_no_warmup_and_no_depth_answer() {
     let db = env.db();
     assert_eq!(
         db.read(|c| Ok(c.query_row(
-            "SELECT count(*) FROM laya_answers WHERE use_no=1",
+            "SELECT count(*) FROM judge_answers WHERE use_no=1",
             [],
             |r| r.get::<_, i64>(0)
         )?))
@@ -553,7 +553,7 @@ async fn gate_consent_without_a_judge_model_installs_no_depth_oracle() {
     assert_eq!(
         env.db()
             .read(|c| Ok(c.query_row(
-                "SELECT count(*) FROM laya_answers WHERE use_no=1",
+                "SELECT count(*) FROM judge_answers WHERE use_no=1",
                 [],
                 |r| r.get::<_, i64>(0)
             )?))
@@ -636,7 +636,7 @@ async fn gate_risk_and_vocabulary_oracles_store_their_answers_without_a_judge() 
         .db()
         .read(|c| {
             let mut stmt = c.prepare(
-                "SELECT use_no FROM laya_answers WHERE use_no IN (11,16) ORDER BY use_no",
+                "SELECT use_no FROM judge_answers WHERE use_no IN (11,16) ORDER BY use_no",
             )?;
             Ok(stmt
                 .query_map([], |r| r.get(0))?
@@ -728,7 +728,7 @@ async fn gate_without_local_models_keeps_unknown_shell_commands_in_auto_mode() {
             assert_eq!(
                 env.db()
                     .read(|c| Ok(c.query_row(
-                        "SELECT count(*) FROM laya_answers WHERE use_no IN (11,16)",
+                        "SELECT count(*) FROM judge_answers WHERE use_no IN (11,16)",
                         [],
                         |r| r.get::<_, i64>(0)
                     )?))
@@ -782,6 +782,6 @@ async fn gate_coverage_answer_joins_its_decision() {
     started(&mut front).await;
     run_turn(&mut front, "component").await;
     finish(front, handle).await;
-    let joined:i64=env.db().read(|c|Ok(c.query_row("SELECT count(*) FROM laya_answers a JOIN gate_decisions g ON g.id=a.gate_decision_id WHERE a.use_no=2 AND json_array_length(a.probabilities)>0",[],|r|r.get(0))?)).unwrap();
+    let joined:i64=env.db().read(|c|Ok(c.query_row("SELECT count(*) FROM judge_answers a JOIN gate_decisions g ON g.id=a.gate_decision_id WHERE a.use_no=2 AND json_array_length(a.probabilities)>0",[],|r|r.get(0))?)).unwrap();
     assert!(joined > 0);
 }

@@ -20,7 +20,7 @@ pub fn fixture() -> (tempfile::TempDir, Db) {
             ("u1","root-session",Some("worker"),100,20,30,5,7,0.25,1100),
             ("u2","child-session",None,50,10,10,0,2,0.125,1200),
         ] {
-            tx.execute("INSERT INTO usage_log (id,session_id,turn,provider,model_requested,agent_type,input,output,cache_read,cache_write,reasoning,cost_usd,created_at) VALUES (?1,?2,1,'p','m',?3,?4,?5,?6,?7,?8,?9,?10)", rusqlite::params![id,session,agent,input,output,read,write,reasoning,cost,at])?;
+            tx.execute("INSERT INTO usage_log (id,session_id,turn,provider,model_requested,role,input,output,cache_read,cache_write,reasoning,cost_usd,created_at) VALUES (?1,?2,1,'p','m',?3,?4,?5,?6,?7,?8,?9,?10)", rusqlite::params![id,session,agent,input,output,read,write,reasoning,cost,at])?;
         }
         for (id, session, status, approval, at) in [
             ("t1","root-session","ok","allow_once",1300), ("t2","root-session","failed","rule",1301),
@@ -35,7 +35,7 @@ pub fn fixture() -> (tempfile::TempDir, Db) {
             ("j2","root-session",20,"\"yes\"","remote",Some("l"),None,3,1601),
             ("j3","child-session",21,"\"unknown\"","fallback",None,None,0,1602),
         ] {
-            tx.execute("INSERT INTO laya_answers (id,session_id,use_no,card_sha,card,question,kind,options,probabilities,decoded,checkpoint,cached,judge,judge_model,context_sha,latency_ms,created_at) VALUES (?1,?2,?3,'hash','card','question','boolean','[]','[]',?4,'none',0,?5,?6,?7,?8,?9)", rusqlite::params![id,session,use_no,decoded,tier,model,hash,latency,at])?;
+            tx.execute("INSERT INTO judge_answers (id,session_id,use_no,card_sha,card,question,kind,options,probabilities,decoded,checkpoint,cached,judge,judge_model,context_sha,latency_ms,created_at) VALUES (?1,?2,?3,'hash','card','question','boolean','[]','[]',?4,'none',0,?5,?6,?7,?8,?9)", rusqlite::params![id,session,use_no,decoded,tier,model,hash,latency,at])?;
         }
         tx.execute("INSERT INTO agent_messages (session_id,from_agent,to_agent,kind,subject,body,decision,decided_by,default_applied,created_ms) VALUES ('root-session','child','root','deviation','Change','Use the local path','approve','user',1,1700)", [])?;
         tx.execute("INSERT INTO agent_messages (session_id,from_agent,to_agent,kind,subject,body,created_ms) VALUES ('child-session','child','root','progress','Update','Ready',1701)", [])?;

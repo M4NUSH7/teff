@@ -352,7 +352,7 @@ mod tests {
             )?;
             for n in 0..30_i64 {
                 tx.execute(
-                    "INSERT INTO laya_answers (id,session_id,use_no,card_sha,card,question,kind,options,probabilities,decoded,checkpoint,cached,gate_decision_id,created_at,judge,first_probabilities)
+                    "INSERT INTO judge_answers (id,session_id,use_no,card_sha,card,question,kind,options,probabilities,decoded,checkpoint,cached,gate_decision_id,created_at,judge,first_probabilities)
                      VALUES (?1,'s',2,'sha','card','q','noul','[]','[0.5]','\"unknown\"','ck',0,'d',?2,'remote','[0.55]')",
                     rusqlite::params![format!("a{n}"), n],
                 )?;

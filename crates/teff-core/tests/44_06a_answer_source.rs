@@ -51,7 +51,7 @@ type Row = (String, String, Option<String>, Option<String>, Option<String>);
 fn rows(db: &Db) -> Vec<Row> {
     db.flush().unwrap();
     db.read(|c| {
-        let mut s = c.prepare("SELECT card, judge, judge_model, source, question_sha FROM laya_answers ORDER BY card")?;
+        let mut s = c.prepare("SELECT card, judge, judge_model, source, question_sha FROM judge_answers ORDER BY card")?;
         Ok(s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
             .collect::<Result<_, _>>()?)
     })
@@ -69,12 +69,12 @@ fn names(db: &Db, sql: &str) -> Vec<String> {
 #[test]
 fn migration_adds_columns_index_and_table() {
     let (_dir, db) = open();
-    let columns = names(&db, "SELECT name FROM pragma_table_info('laya_answers')");
+    let columns = names(&db, "SELECT name FROM pragma_table_info('judge_answers')");
     for column in ["source", "question_sha"] {
-        assert!(columns.iter().any(|c| c == column), "laya_answers has no {column}: {columns:?}");
+        assert!(columns.iter().any(|c| c == column), "judge_answers has no {column}: {columns:?}");
     }
     let indexes = names(&db, "SELECT name FROM sqlite_master WHERE type='index'");
-    for index in ["laya_answers_cache", "judge_requests_at"] {
+    for index in ["judge_answers_cache", "judge_requests_at"] {
         assert!(indexes.iter().any(|i| i == index), "no index {index}: {indexes:?}");
     }
     let tables = names(&db, "SELECT name FROM sqlite_master WHERE type='table'");
@@ -86,7 +86,7 @@ fn old_rows_keep_null_source() {
     let (_dir, db) = open();
     db.write(|tx| {
         tx.execute(
-            "INSERT INTO laya_answers (id,session_id,use_no,card_sha,card,question,kind,options,
+            "INSERT INTO judge_answers (id,session_id,use_no,card_sha,card,question,kind,options,
             probabilities,decoded,checkpoint,cached,created_at)
             VALUES ('old',NULL,3,'sha','card','q','noul','[]','[]','\"unknown\"','none',0,1)",
             [],
@@ -95,7 +95,7 @@ fn old_rows_keep_null_source() {
     })
     .unwrap();
     let (source, sha): (Option<String>, Option<String>) = db
-        .read(|c| Ok(c.query_row("SELECT source, question_sha FROM laya_answers WHERE id='old'", [], |r| Ok((r.get(0)?, r.get(1)?)))?))
+        .read(|c| Ok(c.query_row("SELECT source, question_sha FROM judge_answers WHERE id='old'", [], |r| Ok((r.get(0)?, r.get(1)?)))?))
         .unwrap();
     assert_eq!((source, sha), (None, None));
 }
@@ -139,7 +139,7 @@ fn rule_fallback_and_scripted_rows_have_no_source() {
     sink.record_judged(Use::Scope, &Card { text: "c remote without provider".into() }, &question(), &answer(), &no_provider);
     let rows = rows(&db);
     let judges: Vec<_> = rows.iter().map(|r| r.1.as_str()).collect();
-    assert_eq!(judges, ["fallback", "laya", "remote"]);
+    assert_eq!(judges, ["fallback", "scripted", "remote"]);
     for (card, _, _, source, sha) in &rows {
         assert_eq!(source, &None, "{card}");
         assert_eq!(sha.as_deref().map(str::len), Some(64), "{card}: question_sha is always set");

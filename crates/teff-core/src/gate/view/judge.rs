@@ -282,7 +282,7 @@ pub fn section_with_patterns(
                 count.remote_unknown += unknown;
             }
             // stored value of the scripted tier
-            "laya" => {
+            "scripted" => {
                 count.scripted += questions;
                 count.scripted_unknown += unknown;
             }
@@ -298,7 +298,7 @@ pub fn stored_tiers(db: &Db, since_ms: i64) -> Result<Vec<StoredTier>, String> {
     db.read(|c| {
         let mut statement = c.prepare(
             "SELECT use_no, judge, COUNT(*), SUM(CASE WHEN decoded = '\"unknown\"' THEN 1 ELSE 0 END)
-             FROM laya_answers WHERE created_at >= ?1 GROUP BY use_no, judge ORDER BY use_no, judge",
+             FROM judge_answers WHERE created_at >= ?1 GROUP BY use_no, judge ORDER BY use_no, judge",
         )?;
         Ok(statement.query_map([since_ms], |row| Ok(StoredTier {
             use_no: row.get(0)?, judge: row.get(1)?, questions: row.get(2)?, unknown: row.get(3)?,

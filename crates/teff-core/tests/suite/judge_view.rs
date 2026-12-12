@@ -53,10 +53,10 @@ fn seed(db: &Db) {
         let now = teff_store::now_ms();
         for (id, use_no, tier, decoded, at) in [
             ("r1", 1, "remote", "\"unknown\"", now), ("r2", 1, "remote", "true", now),
-            ("l1", 1, "laya", "\"unknown\"", now), ("f1", 3, "fallback", "\"unknown\"", now),
+            ("l1", 1, "scripted", "\"unknown\"", now), ("f1", 3, "fallback", "\"unknown\"", now),
             ("old", 1, "remote", "\"unknown\"", now - 8 * 24 * 60 * 60 * 1000),
         ] {
-            tx.execute("INSERT INTO laya_answers (id,use_no,card_sha,card,question,kind,options,probabilities,decoded,checkpoint,cached,created_at,judge)
+            tx.execute("INSERT INTO judge_answers (id,use_no,card_sha,card,question,kind,options,probabilities,decoded,checkpoint,cached,created_at,judge)
                 VALUES (?1,?2,'sha','card','q','noul','[]','[]',?3,'none',0,?4,?5)", rusqlite::params![id, use_no, decoded, at, tier])?;
         }
         Ok(())
@@ -69,7 +69,7 @@ fn stored_counts_group_by_use_and_tier_and_exclude_older_than_seven_days() {
     let db = Db::open(&temp.path().join("teff.db")).unwrap();
     seed(&db);
     assert_eq!(stored_tiers(&db, teff_store::now_ms() - 7 * 24 * 60 * 60 * 1000).unwrap(), [
-        StoredTier { use_no: 1, judge: "laya".into(), questions: 1, unknown: 1 },
+        StoredTier { use_no: 1, judge: "scripted".into(), questions: 1, unknown: 1 },
         StoredTier { use_no: 1, judge: "remote".into(), questions: 2, unknown: 1 },
         StoredTier { use_no: 3, judge: "fallback".into(), questions: 1, unknown: 1 },
     ]);
