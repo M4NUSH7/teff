@@ -60,7 +60,7 @@ fn the_bundled_skill_parses_without_a_warning() {
 fn the_body_is_within_1800_tokens() {
     let text = body();
     assert!(tokens::count(&text) <= 1800, "{} tokens", tokens::count(&text));
-    assert!(1800 < BODY_TOKENS, "the limit leaves room under the rule-load cap");
+    const { assert!(1800 < BODY_TOKENS, "the limit leaves room under the rule-load cap") };
     assert!(tokens::count(&text) > 200, "the body is not an empty page");
 }
 

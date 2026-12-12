@@ -272,7 +272,7 @@ async fn the_result_is_not_in_the_inbox_but_in_the_status() {
 
     assert!(rig.manager.take_unclaimed().is_empty(), "the lead's inbox stays empty");
     let status = rig.status("scribe");
-    let detail = status.detail.expect("a detail");
+    let detail = status.detail.clone().expect("a detail");
     assert!(status.ok, "{status:?}");
     assert!(detail.chars().count() <= 200 && detail.starts_with("summary-start"), "{detail}");
     assert!(reply.starts_with(&detail), "the detail is the start of the summary: {detail}");
