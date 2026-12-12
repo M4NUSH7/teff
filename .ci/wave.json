@@ -1,0 +1,14 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo test -p teff-core --lib --test 42_04_verify_stage --test 42_07a_budget_steering --test 42_07b_scout_limits --test 42_16b_parallel_search_walk --test 42_19_review_fixes --test 42_26_review_fixes --test 45_02a_agent_layers_trust_pin --test 45_04_per_agent_skills_prompt --test 45_09b_presets_as_files --test 45_10_extra_stages --test 45_16a_refusals_policy_gate --test 45_16b_refusals_tool_guard --test 45_16d_refusals_contract_git_engine --test message_tool_orch --no-fail-fast",
+    "cargo test -p teff-core --test suite --no-fail-fast",
+    "cargo test -p teff --bins --test upgrade_010 --no-fail-fast"
+  ],
+  "shards": 4,
+  "windows": false
+}

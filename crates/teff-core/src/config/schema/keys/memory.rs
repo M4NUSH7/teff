@@ -29,6 +29,5 @@ pub fn rows() -> Vec<Key> {
         Key::config("memory.recall.floor", WEIGHT, "Lowest bm25 score a recalled note needs to count as a match").d_float(1.0),
         Key::config("memory.support_check", ValueKind::Bool, "Check an answer's claims against the notes recalled in the turn").d_bool(false),
         Key::config("memory.failures.days", ValueKind::Int { min: 1, max: 365 }, "Days a failure stays in the failures view").d_int(30),
-        Key::config("memory.mode", ValueKind::Choice(&["auto", "on_request", "off"]), "Whether the model gets the memory tool: auto, on_request or off").d_text("auto"),
     ]
 }

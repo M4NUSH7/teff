@@ -856,13 +856,6 @@ why = "Raise it to see older failures; lower it to hide failures that no longer 
 example = 'memory.failures.days = 14'
 
 [[key]]
-path = "memory.mode"
-tier = "advanced"
-help = "Whether the model can look up and save project memory itself"
-why = "Set it to off to remove the memory tool, or on_request to keep the tool and skip the automatic lookups when a file is read."
-example = 'memory.mode = "off"'
-
-[[key]]
 path = "workflow.roles.orchestrator"
 tier = "advanced"
 help = "Models for the agent that coordinates the work"

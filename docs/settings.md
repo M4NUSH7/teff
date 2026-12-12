@@ -298,7 +298,6 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | memory.recall.floor | float | 1.0 | 0-100 | config.toml | no | no | Lowest bm25 score a recalled note needs to count as a match |
 | memory.support_check | bool | false | true\|false | config.toml | no | no | Check an answer's claims against the notes recalled in the turn |
 | memory.failures.days | int | 30 | 1-365 | config.toml | no | no | Days a failure stays in the failures view |
-| memory.mode | enum | "auto" | auto\|on_request\|off | config.toml | no | no | Whether the model gets the memory tool: auto, on_request or off |
 | harness.rtk | bool | true | true\|false | config.toml | no | no | Rewrite shell commands to reduce output |
 | harness.cut | bool | true | true\|false | config.toml | no | no | Shape long tool and shell output within hard caps |
 | harness.read_trim | bool | true | true\|false | config.toml | no | no | Outline and point to unchanged file reads |

@@ -92,6 +92,7 @@ fn fixture(ask: Option<Decoded>, hook: Option<Arc<dyn Hook>>) -> Fixture {
                 depth: 0,
                 writes: true,
                 mcp: vec![],
+                skills: None,
             },
             session: SessionId("parent".into()),
             agent: None,
@@ -373,7 +374,7 @@ async fn budget_spend_state_and_headless_pause_agree() {
     let guard = budget::BudgetGuard::new(f.shared.db.clone(), 1.0);
     assert_eq!(
         guard.before_call(&session, &io).await,
-        Err("budget reached".into())
+        Err("budget reached; next: ask the user to continue with /budget or end the session".into())
     );
     assert!(
         matches!(events.try_recv().unwrap(), Event::Paused { reason, until: None } if reason == "budget $1.00 reached ($1.00 spent)")

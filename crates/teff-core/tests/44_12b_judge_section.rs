@@ -137,7 +137,7 @@ fn view_prints_no_laya() {
     let consented = status(JudgeMode::Auto, vec![Tier::Remote, Tier::Scripted], true);
     let remote_only = status(JudgeMode::Auto, vec![Tier::Remote], true);
     let off = status(JudgeMode::Off, vec![], false);
-    let live = [(Use::NeedsPlan, TierCount { remote: 3, laya: 2, fallback: 1, remote_unknown: 1, laya_unknown: 1 })];
+    let live = [(Use::NeedsPlan, TierCount { remote: 3, scripted: 2, fallback: 1, remote_unknown: 1, scripted_unknown: 1 })];
     let cases = [(&scripted_only, false), (&consented, true), (&remote_only, true), (&off, false)];
     for (state, consent) in cases {
         let mut text = vec![overview_line(state, consent)];

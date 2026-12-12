@@ -413,7 +413,7 @@ fn report_orders_every_arm_and_excludes_unscored_efficiency() {
     let (_, after_efficiency) = after_totals
         .split_once("Output efficiency (scored runs)\n")
         .unwrap();
-    let (efficiency, _) = after_efficiency.split_once("Laya per use").unwrap();
+    let (efficiency, _) = after_efficiency.split_once("Scripted per use").unwrap();
     let totals_order: Vec<_> = totals
         .lines()
         .filter(|l| l.starts_with("| ") && !l.starts_with("| Arm |"))

@@ -6,52 +6,27 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use chrono::{DateTime, NaiveDate};
+use futures_util::future::BoxFuture;
 use rusqlite::OptionalExtension;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use teff_store::Db;
 
-use super::ask::AskPipeline;
 use super::recall::{Filters, Hit, MessageHit, Query, RecallIndex};
-use super::support::PacketLog;
-use super::tool::MemoryTool;
 use super::{LinkKind, MemoryError, MemoryStore, Result, archive, store::VerifyState, verify::Verifier};
-use crate::config::{MemoryMode, Settings};
-use crate::sot::SotState;
-use crate::tool::{AgentInfo, Tool, ToolProvider};
+use crate::config::Settings;
+use crate::tool::{Action, ActionError, ActionKind, AgentInfo, Tool, ToolCx, ToolDef, ToolOutput, ToolProvider};
 
-// [SOT:mem:tools] The memory query surface behind the CLI and the one `memory` tool.
-#[derive(Clone)]
+// [SOT:mem:tools] Shared read-only query surface for memory_find and memory_show.
 pub struct MemoryTools {
     pub db: Arc<Db>,
     pub root: PathBuf,
     pub settings: Arc<Settings>,
-    pub(super) pipeline: Option<Arc<dyn AskPipeline>>,
-    pub(super) log: Option<Arc<PacketLog>>,
-    pub(super) sot: Option<Arc<SotState>>,
 }
 
 impl MemoryTools {
     pub fn new(db: Arc<Db>, root: PathBuf, settings: Arc<Settings>) -> Self {
-        MemoryTools { db, root, settings, pipeline: None, log: None, sot: None }
-    }
-
-    /// The pipeline `ask` answers through.
-    pub fn with_pipeline(mut self, pipeline: Arc<dyn AskPipeline>) -> Self {
-        self.pipeline = Some(pipeline);
-        self
-    }
-
-    /// The log each `ask` packet is recorded in.
-    pub fn with_log(mut self, log: Arc<PacketLog>) -> Self {
-        self.log = Some(log);
-        self
-    }
-
-    /// The vocabulary `note` tags by path with.
-    pub fn with_sot(mut self, sot: Arc<SotState>) -> Self {
-        self.sot = Some(sot);
-        self
+        MemoryTools { db, root, settings }
     }
 
     pub fn find(&self, query: &Query) -> Result<String> {
@@ -207,7 +182,7 @@ pub fn render_messages(hits: &[MessageHit]) -> String {
     out
 }
 
-pub(super) fn date(value: Option<String>) -> std::result::Result<Option<i64>, String> {
+fn date(value: Option<String>) -> std::result::Result<Option<i64>, String> {
     value
         .map(|s| {
             s.parse::<i64>()
@@ -266,11 +241,99 @@ pub fn find_query(input: &Value) -> std::result::Result<Query, String> {
     })
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShowInput {
+    id: String,
+    #[serde(default)]
+    chain: bool,
+}
+
+fn show_input(input: &Value) -> std::result::Result<ShowInput, String> {
+    let a: ShowInput = serde_json::from_value(input.clone()).map_err(|e| e.to_string())?;
+    if a.id.trim().is_empty() {
+        return Err("id must not be empty".into());
+    }
+    Ok(a)
+}
+
 impl ToolProvider for MemoryTools {
     fn tools(&self, _agent: &AgentInfo) -> Vec<Arc<dyn Tool>> {
-        if self.settings.config.memory.mode == MemoryMode::Off {
-            return Vec::new();
+        let mut properties = json!({"words": {"type": "array", "items": {"type": "string"}},
+            "deep": {"type": "boolean", "default": false}, "limit": {"type": "integer", "minimum": 0, "default": 10}});
+        for name in [
+            "path", "symbol", "sot", "kind", "status", "role", "run", "since", "until", "as_of",
+        ] {
+            properties[name] = json!({"type": "string"});
         }
-        vec![Arc::new(MemoryTool::new(self.clone())) as Arc<dyn Tool>]
+        [("memory_find", "Search memory; returns id, kind, date, tags, verify state and a 200-character line.",
+            json!({"type": "object", "properties": properties, "additionalProperties": false})),
+         ("memory_show", "Open a memory body, sources, links and verification; chain follows supersede and source links.",
+            json!({"type": "object", "properties": {"id": {"type": "string"}, "chain": {"type": "boolean", "default": false}}, "required": ["id"], "additionalProperties": false}))]
+            .into_iter().map(|(name, description, schema)| Arc::new(MemoryTool {
+                def: ToolDef { name: name.into(), description: description.into(), schema, read_only: true },
+                memory: MemoryTools::new(self.db.clone(), self.root.clone(), self.settings.clone()),
+            }) as Arc<dyn Tool>).collect()
+    }
+}
+
+struct MemoryTool {
+    def: ToolDef,
+    memory: MemoryTools,
+}
+
+impl Tool for MemoryTool {
+    fn def(&self) -> &ToolDef {
+        &self.def
+    }
+
+    fn target(&self, input: &Value) -> String {
+        input
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| input.get("words").map(Value::to_string).unwrap_or_default())
+            .chars()
+            .take(80)
+            .collect()
+    }
+
+    fn actions(&self, input: &Value, _cx: &ToolCx) -> std::result::Result<Vec<Action>, ActionError> {
+        if self.def.name == "memory_find" {
+            find_query(input)?;
+        } else {
+            show_input(input)?;
+        }
+        Ok(vec![Action::new(
+            ActionKind::Read,
+            format!("{} {}", self.def.name, self.target(input)),
+        )])
+    }
+
+    fn call<'a>(&'a self, input: Value, _cx: &'a ToolCx) -> BoxFuture<'a, ToolOutput> {
+        Box::pin(async move {
+            let memory = MemoryTools::new(
+                self.memory.db.clone(),
+                self.memory.root.clone(),
+                self.memory.settings.clone(),
+            );
+            let find = self.def.name == "memory_find";
+            let work = if find {
+                match find_query(&input) {
+                    Ok(query) => tokio::task::spawn_blocking(move || memory.find(&query)),
+                    Err(e) => return ToolOutput::failed(e),
+                }
+            } else {
+                match show_input(&input) {
+                    Ok(a) => tokio::task::spawn_blocking(move || memory.show(&a.id, a.chain)),
+                    Err(e) => return ToolOutput::failed(e),
+                }
+            };
+            match work.await {
+                Ok(Ok(text)) => ToolOutput::ok(text),
+                Ok(Err(e)) => ToolOutput::failed(e.to_string()),
+                Err(e) => ToolOutput::failed(e.to_string()),
+            }
+        })
     }
 }

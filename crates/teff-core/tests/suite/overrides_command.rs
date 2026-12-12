@@ -124,7 +124,7 @@ async fn the_number_defaults_to_the_newest_and_reaches_older_refusals() {
 #[tokio::test]
 async fn failures_are_one_line_errors() {
     let mut k = kit(&[], true, false).await;
-    assert_eq!(one_error(&mut k, "1 push it").await, "nothing was refused recently");
+    assert_eq!(one_error(&mut k, "1 push it").await, "nothing was refused recently; next: retry the refused action, then /override");
     // The text is logged even when nothing was refused.
     assert_eq!(k.log.current_turn(Some(&k.session)).len(), 1);
     finish(k.front, k.handle).await;
@@ -134,7 +134,7 @@ async fn failures_are_one_line_errors() {
     assert!(one_error(&mut k, "0 push it").await.contains("1 to 3"));
     assert!(one_error(&mut k, "2").await.contains("/override [n] <decision>"));
     assert!(one_error(&mut k, "   2   ").await.contains("/override [n] <decision>"));
-    assert_eq!(one_error(&mut k, "3 push it").await, "nothing was refused recently");
+    assert_eq!(one_error(&mut k, "3 push it").await, "nothing was refused recently; next: retry the refused action, then /override");
     assert_eq!(one_error(&mut k, "don't push it").await, "the message says not to");
     assert_eq!(one_error(&mut k, "looks good").await, "the message does not name push");
     assert!(k.log.current_turn(Some(&k.session)).iter().all(|e| e.text != "7 push it"));
@@ -160,7 +160,7 @@ async fn failures_are_one_line_errors() {
 async fn alone_it_lists_what_is_pending_and_active() {
     let mut k = kit(&[Some(true)], true, false).await;
     let events = run(&mut k, "").await;
-    assert_eq!(texts(&events), ["nothing was refused recently"]);
+    assert_eq!(texts(&events), ["nothing was refused recently; next: retry the refused action, then /override"]);
 
     k.gate.resolve(&refused(), Role::Orchestrator, Some("seed")).await;
     run(&mut k, "push it").await;
