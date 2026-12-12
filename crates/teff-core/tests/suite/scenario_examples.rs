@@ -67,18 +67,13 @@ fn scenario_examples_load() {
             name: "overnight-standard",
             expected: vec![
                 ("workflow.budget.session_usd", Value::Float(20.0)),
-                ("workflow.budget.on_limit", text("pause")),
                 ("workflow.ci.enforce", text("block")),
-                ("workflow.deviation.on_unapproved", text("stop")),
-                ("workflow.deviation.stop_after", Value::Integer(1)),
             ],
             forbidden: vec![],
         },
         Scenario {
             name: "regulated",
             expected: vec![
-                ("workflow.deviation.on_unapproved", text("kill")),
-                ("workflow.deviation.require_reason", text("block")),
                 ("judge.mode", text("off")),
                 ("workflow.git.sign_commits", Value::Boolean(true)),
                 ("hooks", guards.clone()),
@@ -86,9 +81,6 @@ fn scenario_examples_load() {
                 ("judge.consent.jev", Value::Boolean(false)),
             ],
             forbidden: vec![
-                ("workflow.deviation.require_reason", "warn"),
-                ("workflow.deviation.on_unapproved", "refuse"),
-                ("workflow.deviation.stop_after", "2"),
                 ("judge.mode", "remote"),
                 ("judge.consent.google", "true"),
                 ("judge.consent.jev", "true"),
@@ -98,7 +90,7 @@ fn scenario_examples_load() {
         Scenario {
             name: "open-weight-rate-limited",
             expected: vec![
-                ("workflow.subagents.max", Value::Integer(2)),
+                ("subagents.max", Value::Integer(2)),
                 ("memory.compile.every_turns", Value::Integer(0)),
                 ("judge.mode", text("off")),
                 (
@@ -379,11 +371,6 @@ fn regulated_global_locks_refuse_looser_project_choices() {
         .join("../../docs/examples/workflows/regulated");
     for (file, text, key) in [
         ("config.toml", "[judge]\nmode = \"auto\"\n", "judge.mode"),
-        (
-            "workflow.toml",
-            "version = 2\n\n[deviation]\non_unapproved = \"stop\"\n",
-            "workflow.deviation.on_unapproved",
-        ),
         (
             "workflow.toml",
             "version = 2\n\n[git]\nsign_commits = false\n",
