@@ -185,7 +185,7 @@ impl Messages {
         // `budget_tokens`, a clamped budget where it takes one.
         let effort = req.effort.filter(|_| model.caps.reasoning);
         let (thinking, output_config) = match effort {
-            None => (None, None),
+            None | Some(Effort::None) => (None, None),
             Some(e) if takes_adaptive(&model.id) => (
                 Some(json!({"type": "adaptive", "display": "summarized"})),
                 Some(json!({"effort": e.as_str()})),
@@ -195,6 +195,7 @@ impl Messages {
                     Effort::Low => 2048,
                     Effort::Medium => 8192,
                     Effort::High => 24576,
+                    Effort::None => 0,
                 };
                 let budget = wanted.min(max_tokens.saturating_sub(MIN_ANSWER));
                 let thinking = (budget >= MIN_BUDGET)

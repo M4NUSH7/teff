@@ -919,6 +919,13 @@ why = "Turn it off if notes should only be written when the session ends."
 example = 'memory.compile.at_checkpoint = false'
 
 [[key]]
+path = "workflow.profile"
+tier = "advanced"
+help = "Which roles use the lead model and which the worker model"
+why = "Economy gives the writing work to the worker model, quality uses the lead model for every role."
+example = 'profile = "economy"'
+
+[[key]]
 path = "workflow.roles.orchestrator"
 tier = "advanced"
 help = "Models for the agent that coordinates the work"

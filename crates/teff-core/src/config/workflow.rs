@@ -14,8 +14,9 @@ use super::checks::Checks;
 use super::config::{CacheSettings, OutputStyle, Subagents};
 use super::layers::Span;
 use super::merge::{Directives, Parsed, normalise_path, parse_error, strip_unknown};
+use super::profile::Profile;
 use super::schema::Registry;
-use super::{ConfigError, Result, to_json};
+use super::{ConfigError, Result, removed, to_json};
 
 /// Arrays that concatenate global then project instead of replacing.
 pub(crate) const CONCAT: [&str; 1] = ["stage"];
@@ -25,6 +26,8 @@ pub(crate) const CONCAT: [&str; 1] = ["stage"];
 pub struct Workflow {
     /// Must be 1.
     pub version: u32,
+    /// Which roles use the lead model and which the worker model; never a model name.
+    pub profile: Profile,
     pub roles: Roles,
     pub effort: Effort,
     pub output: super::OutputCfg,
@@ -64,6 +67,7 @@ impl Default for Workflow {
     fn default() -> Self {
         Self {
             version: 1,
+            profile: Profile::default(),
             roles: Roles::default(),
             effort: Effort::default(),
             output: super::OutputCfg::default(),
@@ -567,27 +571,9 @@ impl Workflow {
         &self.roles.judge
     }
 
-    /// The models of a role: `orchestrator` falls back to `implementor`, then `default`;
-    /// `utility` to `worker`, then `default`; every other role to `default`. Empty after that
-    /// is [`NoModel`].
+    /// The models of a role; see [`super::profile::models_for`].
     pub fn models_for(&self, role: Role) -> std::result::Result<&[ModelRef], NoModel> {
-        let r = &self.roles;
-        let chain: &[&Vec<ModelRef>] = match role {
-            Role::Orchestrator => &[&r.orchestrator, &r.implementor, &r.default],
-            Role::Implementor => &[&r.implementor, &r.default],
-            Role::Worker => &[&r.worker, &r.default],
-            Role::Reviewer => &[&r.reviewer, &r.default],
-            Role::Utility => &[&r.utility, &r.worker, &r.default],
-        };
-        match chain.iter().find(|l| !l.is_empty()) {
-            Some(list) => Ok(list),
-            None => Err(NoModel {
-                role,
-                hint: format!(
-                    "no model is set for the {role} role and no default model; set one with /model default"
-                ),
-            }),
-        }
+        super::profile::models_for(self, role)
     }
 }
 
@@ -902,6 +888,9 @@ pub(crate) fn parse_toml(path: &Path, text: &str, registry: &Registry) -> Result
         parse_error(&path, text, offset.map_or(0, |r| r.start), message)
     };
     let doc = toml_edit::Document::parse(text).map_err(|e| toml_error(e.span(), e.message()))?;
+    if removed::ENFORCED {
+        removed::check(&path, text, removed::ENFORCED)?;
+    }
     let spans = collect_spans(&doc, text);
     let table: toml::Table = toml::from_str(text).map_err(|e| toml_error(e.span(), e.message()))?;
     let mut value = serde_json::to_value(&table).map_err(|e| ConfigError::Invalid {
