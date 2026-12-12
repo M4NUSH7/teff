@@ -56,7 +56,7 @@ fn insert_usage(tx: &rusqlite::Transaction, row: &Row) -> teff_store::Result<()>
     tx.execute(
         "INSERT INTO usage_log (id, session_id, turn, provider, model_requested, input, output, cache_read,
            cache_write, reasoning, cost_usd, cost_uncached_usd, ttft_ms, latency_ms, outcome, error_kind,
-           retries, fallback, cache_miss, agent_type, created_at)
+           retries, fallback, cache_miss, role, created_at)
          VALUES (?1, ?2, 1, 'p', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
         rusqlite::params![id, session, model, t[0], t[1], t[2], t[3], t[4], cost, unc, ttft, lat, outcome, err, retries, fallback, miss, agent, at],
     )?;

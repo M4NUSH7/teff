@@ -116,12 +116,11 @@ pub fn menu_key_prompt(key: &str, label: &str, prompt: MenuPrompt) -> MenuKey {
 
 /// Whether the session re-reads `key` on a reload (controls, roles, effort, providers, cache, judge).
 pub fn is_live(key: &str) -> bool {
-    const LIVE: [&str; 8] = [
+    const LIVE: [&str; 7] = [
         "harness",
         "workflow.roles",
         "workflow.effort",
         "workflow.agents",
-        "workflow.agent_defs",
         "providers",
         "cache",
         "judge",

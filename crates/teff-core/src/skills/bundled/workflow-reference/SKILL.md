@@ -65,6 +65,8 @@ The prefix is `orchestrator`, `implementor`, `worker`, `explore`, `reviewer` or 
 | `returns` | `ranges`, `verdict`, `record` or `text` |
 | `slash` | true gives the agent a `/name` command; default false |
 | `spawnable` | false stops the lead starting it; default true |
+| `may_spawn` | list of agents it may start; only a depth-0 agent spawns |
+| `id_prefix` | one letter that starts its display id; default the base initial |
 
 Default `returns`: `ranges` for explore, `verdict` for reviewer, `record` for worker and implementor, `text` for orchestrator and utility. Lists of access are cut to the base role's ceiling.
 

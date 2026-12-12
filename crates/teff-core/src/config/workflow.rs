@@ -15,7 +15,7 @@ use super::layers::Span;
 use super::merge::{Directives, Parsed, normalise_path, parse_error, strip_unknown};
 use super::profile::Profile;
 use super::schema::Registry;
-use super::{ConfigError, Result, removed, to_json};
+use super::{ConfigError, Result, removed, renamed, to_json};
 
 /// Arrays that concatenate global then project instead of replacing.
 pub(crate) const CONCAT: [&str; 1] = ["stage"];
@@ -39,9 +39,9 @@ pub struct Workflow {
     pub budget: Budget,
     /// Role name to the MCP server names it may see.
     pub mcp: BTreeMap<String, Vec<String>>,
-    /// `[agents.<name>]` tables minus the role model lists and MCP lists; parsed by `agents::resolve`.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub agent_defs: BTreeMap<String, Value>,
+    /// Agent definitions by name, from agent files and built-in presets; a user's workflow file cannot write one.
+    #[serde(skip)]
+    pub agent_entries: BTreeMap<String, Value>,
     /// `[waves]`: the wave engine (22/01, 22/02).
     pub waves: WavesCfg,
     /// `[repo]`: the repo client (22/04).
@@ -71,7 +71,7 @@ impl Default for Workflow {
             agents: AgentsCfg::default(),
             budget: Budget::default(),
             mcp: BTreeMap::new(),
-            agent_defs: BTreeMap::new(),
+            agent_entries: BTreeMap::new(),
             waves: WavesCfg::default(),
             repo: RepoCfg::default(),
             ci: CiCfg::default(),
@@ -701,13 +701,6 @@ fn agent_table<'a>(root: &'a mut serde_json::Map<String, Value>, name: &str) -> 
 /// Rewrites a typed workflow object to v2 names; an `mcp` role named like a mailbox key stays put.
 pub(crate) fn to_v2(value: &mut Value) {
     let Value::Object(root) = value else { return };
-    if let Some(Value::Object(defs)) = root.shift_remove("agent_defs") {
-        for (name, table) in defs {
-            if let (Value::Object(fields), Some(t)) = (table, agent_table(root, &name)) {
-                t.extend(fields);
-            }
-        }
-    }
     let roles = root.shift_remove("roles");
     let mcp = root.shift_remove("mcp");
     match roles {
@@ -753,24 +746,12 @@ pub(crate) fn to_typed(full: &Value) -> Value {
     }
     let Some(Value::Object(agents)) = root.shift_remove("agents") else { return v };
     let mut scalars = serde_json::Map::new();
-    let mut defs = serde_json::Map::new();
     for (name, item) in agents {
         let Value::Object(table) = item else {
             scalars.insert(name, item);
             continue;
         };
-        let role = ROLE_NAMES.contains(&name);
-        if !matches!(name.as_str(), "judge" | "default") {
-            let mut rest = table.clone();
-            rest.shift_remove("mcp");
-            if role {
-                rest.shift_remove("models");
-            }
-            if !rest.is_empty() {
-                defs.insert(name.clone(), Value::Object(rest));
-            }
-        }
-        if let Some(models) = table.get("models").filter(|_| role) {
+        if let Some(models) = table.get("models").filter(|_| ROLE_NAMES.contains(&name)) {
             let roles = root
                 .entry("roles")
                 .or_insert_with(|| Value::Object(Default::default()));
@@ -790,10 +771,32 @@ pub(crate) fn to_typed(full: &Value) -> Value {
     if !scalars.is_empty() {
         root.insert("agents".into(), Value::Object(scalars));
     }
-    if !defs.is_empty() {
-        root.insert("agent_defs".into(), Value::Object(defs));
-    }
     v
+}
+
+/// Whether `agents.<name>.<field>` defines an agent rather than a setting, a role's model list or an MCP list.
+pub(crate) fn is_def_field(name: &str, field: &str) -> bool {
+    !matches!(name, "judge" | "default")
+        && !MAILBOX_NAMES.iter().any(|m| m == name)
+        && field != "mcp"
+        && !(field == "models" && ROLE_NAMES.iter().any(|r| r == name))
+}
+
+/// The agent definitions of a merged v2 workflow object; only a built-in preset can put one there.
+pub(crate) fn agent_entries(full: &Value) -> BTreeMap<String, Value> {
+    let Some(Value::Object(agents)) = full.get("agents") else { return BTreeMap::new() };
+    agents
+        .iter()
+        .filter_map(|(name, item)| {
+            let fields: serde_json::Map<String, Value> = item
+                .as_object()?
+                .iter()
+                .filter(|(field, _)| is_def_field(name, field))
+                .map(|(field, value)| (field.clone(), value.clone()))
+                .collect();
+            (!fields.is_empty()).then(|| (name.clone(), Value::Object(fields)))
+        })
+        .collect()
 }
 
 /// One workflow file (either format) read into v2 names, with what the layer loader needs.
@@ -875,6 +878,7 @@ pub(crate) fn parse_toml(path: &Path, text: &str, registry: &Registry) -> Result
     if removed::ENFORCED {
         removed::check(&path, text, removed::ENFORCED)?;
     }
+    renamed::check(&path, text)?;
     let spans = collect_spans(&doc, text);
     let table: toml::Table = toml::from_str(text).map_err(|e| toml_error(e.span(), e.message()))?;
     let mut value = serde_json::to_value(&table).map_err(|e| ConfigError::Invalid {

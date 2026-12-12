@@ -245,7 +245,7 @@ fn remote_receives_redacted_card_and_context_and_store_keeps_the_sent_card() {
     db.flush().unwrap();
     let stored: (String, String) = db
         .read(|c| {
-            Ok(c.query_row("SELECT card,judge FROM laya_answers", [], |r| {
+            Ok(c.query_row("SELECT card,judge FROM judge_answers", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })?)
         })
@@ -307,7 +307,7 @@ async fn consent_revocation_changes_new_calls_and_preserves_history() {
     assert_eq!(remote.0.lock().unwrap().len(), 1);
     db.flush().unwrap();
     let count: i64 = db
-        .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM laya_answers", [], |r| r.get(0))?))
+        .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM judge_answers", [], |r| r.get(0))?))
         .unwrap();
     assert_eq!(count, 4);
 }

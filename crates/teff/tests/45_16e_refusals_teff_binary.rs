@@ -45,7 +45,7 @@ fn seed(db: &Db) {
                     (format!("[{p}]"), format!("{{\"noul\":{}}}", p >= 0.5))
                 };
                 tx.execute(
-                    "INSERT INTO laya_answers (id,session_id,use_no,card_sha,card,question,kind,options,
+                    "INSERT INTO judge_answers(id,session_id,use_no,card_sha,card,question,kind,options,
                     probabilities,decoded,checkpoint,cached,gate_decision_id,created_at,judge,first_probabilities)
                     VALUES (?1,'s',2,'sha','card','Does the plan cover the task?','noul','[]',?2,?3,'ck',0,?4,?5,'remote',?6)",
                     rusqlite::params![format!("a{n}"), probabilities, decoded, decision, n as i64, format!("[{p}]")],

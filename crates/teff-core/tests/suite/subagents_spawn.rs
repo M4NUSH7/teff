@@ -179,18 +179,18 @@ async fn a_task_brief_lists_the_return_fields() {
     }
 }
 
-const DOCS_AGENTS: &str = r#"version = 2
-[agents.orchestrator]
-may_spawn = ["explore", "worker", "implementor", "reviewer", "docs-writer", "boss"]
-[agents.docs-writer]
-base = "worker"
-description = "Writes docs"
+const DOCS_WRITER: &str = r#"description = "Writes docs"
 tools = ["read", "shell"]
 exec = ["make docs"]
 id_prefix = "d"
-[agents.boss]
-base = "orchestrator"
 "#;
+
+/// Writes the docs-writer and boss agent files and the orchestrator's spawn list.
+fn docs_agents(home: &std::path::Path) {
+    write_agent(home, "orchestrator.orchestrator.toml", r#"may_spawn = ["explore", "worker", "implementor", "reviewer", "docs-writer", "boss"]"#);
+    write_agent(home, "worker.docs-writer.toml", DOCS_WRITER);
+    write_agent(home, "orchestrator.boss.toml", "");
+}
 
 fn tool_text(req: &teff_provider::ChatRequest) -> (String, String) {
     let spawn = req.tools.iter().find(|t| t.name == "spawn").expect("the orchestrator has spawn");
@@ -201,7 +201,7 @@ fn tool_text(req: &teff_provider::ChatRequest) -> (String, String) {
 async fn a_named_agent_runs_under_its_entry_and_the_entry_is_stored_with_the_run() {
     let env = Env::new();
     configure(&env.home(), "manual", "", None);
-    std::fs::write(env.home().join("workflow.toml"), DOCS_AGENTS).unwrap();
+    docs_agents(&env.home());
     let doc = |goal: &str, file: &str| json!({"agent": "docs-writer", "goal": goal, "context": [], "write_set": [file]});
     let script = ScriptedProvider::new(vec![
         spawn_call("s1", vec![doc("write the guide", "docs/guide.md"), doc("write the faq", "docs/faq.md")]),
@@ -238,11 +238,8 @@ async fn a_named_agent_runs_under_its_entry_and_the_entry_is_stored_with_the_run
 async fn an_agent_outside_may_spawn_is_refused_by_name_and_by_role() {
     let env = Env::new();
     configure(&env.home(), "manual", "", None);
-    std::fs::write(
-        env.home().join("workflow.toml"),
-        "version = 2\n[agents.orchestrator]\nmay_spawn = [\"worker\"]\n[agents.docs-writer]\nbase = \"worker\"\n",
-    )
-    .unwrap();
+    write_agent(&env.home(), "orchestrator.orchestrator.toml", "may_spawn = [\"worker\"]\n");
+    write_agent(&env.home(), "worker.docs-writer.toml", "");
     let script = ScriptedProvider::new(vec![
         spawn_call("s1", vec![json!({"agent": "docs-writer", "goal": "x", "context": []})]),
         spawn_call("s2", vec![agent("explore", "look")]),
@@ -267,7 +264,7 @@ async fn an_agent_outside_may_spawn_is_refused_by_name_and_by_role() {
 async fn a_role_that_disagrees_an_unknown_name_and_an_unspawnable_base_are_errors() {
     let env = Env::new();
     configure(&env.home(), "manual", "", None);
-    std::fs::write(env.home().join("workflow.toml"), DOCS_AGENTS).unwrap();
+    docs_agents(&env.home());
     let script = ScriptedProvider::new(vec![
         spawn_call("s1", vec![json!({"agent": "docs-writer", "role": "implementor", "goal": "x", "context": []})]),
         spawn_call("s2", vec![json!({"agent": "ghost", "goal": "x", "context": []})]),

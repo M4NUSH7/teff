@@ -1,11 +1,7 @@
 # For a project inheriting team-wide rules from the accompanying global workflow.
 # Changes from standard: add a project variable and narrow the implementor's write and command sets.
-# Install: copy to .teff/workflow.toml after installing global/workflow.toml and approve the project configuration.
+# Install: after installing global/, copy to .teff/workflow.toml and agents/ to .teff/agents/, approve the project configuration and run `teff agents trust`.
 version = 2
 
 [vars]
 project = "service"
-
-[agents.implementor]
-write = ["src/**"]
-exec = ["cargo check*"]

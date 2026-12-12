@@ -349,7 +349,7 @@ impl Verifier {
     fn check_with(&self, c: &Cite, capped: &mut bool) -> Option<bool> {
         match c {
             Cite::Decision { id, strict } => {
-                let found = self.row("SELECT 1 FROM decisions WHERE id = ?1", [id])?;
+                let found = self.row("SELECT 1 FROM prompts WHERE id = ?1", [id])?;
                 (found || *strict).then_some(found)
             }
             Cite::Turn { session, turn, strict } => {
