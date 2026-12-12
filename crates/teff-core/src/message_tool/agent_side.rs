@@ -13,7 +13,7 @@ use crate::tool::{Action, ActionError, ActionKind, Tool, ToolCx, ToolDef, ToolOu
 
 const PROGRESS_WINDOW: Duration = Duration::from_secs(10);
 const QUESTION_DEFAULT: &str = "no answer in time; continue with your best judgement and state the assumption in your return";
-pub const OVERRIDE_DEFAULT: &str = "no override given; do not attempt the action";
+pub const OVERRIDE_DEFAULT: &str = "no override given; do not attempt the action; next: continue with another step or stop";
 const HEADLESS_DEFAULT: &str = "no one can answer in a headless run; finish what you can and say what you could not do in your summary";
 const ADJUSTED: &str = "orchestrator: ";
 

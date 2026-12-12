@@ -60,7 +60,7 @@ impl Hook for AgentHooks {
 
     fn run<'a>(&'a self, ev: &'a HookEvent) -> BoxFuture<'a, HookReply> {
         Box::pin(async move {
-            if self.runs.from_hook_agent(ev) {
+            if self.runs.comes_from_hook_agent(ev) {
                 return HookReply::default();
             }
             let kind = ev.kind();
@@ -85,7 +85,7 @@ impl Hook for AgentHooks {
 
 impl Runs {
     /// Whether the event comes from an agent a hook started.
-    fn from_hook_agent(&self, ev: &HookEvent) -> bool {
+    fn comes_from_hook_agent(&self, ev: &HookEvent) -> bool {
         let started = lock(&self.started);
         match ev {
             HookEvent::SubagentStop { agent, .. } => started.contains(agent),
@@ -119,7 +119,7 @@ impl Runs {
             leases.extend(&probe, name).map_err(|holder| (true, format!("skipped: write lease held by {}", holder.0)))?;
             leases.release(&probe);
         }
-        let cx = self.manager.cx_of_session(ev.session()).ok_or_else(not_ready)?;
+        let cx = self.manager.cx_of_session(ev.session()).ok_or_else(not_ready)?.with_default_budget(HOOK_AGENT_BUDGET_USD);
         let json = serde_json::to_string(ev).unwrap_or_default();
         let request = SpawnRequest {
             agent: Some(name.to_string()),

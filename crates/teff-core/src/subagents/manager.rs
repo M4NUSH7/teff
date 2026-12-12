@@ -45,12 +45,20 @@ pub struct SpawnCx {
     tool_call_id: Option<String>,
     /// A unit worktree the agent reads and never writes (the reviewer of a unit, 22/06).
     read_root: Option<PathBuf>,
+    /// The USD cap of an entry that sets neither `budget_usd` nor `budget_tokens`.
+    default_budget_usd: Option<f64>,
 }
 
 impl SpawnCx {
     /// The agent's ToolCx root is `root`, read-only: no write set is bound to it.
     pub fn reading(mut self, root: PathBuf) -> Self {
         self.read_root = Some(root);
+        self
+    }
+
+    /// Caps the agent at `usd` when its entry sets no budget of its own.
+    pub fn with_default_budget(mut self, usd: f64) -> Self {
+        self.default_budget_usd = Some(usd);
         self
     }
 }
@@ -325,6 +333,7 @@ impl Manager {
             parent: t.session().clone(),
             tool_call_id: None,
             read_root: None,
+            default_budget_usd: None,
         }
     }
 
@@ -332,14 +341,14 @@ impl Manager {
     pub fn cx_of_tool(&self, cx: &ToolCx) -> Option<SpawnCx> {
         let shared = self.shared.lock().unwrap_or_else(|p| p.into_inner()).as_ref()?.upgrade()?;
         let io = self.io.lock().unwrap_or_else(|p| p.into_inner()).clone()?;
-        Some(SpawnCx { shared, io, parent: cx.session.clone(), tool_call_id: Some(cx.call.0.clone()), read_root: None })
+        Some(SpawnCx { shared, io, parent: cx.session.clone(), tool_call_id: Some(cx.call.0.clone()), read_root: None, default_budget_usd: None })
     }
 
     /// The spawn context of a session by id, as `cx_of_tool` builds it with no tool call; `None` before the engine has bound the manager.
     pub fn cx_of_session(&self, session: &SessionId) -> Option<SpawnCx> {
         let shared = self.shared.lock().unwrap_or_else(|p| p.into_inner()).as_ref()?.upgrade()?;
         let io = self.io.lock().unwrap_or_else(|p| p.into_inner()).clone()?;
-        Some(SpawnCx { shared, io, parent: session.clone(), tool_call_id: None, read_root: None })
+        Some(SpawnCx { shared, io, parent: session.clone(), tool_call_id: None, read_root: None, default_budget_usd: None })
     }
 
     // -------------------------------------------------------------------------------
@@ -373,9 +382,9 @@ impl Manager {
     /// Builds the agent, stores its rows and starts its task; the agent queues behind the cap.
     pub fn submit(&self, cx: SpawnCx, req: SpawnRequest) -> Pending {
         let me = self.me.upgrade().expect("the manager is alive while it is used");
-        let SpawnCx { shared, io, parent, tool_call_id, read_root } = cx;
+        let SpawnCx { shared, io, parent, tool_call_id, read_root, default_budget_usd } = cx;
         if self.lock().stopping {
-            return refused(AgentId(format!("{}-0", req.role.label())), "the engine is shutting down");
+            return refused(AgentId(format!("{}-0", req.role.label())), "the engine is shutting down; next: wait for the session to end");
         }
         // An agent's own session never starts another agent.
         if self.is_agent_session(&parent) {
@@ -385,10 +394,13 @@ impl Manager {
             );
         }
         // The entry is resolved once here, clamped to its base ceiling, and kept with the run.
-        let (kind, entry, def) = match entry_for(&shared, &req) {
+        let (kind, mut entry, def) = match entry_for(&shared, &req) {
             Ok(found) => found,
             Err(why) => return refused(AgentId(format!("{}-0", req.agent.as_deref().unwrap_or(req.role.label()))), &why),
         };
+        if entry.budget_usd.is_none() && entry.budget_tokens.is_none() {
+            Arc::make_mut(&mut entry).budget_usd = default_budget_usd;
+        }
         let extra = match role_blocks(&shared, kind, &entry, def.as_ref()) {
             Ok(extra) => extra,
             Err(why) => return refused(AgentId(format!("{}-0", entry.name)), &why),
@@ -1371,12 +1383,20 @@ fn tools_of(shared: &Arc<Shared>, info: &AgentInfo, entry: &EffectiveAgent, acce
 fn entry_for(shared: &Arc<Shared>, req: &SpawnRequest) -> Result<(SubRole, Arc<EffectiveAgent>, Option<AgentDef>), String> {
     let name = req.agent.as_deref().unwrap_or(req.role.label());
     let entry = agents::resolve(name, &shared.settings).map_err(|e| match e {
-        AgentError::Unknown(n) => format!("unknown agent `{n}`"),
+        AgentError::Unknown(n) => format!("unknown agent `{n}`; next: list agents with /agents"),
         other => other.to_string(),
     })?;
-    let kind = entry.base.sub_role().ok_or_else(|| format!("agent `{name}` has base {} and cannot be spawned", entry.base.name()))?;
+    let base = entry.base.name();
+    let kind = entry.base.sub_role().ok_or_else(|| {
+        format!("agent `{name}` has base {base} and cannot be spawned; next: pick an agent whose base is explore, worker, implementor, reviewer or utility")
+    })?;
     if kind != req.role {
-        return Err(format!("agent `{name}` is a {}, the request says {}", kind.label(), req.role.label()));
+        return Err(format!(
+            "agent `{name}` is a {}, the request says {}; next: set role to {} or drop the role",
+            kind.label(),
+            req.role.label(),
+            kind.label()
+        ));
     }
     let def = agents::def_of(name, &shared.settings).ok().flatten();
     Ok((kind, Arc::new(entry), def))

@@ -211,16 +211,11 @@ async fn with_no_skills_the_menu_carries_an_empty_state_and_no_action() {
     let script = ScriptedProvider::new(vec![]);
     let (mut front, handle) = open(&env, &script).await;
     let events = command(&mut front, "skills", "").await;
-    let Some(Event::Menu { empty, rows, .. }) = menu_event(&events, "skills") else { panic!("{events:?}") };
-    assert!(rows.is_empty());
-    let empty = empty.as_ref().expect("an empty state");
-    assert_eq!(empty.status, "No skills yet.");
-    assert_eq!(empty.key, None);
-    assert_eq!(empty.action, None);
-    assert_eq!(
-        empty.cli.as_deref(),
-        Some("put a SKILL.md folder in ~/.teff/skills or <project>/.teff/skills")
-    );
+    let menu = menu_event(&events, "skills").expect("the menu opens");
+    let Event::Menu { empty, .. } = menu else { panic!("{events:?}") };
+    assert!(empty.is_none(), "{empty:?}");
+    let keys: Vec<String> = menu_rows(menu).into_iter().map(|(key, _)| key).collect();
+    assert_eq!(keys, ["workflow-reference"]);
     finish(front, handle).await;
 }
 

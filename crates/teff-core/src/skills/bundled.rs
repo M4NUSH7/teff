@@ -2,5 +2,5 @@
 
 // [SOT:skills:bundled] The shipped skills as (name, SKILL.md text).
 pub fn skills() -> Vec<(&'static str, &'static str)> {
-    Vec::new()
+    vec![("workflow-reference", include_str!("bundled/workflow-reference/SKILL.md"))]
 }

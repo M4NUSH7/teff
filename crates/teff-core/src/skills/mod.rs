@@ -125,6 +125,15 @@ impl Skills {
         let mut warnings = Vec::new();
         let mut all = BTreeMap::new();
         let mut awaiting = BTreeMap::new();
+        // Bundled skills go in first, so a folder skill of the same name replaces them.
+        for (name, text) in bundled::skills() {
+            match parse(&home.skills().join(name), text, text.as_bytes(), Scope::Global, crate::sha::sha256_hex) {
+                Ok(skill) => {
+                    all.insert(skill.name.clone(), skill);
+                }
+                Err(why) => warnings.push(format!("bundled skill {name}: {why}")),
+            }
+        }
         // [SOT:skills:folders] teff's own folders only: ~/.teff/skills, then <project>/.teff/skills
         let folders = [(home.skills(), Scope::Global), (root.join(".teff").join("skills"), Scope::Project)];
         let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
