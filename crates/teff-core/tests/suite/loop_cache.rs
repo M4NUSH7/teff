@@ -136,8 +136,8 @@ async fn loop_instructions_are_block_four_headed_by_their_path() {
     run_turn(&mut front, "go").await;
     finish(front, handle).await;
     let req = &script.requests()[0];
-    assert_eq!(req.system.len(), 2, "block 1 and block 4; block 3 is empty");
-    let Part::Text(project) = &req.system[1] else { panic!() };
+    assert_eq!(req.system.len(), 3, "block 1, block 3 (the bundled skill index) and block 4");
+    let Part::Text(project) = &req.system[2] else { panic!() };
     assert!(project.starts_with("# "), "{project}");
     assert!(project.contains("AGENTS.md") && project.contains("use tabs"));
 }
