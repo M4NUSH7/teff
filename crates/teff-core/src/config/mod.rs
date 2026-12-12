@@ -264,19 +264,8 @@ pub fn load_with_session(
         }
         warnings.push(format!("{message}; both are ignored and the defaults apply"));
     }
-    let mut config: Config = from_merged(resolved.config)?;
-    let mut workflow: Workflow = from_merged(workflow::to_typed(&resolved.workflow))?;
-
-    // subagents.max: config.toml, then the global workflow, then the local one; last set wins.
-    if let Some(src) = sources.get("workflow.subagents.max").cloned() {
-        config.subagents.max = workflow.subagents.max;
-        sources.insert("subagents.max".into(), src);
-    } else {
-        workflow.subagents.max = config.subagents.max;
-        if let Some(src) = sources.get("subagents.max").cloned() {
-            sources.insert("workflow.subagents.max".into(), src);
-        }
-    }
+    let config: Config = from_merged(resolved.config)?;
+    let workflow: Workflow = from_merged(workflow::to_typed(&resolved.workflow))?;
 
     let instructions = find_instructions(home.root(), launch, &project.root)?;
     let mut settings = Settings {

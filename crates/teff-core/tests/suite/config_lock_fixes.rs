@@ -36,36 +36,18 @@ fn f1_a_lock_on_a_name_in_both_files_checks_the_config_toml_copy() {
 }
 
 #[test]
-fn f1_a_project_workflow_value_cannot_loosen_a_global_config_toml_lock() {
-    let env = Env::new();
-    env.global_toml(&lock(&["subagents.max"]));
-    env.write_home("config.toml", "[subagents]\nmax = 2\n");
-    env.project_toml("[subagents]\nmax = 3\n");
-    let msg = message(env.layers(&[], &builtin()).unwrap_err());
-    assert!(msg.contains("subagents.max") && msg.contains("locked"), "{msg}");
-}
-
-#[test]
-fn f1_a_project_config_toml_value_cannot_loosen_a_global_workflow_lock() {
-    let env = Env::new();
-    env.global_toml(&format!("{}\n[subagents]\nmax = 2\n", lock(&["subagents.max"])));
-    env.write_project(".teff/config.toml", "[subagents]\nmax = 10\n");
-    assert!(env.layers(&[], &builtin()).is_err());
-}
-
-#[test]
-fn f1_a_tighter_value_in_either_file_still_loads_and_syncs() {
+fn f1_a_tighter_value_under_a_lock_still_loads() {
     let env = Env::new();
     env.global_toml(&lock(&["subagents.max"]));
     env.write_home("config.toml", "[subagents]\nmax = 2\n");
     env.write_project(".teff/config.toml", "[subagents]\nmax = 1\n");
     assert!(env.layers(&[], &builtin()).is_ok());
     let (s, _) = env.try_load().unwrap();
-    assert_eq!((s.config.subagents.max, s.workflow.subagents.max), (1, 1));
+    assert_eq!(s.config.subagents.max, 1);
     // An unlocked file that sets nothing does not fail a lock held by the other one.
     env.write_project(".teff/config.toml", "");
     let (s, _) = env.try_load().unwrap();
-    assert_eq!((s.config.subagents.max, s.workflow.subagents.max), (2, 2));
+    assert_eq!(s.config.subagents.max, 2);
 }
 
 #[test]

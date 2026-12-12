@@ -22,8 +22,3 @@ mode = "auto"
 
 [config.plan]
 enforce = true
-
-[deviation]
-require_reason = "warn"
-on_unapproved = "refuse"
-stop_after = 3

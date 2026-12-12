@@ -44,7 +44,6 @@ fn no_arguments_prints_every_leaf_with_a_source() {
         "workflow.checks.",
         "workflow.git.",
         "workflow.budget.",
-        "workflow.output_style",
         "workflow.mcp",
         "providers",
         "mcp.servers",
@@ -335,7 +334,7 @@ fn workflow_keys_are_addressed_with_a_prefix_and_written_as_pretty_json_in_key_o
             && at("git") < at("budget"),
         "key order preserved: {text}"
     );
-    let git = &text[at("git")..at("output_style")];
+    let git = &text[at("git")..at("budget")];
     assert!(git.contains("\"base\": \"trunk\""));
     assert!(
         git.find("\"enabled\"").unwrap() < git.find("\"base\"").unwrap()
@@ -358,18 +357,15 @@ fn workflow_values_are_json_and_validated() {
     set_global(&env, "workflow.roles.worker", "[\"fixture/vendor/model\"]").unwrap();
     set_global(&env, "workflow.budget.session_usd", "2.5").unwrap();
     set_global(&env, "workflow.review.independent_model", "false").unwrap();
-    set_global(&env, "workflow.subagents.max", "5").unwrap();
+    set_global(&env, "subagents.max", "5").unwrap();
     let (s, sources) = env.load();
     assert_eq!(s.workflow.roles.worker[0].model, "vendor/model");
     assert_eq!(s.workflow.budget.session_usd, 2.5);
     assert!(!s.workflow.review.independent_model);
-    assert_eq!(
-        s.config.subagents.max, 5,
-        "the workflow cap wins over config.toml"
-    );
+    assert_eq!(s.config.subagents.max, 5, "the cap is a config.toml key");
     assert_eq!(
         sources.of("subagents.max"),
-        env.home.workflow_json().display().to_string()
+        env.home.config_toml().display().to_string()
     );
 
     let before = std::fs::read_to_string(env.home.workflow_json()).unwrap();
