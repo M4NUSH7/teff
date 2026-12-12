@@ -206,6 +206,10 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | general.screen | enum | "full" | full\|inline | config.toml | no | no | Which screen the session runs on: full frame or inline |
 | index.enabled | bool | true | true\|false | config.toml | no | no | Build the code index (symbols and call graph) for the project |
 | index.max_files | int | 20000 | 0-1000000 | config.toml | no | no | A folder without git above this many files is not indexed; 0 = no limit |
+| index.nav_tools | bool | false | true\|false | config.toml | no | no | Several operations in one code call, and reading a symbol by name |
+| index.candidates | int | 0 | 0-10 | config.toml | no | no | Most candidate files listed at the start of a request; 0 lists none |
+| index.exclude | string[] | [] |  | config.toml | no | no | Extra globs the code index skips; a leading ! brings back a default exclusion |
+| index.languages | string[] | [] |  | config.toml | no | no | Languages the code index covers; empty covers every supported language |
 | subagents.max | int | 3 | 1-16 | config.toml | yes (lower) | no | Most subagents running at once |
 | orchestrators.ttl | duration | "30m" | 60000-86400000 ms | config.toml | yes (lower) | no | How long a stopped orchestrator session stays reachable |
 | providers.*.base_url | string |  |  | config.toml | no | no | Endpoint of a custom provider |

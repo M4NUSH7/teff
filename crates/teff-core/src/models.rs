@@ -566,6 +566,10 @@ impl Models for RoleModels {
                 inner.overrides.insert(role, key);
             }
         }
+        // the cached reviewer list is ordered against the implementor, so it is rebuilt
+        if role == Role::Implementor {
+            inner.fallbacks.remove(&Role::Reviewer);
+        }
         Ok(())
     }
 

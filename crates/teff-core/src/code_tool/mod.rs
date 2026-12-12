@@ -1,6 +1,7 @@
 //! The `code` tool and the two shapers that put the code index in front of the model: an
 //! outline for large first reads and symbol-collapsed search results (plan section 25).
 
+mod batch;
 mod collapse;
 mod ops;
 mod outline;
@@ -28,8 +29,13 @@ pub struct CodeTools {
 impl CodeTools {
     /// `builtin` is where the filters live; `None` means no filters.
     pub fn new(builtin: Option<Arc<BuiltinTools>>) -> Self {
+        Self::with_nav_tools(builtin, false)
+    }
+
+    /// [`CodeTools::new`] with `index.nav_tools`: `true` adds `ops` to the schema.
+    pub fn with_nav_tools(builtin: Option<Arc<BuiltinTools>>, nav_tools: bool) -> Self {
         CodeTools {
-            tool: Arc::new(CodeTool::new(builtin)),
+            tool: Arc::new(CodeTool::new(builtin, nav_tools)),
         }
     }
 }
@@ -46,7 +52,7 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared) {
         return;
     }
     let builtin = b.get::<BuiltinTools>();
-    let tools = Arc::new(CodeTools::new(builtin.clone()));
+    let tools = Arc::new(CodeTools::with_nav_tools(builtin.clone(), p.settings.config.index.nav_tools));
     b.put(tools.clone());
     b.tools(tools);
     if let Some(builtin) = builtin {
@@ -58,21 +64,19 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared) {
 struct CodeTool {
     def: ToolDef,
     builtin: Option<Arc<BuiltinTools>>,
+    nav_tools: bool,
 }
 
 impl CodeTool {
-    fn new(builtin: Option<Arc<BuiltinTools>>) -> Self {
-        CodeTool {
-            def: ToolDef {
-                name: "code".into(),
-                description: "Query the code index. `map` ranks the project's symbols to a \
+    fn new(builtin: Option<Arc<BuiltinTools>>, nav_tools: bool) -> Self {
+        let mut description = "Query the code index. `map` ranks the project's symbols to a \
                               token budget (optionally under `path`); `find` looks symbols up \
                               by name or signature; `show` prints one symbol's source by id; \
                               `callers` and `callees` list its call graph (a lower bound). \
                               `pattern` finds code by shape; metavariables `$X` one node, \
                               `$$$X` a list, `$_` any."
-                    .into(),
-                schema: json!({
+            .to_string();
+        let mut schema = json!({
                     "type": "object",
                     "properties": {
                         "op": {"type": "string", "enum": ["map", "find", "show", "callers", "callees", "pattern"]},
@@ -90,10 +94,23 @@ impl CodeTool {
                         "fix": {"type": "string", "description": "pattern: replacement template, preview only"}
                     },
                     "required": ["op"]
-                }),
+                });
+        if nav_tools {
+            schema["properties"]["ops"] = json!({"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "object"}, "description": "several operations run at the same time, each with the fields above; give op or ops, not both"});
+            if let Some(o) = schema.as_object_mut() {
+                o.remove("required");
+            }
+            description.push_str(" `ops` runs up to 8 operations at once and answers them in order; give op or ops, not both.");
+        }
+        CodeTool {
+            def: ToolDef {
+                name: "code".into(),
+                description,
+                schema,
                 read_only: true,
             },
             builtin,
+            nav_tools,
         }
     }
 
@@ -102,6 +119,29 @@ impl CodeTool {
             .as_ref()
             .map(|b| b.search_filters())
             .unwrap_or_default()
+    }
+
+    fn items(&self, input: &Value) -> Result<Option<Vec<Value>>, String> {
+        let Some(ops) = input.get("ops") else {
+            return Ok(None);
+        };
+        if !self.nav_tools {
+            return Err("unknown field `ops`; call code with one `op`".into());
+        }
+        if input.get("op").is_some() {
+            return Err("give op or ops, not both".into());
+        }
+        let Value::Array(array) = ops else {
+            return Err("`ops` must be an array".into());
+        };
+        if array.is_empty() || array.len() > batch::MAX_OPS {
+            return Err(format!(
+                "ops takes 1 to {} items, got {}",
+                batch::MAX_OPS,
+                array.len()
+            ));
+        }
+        Ok(Some(array.clone()))
     }
 }
 
@@ -183,6 +223,9 @@ impl Tool for CodeTool {
     }
 
     fn target(&self, input: &Value) -> String {
+        if self.nav_tools && let Some(Value::Array(a)) = input.get("ops") {
+            return format!("batch {} ops", a.len());
+        }
         let op = input.get("op").and_then(Value::as_str).unwrap_or("");
         let what = ["path", "query", "id"]
             .iter()
@@ -192,6 +235,11 @@ impl Tool for CodeTool {
     }
 
     fn actions(&self, input: &Value, cx: &ToolCx) -> Result<Vec<Action>, ActionError> {
+        if self.items(input)?.is_some() {
+            let mut action = Action::new(ActionKind::Read, format!("code {}", self.target(input)));
+            action.paths.push(cx.root.clone());
+            return Ok(vec![action]);
+        }
         let a = args(input)?;
         let filters = self.filters();
         let root = match (a.op, a.path) {
@@ -205,6 +253,28 @@ impl Tool for CodeTool {
 
     fn call<'a>(&'a self, input: Value, cx: &'a ToolCx) -> BoxFuture<'a, ToolOutput> {
         Box::pin(async move {
+            match self.items(&input) {
+                Err(e) => return ToolOutput::failed(e),
+                Ok(None) => {}
+                Ok(Some(items)) => {
+                    let filters = self.filters();
+                    let done =
+                        batch::run(cx.index.clone(), items, &filters, &cx.root, &cx.cancel).await;
+                    let sections: Vec<String> = done
+                        .iter()
+                        .enumerate()
+                        .map(|(i, item)| {
+                            let n = i + 1;
+                            match &item.answer {
+                                Ok(text) => format!("[{n}] {}\n{text}", self.target(&item.args)),
+                                Err(e) => format!("[{n}] failed: {e}"),
+                            }
+                        })
+                        .collect();
+                    return ToolOutput::ok(sections.join("\n\n"))
+                        .with_summary(short(&self.target(&input)));
+                }
+            }
             let a = match args(&input) {
                 Ok(a) => a,
                 Err(e) => return ToolOutput::failed(e),
