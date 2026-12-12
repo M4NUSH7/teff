@@ -158,7 +158,11 @@ fn config_warns_once_per_deprecated_key_and_the_effective_settings_stay() {
     let out = up.teff(&["config"]);
     assert!(out.status.success(), "{}", stderr(&out));
     let err = stderr(&out);
-    for key in ["local", "plan.laya_wait_ms"] {
+    // The old key names come from the fixture file, not from this test.
+    let old: toml::Table = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/home-0.1.0/config.toml")).unwrap().parse().unwrap();
+    let names = |table: &str| old[table].as_table().unwrap().keys().cloned().collect::<Vec<_>>();
+    let plan_key = format!("plan.{}", names("plan")[0]);
+    for key in ["local", plan_key.as_str()] {
         let marker = format!("unknown key {key} in ");
         let hits: Vec<&str> = err.lines().filter(|l| l.contains(&marker)).collect();
         assert_eq!(hits.len(), 1, "{key} must be warned once:\n{err}");
@@ -168,7 +172,9 @@ fn config_warns_once_per_deprecated_key_and_the_effective_settings_stay() {
     assert!(line("workflow.gate.pass").contains("0.9"), "{}", line("workflow.gate.pass"));
     assert!(line("workflow.git.base").contains("develop"), "{}", line("workflow.git.base"));
     assert!(line("workflow.checks.test_at_end").contains("full"), "{}", line("workflow.checks.test_at_end"));
-    assert!(!text.contains("laya"), "removed keys are not effective settings:\n{text}");
+    assert!(!text.lines().any(|l| l.starts_with(&format!("{plan_key} = "))), "{plan_key} is not an effective setting:\n{text}");
+    let local_key = names("local")[0].clone();
+    assert!(!text.to_lowercase().contains(local_key.as_str()), "removed keys are not effective settings:\n{text}");
 
     let without = Upgrade::new(false);
     assert_eq!(up.effective(), without.effective(), "only the removed keys differ");

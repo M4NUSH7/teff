@@ -9,7 +9,7 @@ use teff_gate::plan::{Plan, TaskPlan, inside};
 use teff_gate::{Attempt, Behaviour, GateResult, GateVerdict};
 use teff_gate::protocol::{Decoded, Kind, Question};
 
-use super::difficulty::{DifficultyCx, confidence, laya_difficulty, static_difficulty};
+use super::difficulty::{DifficultyCx, confidence, judge_difficulty, static_difficulty};
 use super::waves::run::{WaveEnv, WaveGitOps, WaveOpts, run_waves};
 use super::waves::turn::TurnExec;
 use super::waves::view::WaveBoard;
@@ -376,7 +376,7 @@ async fn execute(
             gate.set_outcome(&task.id, Outcome::Aborted, None);
             continue;
         }
-        let (difficulty, static_part, laya_part) = rate(t, gate, task).await;
+        let (difficulty, static_part, judge_part) = rate(t, gate, task).await;
         let confidence = confidence(&result, &task.id);
         let role = route(confidence, difficulty, &t.settings().workflow.routing);
         status(t, task, role, format!("difficulty {difficulty:.2} confidence {confidence:.2}")).await;
@@ -387,7 +387,7 @@ async fn execute(
                 turn,
                 task: routed,
                 static_difficulty: static_part,
-                laya_difficulty: laya_part,
+                judge_difficulty: judge_part,
                 outcome,
             };
             store::record(t.db(), row);
@@ -421,7 +421,7 @@ async fn execute(
         }
         let bad = failed(&report);
         if !bad && !report.deferred.is_empty() {
-            postponed.push((reports.len(), routed.clone(), static_part, laya_part));
+            postponed.push((reports.len(), routed.clone(), static_part, judge_part));
         } else {
             record(t, &routed, if bad { "failure" } else { "success" });
             gate.set_outcome(&task.id, if bad { Outcome::Failure } else { Outcome::Success }, None);
@@ -439,14 +439,14 @@ async fn execute(
     }
     let ran = !stopped && !t.cancelled();
     let passed = ran && run_deferred(t, &plan, &mut reports).await;
-    for (i, routed, static_part, laya_part) in postponed {
+    for (i, routed, static_part, judge_part) in postponed {
         let bad = ran && !reports[i].ok;
         let row = Row {
             session: &session,
             turn,
             task: &routed,
             static_difficulty: static_part,
-            laya_difficulty: laya_part,
+            judge_difficulty: judge_part,
             outcome: if bad { "failure" } else { "success" },
         };
         store::record(t.db(), row);
@@ -606,11 +606,11 @@ pub(in crate::workflow) async fn rate(t: &Turn<'_>, gate: &GateBridge, task: &Ta
         };
         let cx = DifficultyCx { weights: &weights, importers: &importers, prior_failure: &prior };
         let (score, _) = static_difficulty(&task, &cx);
-        (score, laya_difficulty(&asker, &task))
+        (score, judge_difficulty(&asker, &task))
     })
     .await;
-    let (score, laya) = rated.unwrap_or((1.0, None));
-    (score.max(laya.unwrap_or(score)), score, laya)
+    let (score, judge) = rated.unwrap_or((1.0, None));
+    (score.max(judge.unwrap_or(score)), score, judge)
 }
 
 #[cfg(test)]

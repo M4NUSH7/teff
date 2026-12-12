@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use teff_gate::ask::{AnswerSink, Asker, Use, judge_cascade_counts, judge_tier_counts, reset_laya_counts};
+use teff_gate::ask::{AnswerSink, Asker, Use, judge_cascade_counts, judge_tier_counts, reset_scripted_counts};
 use teff_gate::judge::{
     AnswerMeta, CascadeMeta, Judge, JudgeError, JudgeMode, JudgeReply, JudgeRequest, Limits, Redactor, ReviewReply,
     ReviewRequest, Reviewer, Tier,
@@ -15,13 +15,13 @@ static SERIAL: Mutex<()> = Mutex::new(());
 struct Restore;
 impl Drop for Restore {
     fn drop(&mut self) {
-        reset_laya_counts();
+        reset_scripted_counts();
     }
 }
 
 fn setup() -> (std::sync::MutexGuard<'static, ()>, Restore) {
     let guard = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
-    reset_laya_counts();
+    reset_scripted_counts();
     (guard, Restore)
 }
 
@@ -269,7 +269,7 @@ fn a_failing_refusing_or_misfitting_reviewer_leaves_the_answer_unsure() {
         (Review::says(Decoded::Choice(1)), ""),
     ];
     for (reviewer, warning) in cases {
-        reset_laya_counts();
+        reset_scripted_counts();
         let (ask, sink) = asker(Remote::new(three_answers()), Some(reviewer));
         let answers = ask.ask(Use::Coverage, &Card { text: "plan".into() }, &three());
         assert_eq!(answers[1].decoded, Decoded::Unknown);
