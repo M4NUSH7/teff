@@ -112,7 +112,7 @@ fn fixture() -> (tempfile::TempDir, Db, SessionId) {
         session(tx, "s1", None)?;
         tx.execute(
             "INSERT INTO usage_log
-             (id,session_id,turn,provider,model_requested,agent_type,input,output,reasoning,cache_read,cache_write,cost_usd,cache_miss,created_at)
+             (id,session_id,turn,provider,model_requested,role,input,output,reasoning,cache_read,cache_write,cost_usd,cache_miss,created_at)
              VALUES ('u1','s1',1,'p','m','worker',100,200,10,300,50,0.25,'expired',0),
                     ('u2','s1',2,'p','m','worker',50,100,20,0,0,0.125,'too_short',0),
                     ('u3','s1',3,'p','m','implementor',0,400,40,100,0,NULL,'expired',0)",
@@ -298,7 +298,7 @@ fn unrelated_sessions_are_isolated_and_children_only_add_spend() {
         session(tx, "other", None)?;
         session(tx, "child", Some("s1"))?;
         for (id, cost) in [("other", 50.0), ("child", 1.0)] {
-            tx.execute("INSERT INTO usage_log (id,session_id,turn,provider,model_requested,agent_type,input,output,cache_read,cost_usd,cache_miss,created_at)
+            tx.execute("INSERT INTO usage_log (id,session_id,turn,provider,model_requested,role,input,output,cache_read,cost_usd,cache_miss,created_at)
                         VALUES (?1,?1,1,'p','m','utility',9999,9999,9999,?2,'other',0)", (id, cost))?;
             fact(tx, id, 1, Some(r#"{"narration_chars":9999,"stripped_chars":9999,"continued":9999}"#))?;
             state(tx, id, 1, "other-a", "other-x")?;
@@ -457,7 +457,7 @@ async fn command_reopens_one_read_only_menu_and_changes_no_table_counts() {
     let (sid, _) = start(&mut front).await;
     let db = env.db();
     db.write(move |tx| {
-        tx.execute("INSERT INTO usage_log (id,session_id,turn,provider,model_requested,agent_type,created_at)
+        tx.execute("INSERT INTO usage_log (id,session_id,turn,provider,model_requested,role,created_at)
                     VALUES ('call',?1,1,'p','m','utility',0)", [&sid.0])?;
         Ok(())
     }).unwrap();

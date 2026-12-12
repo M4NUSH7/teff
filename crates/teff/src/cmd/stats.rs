@@ -162,7 +162,7 @@ mod tests {
                     rusqlite::params![id, at],
                 )?;
                 tx.execute(
-                    "INSERT INTO usage_log (id, session_id, turn, provider, model_requested, input, output, cost_usd, agent_type, created_at)
+                    "INSERT INTO usage_log (id, session_id, turn, provider, model_requested, input, output, cost_usd, role, created_at)
                      VALUES (?1, ?2, 1, 'p', 'm', 100, 10, 0.5, 'orchestrator', ?3)",
                     rusqlite::params![format!("u-{id}"), id, at],
                 )?;

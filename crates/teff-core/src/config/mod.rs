@@ -17,6 +17,7 @@ pub mod migrate;
 mod output;
 pub mod profile;
 pub mod removed;
+pub mod renamed;
 pub mod rules;
 pub mod schema;
 mod trust;
