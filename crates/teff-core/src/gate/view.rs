@@ -57,6 +57,12 @@ impl Command for GateCommand {
                 Source::Google => google_ok,
                 Source::Jev => jev_ok,
             };
+            let router = cx.get::<crate::judge_source::SourceState>().and_then(|state| state.router());
+            let retries = [Source::Google, Source::Jev].map(|source| router.as_ref().and_then(|r| r.retry_in_s(source)));
+            let retry = move |source: Source| match source {
+                Source::Google => retries[0],
+                Source::Jev => retries[1],
+            };
             let judge = &cx.settings().config.judge;
             let (band, _) = crate::judge_remote::unsure_band(judge.unsure_low, judge.unsure_high);
             let shown = match word {
@@ -64,7 +70,8 @@ impl Command for GateCommand {
                     let menu_wanted = word.is_empty();
                     blocking(move || {
                         let (mut lines, rows) = overview(&db, &gate)?;
-                        let source_rows = judge::source_rows(&report, serving, &source_ok, &day_shares(&db));
+                        let mut source_rows = judge::source_rows(&report, serving, &source_ok, &day_shares(&db));
+                        judge::set_retry(&mut source_rows, &retry);
                         lines.insert(1, judge::overview_line(&status, consent));
                         if let Some(line) = judge::decisions_line(&source_rows) {
                             lines.insert(2, line);
@@ -77,7 +84,8 @@ impl Command for GateCommand {
                     let stored = judge::stored_tiers(&db, teff_store::now_ms() - 7 * 24 * 60 * 60 * 1000)?;
                     let mut lines = judge::section_with_patterns(&status, &teff_gate::ask::judge_tier_counts(), &stored, redactions, consent, patterns);
                     lines.insert(2, judge::cascade_line(&teff_gate::ask::judge_cascade_counts()));
-                    let source_rows = judge::source_rows(&report, serving, &source_ok, &day_shares(&db));
+                    let mut source_rows = judge::source_rows(&report, serving, &source_ok, &day_shares(&db));
+                    judge::set_retry(&mut source_rows, &retry);
                     let decisions = judge::decisions_line(&source_rows);
                     if let Some(text) = decisions.as_deref().and_then(|line| line.strip_prefix("decisions   ")) {
                         lines.insert(2, format!("sources  {text}"));
@@ -143,7 +151,6 @@ fn source_consent(cx: &CommandCx<'_>) -> (bool, bool) {
             judge.consent_for(Source::Jev),
         );
     };
-    gate.refresh();
     let check = gate.checker();
     (check(Source::Google), check(Source::Jev))
 }

@@ -296,6 +296,16 @@ fn scope(i: &Inputs<'_>) -> Vec<Scoped> {
         .collect()
 }
 
+/// Whether any provider that `scope` lists for Jev (the bundled table, or a `decisions` entry) has a key.
+pub fn jev_configured(registry: &Registry, has_key: &dyn Fn(&ProviderEntry) -> bool) -> bool {
+    DecisionsData::default()
+        .sources
+        .iter()
+        .filter_map(|source| registry.provider(&source.provider))
+        .any(has_key)
+        || registry.providers().any(|entry| is_decisions(entry) && has_key(entry))
+}
+
 fn all_tag(scoped: &[Scoped]) -> String {
     let keys: Vec<&str> = scoped
         .iter()
@@ -542,8 +552,9 @@ pub fn activate(
 ) -> bool {
     let router = build_router(settings, deps, chosen, Handle::current(), ask, sink, consent).map(Arc::new);
     let built = router.is_some();
-    if let Some(router) = &router {
-        ask.set_remote(router.clone());
+    match &router {
+        Some(router) => ask.set_remote(router.clone()),
+        None => ask.clear_remote(),
     }
     if let Some(state) = state {
         state.set_router(router);

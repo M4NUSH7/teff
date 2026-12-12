@@ -44,7 +44,7 @@ pub fn source_rows(
                 return SourceRow {
                     source,
                     configured: false,
-                    consent: false,
+                    consent: consent(source),
                     state: LaneState::NotConfigured,
                     serving: serving == Some(source),
                     calibrated: Vec::new(),
@@ -77,6 +77,15 @@ pub fn source_rows(
             }
         })
         .collect()
+}
+
+/// Puts the remaining cooldown of each open lane on its row.
+pub fn set_retry(rows: &mut [SourceRow], retry: &dyn Fn(Source) -> Option<u64>) {
+    for row in rows {
+        if let LaneState::Open { retry_in_s, .. } = &mut row.state {
+            *retry_in_s = retry(row.source).unwrap_or(0);
+        }
+    }
 }
 
 fn state_text(state: &LaneState) -> String {

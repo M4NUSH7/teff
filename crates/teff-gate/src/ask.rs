@@ -238,6 +238,9 @@ impl Asker {
     pub fn set_remote(&self, judge: Arc<dyn Judge>) {
         write(&self.remote, Some(judge));
     }
+    pub fn clear_remote(&self) {
+        write(&self.remote, None);
+    }
     pub fn set_context_source(&self, source: Arc<dyn ContextSource>) {
         write(&self.context, Some(source));
     }

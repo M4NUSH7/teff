@@ -517,11 +517,9 @@ impl JudgeCheck {
             Ok(registry) => registry,
             Err(_) => return vec![CheckResult::fail(self.name(), "could not resolve configured judge providers")],
         };
-        let table = teff_provider::decisions::DecisionsData::default();
         let configured = |source: Source| match source {
             Source::Google => registry.provider("google").is_some_and(key),
-            Source::Jev => table.sources.iter().filter_map(|source| registry.provider(&source.provider)).any(|entry| !entry.local && key(entry))
-                || registry.providers().any(|entry| !entry.local && teff_provider::provider::is_decisions(entry) && key(entry)),
+            Source::Jev => teff_core::judge_source::jev_configured(&registry, key),
         };
         let open_db = || -> Result<Option<teff_store::Db>, String> {
             if !ctx.home.library().join("index.db").is_file() { return Ok(None); }
