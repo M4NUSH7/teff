@@ -85,7 +85,7 @@ fn cx(r: &Rig, session: &str, turn: u32) -> ToolCx {
 }
 
 fn agent() -> AgentInfo {
-    AgentInfo { role: Role::Orchestrator, depth: 0, writes: false, mcp: Vec::new(), skills: None }
+    AgentInfo { role: Role::Orchestrator, depth: 0, writes: false, mcp: Vec::new() }
 }
 
 fn tools_of(r: &Rig) -> MemoryTools {

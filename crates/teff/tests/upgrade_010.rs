@@ -239,7 +239,7 @@ fn config_migrate_round_trips_and_keeps_the_settings() {
     let dry = up.teff(&["config", "migrate", "--global", "--dry-run"]);
     assert!(dry.status.success(), "{}", stderr(&dry));
     let printed = stdout(&dry);
-    assert!(printed.contains("preset = \"classic\"") && printed.contains("version = 2"), "{printed}");
+    assert!(printed.contains("preset = \"none\"") && printed.contains("version = 2"), "{printed}");
     assert!(up.home.join("workflow.json").exists() && !up.home.join("workflow.toml").exists(), "a dry run writes nothing");
 
     let out = up.teff(&["config", "migrate", "--global"]);

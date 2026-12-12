@@ -1508,16 +1508,10 @@ impl Agent {
 
         // 1. Unknown tool, or input that is not an object.
         let Some(tool) = self.tools.iter().find(|t| t.def().name == name).cloned() else {
-            return fail(
-                format!("unknown tool `{name}`; next: call one of the tools you were given"),
-                ToolStatus::Failed,
-            );
+            return fail(format!("unknown tool `{name}`"), ToolStatus::Failed);
         };
         if !input.is_object() {
-            return fail(
-                "tool input must be a JSON object; next: pass the arguments as one JSON object".into(),
-                ToolStatus::Failed,
-            );
+            return fail("tool input must be a JSON object".into(), ToolStatus::Failed);
         }
 
         // 2. PreTool hooks.
@@ -1545,17 +1539,11 @@ impl Agent {
         let said = said_of(&input);
         let target = tool.target(&input);
         if pre.decision == Some(HookDecision::Deny) {
-            let mut reason = pre.reason.unwrap_or_else(|| "denied by a hook".into());
-            if !reason.contains("next:") {
-                reason.push_str("; next: change the action the hook named, or ask the user");
-            }
+            let reason = pre.reason.unwrap_or_else(|| "denied by a hook".into());
             return self.denied(io, msg_id, &id, &name, &target, &input, started, reason, ctx).await;
         }
         if !input.is_object() {
-            return fail(
-                "tool input must be a JSON object; next: pass the arguments as one JSON object".into(),
-                ToolStatus::Failed,
-            );
+            return fail("tool input must be a JSON object".into(), ToolStatus::Failed);
         }
 
         // 3. What the call will do.
@@ -1767,7 +1755,6 @@ impl Agent {
                 compression: out.compression.as_ref().map(|c| c.method.as_str().to_string()),
             })
             .await;
-        crate::engine::fire_memory_writes(&self.shared, &self.spec.session).await;
         ctx.extend(post.context);
         CallDone {
             part: Part::ToolResult {

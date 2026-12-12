@@ -47,7 +47,6 @@ mod menu_empty;
 mod menu_search;
 mod messages;
 mod layout;
-mod p45_03b_slash_agent_list_rows;
 mod pinned;
 mod popup;
 mod resize;

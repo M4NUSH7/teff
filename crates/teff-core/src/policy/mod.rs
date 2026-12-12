@@ -285,7 +285,7 @@ impl Permissions for Policy {
                 .is_none()
         {
             return Err(format!(
-                "yolo was never confirmed for {}; next: run /mode yolo and confirm once",
+                "yolo was never confirmed for {}",
                 self.project_name
             ));
         }
@@ -432,7 +432,7 @@ impl Policy {
         // 4. a Never cell from any other class is a plain Deny, before any token is consumed
         if worst == Cell::Never {
             return Verdict::Deny {
-                reason: never_why.unwrap_or_else(|| "yolo limit; next: switch to manual or auto mode with /mode, or ask the user to run it".into()),
+                reason: never_why.unwrap_or_else(|| "yolo limit".into()),
             };
         }
 
@@ -516,7 +516,7 @@ impl Policy {
                     Cell::Never => {
                         cell = Cell::Never;
                         hard_never = true;
-                        *never_why = Some(format!("mcp {server}/{tool} denied; next: allow it with permissions.mcp in config.toml or use another tool"));
+                        *never_why = Some(format!("mcp {server}/{tool} denied"));
                     }
                     other => cell = stricter(cell, other),
                 }
@@ -577,7 +577,7 @@ impl Policy {
         let mut out = Vec::new();
         let mut add = |rule: RuleId, detail: String| out.push(refusal::refused(a, &self.root, rule, detail));
         if let Some(rule) = self.matching_deny(a, req.tool, shell) {
-            add(RuleId::DenyRule(rule.clone()), format!("deny rule {rule}; next: remove the rule from permissions.deny in config.toml, or choose another action"));
+            add(RuleId::DenyRule(rule.clone()), format!("deny rule {rule}"));
         }
         if let Some(reason) = git_push::refuse(a, shell, &self.root, &self.git) {
             add(RuleId::GitPushKind, reason);
@@ -673,18 +673,18 @@ fn is_git_push(a: &Action) -> bool {
         .is_some_and(|cmd| classify::is_git_push_cmd(cmd, ShellKind::native()))
 }
 
-// [SOT:help:refusal] a refusal reads `{reason}; next: {step}`; the transcript prints `denied  <target> (<reason>)`.
+/// The reason alone: the transcript prints it after the target, `denied  <target> (<reason>)`.
 fn never_reason(c: &Class, a: &Action) -> String {
     match c {
-        Class::DeleteOut => "outside project, yolo limit; next: run the delete yourself outside the session".into(),
+        Class::DeleteOut => "outside project, yolo limit".into(),
         Class::GitDestructive => {
             let label = a
                 .command
                 .as_deref()
                 .map_or("history rewrite", |cmd| classify::git_destructive_label(cmd, ShellKind::native()));
-            format!("{label}, yolo limit; next: ask the user to run it")
+            format!("{label}, yolo limit")
         }
-        _ => "yolo limit; next: switch to manual or auto mode with /mode, or ask the user to run it".into(),
+        _ => "yolo limit".into(),
     }
 }
 

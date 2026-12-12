@@ -12,15 +12,12 @@ use teff_core::context::{
 };
 use teff_core::engine::Compactor;
 use teff_core::lifecycle::Lifecycle;
-use teff_core::memory::ask::{AskAnswer, AskPipeline, AskRequest, Coverage, Packet};
 use teff_core::memory::{MemoryStore, MemoryType, NewMemory, Retrieval};
 use teff_core::protocol::{OutputStyle, Role, SessionId};
 use teff_core::skills::{IndexPart, Skills};
 use teff_core::sot::{Keyword, SotState, Vocabulary, VocabularyPart};
 use teff_core::tool::{Tool, ToolCx, ToolOutput, ToolProvider};
 use teff_core::tools::{Hit, ReadShaper, SearchShaper};
-use teff_gate::ask::Asker;
-use teff_gate::protocol::{Answer, Card, Decoded, Question};
 use tools_common::{Env, lines, session_agent, session_tools, tool};
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -363,26 +360,6 @@ fn turn_state_off_omits_agents_and_clock_and_keeps_required_sections() {
     assert_eq!(dynamic_text(&context), on);
 }
 
-/// A pipeline whose packet text is one fixed memory line.
-struct Fixed;
-
-impl AskPipeline for Fixed {
-    fn ask(&self, _req: &AskRequest, _budget_tokens: usize) -> Result<AskAnswer, String> {
-        let coverage = Coverage { searched: 1, candidates: 1, passed: 1 };
-        let packet = Packet { items: Vec::new(), coverage, no_record: false };
-        Ok(AskAnswer { packet, text: "memories:\nGo files use tabs and gofmt".into() })
-    }
-}
-
-/// An asker that answers yes to every question.
-fn yes_asker() -> Arc<Asker> {
-    Arc::new(Asker::scripted(Arc::new(|_use, _card: &Card, qs: &[Question]| {
-        qs.iter()
-            .map(|_| Answer { probabilities: vec![0.95], decoded: Decoded::Noul(true), checkpoint: "test".into(), cached: false })
-            .collect()
-    })))
-}
-
 async fn memory_toggle(edit: impl FnOnce(&mut Harness)) {
     let env = Env::new();
     let store = Arc::new(MemoryStore::new(env.db.clone()));
@@ -393,9 +370,7 @@ async fn memory_toggle(edit: impl FnOnce(&mut Harness)) {
         ))
         .unwrap();
     let cell = HarnessCell::default();
-    let retrieval = Retrieval::new(store, Some(yes_asker()), 1500)
-        .with_pipeline(Arc::new(Fixed))
-        .with_harness(cell.clone());
+    let retrieval = Retrieval::new(store, None, 1500).with_harness(cell.clone());
     let on = tokio::time::timeout(WAIT, retrieval.build("Go files gofmt"))
         .await
         .unwrap()

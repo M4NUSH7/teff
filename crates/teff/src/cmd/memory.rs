@@ -47,20 +47,8 @@ pub enum MemoryCommand {
         #[arg(long, conflicts_with = "agentic")]
         tune: bool,
     },
-    /// Ask the project's records a question and print the packet that answers it
-    Ask(super::memory_run::AskArgs),
-    /// List the known failures on paths
-    Failures(super::memory_run::FailuresArgs),
-    /// Write memories from design commits in the history (--dry-run shows them first)
-    Backfill(super::memory_run::BackfillArgs),
-    /// Score the question set at a tier (t0 to t3, ta) and name where each miss was lost
-    EvalTier(super::memory_run::EvalTierArgs),
-    /// Run the sieve calibration eval
-    Calibrate(super::memory_run::SeedArgs),
-    /// Run the scribe write-quality eval
-    EvalScribe(super::memory_run::SeedArgs),
-    /// Run the injection eval
-    EvalInject(super::memory_run::SeedArgs),
+    /// Score the question set at tier T0 or T1 (no model) and name where each miss was lost
+    EvalTier(super::memory_tier::TierArgs),
     /// Report missing memory writes and index lag (exit 1 when any count is non-zero)
     Check {
         /// One JSON object instead of the table
@@ -151,25 +139,7 @@ pub fn run(cmd: MemoryCommand) -> ExitCode {
         return run_check(json);
     }
     if let MemoryCommand::EvalTier(args) = cmd {
-        return super::memory_run::eval_tier(args);
-    }
-    if let MemoryCommand::Ask(args) = cmd {
-        return super::memory_run::ask(args);
-    }
-    if let MemoryCommand::Failures(args) = cmd {
-        return super::memory_run::failures(args);
-    }
-    if let MemoryCommand::Backfill(args) = cmd {
-        return super::memory_run::backfill(args);
-    }
-    if let MemoryCommand::Calibrate(args) = cmd {
-        return super::memory_run::calibrate(args);
-    }
-    if let MemoryCommand::EvalScribe(args) = cmd {
-        return super::memory_run::eval_scribe(args);
-    }
-    if let MemoryCommand::EvalInject(args) = cmd {
-        return super::memory_run::eval_inject(args);
+        return super::memory_tier::run(args);
     }
     let result = TeffHome::resolve().map_err(|e| e.to_string()).and_then(|home| {
         let launch = std::env::current_dir().map_err(|e| format!("cannot read the current folder: {e}"))?;
@@ -254,12 +224,6 @@ fn run_in(cmd: MemoryCommand, home: &TeffHome, launch: &Path) -> Result<String, 
         MemoryCommand::Eval { .. } => Err("eval runs through its own exit path".to_string()),
         MemoryCommand::Check { .. } => Err("check runs through its own exit path".to_string()),
         MemoryCommand::EvalTier(_) => Err("eval-tier is handled before this point".to_string()),
-        MemoryCommand::Ask(_) => Err("ask is handled before this point".to_string()),
-        MemoryCommand::Failures(_) => Err("failures is handled before this point".to_string()),
-        MemoryCommand::Backfill(_) => Err("backfill is handled before this point".to_string()),
-        MemoryCommand::Calibrate(_) => Err("calibrate is handled before this point".to_string()),
-        MemoryCommand::EvalScribe(_) => Err("eval-scribe is handled before this point".to_string()),
-        MemoryCommand::EvalInject(_) => Err("eval-inject is handled before this point".to_string()),
         MemoryCommand::Find(args) => super::memory_find::find(args, &prepared, db),
         MemoryCommand::Show(args) => super::memory_find::show(args, &prepared, db),
         MemoryCommand::Dig(args) => super::memory_dig::dig(args, &prepared, db),

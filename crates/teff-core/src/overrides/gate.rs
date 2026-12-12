@@ -14,7 +14,7 @@ use super::{GrantPath, Refused, Resolution};
 use crate::protocol::Role;
 
 const PENDING_KEPT: usize = 3;
-const NO_USER: &str = "override unavailable (no user); next: run it again in an interactive session";
+const NO_USER: &str = "override unavailable (no user)";
 
 type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
@@ -238,7 +238,7 @@ impl OverrideGate {
             let state = self.state();
             n.checked_sub(1).and_then(|i| state.pending.get(i)).map(|h| (h.refused.clone(), h.hash.clone()))
         };
-        let Some((r, hash)) = held else { return Err("nothing was refused recently; next: retry the refused action, then /override".into()) };
+        let Some((r, hash)) = held else { return Err("nothing was refused recently".into()) };
         let (now, rule) = (self.now(), r.rule.as_str());
         let session_id = self.session_id(None);
         let verbs = verbs_for(&r.rule, r.command.as_deref());
@@ -278,8 +278,8 @@ impl OverrideGate {
                 self.insert(log("yes", "granted", id, Some(now + TOKEN_TTL_MS)));
                 Ok(format!("override ready for {}, expires in 10 minutes; ask the model to retry it", r.action))
             }
-            Some(false) => refuse("no", "the judge did not read the message as permission; next: say plainly in a message what to allow, then /override".into()),
-            None => refuse("unknown", "the judge was unsure; next: retry the action and approve it at the prompt".into()),
+            Some(false) => refuse("no", "the judge did not read the message as permission".into()),
+            None => refuse("unknown", "the judge was unsure; retry the action and approve it at the prompt".into()),
         }
     }
 

@@ -41,7 +41,6 @@ impl Pipeline for Capture {
                         depth: 1,
                         writes: false,
                         mcp: vec![],
-                        skills: None,
                     },
                     session: t.agent().session().clone(),
                     agent: Some(AgentId("failure-worker".into())),

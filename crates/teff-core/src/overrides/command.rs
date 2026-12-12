@@ -79,7 +79,7 @@ async fn list(gate: &OverrideGate, cx: &mut CommandCx<'_>) {
         ("last overrides".to_string(), recent),
     ];
     if groups.iter().all(|(_, lines): &(String, Vec<String>)| lines.is_empty()) {
-        return say(cx, "nothing was refused recently; next: retry the refused action, then /override");
+        return say(cx, "nothing was refused recently");
     }
     say_sections(cx, &groups).await;
 }
