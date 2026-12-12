@@ -69,6 +69,7 @@ pub enum DynamicSection {
     Gate,
     Agents,
     Plan,
+    Candidates,
     Reminder,
     Clock,
 }

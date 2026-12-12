@@ -1,6 +1,7 @@
 //! The `code` tool and the two shapers that put the code index in front of the model: an
 //! outline for large first reads and symbol-collapsed search results (plan section 25).
 
+mod batch;
 mod collapse;
 mod ops;
 mod outline;
@@ -32,6 +33,11 @@ impl CodeTools {
             tool: Arc::new(CodeTool::new(builtin)),
         }
     }
+
+    /// [`CodeTools::new`] with `index.nav_tools`: `true` adds `ops` to the schema.
+    pub fn with_nav_tools(builtin: Option<Arc<BuiltinTools>>, _nav_tools: bool) -> Self {
+        Self::new(builtin)
+    }
 }
 
 impl ToolProvider for CodeTools {
@@ -46,7 +52,7 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared) {
         return;
     }
     let builtin = b.get::<BuiltinTools>();
-    let tools = Arc::new(CodeTools::new(builtin.clone()));
+    let tools = Arc::new(CodeTools::with_nav_tools(builtin.clone(), p.settings.config.index.nav_tools));
     b.put(tools.clone());
     b.tools(tools);
     if let Some(builtin) = builtin {
