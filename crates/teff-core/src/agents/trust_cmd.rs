@@ -60,7 +60,7 @@ fn ask_and_pin(io: &mut dyn TrustIo, library: &Library, project: &ProjectRef, st
         io.say("not trusted");
         return 1;
     }
-    match trust::approve(library, project) {
+    match trust::approve_files(library, project, &files) {
         Ok(_) => {
             io.say(&format!("trusted: the pin covers {} file(s)", files.len()));
             0

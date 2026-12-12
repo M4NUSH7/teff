@@ -57,7 +57,7 @@ fn spawnable(settings: &Settings) -> Option<Vec<(String, String)>> {
             orchestrator
                 .may_spawn
                 .iter()
-                .filter_map(|name| agents::resolve(name, settings).ok().filter(|a| a.base.sub_role().is_some()))
+                .filter_map(|name| agents::resolve(name, settings).ok().filter(|a| a.base.sub_role().is_some() && a.spawnable))
                 .map(|a| (a.name, a.description))
                 .collect(),
         );
@@ -88,7 +88,7 @@ impl SpawnTool {
         let mut description = String::from(
             "Start 1 to 6 subagents and wait for their typed returns. Roles: explore (read-only \
              search), worker (easy edits), implementor (hard edits), reviewer (checks finished work). \
-             A writer gets only its write_set; overlapping write sets run one after another.",
+             A writer gets only its write_set; writers run one at a time, even with separate write sets.",
         );
         let mut item = json!({
             "type": "object",

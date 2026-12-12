@@ -33,13 +33,15 @@ pub struct Reloaded {
     /// Up to five changed keys; empty after a failed load.
     pub keys: Vec<String>,
     pub problem: Option<String>,
+    /// The load warnings of the successful load; empty after a failed one.
+    pub warnings: Vec<String>,
 }
 
 impl Reloaded {
     /// The `Event::Status` the turn start shows: `reloaded` or `reload failed`.
     pub fn event(&self) -> Event {
         let (verb, reason) = match &self.problem {
-            None => ("reloaded", Some(self.keys.join(", "))),
+            None => ("reloaded", Some(self.keys.join(", ")).filter(|keys| !keys.is_empty())),
             Some(problem) => ("reload failed", Some(problem.clone())),
         };
         Event::Status {
@@ -90,14 +92,15 @@ pub fn at_boundary(shared: &Shared, state: &ReloadState) -> Option<Reloaded> {
     Some(match load(state) {
         Ok((settings, sources)) => {
             let preset = preset_name(&settings, &sources);
+            let warnings = settings.warnings.clone();
             let settings = Arc::new(settings);
             let previous = shared.swap_loaded(settings.clone());
             let mut keys = changed_keys(&previous, &settings);
             keys.truncate(5);
             shared.models.reload(settings);
-            Reloaded { preset, keys, problem: None }
+            Reloaded { preset, keys, problem: None, warnings }
         }
-        Err(problem) => Reloaded { preset: DEFAULT_PRESET.into(), keys: Vec::new(), problem: Some(problem) },
+        Err(problem) => Reloaded { preset: DEFAULT_PRESET.into(), keys: Vec::new(), problem: Some(problem), warnings: Vec::new() },
     })
 }
 

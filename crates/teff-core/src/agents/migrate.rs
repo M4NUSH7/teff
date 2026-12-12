@@ -102,7 +102,7 @@ fn migrate_file(workflow: &Path, dir: &Path, scope: AgentScope, dry_run: bool, t
                 agents.remove(&done.name);
             }
         }
-        if let Err(e) = fs::write(workflow, doc.to_string()) {
+        if let Err(e) = replace(workflow, &doc.to_string()) {
             tally.fail(workflow, &e);
             for done in moved {
                 tally.keep(format!("agents.{}: {} was not rewritten; table kept", done.name, workflow.display()));
@@ -119,6 +119,17 @@ fn migrate_file(workflow: &Path, dir: &Path, scope: AgentScope, dry_run: bool, t
             tally.lines.push(format!(".teff/agents/{} needs approval: run `teff agents trust`", done.file));
         }
     }
+}
+
+/// Writes beside the file and renames over it, so a failed write never leaves a cut file.
+fn replace(path: &Path, content: &str) -> std::io::Result<()> {
+    let tmp = path.with_file_name(".workflow.toml.tmp");
+    let done = fs::write(&tmp, content).and_then(|()| fs::rename(&tmp, path));
+    if done.is_err() {
+        // The first error is the one to report.
+        let _ = fs::remove_file(&tmp);
+    }
+    done
 }
 
 /// Writes one table as its agent file; the error is the line that says why the table is kept.

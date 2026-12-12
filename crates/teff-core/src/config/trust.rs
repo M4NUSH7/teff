@@ -121,7 +121,7 @@ pub(crate) fn filter_weakening(
                     .cloned()
                     .or_else(|| def.default.as_ref().and_then(|d| serde_json::to_value(d).ok()));
                 let Some(locked) = locked else { continue };
-                if looser(def.strict, &locked, &now) != Ok(true) {
+                if matches!(looser(def.strict, &locked, &now), Ok(false)) {
                     continue;
                 }
                 remove_leaf(table, &key);

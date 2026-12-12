@@ -1,4 +1,4 @@
-//! Single-writer file leases: overlapping write sets run one after another.
+//! File leases: overlapping write sets run one after another; under `single_writer` any two writers do.
 
 use std::sync::Mutex;
 
@@ -44,7 +44,7 @@ impl Leases {
         true
     }
 
-    /// Waits while any held set overlaps `ws`, then holds it.
+    /// Waits while a held set overlaps `ws` (single writer: while any other agent holds one), then holds it.
     pub async fn acquire(&self, agent: &AgentId, ws: &WriteSet) {
         loop {
             let notified = self.freed.notified();
@@ -57,11 +57,11 @@ impl Leases {
         }
     }
 
-    /// Adds one exact file to the agent's lease; `Err(holder)`: another agent's set overlaps it.
+    /// Adds one exact file to the agent's lease; `Err(holder)`: another agent's set overlaps it (single writer: holds any).
     pub fn extend(&self, agent: &AgentId, rel: &str) -> Result<(), AgentId> {
         let one = WriteSet { entries: vec![rel.to_string()] };
         let mut held = self.lock();
-        if let Some((who, _)) = held.iter().find(|(who, set)| who != agent && overlaps(set, &one)) {
+        if let Some((who, _)) = held.iter().find(|(who, set)| who != agent && (self.single || overlaps(set, &one))) {
             return Err(who.clone());
         }
         match held.iter_mut().find(|(who, _)| who == agent) {

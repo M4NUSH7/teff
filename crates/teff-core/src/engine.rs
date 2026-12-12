@@ -686,6 +686,11 @@ impl<'s> CommandCx<'s> {
             .map(config::TeffHome::at)
             .ok_or_else(|| format!("no teff home above {}", self.shared.folder.display()))?;
         let project = &self.state.project;
+        // Read before the load, so an edit made during it is still seen at the next turn boundary.
+        let reload = self.shared.get::<crate::workflow::reload::ReloadState>().map(|state| {
+            let seen = crate::workflow::reload::fingerprint(state.home.root(), &state.project.root);
+            (state, seen)
+        });
         let (settings, _) =
             config::load_with_sources(&home, project, &self.state.library, &project.root)
                 .map_err(|e| e.to_string())?;
@@ -696,6 +701,9 @@ impl<'s> CommandCx<'s> {
         let previous = self.shared.swap_loaded(settings.clone());
         let changed = changed_keys(&previous, &settings);
         self.shared.models.reload(settings);
+        if let Some((state, seen)) = reload {
+            *state.fingerprint.lock().unwrap_or_else(|p| p.into_inner()) = seen;
+        }
         Ok((warnings, changed))
     }
 
@@ -1627,6 +1635,9 @@ async fn run_turn(
         && let Some(done) = crate::workflow::reload::at_boundary(&shared, &state)
     {
         io.emit(done.event()).await;
+        for message in done.warnings {
+            io.emit(Event::Error { message }).await;
+        }
     }
     let number = io.turn();
     io.emit(Event::TurnStarted {
