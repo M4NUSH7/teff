@@ -55,7 +55,7 @@ pub fn decision(db: &Db, id: &str, session: &str, turn: u32, input: &str, tags: 
     let tags = serde_json::to_string(tags).unwrap();
     db.write(move |tx| {
         tx.execute(
-            "INSERT INTO decisions (id, session_id, turn, input, understanding, created_at, updated_at, sot_tags)
+            "INSERT INTO prompts (id, session_id, turn, input, understanding, created_at, updated_at, sot_tags)
              VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?5, ?6)",
             (id, session, turn, input, created_at, tags),
         )?;
