@@ -70,7 +70,7 @@ fn an_empty_workflow_migrates_to_a_file_of_version_and_preset() {
     assert_eq!(dump(&env), before);
     let t = table(&fs::read_to_string(&plan.toml).unwrap());
     assert_eq!(t["version"].as_integer(), Some(2));
-    assert_eq!(t["preset"].as_str(), Some("none"));
+    assert_eq!(t["preset"].as_str(), Some("classic"));
 }
 
 #[test]

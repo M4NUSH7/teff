@@ -24,6 +24,7 @@ mod route;
 mod runner;
 mod store;
 pub mod artifacts;
+pub mod stages;
 pub mod waves;
 
 pub use difficulty::{DifficultyCx, Signals, confidence, judge_difficulty, static_difficulty};

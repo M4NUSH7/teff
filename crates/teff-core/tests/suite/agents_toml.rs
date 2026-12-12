@@ -63,7 +63,7 @@ fn with_no_table_every_built_in_resolves_to_its_code_default() {
 
 fn provider_tools(role: Role, depth: u8, writes: bool, checks: &[String]) -> Vec<String> {
     let provider = BuiltinTools::new("home".into(), "rtk".into(), checks.to_vec());
-    provider.tools(&AgentInfo { role, depth, writes, mcp: Vec::new() }).iter().map(|t| t.def().name.clone()).collect()
+    provider.tools(&AgentInfo { role, depth, writes, mcp: Vec::new(), skills: None }).iter().map(|t| t.def().name.clone()).collect()
 }
 
 #[test]
