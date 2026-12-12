@@ -235,11 +235,7 @@ async fn loop_user_prompt_hook_can_block_and_add_context() {
     });
     started(&mut front).await;
     let blocked = run_turn(&mut front, "this is forbidden").await;
-    assert!(blocked.iter().any(|e| matches!(
-        e,
-        Event::Denied { reason, .. }
-            if reason == "blocked word; next: change the prompt the hook named, or ask the user"
-    )));
+    assert!(blocked.iter().any(|e| matches!(e, Event::Denied { reason, .. } if reason == "blocked word")));
     assert_eq!(script.requests().len(), 0, "a blocked prompt never reaches the model");
     run_turn(&mut front, "fine prompt").await;
     finish(front, handle).await;

@@ -92,17 +92,9 @@ pub static RULES: LazyLock<Vec<KeyRule>> = LazyLock::new(|| {
     Registry::shared().all().iter().map(|k| KeyRule { key: k.path, kind: k.kind.0 }).collect()
 });
 
-/// Rows for the loaded agent definitions (`agent_defs`); outside the registry, which lists file keys.
-const AGENT_DEF_RULES: [KeyRule; 3] = [
-    // same range as workflow.agents.*.max_turns
-    KeyRule { key: "workflow.agent_defs.*.max_turns", kind: ValueKind::Int { min: 1, max: 500 } },
-    KeyRule { key: "workflow.agent_defs.*.slash", kind: ValueKind::Bool },
-    KeyRule { key: "workflow.agent_defs.*.spawnable", kind: ValueKind::Bool },
-];
-
 /// The row for a dotted key, if it has one.
 pub fn rule(key: &str) -> Option<&'static KeyRule> {
-    RULES.iter().chain(AGENT_DEF_RULES.iter()).find(|r| matches(r.key, key))
+    RULES.iter().find(|r| matches(r.key, key))
 }
 
 fn matches(pattern: &str, key: &str) -> bool {

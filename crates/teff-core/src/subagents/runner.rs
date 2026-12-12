@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
@@ -17,7 +17,6 @@ use super::{Manager, SpawnRequest, SubRole, SubagentResult, returns};
 use crate::contract::{Contract, ContractBook};
 use crate::engine::{Turn, wait_cancel};
 use crate::gate::GateBridge;
-use crate::gate::runner::CHECK_TIMEOUT;
 use crate::git::Git;
 use crate::hooks::{HookDecision, HookEvent};
 use crate::mailbox::{Mailbox, Message};
@@ -402,17 +401,7 @@ fn log_declared(t: &Turn<'_>, input: &Value, status: ToolStatus, approval: &str,
 
 // [SOT:workflow:run-declared] The harness runs every declared command in order, each through the hooks and the permission policy.
 pub(crate) async fn run_declared(t: &Turn<'_>, role: Role, task: &str, commands: &[String], skip: &HashSet<String>) -> DeclaredRun {
-    run_declared_with_timeout(t, role, task, commands, skip, CHECK_TIMEOUT).await
-}
-
-// The same, with the caller's deadline for each command in place of `CHECK_TIMEOUT`.
-pub(crate) async fn run_declared_with_timeout(t: &Turn<'_>, role: Role, task: &str, commands: &[String], skip: &HashSet<String>, timeout: Duration) -> DeclaredRun {
-    let root = t.shared().root.clone();
-    let mut done = DeclaredRun::default();
-    if let Err(why) = run_each(t, role, task, commands, skip, &mut done, (root.clone(), root, timeout)).await {
-        done.refused = Some(why);
-    }
-    done
+    run_declared_in(t, role, task, commands, skip, t.shared().root.clone()).await
 }
 
 // The same, run in `root`: a unit's worktree under `git.isolation = "worktree"`.
@@ -423,7 +412,7 @@ pub(crate) async fn run_declared_in(t: &Turn<'_>, role: Role, task: &str, comman
 // The same, run in the folder `run` while the permission check and its paths use `policy` (a folder outside the project, such as the revert worktree).
 pub(crate) async fn run_declared_at(t: &Turn<'_>, role: Role, task: &str, commands: &[String], skip: &HashSet<String>, run: PathBuf, policy: PathBuf) -> DeclaredRun {
     let mut done = DeclaredRun::default();
-    if let Err(why) = run_each(t, role, task, commands, skip, &mut done, (run, policy, CHECK_TIMEOUT)).await {
+    if let Err(why) = run_each(t, role, task, commands, skip, &mut done, (run, policy)).await {
         done.refused = Some(why);
     }
     done
@@ -436,7 +425,7 @@ async fn run_each(
     commands: &[String],
     skip: &HashSet<String>,
     done: &mut DeclaredRun,
-    (run, policy, timeout): (PathBuf, PathBuf, Duration),
+    (run, policy): (PathBuf, PathBuf),
 ) -> Result<(), String> {
     let (shared, io) = (t.shared(), t.io());
     for original in commands.iter().map(|c| c.trim()).filter(|c| !c.is_empty() && !skip.contains(*c)) {
@@ -513,7 +502,7 @@ async fn run_each(
             reason: None,
         };
         io.emit(status).await;
-        let ran = crate::gate::runner::run_detailed_with_timeout(command, &run, io, timeout).await;
+        let ran = crate::gate::runner::run_detailed(command, &run, io).await;
         if io.cancelled() {
             log_declared(t, &input, ToolStatus::Cancelled, approval.as_str(), "cancelled", None, started);
             return Err("cancelled".into());

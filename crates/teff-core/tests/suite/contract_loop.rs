@@ -103,7 +103,7 @@ struct Confined {
 impl Pipeline for Confined {
     fn turn<'a>(&'a self, t: &'a mut Turn<'_>, prompt: String) -> BoxFuture<'a, Result<(), EngineError>> {
         Box::pin(async move {
-            let info = AgentInfo { role: Role::Worker, depth: self.depth, writes: true, mcp: vec![], skills: None };
+            let info = AgentInfo { role: Role::Worker, depth: self.depth, writes: true, mcp: vec![] };
             let agent = self.agent.map(|a| AgentId(a.into()));
             if let (Some(agent), Some((book, leases))) = (&agent, &self.registered) {
                 let req = SpawnRequest {

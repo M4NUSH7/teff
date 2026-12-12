@@ -82,11 +82,11 @@ pub fn check_hard(cx: &ToolCx, home_root: &Path, abs: &Path) -> Result<(), Actio
     roots.extend(cx.unit_root());
     for root in &roots {
         if is_under(&target, &parts(&root.join(".git"))) {
-            return Err(refused("the .git folder is off limits; next: use the git tool or ask the user to run the git command"));
+            return Err(refused("the .git folder is off limits"));
         }
         for dir in linked_git_dirs(root) {
             if is_under(&target, &parts(&dir)) {
-                return Err(refused("the .git folder is off limits; next: use the git tool or ask the user to run the git command"));
+                return Err(refused("the .git folder is off limits"));
             }
         }
     }
@@ -99,10 +99,10 @@ pub fn check_hard(cx: &ToolCx, home_root: &Path, abs: &Path) -> Result<(), Actio
     // The default worktree folder lies in teff's home: the unit's own worktree is the one place there a write may go.
     let in_unit = cx.unit_root().is_some_and(|unit| is_under(&target, &parts(&unit)));
     if !in_unit && homes.iter().any(|h| is_under(&target, h)) {
-        return Err(refused("teff's own folder is off limits; next: ask the user to change it"));
+        return Err(refused("teff's own folder is off limits"));
     }
     if roots.iter().any(|r| target == parts(&r.join(".teff").join("sot.toml"))) {
-        return Err(refused(".teff/sot.toml is off limits; next: use the sot tools to propose a change"));
+        return Err(refused(".teff/sot.toml is off limits"));
     }
     Ok(())
 }
@@ -113,15 +113,6 @@ fn refused(reason: &str) -> ActionError {
     }
 }
 
-/// At most five globs, then `...`.
-fn glob_list(globs: &[String]) -> String {
-    let mut out: Vec<&str> = globs.iter().take(5).map(String::as_str).collect();
-    if globs.len() > 5 {
-        out.push("...");
-    }
-    out.join(", ")
-}
-
 /// A write outside the agent's `write` globs or its `write_set` is refused (plan section 11).
 /// The globs are checked first. A lease refusal carries `outside write_set:` (the deviation gate
 /// can widen it); a glob refusal carries `outside agent write globs:` (no approval can).
@@ -130,25 +121,14 @@ pub fn check_lease(cx: &ToolCx, abs: &Path) -> Result<(), ActionError> {
         && !access.write_open()
         && !cx.rel(abs).is_some_and(|rel| access.allows_write(&rel))
     {
-        let step = if access.write.is_empty() {
-            "return what you found to the lead, this agent has no write access".to_string()
-        } else {
-            format!("write inside {}, or return what you found to the lead", glob_list(&access.write))
-        };
-        return Err(refused(&format!(
-            "outside agent write globs: {} (not in this agent's write globs); next: {step}",
-            abs.display()
-        )));
+        return Err(refused(&format!("outside agent write globs: {} (not in this agent's write globs)", abs.display())));
     }
     let Some(set) = &cx.write_set else {
         return Ok(());
     };
     match cx.rel(abs) {
         Some(rel) if set.allows(&rel) => Ok(()),
-        _ => Err(refused(&format!(
-            "outside write_set: {}; next: ask the lead to add the path to the plan",
-            abs.display()
-        ))),
+        _ => Err(refused(&format!("outside write_set: {}", abs.display()))),
     }
 }
 
@@ -160,12 +140,7 @@ pub fn check_unit(cx: &ToolCx, abs: &Path) -> Result<(), ActionError> {
     if is_under(&parts(abs), &parts(&unit)) {
         Ok(())
     } else {
-        Err(refused(&format!(
-            "outside the unit worktree {}: {}; next: write inside {}",
-            unit.display(),
-            abs.display(),
-            unit.display()
-        )))
+        Err(refused(&format!("outside the unit worktree {}: {}", unit.display(), abs.display())))
     }
 }
 
@@ -189,11 +164,7 @@ pub fn check_read(cx: &ToolCx, abs: &Path, folder: bool) -> Result<(), ActionErr
     if ok {
         Ok(())
     } else {
-        Err(refused(&format!(
-            "outside read: {} (not in this agent's read globs); next: read inside {}, or ask the lead",
-            abs.display(),
-            glob_list(&access.read)
-        )))
+        Err(refused(&format!("outside read: {} (not in this agent's read globs)", abs.display())))
     }
 }
 

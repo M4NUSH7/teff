@@ -300,7 +300,6 @@ pub(crate) fn begin(
             .get(&enum_str(&role))
             .cloned()
             .unwrap_or_default(),
-        skills: None,
     };
     let (tools, duplicate) = shared.tools_for(&info);
     if let Some(name) = duplicate {

@@ -169,10 +169,9 @@ fn the_version_preset_and_policy_rows_are_the_spec_ones() {
     assert_eq!(v.kind.0, rules::ValueKind::Int { min: 1, max: 2 });
     assert_eq!(v.file, ConfigFile::Workflow);
     let p = registry().get("workflow.preset").unwrap();
-    let rules::ValueKind::Choice(options) = p.kind.0 else { panic!("workflow.preset is not a choice") };
-    assert!(presets::names().iter().all(|n| options.contains(n)), "{options:?}");
-    assert_eq!(p.default, Some(toml::Value::String("classic".into())), "classic is the effective default");
-    assert_eq!(presets::DEFAULT_PRESET, "classic");
+    assert_eq!(p.kind.0, rules::ValueKind::Choice(&["none", "standard", "solo", "strict", "docs"]));
+    assert_eq!(p.default, Some(toml::Value::String("none".into())), "D12: none is the effective default in W18");
+    assert_eq!(presets::DEFAULT_PRESET, "none");
     let d = registry().get("workflow.policy.default_enforce").unwrap();
     assert_eq!(d.kind.0, rules::ValueKind::Choice(&["off", "warn", "block"]));
     assert_eq!(d.default, Some(toml::Value::String("warn".into())));
@@ -241,8 +240,8 @@ fn the_schema_table_lists_every_key_plain_and_as_markdown() {
 #[test]
 fn every_preset_validates_against_the_registry() {
     let all = presets::all().unwrap();
-    assert_eq!(all.iter().map(|p| p.name.to_string()).collect::<Vec<_>>(), ["classic", "standard", "solo", "strict", "docs"]);
-    assert_eq!(presets::names(), ["classic", "standard", "solo", "strict", "docs"]);
+    assert_eq!(all.iter().map(|p| p.name.to_string()).collect::<Vec<_>>(), ["none", "standard", "solo", "strict", "docs"]);
+    assert_eq!(presets::names(), ["none", "standard", "solo", "strict", "docs"]);
     for p in &all {
         assert!(!p.values().is_empty(), "{} sets nothing", p.name);
         let problems = p.validate(registry());
@@ -273,8 +272,8 @@ fn merge(base: &mut Value, over: &Value) {
 }
 
 #[test]
-fn the_classic_preset_equals_the_v01_defaults() {
-    let none = presets::load("classic").unwrap();
+fn the_none_preset_equals_the_v01_defaults() {
+    let none = presets::load("none").unwrap();
     let mut c = serde_json::to_value(Config::default()).unwrap();
     merge(&mut c, &serde_json::to_value(&none.config).unwrap());
     assert_eq!(serde_json::from_value::<Config>(c).unwrap(), Config::default());
@@ -309,8 +308,8 @@ fn the_presets_differ_as_section_4_4_says() {
 }
 
 #[test]
-fn no_preset_sets_a_locked_enforcement_key_below_the_classic_preset_except_where_the_plan_says() {
-    let none = presets::load("classic").unwrap().values();
+fn no_preset_sets_a_locked_enforcement_key_below_the_none_preset_except_where_the_plan_says() {
+    let none = presets::load("none").unwrap().values();
     for p in presets::all().unwrap() {
         for v in p.values() {
             let key = registry().get(&v.path).unwrap();

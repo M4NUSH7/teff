@@ -1,4 +1,4 @@
-//! Retrieval puts the pipeline's packet text into the dynamic block's memories section when the relevance gate passes.
+//! Retrieval fits relevant or unfiltered BM25 memory lines from the recall index into the dynamic block's budget.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -9,27 +9,34 @@ use teff_gate::ask::{Asker, Use};
 use teff_gate::card::{CardBuilder, Counter};
 use teff_gate::protocol::{Decoded, Kind, Question};
 
-use super::ask::{AskAnswer, AskPipeline, AskRequest};
 use super::keywords::{has_short_word, keywords_with};
-use super::recall::RecallIndex;
-use super::store::{MemoryStore, VerifyState};
+use super::recall::{Filters, Query, RecallIndex};
+use super::store::{MemoryStore, Trust, VerifyState};
 use super::verify::{PROMPT_GIT_CHECKS, Verifier};
 use crate::config::RecallWeights;
 use crate::context::{DynamicSection, TurnInfo, TurnPart};
+use crate::tokens;
 
-/// Tokens of the gate card.
+/// Candidates read from the store for one prompt.
+const CANDIDATES: usize = 10;
+/// Tokens of one judge card.
 const CARD_TOKENS: usize = 800;
-/// Tokens of the prompt in the card: the rest is the label.
+/// Tokens of the prompt in a card: the rest is the memory and the labels.
 const PROMPT_TOKENS: usize = 700;
 
-// [SOT:mem:inject] The memories section: one relevance gate on the prompt, then one pipeline call; no unfiltered fallback.
+/// One memory line the index found: the memory id and its index line.
+struct Line {
+    id: String,
+    content: String,
+}
+
 pub struct Retrieval {
     index: Arc<RecallIndex>,
     verifier: Arc<Verifier>,
     caught_up: Arc<AtomicBool>,
     asker: Option<Arc<Asker>>,
-    pipeline: Option<Arc<dyn AskPipeline>>,
     budget: usize,
+    unfiltered_max: usize,
     harness: crate::config::HarnessCell,
 }
 
@@ -43,8 +50,8 @@ impl Retrieval {
             verifier,
             caught_up: Arc::new(AtomicBool::new(false)),
             asker,
-            pipeline: None,
             budget,
+            unfiltered_max: 5,
             harness: crate::config::HarnessCell::default(),
         }
     }
@@ -71,96 +78,113 @@ impl Retrieval {
         self
     }
 
-    /// The pipeline the section is asked of; without one the section is empty.
-    pub fn with_pipeline(mut self, pipeline: Arc<dyn AskPipeline>) -> Self {
-        self.pipeline = Some(pipeline);
+    pub fn with_unfiltered_max(mut self, max: usize) -> Self {
+        self.unfiltered_max = max;
         self
     }
 
-    /// The section text for `prompt`; `None` when the gate, the pipeline or the budget gives nothing.
+    /// The section text for `prompt`; `None` when nothing relevant was found.
     pub async fn build(&self, prompt: &str) -> Option<String> {
         let harness = self.harness.get();
         if self.budget == 0 || !harness.memory_inject || !harness.prompt.memory {
             return None;
         }
         let (index, caught_up, text) = (self.index.clone(), self.caught_up.clone(), prompt.to_string());
-        let keyed = tokio::task::spawn_blocking(move || has_keywords(&index, &caught_up, &text)).await.ok()?;
-        if !keyed {
-            return None;
-        }
-        let pipeline = self.pipeline.clone()?;
-        let asker = self.asker.clone().filter(|a| a.has_model_tier())?;
-        if !relevant(asker, prompt).await {
-            return None;
-        }
-        let (request, budget) = (AskRequest { question: prompt.to_string(), ..AskRequest::default() }, self.budget);
-        let verifier = self.verifier.clone();
-        let text = tokio::task::spawn_blocking(move || pipeline.ask(&request, budget).ok().and_then(|a| verified(&verifier, a, budget)))
+        let (verifier, limit) = (self.verifier.clone(), CANDIDATES.max(self.unfiltered_max));
+        let found = tokio::task::spawn_blocking(move || lines(&index, &verifier, &caught_up, &text, limit))
             .await
             .ok()??;
-        (crate::tokens::count(&text) <= self.budget).then_some(text)
-    }
-}
-
-// [SOT:mem:verify] A stale memory, or one that cannot be checked, is never injected (D5).
-fn verified(verifier: &Verifier, mut answer: AskAnswer, budget: usize) -> Option<String> {
-    if answer.packet.no_record {
-        return None;
-    }
-    verifier.begin_prompt();
-    let store = MemoryStore::new(verifier.db.clone());
-    let before = answer.packet.items.len();
-    answer.packet.items.retain(|item| holds(verifier, &store, &item.id));
-    if answer.packet.items.len() == before {
-        return Some(answer.text);
-    }
-    if answer.packet.items.is_empty() {
-        return None;
-    }
-    answer.packet.coverage.passed = answer.packet.items.len();
-    let exhaustive = answer.text.lines().next().is_some_and(|line| line.contains(", exhaustive"));
-    Some(answer.packet.render_marked(budget, exhaustive))
-}
-
-/// Whether the record `id` may be injected: a record that is no stored memory carries no citations to check.
-fn holds(verifier: &Verifier, store: &MemoryStore, id: &str) -> bool {
-    let Some(key) = id.strip_prefix("mem:") else { return true };
-    matches!(store.get(key), Ok(None)) || verifier.check_id(id).is_ok_and(|state| state != VerifyState::Stale)
-}
-
-/// True when the prompt has a keyword the index can match; the first call also indexes older rows.
-fn has_keywords(index: &RecallIndex, caught_up: &AtomicBool, text: &str) -> bool {
-    if !caught_up.swap(true, Ordering::Relaxed) && index.reindex(false).is_err() {
-        return false;
-    }
-    let short = if has_short_word(text) {
-        match index.short_keys() {
-            Ok(keys) => keys,
-            Err(_) => return false,
+        if found.is_empty() {
+            return None;
         }
-    } else {
-        Default::default()
-    };
-    // No keyword, no memory.
-    !keywords_with(text, &|w| short.contains(w)).is_empty()
+        let asker = self.asker.clone().filter(|a| a.has_model_tier());
+        let (mut kept, unfiltered) = match asker {
+            Some(asker) => {
+                let mut found = found;
+                let extra = found.split_off(found.len().min(CANDIDATES));
+                let (mut kept, unfiltered) = filter(asker, prompt, found).await;
+                if unfiltered {
+                    kept.extend(extra);
+                }
+                (kept, unfiltered)
+            }
+            None => (found, true),
+        };
+        let header = if unfiltered {
+            // [SOT:mem:fallback] No tier or all unknown answers uses bounded BM25 hits.
+            kept.truncate(self.unfiltered_max);
+            "memories (unfiltered):"
+        } else {
+            "memories:"
+        };
+        fit(header, &kept, self.budget)
+    }
 }
 
-/// Whether the gate says the project's memory bears on the prompt.
-async fn relevant(asker: Arc<Asker>, prompt: &str) -> bool {
+/// Fresh, non-imported memory lines for `text` whose citations still hold, best first; the first call also indexes older rows.
+fn lines(index: &RecallIndex, verifier: &Verifier, caught_up: &AtomicBool, text: &str, limit: usize) -> Option<Vec<Line>> {
+    if !caught_up.swap(true, Ordering::Relaxed) {
+        index.reindex(false).ok()?;
+    }
+    let short = if has_short_word(text) { index.short_keys().ok()? } else { Default::default() };
+    let words = keywords_with(text, &|w| short.contains(w));
+    // No keyword, no memory: the index would answer a filter-only query with its newest rows.
+    if words.is_empty() {
+        return None;
+    }
+    let filters = Filters {
+        kind: Some("memory".into()),
+        status: Some("fresh".into()),
+        exclude_trust: Some(Trust::Imported),
+        ..Filters::default()
+    };
+    // Twice the limit, so rows dropped as stale leave the section as full as the index allows.
+    let hits = index.query(&Query { words, filters, limit: limit.saturating_mul(2), deep: false, content_only: true }).ok()?;
+    verifier.begin_prompt();
+    let lines: Vec<Line> = hits
+        .into_iter()
+        // [SOT:mem:verify] Verify before step 0: a stale memory, or one that cannot be read back, is never injected (D5).
+        .filter(|h| verifier.check_id(&h.id).is_ok_and(|state| state != VerifyState::Stale))
+        .take(limit)
+        .map(|h| Line { id: h.id.strip_prefix("mem:").unwrap_or(&h.id).to_string(), content: h.line })
+        .collect();
+    (!lines.is_empty()).then_some(lines)
+}
+
+/// The candidates the judge calls relevant, most probable first, ties in BM25 order.
+async fn filter(asker: Arc<Asker>, prompt: &str, found: Vec<Line>) -> (Vec<Line>, bool) {
     let counter = asker.counter();
     let prompt = head_within(prompt, &counter, PROMPT_TOKENS);
-    let mut card = CardBuilder::new(counter, CARD_TOKENS);
-    card.field("prompt", &prompt, 1);
-    let question = Question {
-        kind: Kind::Noul,
-        text: "relevant: does the project's memory bear on the prompt?".into(),
-        options: Vec::new(),
-    };
-    let items = vec![(card.build(), vec![question])];
+    let items: Vec<_> = found
+        .iter()
+        .map(|m| {
+            let mut card = CardBuilder::new(counter.clone(), CARD_TOKENS);
+            card.field("prompt", &prompt, 1).field("memory", &m.content, 2);
+            let q = Question {
+                kind: Kind::Noul,
+                text: "relevant: does the memory bear on the prompt?".into(),
+                options: Vec::new(),
+            };
+            (card.build(), vec![q])
+        })
+        .collect();
     let answers = tokio::task::spawn_blocking(move || asker.ask_batch(Use::MemoryRelevant, &items))
         .await
         .unwrap_or_default();
-    answers.first().and_then(|row| row.first()).is_some_and(|a| a.decoded == Decoded::Noul(true))
+    if answers.iter().all(|row| row.first().is_none_or(|a| a.decoded == Decoded::Unknown)) {
+        return (found, true);
+    }
+    let mut kept: Vec<(f32, usize)> = answers
+        .iter()
+        .enumerate()
+        .filter_map(|(i, row)| {
+            let a = row.first()?;
+            (a.decoded == Decoded::Noul(true)).then(|| (a.probabilities.first().copied().unwrap_or(0.0), i))
+        })
+        .collect();
+    kept.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    let mut found: Vec<Option<Line>> = found.into_iter().map(Some).collect();
+    (kept.into_iter().filter_map(|(_, i)| found.get_mut(i)?.take()).collect(), false)
 }
 
 /// The longest head of `text` that `count` puts within `max` tokens, found once so the card
@@ -181,6 +205,21 @@ fn head_within(text: &str, count: &Counter, max: usize) -> String {
         }
     }
     chars[..lo].iter().collect()
+}
+
+/// `header` and one line per memory, as many as the budget holds; the header counts.
+fn fit(header: &str, memories: &[Line], budget: usize) -> Option<String> {
+    let mut text = header.to_string();
+    let mut any = false;
+    for m in memories {
+        let next = format!("{text}\n- [{}] {}", m.id, m.content);
+        if tokens::count(&next) > budget {
+            break;
+        }
+        text = next;
+        any = true;
+    }
+    any.then_some(text)
 }
 
 impl TurnPart for Retrieval {

@@ -6,7 +6,6 @@ use serde_json::Value;
 
 use super::layers::{self, builtin_registry, json_to_toml};
 use super::merge::normalise_path;
-use super::schema::presets::DEFAULT_PRESET;
 use super::workflow::{self, LayerFile};
 use super::{ConfigError, Result, Workflow, io, read_optional};
 
@@ -67,7 +66,7 @@ pub fn convert(path: &Path, json_text: &str) -> Result<Converted> {
         .and_then(|v| v.try_into::<toml::Table>().ok())
         .ok_or_else(|| invalid(path, "the workflow does not convert to TOML"))?;
     let body = toml::to_string(&table).map_err(|e| invalid(path, e.to_string()))?;
-    let toml = format!("{HEADER}version = 2\npreset = \"{DEFAULT_PRESET}\"\n\n{body}");
+    let toml = format!("{HEADER}version = 2\npreset = \"none\"\n\n{body}");
     verify(path, &original.value, &toml)?;
     Ok(Converted { toml, notes })
 }
@@ -77,10 +76,10 @@ fn hooks_count(json_text: &str) -> usize {
     serde_json::from_str::<Value>(json_text).ok().and_then(|v| v.get("hooks").and_then(Value::as_array).map(Vec::len)).unwrap_or(0)
 }
 
-/// The TOML must read back as the same workflow settings and the default preset.
+/// The TOML must read back as the same workflow settings and the `none` preset.
 fn verify(path: &Path, original_v2: &Value, toml_text: &str) -> Result<()> {
     let back = workflow::parse_toml(path, toml_text, builtin_registry())?;
-    let same_preset = back.preset.as_ref().is_some_and(|(name, _)| name == DEFAULT_PRESET);
+    let same_preset = back.preset.as_ref().is_some_and(|(name, _)| name == "none");
     if !back.parsed.unknown.is_empty() || !same_preset || typed(path, original_v2)? != typed(path, &back.value)? {
         return Err(invalid(path, "the converted file would change the settings; nothing was written"));
     }

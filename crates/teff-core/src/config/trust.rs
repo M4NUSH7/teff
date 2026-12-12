@@ -21,16 +21,9 @@ pub(crate) const CONFIG_SURFACE: [&str; 3] = ["hooks", "mcp", "permissions"];
 pub(crate) const WORKFLOW_SURFACE: [&str; 2] = ["checks", "mcp"];
 
 /// Tables of `.teff/workflow.toml` in the trusted surface.
-pub(crate) const WORKFLOW_SURFACE_V2: [&str; 5] = ["checks", "mcp", "repo", "ci", "stage"];
+pub(crate) const WORKFLOW_SURFACE_V2: [&str; 4] = ["checks", "mcp", "repo", "ci"];
 /// Fields of `agents.<name>` in the trusted surface: what an agent may run, reach and write, and the file it takes as a prompt.
 pub(crate) const AGENT_SURFACE: [&str; 6] = ["tools", "exec", "network", "write", "mcp", "prompt"];
-/// Trusted in a `workflow.toml` table only: an unapproved agent file may still set its return shape and switches.
-const AGENT_TABLE_SURFACE: [&str; 4] = ["prompt_text", "returns", "slash", "spawnable"];
-
-/// Every trusted field of an `agents.<name>` table.
-fn table_surface() -> impl Iterator<Item = &'static str> {
-    AGENT_SURFACE.into_iter().chain(AGENT_TABLE_SURFACE)
-}
 
 /// Whether a dotted settings key (`hooks.x`, `workflow.checks`) lies in the trusted surface:
 /// a change to it needs the user's approval on the next load.
@@ -38,7 +31,7 @@ pub fn is_trusted_surface(key: &str) -> bool {
     let mut parts = key.split('.');
     match parts.next() {
         Some("workflow") => match parts.next() {
-            Some("agents") => parts.nth(1).is_some_and(|f| table_surface().any(|s| s == f)),
+            Some("agents") => parts.nth(1).is_some_and(|f| AGENT_SURFACE.contains(&f)),
             Some(k) => WORKFLOW_SURFACE_V2.contains(&k),
             None => false,
         },
@@ -52,7 +45,7 @@ pub(crate) fn filter_workflow_v2(value: &mut Value, registry: &Registry) {
     super::merge::remove_keys(value, &WORKFLOW_SURFACE_V2);
     // Project vars feed the templates of trusted keys, so they wait for approval too.
     super::merge::remove_keys(value, &["vars"]);
-    for field in table_surface() {
+    for field in AGENT_SURFACE {
         super::merge::remove_pattern(value, &["agents", "*", field]);
     }
     filter_registry(value, registry, "workflow.");
@@ -247,7 +240,7 @@ impl Surface {
     /// The surface fields of every `agents.<name>` table of a version 2 file.
     fn agent_fields(&mut self, name: &str, v: &Value) {
         for (agent, table) in v.get("agents").and_then(Value::as_object).into_iter().flatten() {
-            for field in table_surface() {
+            for field in AGENT_SURFACE {
                 let Some(item) = table.get(field) else { continue };
                 self.entries
                     .insert(format!("{name}#agents.{agent}.{field}"), canonical(item).into_bytes());

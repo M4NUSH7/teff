@@ -348,11 +348,24 @@ impl RoleModels {
     fn fallback<'a>(&self, inner: &'a mut Inner, role: Role) -> Result<&'a mut Fallback, PickError> {
         if let std::collections::hash_map::Entry::Vacant(slot) = inner.fallbacks.entry(role) {
             let settings = self.settings();
-            let list = settings
+            let plain = settings
                 .workflow
                 .models_for(config_role(role))
                 .map_err(|e| PickError::NoModel { role, hint: e.hint })?;
-            let list = list
+            // the reviewer list is ordered against the model that writes: the implementor in force
+            let writer = if role == Role::Reviewer {
+                let forced = inner.overrides.get(&Role::Implementor);
+                forced
+                    .map(|k| ModelRef { provider: k.provider.clone(), model: k.model.clone() })
+                    .or_else(|| settings.workflow.models_for(config::Role::Implementor).ok().and_then(|l| l.first().cloned()))
+            } else {
+                None
+            };
+            let listed = match writer {
+                Some(writer) => config::profile::reviewer_models(&settings.workflow, &writer),
+                None => plain.to_vec(),
+            };
+            let list = listed
                 .iter()
                 .map(|m| ModelKey {
                     provider: m.provider.clone(),

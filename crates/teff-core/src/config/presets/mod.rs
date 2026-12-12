@@ -1,17 +1,14 @@
-//! Built-in presets: workflow files shipped in the binary, in the format a user writes.
-
-use std::path::PathBuf;
+//! Built-in presets: TOML shipped in the binary, each a `[workflow]` and a `[config]` table of key values.
 
 use super::{ConfigFile, Registry};
 use crate::config::rules;
-use crate::config::workflow_file::{self, FileOrigin};
 
-/// The preset in effect when no layer names one.
-pub const DEFAULT_PRESET: &str = "classic";
+/// The preset in effect when no layer names one (D12: no silent change in W18).
+pub const DEFAULT_PRESET: &str = "none";
 
 // [SOT:cfg:presets] Built-in presets (S3); later units append the rows for their keys.
 const SOURCES: [(&str, &str); 5] = [
-    ("classic", include_str!("classic.toml")),
+    ("none", include_str!("none.toml")),
     ("standard", include_str!("standard.toml")),
     ("solo", include_str!("solo.toml")),
     ("strict", include_str!("strict.toml")),
@@ -45,25 +42,24 @@ pub fn text(name: &str) -> Option<&'static str> {
     SOURCES.iter().find(|(n, _)| *n == name).map(|(_, t)| *t)
 }
 
-/// The load note for a preset name that is read as another one: `none` only.
-pub fn legacy_note(name: &str) -> Option<&'static str> {
-    (name == "none").then_some("preset `none` is now `classic`; change workflow.preset")
-}
-
-/// Parses a shipped preset with the workflow file parser; `none` is read as the default.
+/// Parses a preset; an unknown top-level table is an error.
 pub fn load(name: &str) -> Result<Preset, String> {
-    let wanted = if legacy_note(name).is_some() { DEFAULT_PRESET } else { name };
     let (name, text) = SOURCES
         .iter()
-        .find(|(n, _)| *n == wanted)
-        .copied()
+        .find(|(n, _)| *n == name)
+        .map(|(n, t)| (*n, *t))
         .ok_or_else(|| format!("unknown preset `{name}`"))?;
-    let path = PathBuf::from(format!("presets/{name}.toml"));
-    let file = workflow_file::parse(name, FileOrigin::Shipped, &path, text).map_err(|problems| {
-        let lines: Vec<String> = problems.iter().map(ToString::to_string).collect();
-        format!("preset {name}: {}", lines.join("\n"))
-    })?;
-    Ok(Preset { name: file.name, workflow: file.workflow, config: file.config })
+    let mut table: toml::Table = toml::from_str(text).map_err(|e| format!("preset {name}: {e}"))?;
+    let mut take = |key: &str| match table.remove(key) {
+        None => Ok(toml::Table::new()),
+        Some(toml::Value::Table(t)) => Ok(t),
+        Some(_) => Err(format!("preset {name}: [{key}] must be a table")),
+    };
+    let (workflow, config) = (take("workflow")?, take("config")?);
+    if let Some(extra) = table.keys().next() {
+        return Err(format!("preset {name}: unknown table [{extra}]"));
+    }
+    Ok(Preset { name: name.to_string(), workflow, config })
 }
 
 /// Every built-in preset, parsed.
