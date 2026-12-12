@@ -103,7 +103,12 @@ fn lenient_segments(command: &str) -> Vec<Segment> {
 }
 
 fn refusal(rule: &'static str, what: String, why: impl Display) -> HardRefusal {
-    let reason = format!("{what} ({why}, hard gate)").replace(['\n', '\r'], " ");
+    let step = if rule == PERMISSIONS_FILE {
+        "edit permissions.toml with the editor yourself or use /permissions"
+    } else {
+        "do it outside the session, this action is never allowed here"
+    };
+    let reason = format!("{what} ({why}, hard gate); next: {step}").replace(['\n', '\r'], " ");
     HardRefusal { rule, reason }
 }
 

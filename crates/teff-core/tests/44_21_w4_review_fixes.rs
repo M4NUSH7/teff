@@ -16,7 +16,6 @@ use support::{FakeClock, FakeSleep};
 use teff_core::config::{Config, Instructions, Provider as ProviderCfg, Settings, TrustState, WireFormat, Workflow};
 use teff_core::facts::{FactKind, Facts};
 use teff_core::gate::store::RequestStatus;
-use teff_core::hooks::{Hook, HookEvent};
 use teff_core::judge_avail::Lane;
 use teff_core::judge_cache::{AnswerCache, CacheKey, key_for};
 use teff_core::judge_cascade::ReviewerJudge;
@@ -392,13 +391,10 @@ async fn compiler_records_failover_notice() {
     let (_tmp, db) = memory_support::open_db();
     memory_support::session(&db, "s1", None, "orchestrator");
     memory_support::turn(&db, "s1", 1, "make login faster", "I cached the session lookup.");
-    memory_support::decision(&db, "d1", "s1", 1, "make login faster", &[], 1);
     let facts = Arc::new(Facts::new(db.clone()));
-    let compiler = TurnCompiler::new(db.clone(), facts.clone(), Arc::new(ModelsCell::fixed(models)), None)
-        .with_root(_tmp.path().to_path_buf());
+    let compiler = TurnCompiler::new(db.clone(), facts.clone(), Arc::new(ModelsCell::fixed(models)), None);
     let sid = SessionId("s1".into());
-    // the compaction trigger runs the scribe, the turn compiler's only model call
-    compiler.run(&HookEvent::PreCompact { session: sid.clone(), context_used: 0.9 }).await;
+    compiler.run_pending(&sid).await;
     let notices: Vec<String> = facts
         .for_session(&sid)
         .unwrap()

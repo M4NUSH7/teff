@@ -177,7 +177,7 @@ async fn headless_refuses_and_logs_one_refused_row() {
     k.gate.set_interactive(false);
     k.log.record_prompt_for_test("s", "please push the branch");
     let got = k.gate.resolve(&refused(), Role::Orchestrator, Some("s")).await;
-    assert_eq!(got, Resolution::Refuse { reason: "override unavailable (no user)".into() });
+    assert_eq!(got, Resolution::Refuse { reason: "override unavailable (no user); next: run it again in an interactive session".into() });
     assert_eq!(k.stub.calls(), 0);
     assert_eq!(rows(&k), [row("B", "refused", "skipped")]);
     assert_eq!(k.gate.pending().len(), 1);

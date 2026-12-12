@@ -404,6 +404,7 @@ impl Pipeline for WithSubagent {
                     depth: 1,
                     writes: false,
                     mcp: vec![],
+                    skills: None,
                 },
                 session: child,
                 agent: Some("sub1".into()),

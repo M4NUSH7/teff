@@ -16,7 +16,6 @@ use crate::sot::SotState;
 
 pub mod archive;
 pub mod ask;
-pub mod backfill;
 pub mod c2;
 pub mod c2_questions;
 pub mod candidates;
@@ -30,7 +29,6 @@ pub mod ids;
 pub mod lookup;
 pub mod route;
 pub mod scribe;
-pub mod sieve;
 pub mod support;
 pub mod tool;
 mod commands;
@@ -171,17 +169,11 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared) {
     let sot = b.get::<SotState>();
     let asker = b.get::<Asker>();
     b.tools(Arc::new(tools::MemoryTools::new(db.clone(), p.project.root.clone(), Arc::new(p.settings.clone()))));
-    let mut turn = TurnCompiler::new(db, facts, models.clone(), sot.clone())
-        .with_triggers(p.settings.config.memory.compile.clone())
-        .with_root(p.project.root.clone());
-    if let Some(asker) = asker.clone() {
-        turn = turn.with_asker(asker);
-    }
-    // gate::install runs first and puts the redactor; scribe rows pass through it (PM-MW-6).
-    if let Some(redactor) = b.get::<crate::judge_privacy::RegexRedactor>() {
-        turn = turn.with_redactor(redactor);
-    }
-    let compiler = Arc::new(turn);
+    let compiler = Arc::new(
+        TurnCompiler::new(db, facts, models.clone(), sot.clone())
+            .with_triggers(p.settings.config.memory.compile.clone())
+            .with_root(p.project.root.clone()),
+    );
     let harness = b.harness(p.settings.config.harness);
     b.hook(log.clone());
     b.hook(compiler.clone());

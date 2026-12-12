@@ -235,6 +235,7 @@ fn sot_propose_is_only_for_the_session_agent() {
         depth,
         writes: true,
         mcp: Vec::new(),
+        skills: None,
     };
     let names: Vec<String> = tools.tools(&info(0)).iter().map(|t| t.def().name.clone()).collect();
     assert_eq!(names, ["sot_propose"]);
