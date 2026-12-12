@@ -125,6 +125,11 @@ fn user_excluded(root: &Path, rel: &str, exclude: &[String]) -> bool {
     ov.build().is_ok_and(|o| o.matched(rel, false).is_ignore())
 }
 
+// [SOT:nav:ignore] Whether the walk would skip `rel`: default excludes, ignore files and `index.exclude`.
+pub fn is_excluded(_root: &Path, _rel: &str, _opts: &IndexOptions) -> bool {
+    unimplemented!()
+}
+
 /// Files under `root` (any language), counted with an early stop at `cap + 1`.
 pub(crate) fn count_files(root: &Path, cap: u64) -> u64 {
     let mut n = 0;

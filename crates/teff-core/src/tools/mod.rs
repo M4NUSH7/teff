@@ -58,6 +58,8 @@ pub(crate) struct Core {
     pub read_shapers: RwLock<Vec<Arc<dyn ReadShaper>>>,
     pub search_shapers: RwLock<Vec<Arc<dyn SearchShaper>>>,
     pub search_filters: RwLock<Vec<Arc<dyn SearchFilter>>>,
+    /// `index.nav_tools`: the `read` tool offers `symbol`; set once at install.
+    pub nav_tools: AtomicBool,
 }
 
 impl Core {
@@ -111,6 +113,7 @@ impl BuiltinTools {
                 read_shapers: RwLock::new(Vec::new()),
                 search_shapers: RwLock::new(Vec::new()),
                 search_filters: RwLock::new(Vec::new()),
+                nav_tools: AtomicBool::new(false),
             }),
             checks,
         }
@@ -119,6 +122,16 @@ impl BuiltinTools {
     /// A shell whose commands are held to the agent's `exec` patterns through `ToolCx.access`.
     pub fn exec_shell(&self) -> Arc<dyn Tool> {
         Arc::new(shell::ShellTool::new(self.core.clone(), None))
+    }
+
+    /// Turns `index.nav_tools` on or off for the tools made after this call.
+    pub fn set_nav_tools(&self, on: bool) {
+        self.core.nav_tools.store(on, Ordering::Relaxed);
+    }
+
+    /// Whether `index.nav_tools` is on for this session.
+    pub fn nav_tools(&self) -> bool {
+        self.core.nav_tools.load(Ordering::Relaxed)
     }
 
     pub fn read_shaper(&self, s: Arc<dyn ReadShaper>) {
@@ -200,6 +213,7 @@ pub fn install(b: &mut crate::engine::EngineBuilder, p: &Prepared) {
         p.home.bin().join(rtk_name),
         checks,
     ));
+    tools.set_nav_tools(p.settings.config.index.nav_tools);
     b.put(tools.clone());
     b.tools(tools);
     b.hook(Arc::new(crate::exec::SweepHook));
