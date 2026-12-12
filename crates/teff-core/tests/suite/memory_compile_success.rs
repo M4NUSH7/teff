@@ -52,6 +52,7 @@ fn off() -> CompileConfig {
         every_turns: 0,
         session_end: false,
         before_compaction: false,
+        at_checkpoint: false,
     }
 }
 

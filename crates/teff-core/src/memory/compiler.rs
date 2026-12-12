@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
+use teff_gate::ask::Asker;
 use teff_store::{Db, new_id, now_ms, rows};
 use tokio::task::JoinHandle;
 
@@ -172,6 +173,11 @@ impl TurnCompiler {
     pub fn with_root(self, root: PathBuf) -> Self {
         *self.inner.root.lock().unwrap_or_else(|p| p.into_inner()) = root;
         self
+    }
+
+    /// The asker `tags_for_span` asks with; without one the path rules alone tag a span.
+    pub fn with_asker(self, _asker: Arc<Asker>) -> Self {
+        unimplemented!("47-04b: with_asker")
     }
 
     /// Total time one compile trigger may take; half a minute by default.
