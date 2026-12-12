@@ -416,9 +416,12 @@ pub fn collect_connection(c: &Connection, session: &SessionId, root: &Path) -> R
         let changed = changes.contains(&(s(&r, "session_id").into(), n(&r, "turn") as u32));
         entry(&mut t, &r, EntryKind::State, format!("mode={} model={} effort={} branch={} harness={}{}", s(&r, "mode"), s(&r, "model"), s(&r, "effort"), s(&r, "branch"), state(&r).harness, if changed { " prefix changed" } else { "" }), root);
     }
+    // A database not yet migrated keeps the old names; trace is read-only and never migrates it.
+    let columns = c.prepare("PRAGMA table_info(usage_log)")?.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<Vec<_>, _>>()?;
+    let role_column = if columns.iter().any(|name| name == "role") { "role" } else { "agent_type" };
     let mut tokens = BTreeMap::<String, PhaseTokens>::new();
     for r in rows(c, "usage_log", &session.0, &mut t.notes)? {
-        let phase = sanitize(optional(&r, "role").as_deref().unwrap_or("unknown"), root);
+        let phase = sanitize(optional(&r, role_column).as_deref().unwrap_or("unknown"), root);
         let p = tokens.entry(phase.clone()).or_insert_with(|| PhaseTokens { phase, ..PhaseTokens::default() });
         p.calls += 1; p.input += n(&r, "input"); p.output += n(&r, "output");
         p.cache_read += n(&r, "cache_read"); p.cache_write += n(&r, "cache_write"); p.reasoning += n(&r, "reasoning");
@@ -461,7 +464,9 @@ pub fn collect_connection(c: &Connection, session: &SessionId, root: &Path) -> R
     t.summary.gate = gates.into_iter().map(|((phase, behaviour), count)| GateCount { phase, behaviour, count }).collect();
     let mut uses = BTreeMap::<String, JudgeUse>::new();
     let mut tiers = BTreeMap::<String, JudgeTier>::new();
-    for r in rows(c, "judge_answers", &session.0, &mut t.notes)? {
+    let migrated = c.query_row("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1", ["judge_answers"], |_| Ok(())).optional()?.is_some();
+    let answers = if migrated { "judge_answers" } else { "laya_answers" };
+    for r in rows(c, answers, &session.0, &mut t.notes)? {
         let name = use_name(n(&r, "use_no"));
         let tier = sanitize(optional(&r, "judge").as_deref().unwrap_or("none"), root);
         let unknown = u64::from(s(&r, "decoded") == "\"unknown\"");
