@@ -34,9 +34,6 @@ pub(crate) const AGENT_SURFACE: [&str; 6] = ["tools", "exec", "network", "write"
 /// Trusted in a `workflow.toml` table only: an unapproved agent file may still set its return shape and switches.
 const AGENT_TABLE_SURFACE: [&str; 4] = ["prompt_text", "returns", "slash", "spawnable"];
 
-/// The values of `deviation.on_unapproved`, loosest first.
-const ON_UNAPPROVED_ORDER: [&str; 3] = ["refuse", "stop", "kill"];
-
 /// Every trusted field of an `agents.<name>` table.
 fn table_surface() -> impl Iterator<Item = &'static str> {
     AGENT_SURFACE.into_iter().chain(AGENT_TABLE_SURFACE)
@@ -52,6 +49,7 @@ pub fn is_trusted_surface(key: &str) -> bool {
             Some(k) => WORKFLOW_SURFACE_V2.contains(&k),
             None => false,
         },
+        Some("judge") => parts.next() == Some("consent"),
         Some(first) => CONFIG_SURFACE.contains(&first),
         None => false,
     }
@@ -115,8 +113,7 @@ pub(crate) fn filter_weakening(
             for (key, now) in flatten(&own, "") {
                 let Some(def) = registry_find(registry, &format!("{prefix}{key}")) else { continue };
                 let field = key.strip_prefix("agents.").and_then(|r| r.split_once('.')).and_then(|(_, f)| f.strip_prefix("deviation."));
-                // `on_unapproved` has no lock row, yet an unapproved file must not lower it.
-                let strict = if field == Some("on_unapproved") { Strict::Order(&ON_UNAPPROVED_ORDER) } else { def.strict };
+                let strict = def.strict;
                 // A text key is not lockable; the same rows as a `[policy].lock` entry.
                 if !(matches!(strict, Strict::Subset | Strict::Superset) || (strict != Strict::None && !matches!(def.kind.0, ValueKind::Text))) {
                     continue;
@@ -233,7 +230,10 @@ impl Surface {
                 .and_then(|t| toml::from_str::<toml::Table>(t).ok())
                 .and_then(|t| serde_json::to_value(t).ok());
             match parsed {
-                Some(v) => s.keys(name, &v, &CONFIG_SURFACE),
+                Some(v) => {
+                    s.keys(name, &v, &CONFIG_SURFACE);
+                    s.consent_grants(name, &v);
+                }
                 None => s.raw(name, bytes),
             }
         }
@@ -304,6 +304,17 @@ impl Surface {
             self.entries
                 .insert(format!("{name}#{key}"), canonical(item).into_bytes());
             self.describe(key, item);
+        }
+    }
+
+    /// The sources `[judge.consent]` agrees to; a `false` only lowers, so it needs no approval.
+    fn consent_grants(&mut self, name: &str, v: &Value) {
+        for (source, agreed) in v.get("judge").and_then(|j| j.get("consent")).and_then(Value::as_object).into_iter().flatten() {
+            if agreed.as_bool() != Some(true) {
+                continue;
+            }
+            self.entries.insert(format!("{name}#judge.consent.{source}"), b"true".to_vec());
+            self.summary.push(format!("judge consent {source}: cards may leave this machine"));
         }
     }
 

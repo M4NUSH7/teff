@@ -140,24 +140,55 @@ pub fn plan(dir: &Path) -> Result<Plan> {
     Ok(Plan { backup: normalise_path(&dir.join("workflow.json.bak")), json, toml, converted, json_text })
 }
 
-/// Writes `config.toml` with the moved keys, keeping the old file as `config.toml.bak`.
-fn write_config(plan: &Plan) -> Result<()> {
-    let Some(text) = &plan.converted.config else { return Ok(()) };
-    let path = plan.toml.with_file_name("config.toml");
-    if path.exists() {
-        let backup = plan.toml.with_file_name("config.toml.bak");
-        if backup.exists() {
-            return Err(invalid(&backup, "config.toml.bak already exists; move it away to migrate"));
+/// The `config.toml` of the folder and the name its backup takes.
+fn config_paths(plan: &Plan) -> (PathBuf, PathBuf) {
+    (plan.toml.with_file_name("config.toml"), plan.toml.with_file_name("config.toml.bak"))
+}
+
+/// What `write_config` changed, kept to undo it; `backup` is `None` when there was no `config.toml`.
+struct ConfigChange {
+    path: PathBuf,
+    backup: Option<PathBuf>,
+}
+
+impl ConfigChange {
+    /// Puts `config.toml` back; a backup that could not be restored stays.
+    fn undo(&self) {
+        let Some(backup) = &self.backup else {
+            let _ = std::fs::remove_file(&self.path);
+            return;
+        };
+        if std::fs::copy(backup, &self.path).is_ok() {
+            let _ = std::fs::remove_file(backup);
         }
-        std::fs::copy(&path, &backup).map_err(io("copy", &path))?;
     }
-    std::fs::write(&path, text).map_err(io("write", &path))
+}
+
+/// Writes `config.toml` with the moved keys, keeping the old file as `config.toml.bak`.
+fn write_config(plan: &Plan) -> Result<Option<ConfigChange>> {
+    let Some(text) = &plan.converted.config else { return Ok(None) };
+    let (path, backup) = config_paths(plan);
+    let backup = if path.exists() {
+        // A file that cannot be written fails here, before a backup of it exists.
+        std::fs::OpenOptions::new().write(true).open(&path).map_err(io("write", &path))?;
+        std::fs::copy(&path, &backup).map_err(io("copy", &path))?;
+        Some(backup)
+    } else {
+        None
+    };
+    let change = ConfigChange { path, backup };
+    std::fs::write(&change.path, text).map_err(io("write", &change.path)).inspect_err(|_| change.undo())?;
+    Ok(Some(change))
 }
 
 /// Writes `workflow.toml`, checks it against the JSON, then renames the JSON to `workflow.json.bak`.
 pub fn write(plan: &Plan) -> Result<()> {
     if plan.backup.exists() {
         return Err(invalid(&plan.backup, "workflow.json.bak already exists; move it away to migrate"));
+    }
+    let (config, config_backup) = config_paths(plan);
+    if plan.converted.config.is_some() && config.exists() && config_backup.exists() {
+        return Err(invalid(&config_backup, "config.toml.bak already exists; move it away to migrate"));
     }
     let created = std::fs::OpenOptions::new().write(true).create_new(true).open(&plan.toml);
     let mut file = created.map_err(io("create", &plan.toml))?;
@@ -170,9 +201,14 @@ pub fn write(plan: &Plan) -> Result<()> {
             write_config(plan)
         });
     drop(file);
-    if let Err(e) = checked {
+    let renamed = checked.and_then(|change| {
+        std::fs::rename(&plan.json, &plan.backup).map_err(io("rename", &plan.json)).inspect_err(|_| {
+            if let Some(change) = &change {
+                change.undo();
+            }
+        })
+    });
+    renamed.inspect_err(|_| {
         let _ = std::fs::remove_file(&plan.toml);
-        return Err(e);
-    }
-    std::fs::rename(&plan.json, &plan.backup).map_err(io("rename", &plan.json))
+    })
 }

@@ -111,7 +111,7 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | workflow.agents.*.budget_usd | float |  | 0-100000 | workflow.toml | yes (lower) | no | Dollar cap of one run; a partial result is returned at the cap |
 | workflow.agents.*.budget_tokens | int |  | 1-1000000000 | workflow.toml | yes (lower) | no | Token cap of one run; a partial result is returned at the cap |
 | workflow.agents.*.deviation.require_reason | enum |  | off\|warn\|block | workflow.toml | yes (off<warn<block) | no | Per-agent override: whether a deviation must say why |
-| workflow.agents.*.deviation.on_unapproved | enum |  | refuse\|stop\|kill | workflow.toml | no | no | Per-agent override: what an unapproved deviation leads to |
+| workflow.agents.*.deviation.on_unapproved | enum |  | refuse\|stop\|kill | workflow.toml | yes (refuse<stop<kill) | no | Per-agent override: what an unapproved deviation leads to |
 | workflow.agents.*.deviation.stop_after | int |  | 1-50 | workflow.toml | yes (lower) | no | Per-agent override: unapproved deviations before the agent stops |
 | workflow.agents.*.deviation.main_contract | bool |  | true\|false | workflow.toml | yes (true) | no | Per-agent override: the agent runs under its plan task's contract |
 | workflow.agents.*.may_spawn | string[] |  |  | workflow.toml | yes (subset) | no | Agents this one may start; only a depth-0 agent spawns |

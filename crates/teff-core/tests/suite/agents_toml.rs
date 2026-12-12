@@ -402,7 +402,7 @@ fn the_agent_rows_exist_and_the_four_widening_keys_are_trusted() {
         assert_eq!(row.trust, ["prompt", "tools", "write", "exec", "network", "mcp"].contains(&field), "{path}");
     }
     let on_unapproved = registry.get("workflow.agents.x.deviation.on_unapproved").unwrap();
-    assert!(!on_unapproved.lockable, "deviation.on_unapproved is not lockable");
+    assert!(on_unapproved.lockable, "deviation.on_unapproved is locked refuse<stop<kill, as its removed predecessor was");
     assert!(config::rules::check("workflow.agents.x.max_turns", &json!(0)).is_err());
     assert!(config::rules::check("workflow.agents.x.effort", &json!("extreme")).is_err());
     assert!(config::rules::check("workflow.agents.x.base", &json!("mage")).is_err());

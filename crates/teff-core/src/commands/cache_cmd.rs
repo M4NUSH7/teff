@@ -137,7 +137,7 @@ impl CacheCommand {
                 title: "Prompt caching".into(),
                 columns: ["agent", "cache", "ttl", "breakpoints", "min prefix"].map(String::from).to_vec(),
                 rows: rows(&layers),
-                keys: vec![menu_key("c", "customize"), menu_key("d", "inherit"), menu_key("esc", "close")],
+                keys: vec![menu_key("c", "customize"), menu_key("d", "clear"), menu_key("esc", "close")],
                 footer: Some("one setting for every agent type; a value not set takes the type's built-in".into()),
                 selected,
                 ..Menu::default()
@@ -154,7 +154,7 @@ impl CacheCommand {
             key: None,
         }));
         let verb = match action {
-            Action::Inherit => "Inherit",
+            Action::Inherit => "Clear",
             Action::Customize => "Customize",
         };
         open_menu(cx, &self.spec.name, scope_menu(SCOPE_MENU, format!("{verb} {DEFAULT_ROLE} caching: where"), "config.toml"));

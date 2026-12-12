@@ -26,7 +26,7 @@ pub fn rows() -> Vec<Key> {
         Key::workflow("workflow.agents.*.budget_usd", ValueKind::Float { min: 0.0, max: 100_000.0 }, "Dollar cap of one run; a partial result is returned at the cap").locked(Strict::Lower),
         Key::workflow("workflow.agents.*.budget_tokens", ValueKind::Int { min: 1, max: 1_000_000_000 }, "Token cap of one run; a partial result is returned at the cap").locked(Strict::Lower),
         Key::workflow("workflow.agents.*.deviation.require_reason", ENFORCE_LEVELS, "Per-agent override: whether a deviation must say why").enforced(),
-        Key::workflow("workflow.agents.*.deviation.on_unapproved", ON_UNAPPROVED, "Per-agent override: what an unapproved deviation leads to"),
+        Key::workflow("workflow.agents.*.deviation.on_unapproved", ON_UNAPPROVED, "Per-agent override: what an unapproved deviation leads to").locked(Strict::Order(&["refuse", "stop", "kill"])),
         Key::workflow("workflow.agents.*.deviation.stop_after", ValueKind::Int { min: 1, max: 50 }, "Per-agent override: unapproved deviations before the agent stops").locked(Strict::Lower),
         Key::workflow("workflow.agents.*.deviation.main_contract", ValueKind::Bool, "Per-agent override: the agent runs under its plan task's contract").locked(Strict::Bool(true)),
         list("workflow.agents.*.may_spawn", "Agents this one may start; only a depth-0 agent spawns").locked(Strict::Subset),
