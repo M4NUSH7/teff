@@ -195,7 +195,8 @@ fn no_config_local_left_in_sources() {
     let needles = ["config.local", ".local.judge", "[local]", "local.judge"];
     let mut hits: Vec<String> = Vec::new();
     for file in files {
-        if file.file_name().is_some_and(|n| n == "44_12b_judge_section.rs") {
+        // The 49 frozen tests and the renamed-key table name the old table on purpose.
+        if file.file_name().is_some_and(|n| n == "44_12b_judge_section.rs" || n == "renamed.rs" || n.to_string_lossy().starts_with("49_")) {
             continue;
         }
         let text = std::fs::read_to_string(&file).unwrap();

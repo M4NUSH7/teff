@@ -56,7 +56,7 @@ fn guard_cases() -> Vec<(&'static str, String, String)> {
 
     let unit = env.root.join("unit-worktree");
     let mut inside = env.with_write_set("c4", &["src/"]);
-    inside.session = teff_core::protocol::SessionId("unit-session".into());
+    inside.session = teff_core::protocol::SessionId(format!("unit-session-{}", unit.display()));
     let _bound = tool::bind_unit_root(&inside.session, &["src/".to_string()], unit.clone());
     let other = env.root.join("other.txt");
     out.push(("unit_worktree", text(check_unit(&inside, &other)), format!("outside the unit worktree {}: {}", unit.display(), other.display())));
