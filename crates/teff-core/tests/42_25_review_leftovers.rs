@@ -55,7 +55,7 @@ where
     R: Send + 'static,
     F: for<'a, 'b> FnOnce(&'a mut Turn<'b>) -> BoxFuture<'a, R> + Send + 'static,
 {
-    kit::configure(&env.home(), "auto", "", Some(workflow));
+    kit::configure(&env.home(), "auto", "[index]\nenabled = false\n", Some(workflow));
     let out = Arc::new(Mutex::new(None));
     let pipeline = Arc::new(Scenario { body: Mutex::new(Some(Box::new(body))), out: out.clone() });
     let opened = kit::open(&env.home(), &env.root, models, kit::direct_ask(), Approvals::DenyAll, move |b| {
@@ -170,7 +170,7 @@ async fn changed_since_error_pauses() {
                     if ours.iter().any(|l| l.contains(" diff ") && l.contains("wait_for_partner")) {
                         drop(std::fs::OpenOptions::new().write(true).open(&fifo).expect("the FIFO opens for the waiting diff"));
                     }
-                    let pid = ours.iter().find(|l| l.contains(" ls-files ")).and_then(|l| l.split_whitespace().next().map(str::to_string));
+                    let pid = ours.iter().find(|l| l.contains(" ls-files ") && l.contains("--others")).and_then(|l| l.split_whitespace().next().map(str::to_string));
                     if let Some(pid) = pid {
                         let killed = Command::new("kill").args(["-9", &pid]).status();
                         eprintln!("diag: killed {pid} after {:?}: {killed:?}", started.elapsed());
