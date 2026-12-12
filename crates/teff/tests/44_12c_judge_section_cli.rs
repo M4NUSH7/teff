@@ -31,7 +31,10 @@ fn no_local_section_left_in_the_crate() {
     assert!(files.len() > 20, "the scan found only {} files", files.len());
     let mut hits = Vec::new();
     for file in files {
-        if file.file_name().is_some_and(|n| n == "44_12c_judge_section_cli.rs") {
+        if file
+            .file_name()
+            .is_some_and(|n| n == "44_12c_judge_section_cli.rs" || n == "44_13c_no_laya.rs")
+        {
             continue;
         }
         let text = fs::read_to_string(&file).expect("read source");

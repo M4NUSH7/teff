@@ -137,7 +137,7 @@ async fn a_confident_question_answer_lowers_the_depth() {
     let prompt = "update src/auth/session.rs to rotate tokens";
     let depth = tokio::time::timeout(Duration::from_secs(10), gate.depth_for(&session, 1, prompt)).await.expect("decided");
     let d = gate.decision(&session, 1).unwrap();
-    assert_eq!((depth, d.source), (Depth::Line, DepthSource::Laya), "rule score {}", d.rule.score);
+    assert_eq!((depth, d.source), (Depth::Line, DepthSource::Judge), "rule score {}", d.rule.score);
     finish(front, handle).await;
 }
 

@@ -135,22 +135,28 @@ fn pass(asker: Option<&Asker>, question: &str, cards: &[MemCard], cfg: &SieveCfg
         let items: Vec<(Card, Vec<Question>)> = batch.iter().map(|c| item(c, question, cfg.shape)).collect();
         let rows = asker.ask_batch(Use::MemoryRelevant, &items);
         calls += 1;
+        let mut answered = Vec::with_capacity(batch.len());
+        let mut known = false;
         for (i, card) in batch.iter().enumerate() {
             let answer = rows.get(i).and_then(|row| row.first());
             match answer {
                 Some(a) if a.decoded != Decoded::Unknown => {
-                    modelled = true;
+                    known = true;
                     let p = a.probabilities.first().copied().unwrap_or(0.0);
-                    scores.push((card.id.clone(), f64::from(p)));
+                    answered.push((card.id.clone(), f64::from(p)));
                 }
-                _ => scores.push((card.id.clone(), 0.0)),
+                _ => answered.push((card.id.clone(), 0.0)),
             }
         }
+        if known {
+            modelled = true;
+            scores.extend(answered);
+        } else {
+            // a call answered all unknown scores its own cards by keyword
+            scores.extend(keyword_scores(question, batch));
+        }
     }
-    if modelled {
-        return Pass { scores, examined: cards.len(), calls, modelled };
-    }
-    Pass { scores: keyword_scores(question, cards), examined: cards.len(), calls, modelled: false }
+    Pass { scores, examined: cards.len(), calls, modelled }
 }
 
 /// A keyword that the card text and the question share, as probability 1.0.
@@ -167,7 +173,11 @@ fn keyword_scores(question: &str, cards: &[MemCard]) -> Vec<(String, f64)> {
 
 /// The card text between the delimiters, with any marker inside it shortened.
 fn delimited(text: &str) -> String {
-    format!("<<<CARD\n{}\nCARD>>>", text.replace("<<<", "<<").replace(">>>", ">>"))
+    let mut body = text.to_string();
+    while body.contains("<<<") || body.contains(">>>") {
+        body = body.replace("<<<", "<<").replace(">>>", ">>");
+    }
+    format!("<<<CARD\n{body}\nCARD>>>")
 }
 
 fn question_text(question: &str) -> String {

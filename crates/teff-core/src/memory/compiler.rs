@@ -211,7 +211,7 @@ impl TurnCompiler {
         self.track(session, async move {
             inner.run_pending(&sid).await;
             if compile {
-                inner.compile_memory(&sid, Instant::now() + budget).await;
+                inner.compile_memory(&sid, Instant::now() + budget, false).await;
             }
         });
     }
@@ -248,7 +248,7 @@ impl TurnCompiler {
             tokio::time::sleep(delay).await;
             if let Some(inner) = inner.upgrade() {
                 inner.run_pending(&sid).await;
-                inner.compile_memory(&sid, Instant::now() + budget).await;
+                inner.compile_memory(&sid, Instant::now() + budget, false).await;
             }
         });
         self.inner
@@ -334,15 +334,15 @@ impl Hook for TurnCompiler {
                     self.arm_idle(session);
                 }
                 HookEvent::Checkpoint { session, .. } if self.triggers.at_checkpoint => {
-                    // Mid-turn: the scribe only, no summary of the turn still running.
+                    // Mid-turn: the scribe only, over ended turns, no summary of the turn still running.
                     let (inner, sid, budget) = (self.inner.clone(), session.clone(), self.budget);
-                    self.track(session, async move { inner.compile_memory(&sid, Instant::now() + budget).await });
+                    self.track(session, async move { inner.compile_memory(&sid, Instant::now() + budget, true).await });
                 }
                 HookEvent::PreCompact { session, .. } => {
                     let deadline = Instant::now() + self.budget;
                     self.inner.run_pending(session).await;
                     if self.triggers.before_compaction {
-                        self.inner.compile_memory(session, deadline).await;
+                        self.inner.compile_memory(session, deadline, false).await;
                     }
                 }
                 HookEvent::SessionEnd { session } => {
@@ -352,7 +352,7 @@ impl Hook for TurnCompiler {
                         // One budget for the pending summaries and the scribe together.
                         let deadline = Instant::now() + self.budget;
                         let _ = tokio::time::timeout_at(deadline, self.inner.run_pending(session)).await;
-                        self.inner.compile_memory(session, deadline).await;
+                        self.inner.compile_memory(session, deadline, false).await;
                     }
                     self.inner
                         .sessions
@@ -369,9 +369,9 @@ impl Hook for TurnCompiler {
 
 impl Inner {
     /// Runs the scribe in its own task, which outlives a dropped caller; waits until `deadline`.
-    async fn compile_memory(self: &Arc<Self>, session: &SessionId, deadline: Instant) {
+    async fn compile_memory(self: &Arc<Self>, session: &SessionId, deadline: Instant, ended_only: bool) {
         let (inner, session) = (self.clone(), session.clone());
-        let task = tokio::spawn(async move { inner.compile_locked(&session, deadline).await });
+        let task = tokio::spawn(async move { inner.compile_locked(&session, deadline, ended_only).await });
         let _ = tokio::time::timeout_at(deadline, task).await;
     }
 
@@ -383,14 +383,14 @@ impl Inner {
             .await
             .unwrap_or_default();
         for session in left {
-            if !self.compile_locked(&SessionId(session), deadline).await {
+            if !self.compile_locked(&SessionId(session), deadline, false).await {
                 break;
             }
         }
     }
 
     // [SOT:mem:scribe-run] Scribe runs over the prompts after the mark; false when some stay unwritten.
-    async fn compile_locked(&self, session: &SessionId, deadline: Instant) -> bool {
+    async fn compile_locked(&self, session: &SessionId, deadline: Instant, ended_only: bool) -> bool {
         let _guard = self.compiling.lock().await;
         let root = self
             .sessions
@@ -410,7 +410,7 @@ impl Inner {
         }
         let store = MemoryStore::new(self.db.clone()).with_root(root);
         while Instant::now() < deadline {
-            match self.scribe_span(&store, session, deadline).await {
+            match self.scribe_span(&store, session, deadline, ended_only).await {
                 Some(true) => {}
                 Some(false) => return true,
                 None => return false,
@@ -419,21 +419,31 @@ impl Inner {
         false
     }
 
-    /// The next span of `session` and the mark of the last run.
-    fn next_span(&self, store: &MemoryStore, session: &SessionId) -> super::Result<(ScribeSpan, RunMark)> {
+    /// The next span of `session` (only its ended turns when `ended_only`) and the mark of the last run.
+    fn next_span(&self, store: &MemoryStore, session: &SessionId, ended_only: bool) -> super::Result<(ScribeSpan, RunMark)> {
         let previous = store.last_run()?;
         // The session's own mark wins: the last run may have been another session's.
         let mark = RunMark {
             through_decision: session_mark(&self.db, &session.0).or_else(|| previous.through_decision.clone()),
             through_summary_at: previous.through_summary_at,
         };
-        Ok((scribe::load_span(&self.db, session, &mark)?, previous))
+        let span = scribe::load_span(&self.db, session, &mark)?;
+        if !ended_only {
+            return Ok((span, previous));
+        }
+        let ended = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&session.0)
+            .map_or(0, |s| s.last_turn);
+        Ok((ended_part(span, ended), previous))
     }
 
     /// One scribe call: `Some(true)` when more prompts may be pending, `None` when the mark did not move.
-    async fn scribe_span(&self, store: &MemoryStore, session: &SessionId, deadline: Instant) -> Option<bool> {
+    async fn scribe_span(&self, store: &MemoryStore, session: &SessionId, deadline: Instant, ended_only: bool) -> Option<bool> {
         let started_at = now_ms();
-        let (span, previous) = match self.next_span(store, session) {
+        let (span, previous) = match self.next_span(store, session, ended_only) {
             Ok(next) => next,
             Err(e) => {
                 self.log(session, "scribe", e.to_string());
@@ -612,6 +622,27 @@ impl Inner {
 }
 
 /// The session's turns with a prompt and no summary, in order.
+/// `span` cut before the first prompt of a turn above `ended`; its facts and mark follow the kept prompts.
+fn ended_part(mut span: ScribeSpan, ended: u32) -> ScribeSpan {
+    // no turn end seen in this process (a resumed session): the span is left whole
+    if ended == 0 {
+        return span;
+    }
+    let keep = span.prompts.iter().take_while(|p| p.turn <= ended).count();
+    if keep == span.prompts.len() {
+        return span;
+    }
+    span.prompts.truncate(keep);
+    span.turns = span.prompts.iter().map(|p| p.turn).collect();
+    span.turns.dedup();
+    let turns = span.turns.clone();
+    span.facts.retain(|line| {
+        line.split(' ').next().and_then(|t| t.parse::<u32>().ok()).is_some_and(|t| turns.contains(&t))
+    });
+    span.last_decision = span.prompts.last().map(|p| p.decision_id.clone());
+    span
+}
+
 fn pending_turns(db: &Db, session: &str) -> Vec<u32> {
     let _ = db.flush();
     db.read(|c| {

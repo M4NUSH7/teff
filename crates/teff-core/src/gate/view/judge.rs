@@ -218,12 +218,12 @@ fn table(rows: impl IntoIterator<Item = (i64, TierCount)>) -> Vec<String> {
     lines.extend(rows.into_iter().map(|(use_no, count)| {
         format!(
             "{use_no:<5}{:<11}{:<8}{:<10}{:<10}{:<16}{}",
-            count.remote + count.laya + count.fallback,
+            count.remote + count.scripted + count.fallback,
             count.remote,
-            count.laya,
+            count.scripted,
             count.fallback,
             rate(count.remote_unknown, count.remote),
-            rate(count.laya_unknown, count.laya),
+            rate(count.scripted_unknown, count.scripted),
         )
     }));
     if lines.len() == 1 {
@@ -283,8 +283,8 @@ pub fn section_with_patterns(
             }
             // stored value of the scripted tier
             "laya" => {
-                count.laya += questions;
-                count.laya_unknown += unknown;
+                count.scripted += questions;
+                count.scripted_unknown += unknown;
             }
             _ => count.fallback += questions,
         }

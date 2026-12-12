@@ -156,13 +156,17 @@ fn conventional(subject: &str) -> bool {
     })
 }
 
-/// The first sentence of `body`, at most 200 characters; none for an empty body.
+/// The first sentence of `body` (a stop followed by space or the end), at most 200 characters; none for an empty body.
 fn first_sentence(body: &str) -> Option<String> {
     let text = body.trim();
     if text.is_empty() {
         return None;
     }
-    let end = text.find(['.', '!', '?']).map_or(text.len(), |i| i + 1);
+    // a stop inside a word or file name does not end the sentence
+    let stop = |&(i, c): &(usize, char)| {
+        matches!(c, '.' | '!' | '?') && text[i + 1..].chars().next().is_none_or(char::is_whitespace)
+    };
+    let end = text.char_indices().find(stop).map_or(text.len(), |(i, _)| i + 1);
     Some(text[..end].trim().chars().take(MAX_CONTENT).collect())
 }
 

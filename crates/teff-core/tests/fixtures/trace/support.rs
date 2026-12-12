@@ -32,7 +32,7 @@ pub fn fixture() -> (tempfile::TempDir, Db) {
         tx.execute("INSERT INTO gate_decisions (id,session_id,turn,phase,attempt,verdict,weight,behaviour,hard,soft,missing,conflicts,evidence_refs,created_at) VALUES ('g','root-session',1,'plan',1,'no',0.5,'fill_gaps','[]','[]',?1,'[]','[]',1500)", [r#"["proof"]"#])?;
         for (id, session, use_no, decoded, tier, model, hash, latency, at) in [
             ("j1","root-session",1,"\"unknown\"","remote",Some("r"),Some("1234567890123456"),9,1600),
-            ("j2","root-session",20,"\"yes\"","laya",Some("l"),None,3,1601),
+            ("j2","root-session",20,"\"yes\"","remote",Some("l"),None,3,1601),
             ("j3","child-session",21,"\"unknown\"","fallback",None,None,0,1602),
         ] {
             tx.execute("INSERT INTO laya_answers (id,session_id,use_no,card_sha,card,question,kind,options,probabilities,decoded,checkpoint,cached,judge,judge_model,context_sha,latency_ms,created_at) VALUES (?1,?2,?3,'hash','card','question','boolean','[]','[]',?4,'none',0,?5,?6,?7,?8,?9)", rusqlite::params![id,session,use_no,decoded,tier,model,hash,latency,at])?;
