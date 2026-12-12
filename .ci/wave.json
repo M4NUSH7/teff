@@ -1,0 +1,14 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings -D clippy::todo -D clippy::unimplemented"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo test -p teff-core --lib --test 47_04a_scribe_call --test 47_06a_memory_tool --test 47_08_candidate_channels --no-fail-fast",
+    "cargo test -p teff-core --test suite --no-fail-fast -- memory_eval:: memory_find::",
+    "cargo test -p teff --bins --no-fail-fast"
+  ],
+  "shards": 4,
+  "windows": false
+}

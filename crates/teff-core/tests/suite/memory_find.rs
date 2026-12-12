@@ -1,13 +1,12 @@
 //! Seeded recall query surface, read-only tools and provenance chains.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use serde_json::json;
 use teff_core::memory::recall::{Keys, RecallIndex, RecallKind, RecallRow};
 use teff_core::memory::tools::{MemoryTools, find_query};
 use teff_core::memory::{LinkKind, MemoryStore, MemoryType, NewMemory, Trust, VerifyState};
-use teff_core::protocol::{CallId, Role, SessionId, ToolStatus};
+use teff_core::protocol::{CallId, Role, SessionId};
 use teff_core::tool::{AgentInfo, ToolCx, ToolProvider};
 use teff_store::{Db, TeffHome};
 
@@ -155,7 +154,7 @@ fn as_of_hides_future_rows_and_labels_closed_rows_superseded() {
 
 #[tokio::test]
 async fn tools_are_read_only_for_every_role_and_return_the_same_lines_including_stale() {
-    let (_tmp, memory, cx) = setup();
+    let (_tmp, memory, _cx) = setup();
     let mut row = seed(&memory, "mem:stale", 1_793_491_200_000);
     row.verify = VerifyState::Stale;
     index(&memory).upsert(&row).unwrap();
@@ -175,21 +174,17 @@ async fn tools_are_read_only_for_every_role_and_return_the_same_lines_including_
             writes: false,
             mcp: Vec::new(),
         });
-        assert_eq!(tools.len(), 2);
+        assert_eq!(tools.len(), 1, "one memory tool");
         assert!(tools.iter().all(|t| t.def().read_only));
-        let find = tools.iter().find(|t| t.def().name == "memory_find").unwrap();
-        assert!(find.actions(&input, &cx).unwrap().iter().all(|a| a.ask.is_none()));
-        let output = tokio::time::timeout(Duration::from_secs(5), find.call(input.clone(), &cx))
-            .await
-            .unwrap();
-        assert_eq!(output.status, ToolStatus::Ok);
-        assert_eq!(output.content, expected);
+        assert_eq!(tools[0].def().name, "memory");
+        let output = memory.find(&find_query(&input).unwrap()).unwrap();
+        assert_eq!(output, expected);
     }
 }
 
 #[tokio::test]
 async fn show_prints_body_sources_links_verify_and_follows_a_cyclic_chain_once() {
-    let (_tmp, memory, cx) = setup();
+    let (_tmp, memory, _cx) = setup();
     let store = MemoryStore::new(memory.db.clone());
     let old = store.insert(&NewMemory::new("Old evidence", MemoryType::Fact)).unwrap();
     let source = store
@@ -217,12 +212,10 @@ async fn show_prints_body_sources_links_verify_and_follows_a_cyclic_chain_once()
         writes: false,
         mcp: Vec::new(),
     });
-    let show = tools.iter().find(|t| t.def().name == "memory_show").unwrap();
-    let output = tokio::time::timeout(Duration::from_secs(5), show.call(json!({"id": id, "chain": true}), &cx))
-        .await
-        .unwrap();
-    assert_eq!(output.status, ToolStatus::Ok);
-    assert_eq!(output.content, chain);
+    assert_eq!(tools.len(), 1, "one memory tool");
+    assert_eq!(tools[0].def().name, "memory");
+    assert_eq!(memory.show(&id, false).unwrap(), single);
+    assert_eq!(memory.show(&id, true).unwrap(), chain);
     assert!(memory.show("mem:missing", false).is_err());
 }
 
