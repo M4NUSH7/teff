@@ -101,6 +101,12 @@ enum Command {
     /// Trust the project's skills
     #[command(subcommand)]
     Skills(cmd::skills::SkillsCommand),
+    /// Approve and migrate the project's agent files
+    #[command(subcommand)]
+    Agents(cmd::agents::AgentsCommand),
+    /// Create, check and show workflow files, and print the key reference
+    #[command(subcommand)]
+    Workflow(cmd::workflow::WorkflowCommand),
     /// Rebuild the project's code index
     Index,
     /// Teach the model this codebase: index, summary, vocabulary
@@ -306,6 +312,8 @@ fn main() -> ExitCode {
         Some(Command::Memory(cmd)) => cmd::memory::run(cmd),
         Some(Command::Worktrees(cmd)) => cmd::worktrees::run(cmd),
         Some(Command::Skills(cmd)) => cmd::skills::run(cmd),
+        Some(Command::Agents(cmd)) => cmd::agents::run(cmd),
+        Some(Command::Workflow(cmd)) => cmd::workflow::run(cmd),
         Some(Command::Index) => cmd::index::run(),
         Some(Command::Init) => cmd::init::run(),
         Some(Command::InitTeff { yes }) => cmd::init_teff::run(yes),

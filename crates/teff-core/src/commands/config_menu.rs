@@ -13,7 +13,6 @@ use super::menu::{applied, close_menu, complain, menu_key, menu_row, open_menu, 
 use super::model::{choice_columns, choice_rows};
 use super::registry::{Command, CommandSpec};
 use super::settings_index::{self, CATEGORIES, CHIPS, Setting};
-use super::settings_units;
 use crate::config::rules::{self, ValueKind};
 use crate::config::{self, Leaf, Target, TeffHome};
 use crate::engine::CommandCx;
@@ -142,7 +141,7 @@ impl ConfigCommand {
             .map(|(setting, l, _)| {
                 let mut row = menu_row(
                     &l.key,
-                    vec![setting.title.clone(), settings_units::human(&l.key, &l.value), where_cell(&l.source, &root), l.key.clone()],
+                    vec![setting.title.clone(), cell(&l.value), where_cell(&l.source, &root), l.key.clone()],
                 );
                 row.dim = l.source == "default";
                 row.prompt = row_prompt(&l.key, &setting.title, &l.value);
@@ -152,10 +151,7 @@ impl ConfigCommand {
         let shown = selected
             .filter(|k| rows.iter().any(|r| &r.key == k))
             .or_else(|| rows.first().map(|r| r.key.clone()));
-        let current = listed
-            .iter()
-            .find(|(_, l, _)| Some(&l.key) == shown.as_ref())
-            .map(|(s, l, _)| (s, l));
+        let current = listed.iter().find(|(_, l, _)| Some(&l.key) == shown.as_ref()).map(|(s, _, _)| s);
 
         let place = match self.pinned() {
             None => "edits go to the file that sets the key (the user file for defaults)",
@@ -164,14 +160,9 @@ impl ConfigCommand {
         };
         let footer = match (note, current) {
             (Some(note), _) => note,
-            (None, Some((s, l))) => {
+            (None, Some(s)) => {
                 let values = if s.values.is_empty() { String::new() } else { format!(" [{}]", s.values) };
-                let raw = cell(&l.value);
-                if settings_units::human(&l.key, &l.value) == raw {
-                    format!("{}{values} - {place}", s.description)
-                } else {
-                    format!("{}{values} - stored {raw} - {place}", s.description)
-                }
+                format!("{}{values} - {place}", s.description)
             }
             (None, None) => format!("no setting matches - {place}"),
         };
@@ -228,11 +219,6 @@ impl ConfigCommand {
 
     /// Checks `value` against the key's rule, writes it, reloads the session's models.
     fn write(&self, cx: &mut CommandCx<'_>, key: &str, value: &str, leaf: Option<&Leaf>) {
-        let value = match settings_units::parse(key, value) {
-            Ok(Value::Number(n)) => n.to_string(),
-            _ => value.to_string(),
-        };
-        let value = value.as_str();
         let typed =
             serde_json::from_str::<Value>(value).unwrap_or_else(|_| Value::String(value.into()));
         // `set` reads the text as a value first, then as a string; either reading may pass
@@ -272,24 +258,9 @@ impl ConfigCommand {
         let words = |options: &[&str]| -> Vec<_> {
             options.iter().map(|o| menu_row(o, vec![(*o).to_string()])).collect()
         };
-        let (columns, rows, pick_keys) = match kind {
-            Some(ValueKind::Choice(options)) => {
-                let rows = options
-                    .iter()
-                    .enumerate()
-                    .map(|(i, o)| {
-                        let label = pick_label(i).map(|c| c.to_string()).unwrap_or_default();
-                        menu_row(o, vec![label, (*o).to_string()])
-                    })
-                    .collect();
-                let keys = options
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, o)| pick_label(i).map(|c| menu_key(&c.to_string(), o)))
-                    .collect();
-                (vec!["key".to_string(), "value".to_string()], rows, keys)
-            }
-            Some(ValueKind::Bool) => (vec!["value".to_string()], words(&["true", "false"]), Vec::new()),
+        let (columns, rows) = match kind {
+            Some(ValueKind::Choice(options)) => (vec!["value".to_string()], words(options)),
+            Some(ValueKind::Bool) => (vec!["value".to_string()], words(&["true", "false"])),
             Some(ValueKind::Model | ValueKind::ModelList) => {
                 let choices = cx.models().picker_choices();
                 for notice in cx.models().take_picker_notices() {
@@ -299,15 +270,13 @@ impl ConfigCommand {
                     let note = "no models to pick from; add a provider with /provider add <id>";
                     return self.open_with(cx, Some(leaf.key.clone()), Some(note.into()));
                 }
-                (choice_columns(), choice_rows(&choices, None), Vec::new())
+                (choice_columns(), choice_rows(&choices, None))
             }
             _ => {
                 let note = format!("{} takes a typed value", settings_index::title(&leaf.key));
                 return self.open_with(cx, Some(leaf.key.clone()), Some(note));
             }
         };
-        let mut keys = vec![menu_key("enter", "choose"), menu_key("esc", "back")];
-        keys.extend(pick_keys);
         self.set_picking(Some(leaf.key.clone()));
         open_menu(
             cx,
@@ -317,7 +286,7 @@ impl ConfigCommand {
                 title: leaf.key.clone(),
                 columns,
                 rows,
-                keys,
+                keys: vec![menu_key("enter", "choose"), menu_key("esc", "back")],
                 footer: Some(format!("now {}", current.as_deref().unwrap_or("unset"))),
                 selected: current,
                 ..Menu::default()
@@ -325,38 +294,26 @@ impl ConfigCommand {
         );
     }
 
-    /// A key in the picker: `enter` writes the option, a row label chooses it, `esc` goes back.
+    /// A key in the picker: `enter` writes the option, `esc` goes back to the screen.
     fn on_pick(&self, act: &MenuAct, cx: &mut CommandCx<'_>) {
         let Some(key) = self.picking.lock().unwrap_or_else(|p| p.into_inner()).clone() else {
             return;
         };
         match act.key.as_str() {
             "enter" => {
-                let Some(value) = act.row.clone() else { return };
-                self.choose(cx, key, &value);
+                let Some(value) = act.row.as_deref() else { return };
+                let leaf = self.leaf(cx, &key);
+                self.write(cx, &key, value, leaf.as_ref());
+                self.set_picking(None);
+                close_menu(cx, PICK_MENU);
+                self.open_with(cx, Some(key), None);
             }
             "esc" => {
                 self.set_picking(None);
                 self.open_with(cx, Some(key), None);
             }
-            label => {
-                let Some(c) = single_char(label) else { return };
-                let Some(ValueKind::Choice(options)) = rules::rule(&key).map(|r| r.kind) else {
-                    return;
-                };
-                let Some(option) = pick_option(options, c) else { return };
-                self.choose(cx, key, option);
-            }
+            _ => {}
         }
-    }
-
-    /// Writes `value` for `key`, then draws the screen on that row again.
-    fn choose(&self, cx: &mut CommandCx<'_>, key: String, value: &str) {
-        let leaf = self.leaf(cx, &key);
-        self.write(cx, &key, value, leaf.as_ref());
-        self.set_picking(None);
-        close_menu(cx, PICK_MENU);
-        self.open_with(cx, Some(key), None);
     }
 }
 
@@ -436,7 +393,7 @@ fn row_prompt(key: &str, title: &str, value: &Value) -> Option<MenuPrompt> {
     };
     Some(MenuPrompt {
         label: format!("{title} {}", bound(key)).trim_end().to_string(),
-        initial: settings_units::human(key, value),
+        initial: cell(value),
         secret: false,
         choices,
     })
@@ -447,29 +404,6 @@ fn bound(key: &str) -> String {
     rules::rule(key)
         .and_then(|r| r.kind.label())
         .map_or_else(String::new, |l| format!("({l})"))
-}
-
-/// The one-keypress label of picker row `i`: `1` to `9`, then `a` to `z`; none past 35.
-fn pick_label(i: usize) -> Option<char> {
-    match i {
-        0..=8 => Some((b'1' + i as u8) as char),
-        9..=34 => Some((b'a' + (i - 9) as u8) as char),
-        _ => None,
-    }
-}
-
-/// The option a label chooses in the picker's options.
-fn pick_option(options: &[&'static str], label: char) -> Option<&'static str> {
-    options.iter().enumerate().find_map(|(i, o)| (pick_label(i) == Some(label)).then_some(*o))
-}
-
-/// The character of a one-character key, if it is one.
-fn single_char(key: &str) -> Option<char> {
-    let mut chars = key.chars();
-    match (chars.next(), chars.next()) {
-        (Some(c), None) => Some(c),
-        _ => None,
-    }
 }
 
 /// A value as shown in a cell and offered for editing: strings bare, everything else JSON.

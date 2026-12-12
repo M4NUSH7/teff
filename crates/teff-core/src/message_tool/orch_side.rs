@@ -18,10 +18,7 @@ impl OrchMessage {
     pub fn new(core: Core) -> Self {
         let def = ToolDef {
             name: "message".into(),
-            description: "Talk to your subagents; give exactly one of list, id, agent or wait. list: open messages. \
-                id with decision (answer, approve, deny, adjust) and text: answer a message; a question takes answer, \
-                a deviation approve, deny or adjust, an override request answer or deny. agent with kind (redirect \
-                or stop) and text: redirect or stop a running agent. wait: hold until something new arrives."
+            description: r#"Talk to your sub-agents: list, answer, redirect, stop or wait. Example: {"id":3,"decision":"approve","text":"go ahead"}."#
                 .into(),
             schema: json!({
                 "type": "object",
