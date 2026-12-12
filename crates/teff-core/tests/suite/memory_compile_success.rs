@@ -25,8 +25,6 @@ use teff_provider::{
 use teff_store::Db;
 
 const DONE: &str = r#"[{"content":"cached the session lookup","type":"fact","cites":["1"]}]"#;
-const ROW: &str = r#"{"rows": [{"type": "fact", "content": "cached the session lookup", "why": null, "supersedes": null}]}"#;
-const NO_ROWS: &str = r#"{"rows": []}"#;
 
 struct Rig {
     tmp: tempfile::TempDir,
@@ -54,7 +52,6 @@ fn off() -> CompileConfig {
         every_turns: 0,
         session_end: false,
         before_compaction: false,
-        at_checkpoint: false,
     }
 }
 
@@ -196,7 +193,7 @@ async fn touched_shell_changes_qualify_and_uncited_done_facts_are_dropped() {
 async fn every_turns_obeys_the_interval_and_disabled_triggers_leave_manual_compile_enabled() {
     let r = rig();
     decision(&r.db, "d1", "s1", 1, "cache login lookups", &[], 1);
-    let (script, models) = models(&[NO_ROWS, "[]"]);
+    let (script, models) = models(&["[]", "[]"]);
     let models = Arc::new(models);
     let hook = r.hook(
         models.clone(),
@@ -251,7 +248,7 @@ async fn every_turns_obeys_the_interval_and_disabled_triggers_leave_manual_compi
 }
 
 #[tokio::test]
-async fn session_end_and_pre_compaction_summarise_pending_turns_and_run_the_scribe() {
+async fn session_end_and_pre_compaction_compile_pending_summaries_before_extraction() {
     for end in [false, true] {
         let r = rig();
         turn(
@@ -261,9 +258,11 @@ async fn session_end_and_pre_compaction_summarise_pending_turns_and_run_the_scri
             "speed up login",
             "cached the session lookup",
         );
-        decision(&r.db, "d1", "s1", 1, "speed up login", &[], 1);
         r.fact(1, "write", None);
-        let (script, models) = models(&[ROW]);
+        let (script, models) = models(&[
+            r#"{"status":"SUCCESS","summary":"cached the session lookup"}"#,
+            DONE,
+        ]);
         let hook = r.hook(
             Arc::new(models),
             CompileConfig {
@@ -286,10 +285,9 @@ async fn session_end_and_pre_compaction_summarise_pending_turns_and_run_the_scri
         tokio::time::timeout(Duration::from_secs(5), hook.run(&event))
             .await
             .unwrap();
-        assert_eq!(script.requests().len(), 1);
-        assert!(prompt(&script.requests()[0]).contains("write src/login.rs"));
-        assert_eq!(r.memories()[0].content, "cached the session lookup");
-        assert_eq!(r.facts.summary(&r.sid, 1).unwrap().unwrap().summary, "tools: write 1");
+        assert_eq!(script.requests().len(), 2);
+        assert_eq!(r.memories()[0].content, "done: cached the session lookup");
+        assert!(r.tmp.path().join(".compile-memory-proj").exists());
     }
 }
 
@@ -344,7 +342,7 @@ async fn idle_minutes_compiles_without_another_hook_event() {
     let r = rig();
     decision(&r.db, "d1", "s1", 1, "cache session lookups", &[], 1);
     let provider = Arc::new(ObservedProvider {
-        script: ScriptedProvider::new(vec![text_reply(NO_ROWS)]),
+        script: ScriptedProvider::new(vec![text_reply("[]")]),
         called: tokio::sync::Notify::new(),
         paced: AtomicBool::new(false),
     });
@@ -383,7 +381,7 @@ async fn a_pacer_wait_over_budget_keeps_the_watermark_and_retries_at_the_next_tr
     let r = rig();
     decision(&r.db, "d1", "s1", 1, "cache session lookups", &[], 1);
     let provider = Arc::new(ObservedProvider {
-        script: ScriptedProvider::new(vec![text_reply(ROW)]),
+        script: ScriptedProvider::new(vec![text_reply(DONE)]),
         called: tokio::sync::Notify::new(),
         paced: AtomicBool::new(true),
     });
@@ -614,7 +612,7 @@ async fn pre_compaction_summarises_pending_turns_even_when_its_compile_trigger_i
     let r = rig();
     turn(&r.db, "s1", 1, "speed up login", "cached the session lookup");
     decision(&r.db, "d1", "s1", 1, "cache session lookups", &[], 1);
-    let (script, models) = models(&[ROW]);
+    let (script, models) = models(&[r#"{"status":"INFO","summary":"cached lookups"}"#]);
     let hook = r.hook(Arc::new(models), off());
     r.start(&hook).await;
     tokio::time::timeout(
@@ -623,18 +621,22 @@ async fn pre_compaction_summarises_pending_turns_even_when_its_compile_trigger_i
     )
     .await
     .unwrap();
-    assert_eq!(script.requests().len(), 0, "the summary is mechanical and the scribe did not run");
+    assert_eq!(script.requests().len(), 1, "the summary retry ran, the compile did not");
     assert!(r.facts.summary(&r.sid, 1).unwrap().is_some());
     assert_eq!(count(&r.db, "SELECT count(*) FROM compile_runs"), 0);
 }
 
 #[tokio::test]
-async fn a_long_span_repeats_until_the_budget_and_the_next_trigger_resumes() {
+async fn pre_compaction_compile_stops_at_the_trigger_budget_and_keeps_memory_and_run_together() {
     let r = rig();
-    for n in 1..=31u32 {
-        decision(&r.db, &format!("d{n}"), "s1", n, &format!("prompt {n}"), &[], i64::from(n));
+    for (n, input) in ["cache session lookups", "rotate encryption keys", "prune stale branches"]
+        .iter()
+        .enumerate()
+    {
+        let n = n + 1;
+        decision(&r.db, &format!("d{n}"), "s1", n as u32, input, &[], n as i64);
     }
-    let replies = [ROW.to_string(), NO_ROWS.to_string()];
+    let replies = [lesson("sessions are cached"), lesson("keys rotate monthly"), lesson("stale branches are pruned")];
     let provider = hangs_after(&replies.iter().map(String::as_str).collect::<Vec<_>>(), 1);
     let hook = r
         .hook(
@@ -643,17 +645,23 @@ async fn a_long_span_repeats_until_the_budget_and_the_next_trigger_resumes() {
         )
         .with_budget(Duration::from_millis(500));
     r.start(&hook).await;
-    let compact = HookEvent::PreCompact { session: r.sid.clone(), context_used: 0.9 };
-    tokio::time::timeout(Duration::from_secs(5), hook.run(&compact))
-        .await
-        .expect("the scribe stays inside the hook budget");
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        hook.run(&HookEvent::PreCompact { session: r.sid.clone(), context_used: 0.9 }),
+    )
+    .await
+    .expect("the compile stays inside the hook budget");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while count(&r.db, "SELECT count(*) FROM compile_runs") == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
     assert_eq!(r.memories().len(), 1);
     assert_eq!(count(&r.db, "SELECT count(*) FROM compile_runs"), 1);
-    assert_eq!(r.store.last_run().unwrap().through_decision.as_deref(), Some("d30"));
+    assert_eq!(r.store.last_run().unwrap().through_decision.as_deref(), Some("d1"));
     provider.answer.store(usize::MAX, Ordering::SeqCst);
-    tokio::time::timeout(Duration::from_secs(5), hook.run(&compact))
-        .await
-        .unwrap();
-    assert_eq!(r.store.last_run().unwrap().through_decision.as_deref(), Some("d31"));
-    assert_eq!(provider.script.requests().len(), 2);
+    r.run(&Compiler::new(r.store.clone(), None, None), &UtilityOnly(StaticModels::new(provider.clone()))).await;
+    assert_eq!(r.memories().len(), 3, "no memory is written twice");
 }

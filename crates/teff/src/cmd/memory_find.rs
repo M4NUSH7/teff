@@ -92,6 +92,7 @@ pub fn eval_agentic(
         depth: 0,
         writes: false,
         mcp: Vec::new(),
+        skills: None,
     });
     let models = RoleModels::new(settings.clone(), &home.cache()).map_err(|e| e.to_string())?;
     let picked = models
