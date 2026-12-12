@@ -1,7 +1,7 @@
 //! The manager: the cap and its queue, detached runs, addressing, and the inbox of results
 //! nobody awaited.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -23,13 +23,13 @@ use super::{
 };
 use crate::agent::{Agent, AgentSpec, InboxSender};
 use crate::agents::{self, Access, AgentDef, AgentError, Base, EffectiveAgent, ReturnShape};
-use crate::context::{PrefixPiece, SessionInfo};
+use crate::context::{Prefix, PrefixPiece, SessionInfo};
 use crate::contract::Halt;
 use crate::engine::{Shared, TurnIo, Turn, enum_str, wait_cancel};
 use crate::hooks::HookEvent;
 use crate::models::AgentModels;
-use crate::skills::RoleDefs;
-use crate::protocol::{AgentId, ContextCategory, Event, OutputStyle, Role, SessionId, TaskId};
+use crate::skills::{RoleDefs, SkillSet, Skills};
+use crate::protocol::{AgentId, ContextCategory, Event, OutputStyle, Role, SessionId, TaskId, TextKind};
 use crate::tool::{AgentInfo, ToolCx, WriteSet};
 
 /// How long `stop_all` waits for detached runs in total before aborting the rest.
@@ -181,6 +181,8 @@ struct State {
     /// The model that wrote each task, for the independent reviewer.
     writers: HashMap<String, ModelKey>,
     last_writer: Option<ModelKey>,
+    /// `(parent session, agent)` pairs already warned about a missing skill.
+    warned: HashSet<(String, String)>,
     /// Fires when the latest spawned agent is ready, so admission follows spawn order.
     ready_tail: Option<futures_util::future::Shared<oneshot::Receiver<()>>>,
 }
@@ -250,6 +252,8 @@ struct Job {
     scope: Option<AgentModels>,
     /// The unit worktree the writer works in, bound under its own session until the run ends.
     unit: Option<crate::tool::UnitRoot>,
+    /// Load warnings emitted when the run starts, such as a listed skill that was not found.
+    notes: Vec<String>,
 }
 
 impl Manager {
@@ -423,12 +427,18 @@ impl Manager {
         };
         let child = Arc::new(io.child(id.clone(), cancel_rx));
 
-        let info = AgentInfo { role, depth: 1, writes, mcp: entry.access.mcp.clone(), skills: None };
+        let listed = def.as_ref().is_some_and(|d| d.skills.is_some());
+        let skills = listed.then(|| entry.skills.clone());
+        let info = AgentInfo { role, depth: 1, writes, mcp: entry.access.mcp.clone(), skills };
         let tools = tools_of(&shared, &info, &entry, access.as_deref());
         let tool_names: Vec<String> = tools.iter().map(|t| t.def().name.clone()).collect();
         let style = parent_style(&shared, &parent);
         let sinfo: SessionInfo = shared.session_info(&session, role, style);
         let mut prefix = shared.prefix_for(&sinfo, &tools);
+        let set = shared.get::<SkillSet>().filter(|_| listed);
+        if let Some(set) = &set {
+            drop_full_index(&mut prefix, &set.get().index());
+        }
         if !extra.is_empty() {
             prefix.pieces.push(PrefixPiece { category: ContextCategory::Instructions, tokens: crate::tokens::count(&extra) as u64 });
             prefix.project = if prefix.project.is_empty() { extra } else { format!("{}\n\n{extra}", prefix.project) };
@@ -461,6 +471,7 @@ impl Manager {
             contract.deviation = Some(shared.settings.workflow.deviation.resolved(entry.deviation.as_ref()));
             book.register(contract);
         }
+        let notes = set.map(|set| self.missing_skills(&parent, &entry, &set.get())).unwrap_or_default();
         let (tx, rx) = oneshot::channel();
         self.lock().records.push(Record {
             id: id.clone(),
@@ -504,9 +515,21 @@ impl Manager {
             ready,
             scope,
             unit,
+            notes,
         };
         self.track(tokio::spawn(me.drive(job)));
         Pending { agent: id, rx }
+    }
+
+    /// The load warnings for listed skills found in neither folder, once per agent per parent session.
+    fn missing_skills(&self, parent: &SessionId, entry: &EffectiveAgent, skills: &Skills) -> Vec<String> {
+        let found = |n: &String| skills.all().chain(skills.awaiting()).any(|s| &s.name == n);
+        let missing: Vec<&String> = entry.skills.iter().filter(|n| !found(n)).collect();
+        if missing.is_empty() || !self.lock().warned.insert((parent.0.clone(), entry.name.clone())) {
+            return Vec::new();
+        }
+        let agent = &entry.name;
+        missing.iter().map(|n| format!("{agent}: skill `{n}` not found in .teff/skills or ~/.teff/skills")).collect()
     }
 
     /// Keeps a detached run for `stop_all`, dropping finished ones; after shutdown began it is aborted.
@@ -632,9 +655,12 @@ impl Manager {
     // The detached task
 
     async fn drive(self: Arc<Self>, job: Job) {
-        let Job { id, kind, shape, task, parent, session, shared, io, mut agent, brief, goal, write_set, kill, tx, enqueued, ready, scope, unit } = job;
+        let Job { id, kind, shape, task, parent, session, shared, io, mut agent, brief, goal, write_set, kill, tx, enqueued, ready, scope, unit, notes } = job;
         let _unit = unit;
         let _ = ready.await;
+        for note in notes {
+            io.emit(Event::Text { kind: TextKind::Finding, text: format!("warning: {note}"), done: true }).await;
+        }
         let lease = LeaseGuard { leases: self.leases.clone(), id: id.clone() };
         let permit = self.admit(&io, &id, &session, kind, &task, &write_set).await;
         let Some(permit) = permit else {
@@ -1401,11 +1427,24 @@ fn named_prompt(shared: &Shared, name: &str) -> Option<String> {
     [Some(project), global].into_iter().flatten().find(|p| p.is_file()).and_then(|p| RoleDefs::read_prompt(&p).ok())
 }
 
-/// Block 4 after the instructions: the entry's prompt (`prompt` file, else role file), then its skill bodies.
+/// Takes the every-skill index out of block 3: an agent with a list gets its own in block 4.
+fn drop_full_index(prefix: &mut Prefix, full: &str) {
+    if full.is_empty() || !prefix.session.split("\n\n").any(|s| s == full) {
+        return;
+    }
+    prefix.session = prefix.session.split("\n\n").filter(|s| *s != full).collect::<Vec<_>>().join("\n\n");
+    let tokens = crate::tokens::count(full) as u64;
+    if let Some(at) = prefix.pieces.iter().position(|p| p.category == ContextCategory::Instructions && p.tokens == tokens) {
+        prefix.pieces.remove(at);
+    }
+}
+
+/// Block 4 after the instructions: the entry's prompt (inline, `prompt` file, else role file), its skill index, then its skill bodies.
 fn role_blocks(shared: &Arc<Shared>, kind: SubRole, entry: &EffectiveAgent, def: Option<&AgentDef>) -> Result<String, String> {
     let role = kind.role();
     let slot = shared.get::<RolePromptsSlot>();
     let from_file = match entry.prompt.as_deref() {
+        _ if entry.prompt_text.is_some() => None,
         Some(path) => Some(
             prompt_path(shared, path)
                 .and_then(|p| RoleDefs::read_prompt(&p))
@@ -1414,10 +1453,18 @@ fn role_blocks(shared: &Arc<Shared>, kind: SubRole, entry: &EffectiveAgent, def:
         None if Base::parse(&entry.name).is_none() => named_prompt(shared, &entry.name),
         None => None,
     };
-    let prompt = from_file
+    let prompt = entry
+        .prompt_text
+        .clone()
+        .or(from_file)
         .or_else(|| slot.as_ref().and_then(|s| s.0.prompt(role)))
         .unwrap_or_else(|| builtin_prompt(role, kind == SubRole::Explore).to_string());
     let mut out = vec![prompt];
+    if def.is_some_and(|d| d.skills.is_some())
+        && let Some(set) = shared.get::<SkillSet>()
+    {
+        out.extend(Some(set.get().index_of(&entry.skills)).filter(|t| !t.is_empty()));
+    }
     if let Some(slot) = &slot {
         let bodies = if def.is_some_and(|d| d.skills.is_some()) { slot.0.skill_bodies(&entry.skills) } else { slot.0.preload(role) };
         for (name, body) in bodies {

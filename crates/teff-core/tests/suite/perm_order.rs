@@ -209,18 +209,18 @@ async fn yolo_limits_and_mcp_deny_stay_deny_with_a_gate_and_a_prompt() {
         .policy
         .check_in("s1", &req(PermissionMode::Yolo, &[outside], None, "write", &h.root, &input()))
         .await;
-    assert_eq!(deny_reason(&v), "outside project, yolo limit");
+    assert_eq!(deny_reason(&v), "outside project, yolo limit; next: run the delete yourself outside the session");
     let force = shell("git push -f origin main");
     let v = h
         .policy
         .check_in("s1", &req(PermissionMode::Yolo, &[force], None, "shell", &h.root, &input()))
         .await;
-    assert_eq!(deny_reason(&v), "force push, yolo limit");
+    assert_eq!(deny_reason(&v), "force push, yolo limit; next: ask the user to run it");
     h.policy.set_mcp_decider(Arc::new(Mcp(McpSetting::Deny)));
     for mode in MODES {
         let docs = policy_common::mcp("docs", "x");
         let v = h.policy.check_in("s1", &req(mode, &[docs], None, "mcp", &h.root, &input())).await;
-        assert_eq!(deny_reason(&v), "mcp docs/x denied", "{mode:?}");
+        assert_eq!(deny_reason(&v), "mcp docs/x denied; next: allow it with permissions.mcp in config.toml or use another tool", "{mode:?}");
     }
     assert_eq!(w.oracle.0.load(Ordering::SeqCst), 0);
     assert!(w.gate.recent(10).is_empty());

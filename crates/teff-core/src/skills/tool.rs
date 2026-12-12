@@ -1,4 +1,4 @@
-//! The `skill` tool: the model loads a body by name (proposal 8 step 3). Every agent has it.
+//! The `skill` tool: the model loads a body by name (proposal 8 step 3). Every agent has it, cut to its `skills` list when it has one.
 
 use std::sync::Arc;
 
@@ -29,10 +29,11 @@ impl ToolProvider for SkillTools {
         if agent.depth == 0 {
             self.skills.reload();
         }
-        if self.skills.get().enabled().next().is_none() {
+        // An explicit empty list means no skill tool.
+        if agent.skills.as_ref().is_some_and(Vec::is_empty) || self.skills.get().enabled().next().is_none() {
             return Vec::new();
         }
-        vec![Arc::new(SkillTool::new(self.skills.clone(), self.log.clone()))]
+        vec![Arc::new(SkillTool::new(self.skills.clone(), self.log.clone(), agent.skills.clone()))]
     }
 }
 
@@ -40,10 +41,12 @@ struct SkillTool {
     def: ToolDef,
     skills: SkillSet,
     log: Arc<InvocationLog>,
+    /// The only names it loads; `None` loads every enabled skill.
+    allowed: Option<Vec<String>>,
 }
 
 impl SkillTool {
-    fn new(skills: SkillSet, log: Arc<InvocationLog>) -> Self {
+    fn new(skills: SkillSet, log: Arc<InvocationLog>, allowed: Option<Vec<String>>) -> Self {
         let def = ToolDef {
             name: SKILL_TOOL.into(),
             description: "Load a skill by name from the skills list. Returns its instructions, with its directory \
@@ -56,7 +59,7 @@ impl SkillTool {
             }),
             read_only: true,
         };
-        SkillTool { def, skills, log }
+        SkillTool { def, skills, log, allowed }
     }
 }
 
@@ -89,6 +92,12 @@ impl Tool for SkillTool {
                 let names: Vec<&str> = skills.enabled().map(|s| s.name.as_str()).collect();
                 return ToolOutput::failed(format!("unknown skill `{name}`; enabled skills: {}", names.join(", ")));
             };
+            if let Some(allowed) = &self.allowed
+                && !allowed.iter().any(|a| a == name)
+            {
+                let may = allowed.join(", ");
+                return ToolOutput::failed(format!("skill `{name}` is not in this agent's skills; it may load: {may}"));
+            }
             self.log.record(&cx.session, cx.turn, skill, How::Model);
             ToolOutput::ok(skill.loaded()).with_summary(format!("skill {}", skill.name))
         })
