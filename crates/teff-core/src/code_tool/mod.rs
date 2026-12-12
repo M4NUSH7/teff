@@ -13,6 +13,7 @@ use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
 use crate::engine::EngineBuilder;
+use crate::index::CodeIndex;
 use crate::session::Prepared;
 use crate::tool::{Action, ActionError, ActionKind, AgentInfo, Tool, ToolCx, ToolDef, ToolOutput, ToolProvider};
 use crate::tools::{BuiltinTools, SearchFilter, opt_str, opt_u64, short, str_arg};
@@ -214,6 +215,50 @@ fn args(input: &Value) -> Result<Args<'_>, String> {
     }
 }
 
+/// Indexes the files these operations name, by path or by symbol id, before any of them runs.
+async fn touch(cx: &ToolCx, inputs: &[Value]) {
+    let Some(index) = cx.index.clone() else {
+        return;
+    };
+    let field = |input: &Value, key: &str| input.get(key).and_then(Value::as_str).map(str::to_owned);
+    let paths: Vec<String> = inputs
+        .iter()
+        .filter_map(|i| field(i, "path"))
+        .filter_map(|p| cx.rel(&cx.resolve(&p)))
+        .collect();
+    let ids: Vec<String> = inputs.iter().filter_map(|i| field(i, "id")).collect();
+    let _ = tokio::task::spawn_blocking(move || {
+        for path in paths {
+            index.touch_logged(&path);
+        }
+        for id in ids {
+            index.touch_id(crate::index::strip(&id));
+        }
+    })
+    .await;
+}
+
+/// The operations whose answer a partial index can make look empty.
+fn whole_index(op: Op) -> bool {
+    matches!(op, Op::Map | Op::Find | Op::Callers | Op::Callees)
+}
+
+/// The progress line while an index built on first touch is still filling.
+fn filling_note(index: &CodeIndex) -> Option<String> {
+    let (done, total) = index.filling().ok().flatten()?;
+    Some(format!("index is filling: {done} of {total} files"))
+}
+
+/// Puts `note` last on the answer, a failure included.
+fn add_note(answer: Result<String, String>, note: Option<&str>) -> Result<String, String> {
+    let Some(note) = note else {
+        return answer;
+    };
+    answer
+        .map(|text| format!("{text}\n{note}"))
+        .map_err(|e| format!("{e}\n{note}"))
+}
+
 impl Tool for CodeTool {
     fn def(&self) -> &ToolDef {
         &self.def
@@ -254,15 +299,27 @@ impl Tool for CodeTool {
                 Err(e) => return ToolOutput::failed(e),
                 Ok(None) => {}
                 Ok(Some(items)) => {
+                    touch(cx, &items).await;
                     let filters = self.filters();
                     let done =
                         batch::run(cx.index.clone(), items, &filters, &cx.root, &cx.cancel).await;
+                    let whole = |item: &Value| args(item).is_ok_and(|a| whole_index(a.op));
+                    let note = match cx.index.clone() {
+                        Some(index) if done.iter().any(|item| whole(&item.args)) => {
+                            tokio::task::spawn_blocking(move || filling_note(&index))
+                                .await
+                                .ok()
+                                .flatten()
+                        }
+                        _ => None,
+                    };
                     let sections: Vec<String> = done
-                        .iter()
+                        .into_iter()
                         .enumerate()
                         .map(|(i, item)| {
                             let n = i + 1;
-                            match &item.answer {
+                            let note = note.as_deref().filter(|_| whole(&item.args));
+                            match add_note(item.answer, note) {
                                 Ok(text) => format!("[{n}] {}\n{text}", self.target(&item.args)),
                                 Err(e) => format!("[{n}] failed: {e}"),
                             }
@@ -276,6 +333,7 @@ impl Tool for CodeTool {
                 Ok(a) => a,
                 Err(e) => return ToolOutput::failed(e),
             };
+            touch(cx, std::slice::from_ref(&input)).await;
             if let Some(args) = a.pattern {
                 let root = cx.root.clone();
                 let index = cx.index.clone();
@@ -313,13 +371,17 @@ impl Tool for CodeTool {
                 a.id.map(str::to_string),
             );
             let (budget, limit) = (a.budget, a.limit);
-            let ran = tokio::task::spawn_blocking(move || match op {
-                Op::Map => ops::map(&index, path.as_deref(), budget, &filters),
-                Op::Find => ops::find(&index, query.as_deref().unwrap_or(""), limit, &filters),
-                Op::Show => ops::show(&index, id.as_deref().unwrap_or("")),
-                Op::Callers => ops::callers(&index, id.as_deref().unwrap_or("")),
-                Op::Callees => ops::callees(&index, id.as_deref().unwrap_or("")),
-                Op::Pattern => unreachable!("pattern dispatched before the index guard"),
+            let ran = tokio::task::spawn_blocking(move || {
+                let answer = match op {
+                    Op::Map => ops::map(&index, path.as_deref(), budget, &filters),
+                    Op::Find => ops::find(&index, query.as_deref().unwrap_or(""), limit, &filters),
+                    Op::Show => ops::show(&index, id.as_deref().unwrap_or("")),
+                    Op::Callers => ops::callers(&index, id.as_deref().unwrap_or("")),
+                    Op::Callees => ops::callees(&index, id.as_deref().unwrap_or("")),
+                    Op::Pattern => unreachable!("pattern dispatched before the index guard"),
+                };
+                let note = if whole_index(op) { filling_note(&index) } else { None };
+                add_note(answer, note.as_deref())
             })
             .await;
             match ran {

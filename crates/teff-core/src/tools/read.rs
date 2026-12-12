@@ -210,6 +210,12 @@ impl Tool for ReadTool {
                 return ToolOutput::ok(format!("[binary file, {} bytes]", bytes.len()))
                     .with_summary(format!("{shown} (binary)"));
             }
+            // The file is indexed before anything shapes the answer.
+            if let Some(index) = cx.index.clone()
+                && let Some(rel) = abs.as_deref().and_then(|a| cx.rel(a))
+            {
+                let _ = tokio::task::spawn_blocking(move || index.touch_logged(&rel)).await;
+            }
             let text = String::from_utf8_lossy(&bytes);
             let lines: Vec<&str> = text.lines().collect();
             let total = lines.len();
@@ -326,8 +332,18 @@ impl ReadTool {
             None => None,
         };
         let symbol = symbol.to_string();
-        let ran = tokio::task::spawn_blocking(move || symbol_text(&index, &symbol, rel.as_deref()))
-            .await;
+        let ran = tokio::task::spawn_blocking(move || {
+            match &rel {
+                Some(r) => index.touch_logged(r),
+                None => {
+                    if let Ok(Found::One(s)) = resolve_symbol(&index, &symbol, None) {
+                        index.touch_logged(&s.file);
+                    }
+                }
+            }
+            symbol_text(&index, &symbol, rel.as_deref())
+        })
+        .await;
         match ran {
             Ok(Ok((text, summary))) => ToolOutput::ok(text).with_summary(summary),
             Ok(Err(e)) => ToolOutput::failed(e),

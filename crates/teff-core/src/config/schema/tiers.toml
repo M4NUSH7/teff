@@ -142,6 +142,20 @@ why = "Narrow it to the languages you work in so the index stays small; empty co
 example = 'index.languages = ["rust", "python"]'
 
 [[key]]
+path = "index.when"
+tier = "advanced"
+help = "Build the code index at session start or on the first file used"
+why = "Choose touch on very large projects so a session starts at once and the index fills in while it is idle."
+example = 'index.when = "touch"'
+
+[[key]]
+path = "index.typed_ids"
+tier = "advanced"
+help = "Print symbol ids with a sym: prefix"
+why = "Turn it on when another tool reads the ids; it adds four characters to every id line."
+example = 'index.typed_ids = true'
+
+[[key]]
 path = "subagents.max"
 tier = "file"
 help = "How many helper agents may run at the same time"
