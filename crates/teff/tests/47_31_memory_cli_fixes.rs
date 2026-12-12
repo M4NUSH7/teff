@@ -77,6 +77,11 @@ fn t1_runs_the_tier_runner() {
     let size = s.teff(&["eval-tier", "--tier", "t1", "--size", "7"]);
     assert_eq!(size.status.code(), Some(2), "stdout: {} stderr: {}", stdout(&size), stderr(&size));
     assert!(stderr(&size).contains("--size is 1000, 5000 or 20000"), "{}", stderr(&size));
+    // A full run prints the new report, which counts under `score` where the earlier one had `overall`.
+    let full = s.teff(&["eval-tier", "--tier", "t1", "--questions", "one.toml", "--json"]);
+    assert_eq!(full.status.code(), Some(0), "stderr: {}", stderr(&full));
+    let report: serde_json::Value = serde_json::from_str(stdout(&full).trim()).expect("one JSON object");
+    assert_eq!((report["tier"].as_str(), report["score"]["n"].as_u64()), (Some("t1"), Some(1)), "{report}");
 }
 
 #[test]

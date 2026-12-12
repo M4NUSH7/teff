@@ -1332,6 +1332,10 @@ impl Runtime {
 
     async fn begin_session(&mut self, st: &mut SessionState, resumed: bool, branch: Option<String>) {
         let shared = self.shared();
+        // Writes made before the session started are not this session's `memory_write` events.
+        if let Some(store) = shared.get::<crate::memory::MemoryStore>() {
+            store.take_written();
+        }
         let outcome = shared
             .hooks
             .fire(&HookEvent::SessionStart {

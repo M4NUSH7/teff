@@ -187,8 +187,31 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared) {
     let models = Arc::new(ModelsCell::lazy(Arc::new(p.settings.clone()), p.home.cache()));
     let sot = b.get::<SotState>();
     let asker = b.get::<Asker>();
-    b.tools(Arc::new(tools::MemoryTools::new(db.clone(), p.project.root.clone(), Arc::new(p.settings.clone()))));
-    let mut turn = TurnCompiler::new(db, facts, models.clone(), sot.clone())
+    let settings = Arc::new(p.settings.clone());
+    let config = &p.settings.config;
+    let root = p.project.root.clone();
+    let sot_state = sot.clone().unwrap_or_else(|| Arc::new(SotState::load(root.clone(), Some(db.clone()))));
+    let index = Arc::new(recall::RecallIndex::new(db.clone(), config.memory.recall.weights).with_floor(config.memory.recall.floor));
+    let pipeline: Arc<dyn ask::AskPipeline> = Arc::new(pipeline::DefaultPipeline::new(
+        db.clone(),
+        root.clone(),
+        index,
+        sot_state.clone(),
+        asker.clone(),
+        Arc::new(verify::Verifier::new(db.clone(), root.clone())),
+        sieve::SieveCfg::from_settings(&p.settings),
+        config.memory.exhaustive_max_cards as usize,
+    ));
+    let packets = Arc::new(support::PacketLog::new());
+    b.tools(Arc::new(
+        tools::MemoryTools::new(db.clone(), root.clone(), settings.clone())
+            .with_pipeline(pipeline.clone())
+            .with_log(packets.clone())
+            .with_sot(sot_state),
+    ));
+    b.hook(Arc::new(support::SupportCheck::new(db.clone(), asker.clone(), packets, config.memory.support_check)));
+    b.hook(Arc::new(harness_lookups::PathTouch::new(db.clone(), settings)));
+    let mut turn = TurnCompiler::new(db.clone(), facts, models.clone(), sot.clone())
         .with_triggers(p.settings.config.memory.compile.clone())
         .with_root(p.project.root.clone());
     if let Some(asker) = asker.clone() {
@@ -206,7 +229,8 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared) {
         Retrieval::new(store.clone(), asker.clone(), p.settings.config.context.memory_budget as usize)
             .with_root(p.project.root.clone())
             .with_harness(harness)
-            .with_weights(p.settings.config.memory.recall.weights),
+            .with_weights(p.settings.config.memory.recall.weights)
+            .with_pipeline(pipeline),
     ));
     if let Some(registry) = b.get::<crate::commands::Registry>() {
         let compile = Compiler::new(store.clone(), asker, sot.clone());
@@ -214,7 +238,7 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared) {
         registry.register(Arc::new(MemoryCommand::new(store.clone(), sot, models.clone())));
     }
     if let Some(bridge) = b.get::<GateBridge>() {
-        bridge.set_memory(Arc::new(GateMemory::new(store.clone())));
+        bridge.set_memory(Arc::new(harness_lookups::PlanMemory::new(GateMemory::new(store.clone()), db.clone())));
     }
     b.put(Arc::new(crate::workflow::UnderstandingSlot(log.clone())));
     b.put(store);
