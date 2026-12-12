@@ -279,7 +279,7 @@ fn climb(t: &Turn<'_>, ladder: &mut Ladder) -> Action {
     let models: Vec<ModelKey> = shared
         .settings
         .workflow
-        .models_for(role)
+        .models_for(crate::config::workflow::Role::Implementor)
         .map(|list| list.iter().map(|m| ModelKey { provider: m.provider.clone(), model: m.model.clone() }).collect())
         .unwrap_or_default();
     let gate = t.get::<ModelGate>();
@@ -304,9 +304,11 @@ fn question(cx: &StageCx<'_, '_>, failed: Failed<'_>) -> String {
         .unwrap_or_else(|| run_request(root, &cx.st.session));
     let evidence = match failed {
         Failed::Check(text) => text.to_string(),
-        Failed::Verify(findings) => {
-            findings.iter().map(|f| format!("{}:{} {} ({})\n", f.file, f.line, f.claim, f.evidence)).collect()
-        }
+        Failed::Verify(findings) => findings
+            .iter()
+            .map(|f| format!("{}:{} {} ({})", f.file, f.line, f.claim, f.evidence))
+            .collect::<Vec<_>>()
+            .join("\n"),
     };
     format!("Plan step:\n{step}\n\nFailing evidence:\n{}", tail(&evidence, EVIDENCE_BYTES))
 }
