@@ -117,11 +117,11 @@ impl Kit {
     }
 
     fn agent_tool(&self) -> Arc<dyn Tool> {
-        self.tools.tools(&AgentInfo { role: Role::Worker, depth: 1, writes: true, mcp: vec![] }).pop().unwrap()
+        self.tools.tools(&AgentInfo { role: Role::Worker, depth: 1, writes: true, mcp: vec![], skills: None }).pop().unwrap()
     }
 
     fn orch_tool(&self) -> Arc<dyn Tool> {
-        self.tools.tools(&AgentInfo { role: Role::Orchestrator, depth: 0, writes: true, mcp: vec![] }).pop().unwrap()
+        self.tools.tools(&AgentInfo { role: Role::Orchestrator, depth: 0, writes: true, mcp: vec![], skills: None }).pop().unwrap()
     }
 
     /// The orchestrator answers message `id`.
@@ -159,7 +159,7 @@ async fn joined<T>(task: tokio::task::JoinHandle<T>) -> T {
 #[tokio::test]
 async fn the_provider_gives_each_depth_its_own_side_and_the_answering_side_refuses_a_subagent() {
     let k = kit(30, 12, true);
-    let tools = |role, depth| k.tools.tools(&AgentInfo { role, depth, writes: true, mcp: vec![] });
+    let tools = |role, depth| k.tools.tools(&AgentInfo { role, depth, writes: true, mcp: vec![], skills: None });
 
     for role in [Role::Worker, Role::Implementor, Role::Reviewer] {
         let got = tools(role, 1);
@@ -310,7 +310,7 @@ async fn without_a_deviation_gate_the_appeal_is_posted_as_a_question() {
     let k = kit(30, 12, true);
     let (_, cx) = k.worker("worker-1");
     let bare = MessageTools::new(k.mailbox.clone(), k.manager.clone()).with_book(k.book.clone());
-    let tool = bare.tools(&AgentInfo { role: Role::Worker, depth: 1, writes: true, mcp: vec![] }).pop().unwrap();
+    let tool = bare.tools(&AgentInfo { role: Role::Worker, depth: 1, writes: true, mcp: vec![], skills: None }).pop().unwrap();
     let call = start(tool, cx, json!({"kind": "deviation", "subject": "edit docs", "paths": ["docs/a.md"]}));
     let row = open_row(&k.mailbox).await;
     assert_eq!(row.kind, MessageKind::Question);

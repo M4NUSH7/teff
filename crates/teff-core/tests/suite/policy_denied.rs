@@ -35,7 +35,7 @@ async fn a_git_config_edit_refused_by_the_guard_emits_denied() {
         .collect();
     assert_eq!(
         denied,
-        [(".git/config".to_string(), "the .git folder is off limits".to_string())],
+        [(".git/config".to_string(), "the .git folder is off limits; next: use the git tool or ask the user to run the git command".to_string())],
         "the target alone, and the reason alone"
     );
     assert!(
@@ -83,7 +83,7 @@ async fn a_guard_refusal_is_a_denial_the_model_sees() {
     );
     assert_eq!(
         results_sent(&script),
-        [("denied: the .git folder is off limits".to_string(), true)]
+        [("denied: the .git folder is off limits; next: use the git tool or ask the user to run the git command".to_string(), true)]
     );
 }
 

@@ -21,6 +21,9 @@ const FIT: usize = 100;
 pub enum Group {
     Commands,
     Skills,
+    // 45-03b builds the gated Agents group.
+    #[allow(dead_code)]
+    Agents,
     Settings,
 }
 

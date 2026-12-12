@@ -32,7 +32,7 @@ pub use agents::AgentsCfg;
 pub use checks::{Checks, propose_checks};
 pub use config::{
     ArchiveConfig, CacheSettings, CompileConfig, Config, Context, Difficulty, General, Harness, HarnessCell, Hook, HookEvent, JudgeConfig, JudgeConsent, McpServer, McpServers,
-    MemoryMode, ModelOverride, OutputStyle, PermissionMode, Permissions, PromptBlocks, Provider, RecallWeights, Routing, ScreenKind, SieveConfig, SourceBand, SourcesConfig, Subagents,
+    MemoryMode, ModelOverride, OutputStyle, PermissionMode, Permissions, PromptBlocks, Provider, RecallWeights, Routing, ScreenKind, SourceBand, SourcesConfig, Subagents,
     ToolDecision, WireFormat,
 };
 pub use defaults::{DEFAULT_CONFIG_TOML, DEFAULT_WORKFLOW_JSON, write_defaults};
@@ -44,7 +44,7 @@ pub use teff_store::{Library, ProjectRef, TeffHome};
 pub use trust::{TRUST_PIN, TrustState, approve, is_trusted_surface, trust_hash, trust_state};
 pub use workflow::{
     Budget, CiCfg, CiCommandCfg, CiJenkinsCfg, Effort, Gate, Git, ModelRef, NoModel, RepoCfg,
-    RepoCommandCfg, Review, Role, Roles, WavesCfg, Workflow, WorkflowRouting,
+    RepoCommandCfg, Review, Role, Roles, StageCfg, WavesCfg, Workflow, WorkflowRouting,
 };
 
 use merge::normalise_path;

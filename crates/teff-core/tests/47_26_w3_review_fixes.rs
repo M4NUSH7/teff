@@ -52,7 +52,7 @@ phrased_by = "author"
     std::fs::create_dir_all(&folder).unwrap();
     session(&db, "eval-test", None, "orchestrator");
     let settings = settings();
-    let agent = AgentInfo { role: Role::Orchestrator, depth: 0, writes: false, mcp: Vec::new() };
+    let agent = AgentInfo { role: Role::Orchestrator, depth: 0, writes: false, mcp: Vec::new(), skills: None };
     let tools = MemoryTools::new(db.clone(), root.clone(), settings.clone()).tools(&agent);
     let (_, cancel) = tokio::sync::watch::channel(false);
     let cx = ToolCx {

@@ -173,6 +173,7 @@ async fn tools_are_read_only_for_every_role_and_return_the_same_lines_including_
             depth: 1,
             writes: false,
             mcp: Vec::new(),
+            skills: None,
         });
         assert_eq!(tools.len(), 1, "one memory tool");
         assert!(tools.iter().all(|t| t.def().read_only));
@@ -211,6 +212,7 @@ async fn show_prints_body_sources_links_verify_and_follows_a_cyclic_chain_once()
         depth: 0,
         writes: false,
         mcp: Vec::new(),
+        skills: None,
     });
     assert_eq!(tools.len(), 1, "one memory tool");
     assert_eq!(tools[0].def().name, "memory");

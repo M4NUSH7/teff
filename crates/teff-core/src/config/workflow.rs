@@ -55,6 +55,9 @@ pub struct Workflow {
     pub ci: CiCfg,
     /// `[kernel]`: the run kernel (phase 42).
     pub kernel: super::KernelCfg,
+    /// `[[stage]]`: extra stages after a built-in point, base layer first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stage: Vec<StageCfg>,
 }
 
 impl Default for Workflow {
@@ -81,6 +84,39 @@ impl Default for Workflow {
             repo: RepoCfg::default(),
             ci: CiCfg::default(),
             kernel: super::KernelCfg::default(),
+            stage: Vec::new(),
+        }
+    }
+}
+
+/// One `[[stage]]` entry as written; `workflow::stages::declared` checks it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StageCfg {
+    pub id: String,
+    /// `plan`, `work`, `check` or `verify`.
+    pub after: String,
+    pub run: Option<String>,
+    pub agent: Option<String>,
+    /// Empty means all three sizes.
+    pub sizes: Vec<String>,
+    /// `block` or `advise`.
+    pub gate: String,
+    pub max_rounds: u32,
+    pub timeout_ms: u64,
+}
+
+impl Default for StageCfg {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            after: String::new(),
+            run: None,
+            agent: None,
+            sizes: Vec::new(),
+            gate: "block".into(),
+            max_rounds: 3,
+            timeout_ms: 600_000,
         }
     }
 }
