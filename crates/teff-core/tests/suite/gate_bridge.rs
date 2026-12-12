@@ -292,7 +292,7 @@ async fn gate_bridge_stores_decisions_answers_outcomes_events_hooks_and_touched_
         let answers:i64=c.query_row("SELECT count(*) FROM laya_answers a JOIN gate_decisions g ON a.gate_decision_id=g.id WHERE a.probabilities='[0.9]' AND g.outcome='success'",[],|r|r.get(0))?;assert_eq!(answers,3);
         let evidence:String=c.query_row("SELECT evidence FROM gate_decisions WHERE phase='review'",[],|r|r.get(0))?;let evidence:Value=serde_json::from_str(&evidence).unwrap();
         assert_eq!(evidence["changed"],json!(["a.txt"]));assert!(evidence["diff_summary"].as_str().unwrap().contains("+1 -0"));
-        let narration:i64=c.query_row("SELECT count(*) FROM turn_facts WHERE json_extract(detail,'$.narration_judge')>0",[],|r|r.get(0))?;assert_eq!(narration,1);
+        let narration:i64=c.query_row("SELECT count(*) FROM turn_facts WHERE json_extract(detail,'$.narration_laya')>0",[],|r|r.get(0))?;assert_eq!(narration,1);
         Ok(())
     }).unwrap();
 }
@@ -507,7 +507,7 @@ async fn gate_off_has_no_judge_no_warmup_and_no_depth_answer() {
             .unwrap()
             .decision(&session, 1)
             .unwrap()
-            .judge
+            .laya
             .is_none()
     );
     let db = env.db();
@@ -549,7 +549,7 @@ async fn gate_consent_without_a_judge_model_installs_no_depth_oracle() {
     finish(front, handle).await;
     let gate = slot.lock().unwrap().take().unwrap();
     let decision = gate.decision(&session, 1).unwrap();
-    assert!(decision.judge.is_none());
+    assert!(decision.laya.is_none());
     assert_eq!(
         env.db()
             .read(|c| Ok(c.query_row(

@@ -214,13 +214,13 @@ async fn plan_gate_oracle_timeout_unsure_and_zero_wait() {
             DepthSource::Rule,
         ),
         (None, 0, 250, Depth::Line, DepthSource::Rule),
-        (Some(Need::Feature), 0, 250, Depth::Steps, DepthSource::Judge),
+        (Some(Need::Feature), 0, 250, Depth::Steps, DepthSource::Laya),
         (
             Some(Need::SmallEdit),
             0,
             250,
             Depth::Line,
-            DepthSource::Judge,
+            DepthSource::Laya,
         ),
         (Some(Need::Feature), 0, 0, Depth::Line, DepthSource::Rule),
     ] {
@@ -254,7 +254,7 @@ async fn plan_gate_oracle_timeout_unsure_and_zero_wait() {
         let d = gate.decision(&session, 1).unwrap();
         assert_eq!((d.depth, d.source), (expected, source));
         assert_eq!(
-            d.judge.as_ref().and_then(|a| a.need),
+            d.laya.as_ref().and_then(|a| a.need),
             if delay > wait || wait == 0 {
                 None
             } else {
@@ -319,7 +319,7 @@ async fn plan_gate_unknown_advice_leaves_the_rule_depth() {
         (decision.depth, decision.source),
         (Depth::Line, DepthSource::Rule)
     );
-    assert!(decision.judge.unwrap().need.is_none());
+    assert!(decision.laya.unwrap().need.is_none());
     assert!(line.contains("a one-line summary: what changes and where."));
     assert_eq!(oracle.calls.load(Ordering::SeqCst), 1);
     finish(front, handle).await;
@@ -352,7 +352,7 @@ async fn plan_gate_rule_cannot_be_lowered_and_off_never_asks_oracle() {
         .await;
         let d = gate.decision(&session, 1).unwrap();
         // A confident request-type answer picks the depth either way (review fix 2, ADR 0024).
-        let want = if off { (Depth::Steps, DepthSource::Rule) } else { (Depth::Line, DepthSource::Judge) };
+        let want = if off { (Depth::Steps, DepthSource::Rule) } else { (Depth::Line, DepthSource::Laya) };
         assert_eq!((d.depth, d.source), want);
         assert_eq!(oracle.calls.load(Ordering::SeqCst), usize::from(!off));
         assert!(gate.enforced(Role::Implementor) && gate.enforced(Role::Worker));

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use teff_gate::ask::{ScriptedUseCount, Use};
+use teff_gate::ask::{LayaUseCount, Use};
 
 use crate::bench_live::{Arm, BenchError, JudgeCounts, LiveRow, RoleUsage};
 use crate::bench_record::Outcome;
@@ -61,9 +61,9 @@ pub struct RowRecord {
     pub cost_usd: f64,
     pub tool_bytes: u64,
     pub seconds: f64,
-    pub scripted_questions: u64,
-    pub scripted_unknown: u64,
-    pub scripted_use_counts: Vec<UseCountRecord>,
+    pub laya_questions: u64,
+    pub laya_unknown: u64,
+    pub laya_use_counts: Vec<UseCountRecord>,
     pub unpriced_calls: u64,
     #[serde(default)]
     pub ttft_ms: Vec<u64>,
@@ -105,8 +105,8 @@ impl From<&LiveRow> for RowRecord {
             cache_misses: r.cache_misses,
             prefix_changes: r.prefix_changes,
             cost_usd: r.cost_usd, tool_bytes: r.tool_bytes, seconds: r.seconds,
-            scripted_questions: r.scripted_questions, scripted_unknown: r.scripted_unknown,
-            scripted_use_counts: r.scripted_use_counts.iter().map(|(use_, c)| UseCountRecord {
+            laya_questions: r.laya_questions, laya_unknown: r.laya_unknown,
+            laya_use_counts: r.laya_use_counts.iter().map(|(use_, c)| UseCountRecord {
                 use_: *use_, questions: c.questions, unknown: c.unknown, skipped: c.skipped,
             }).collect(),
             unpriced_calls: r.unpriced_calls, failure: r.failure.clone(),
@@ -134,8 +134,8 @@ impl From<RowRecord> for LiveRow {
             cache_misses: r.cache_misses,
             prefix_changes: r.prefix_changes,
             cost_usd: r.cost_usd, tool_bytes: r.tool_bytes, seconds: r.seconds,
-            scripted_questions: r.scripted_questions, scripted_unknown: r.scripted_unknown,
-            scripted_use_counts: r.scripted_use_counts.into_iter().map(|c| (c.use_, ScriptedUseCount {
+            laya_questions: r.laya_questions, laya_unknown: r.laya_unknown,
+            laya_use_counts: r.laya_use_counts.into_iter().map(|c| (c.use_, LayaUseCount {
                 questions: c.questions, unknown: c.unknown, skipped: c.skipped,
             })).collect(),
             unpriced_calls: r.unpriced_calls, failure: r.failure,

@@ -92,7 +92,7 @@ impl PlanGate {
             .clone();
         let started = Instant::now();
         // [SOT:plan:depth-judge] Installed model-tier advice has its own bounded wait; otherwise rules decide.
-        let judge = if cfg.plan.judge_wait_ms > 0 {
+        let laya = if cfg.plan.judge_wait_ms > 0 {
             if let Some(oracle) = oracle {
                 let card = needs_plan_card(prompt, &named);
                 tokio::time::timeout(
@@ -110,24 +110,24 @@ impl PlanGate {
         };
         let waited_ms = started.elapsed().as_millis() as u64;
         // [SOT:plan:request-type-depth] A confident request-type answer picks the depth either way; the oracle already dropped answers below REQUEST_TYPE_MIN_P.
-        if let Some(advice) = judge.as_ref().and_then(|a| a.need).map(|n| n.depth()) {
+        if let Some(advice) = laya.as_ref().and_then(|a| a.need).map(|n| n.depth()) {
             depth = advice;
-            source = DepthSource::Judge;
+            source = DepthSource::Laya;
         }
         let decision = DepthDecision {
             depth,
             source,
             rule,
-            judge,
+            laya,
             waited_ms,
         };
         let mut fact = Fact::new(FactKind::Hook);
         fact.tool = Some("plan_gate".into());
         fact.paths = named;
         fact.detail = Some(json!({"plan_depth": depth,
-            "source": match source { DepthSource::Judge => "judge", DepthSource::Rule => "rule" },
-            "need": decision.judge.as_ref().and_then(|a| a.need).map(|n| n.label()),
-            "p": decision.judge.as_ref().and_then(|a| a.p), "score": decision.rule.score,
+            "source": match source { DepthSource::Laya => "laya", DepthSource::Rule => "rule" },
+            "need": decision.laya.as_ref().and_then(|a| a.need).map(|n| n.label()),
+            "p": decision.laya.as_ref().and_then(|a| a.p), "score": decision.rule.score,
             "waited_ms": waited_ms}));
         if record {
             self.facts.record(session, turn, fact);

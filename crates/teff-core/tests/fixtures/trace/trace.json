@@ -84,8 +84,13 @@
           "unknown": 1
         },
         {
+          "tier": "laya",
+          "total": 1,
+          "unknown": 0
+        },
+        {
           "tier": "remote",
-          "total": 2,
+          "total": 1,
           "unknown": 1
         }
       ]
@@ -270,7 +275,7 @@
       "turn": null,
       "session": "root-session",
       "kind": "Judge",
-      "text": "Deviation decoded=\"yes\" tier=remote model=l context_sha= latency_ms=3",
+      "text": "Deviation decoded=\"yes\" tier=laya model=l context_sha= latency_ms=3",
       "agent": "orchestrator O-ESSION"
     },
     {
