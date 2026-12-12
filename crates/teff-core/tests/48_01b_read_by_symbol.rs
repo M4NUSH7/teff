@@ -16,10 +16,9 @@ use tools_common::*;
 const AUTH: &str = "pub fn rotate(token: &str) -> String {\n    sign(token)\n}\n\npub fn sign(t: &str) -> String {\n    format!(\"{t}\")\n}\n";
 
 /// The description of the `read` tool as the previous release wrote it.
-const PREVIOUS_DESCRIPTION: &str = "Read a file or a stored blob. Whole reads are capped at 2000 \
-                              lines; pass start_line and end_line (1-based, inclusive) for \
-                              exact lines. A repeat read of an unchanged file returns a \
-                              pointer.";
+const PREVIOUS_DESCRIPTION: &str = "Read a file or a stored blob; pass start_line and end_line for \
+                              exact lines. Example: {\"path\": \"src/lib.rs\", \"start_line\": \
+                              1, \"end_line\": 40}.";
 
 /// The schema of the `read` tool as the previous release wrote it.
 fn previous_schema() -> Value {

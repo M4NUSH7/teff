@@ -18,12 +18,9 @@ use tools_common::*;
 const AUTH: &str = "pub fn rotate(token: &str) -> String {\n    sign(token)\n}\n\npub fn sign(t: &str) -> String {\n    format!(\"{t}\")\n}\n\nfn helper() {\n    rotate(\"x\");\n}\n";
 
 /// The description of the `code` tool as the previous release wrote it.
-const PREVIOUS_DESCRIPTION: &str = "Query the code index. `map` ranks the project's symbols to a \
-                              token budget (optionally under `path`); `find` looks symbols up \
-                              by name or signature; `show` prints one symbol's source by id; \
-                              `callers` and `callees` list its call graph (a lower bound). \
-                              `pattern` finds code by shape; metavariables `$X` one node, \
-                              `$$$X` a list, `$_` any.";
+const PREVIOUS_DESCRIPTION: &str = "Query the code index with one operation: map, find, show, \
+                              callers, callees or pattern. Example: {\"op\": \"find\", \
+                              \"query\": \"main\"}.";
 
 /// The schema of the `code` tool as the previous release wrote it.
 fn previous_schema() -> Value {
