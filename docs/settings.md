@@ -35,11 +35,11 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | workflow.roles.utility | model[] | [] | provider/model | workflow.toml | no | no | Models of the utility agent |
 | workflow.roles.judge | model[] | [] | provider/model | workflow.toml | no | no | Remote decisions providers for the typed judge; never falls back to default |
 | workflow.roles.default | model[] | [] | provider/model | workflow.toml | no | no | Models of every role without a list of its own |
-| workflow.effort.orchestrator | enum | "high" | low\|medium\|high | workflow.toml | no | no | Reasoning effort of the orchestrator |
-| workflow.effort.implementor | enum | "medium" | low\|medium\|high | workflow.toml | no | no | Reasoning effort of the implementor |
-| workflow.effort.worker | enum | "low" | low\|medium\|high | workflow.toml | no | no | Reasoning effort of the worker |
-| workflow.effort.reviewer | enum | "high" | low\|medium\|high | workflow.toml | no | no | Reasoning effort of the reviewer |
-| workflow.effort.utility | enum | "low" | low\|medium\|high | workflow.toml | no | no | Reasoning effort of the utility agent |
+| workflow.effort.orchestrator | enum | "high" | low\|medium\|high\|none | workflow.toml | no | no | Reasoning effort of the orchestrator |
+| workflow.effort.implementor | enum | "medium" | low\|medium\|high\|none | workflow.toml | no | no | Reasoning effort of the implementor |
+| workflow.effort.worker | enum | "low" | low\|medium\|high\|none | workflow.toml | no | no | Reasoning effort of the worker |
+| workflow.effort.reviewer | enum | "high" | low\|medium\|high\|none | workflow.toml | no | no | Reasoning effort of the reviewer |
+| workflow.effort.utility | enum | "low" | low\|medium\|high\|none | workflow.toml | no | no | Reasoning effort of the utility agent |
 | workflow.output.narration | enum | "strip" | strip\|keep | workflow.toml | no | no | Whether narration between tool calls is dropped from history |
 | workflow.output.narration_chars | int | 600 | 0-100000 | workflow.toml | no | no | Characters of narration kept when it is stripped |
 | workflow.output.max_output.orchestrator | int | 8192 | 0-1000000 | workflow.toml | no | no | Output token cap of the orchestrator; 0 = none |
@@ -105,7 +105,7 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | workflow.agents.*.base | enum |  | orchestrator\|implementor\|worker\|explore\|reviewer\|utility | workflow.toml | no | no | Built-in role the agent derives from; sets its ceiling; required for a new name |
 | workflow.agents.*.description | string |  |  | workflow.toml | no | no | Shown in /agents and in the spawn tool's list |
 | workflow.agents.*.models | model[] |  | provider/model | workflow.toml | no | no | Models of the agent, first to last; the base role's list when unset |
-| workflow.agents.*.effort | enum |  | low\|medium\|high | workflow.toml | no | no | Reasoning effort of the agent; the base role's when unset |
+| workflow.agents.*.effort | enum |  | low\|medium\|high\|none | workflow.toml | no | no | Reasoning effort of the agent; the base role's when unset |
 | workflow.agents.*.prompt | string |  |  | workflow.toml | no | no | Markdown file with the agent's prompt, inside the project or the teff home; wins over the role file |
 | workflow.agents.*.skills | string[] |  |  | workflow.toml | yes (subset) | no | Skills whose bodies are preloaded into the agent |
 | workflow.agents.*.tools | string[] |  |  | workflow.toml | yes (subset) | no | Built-in tools the agent has; narrowing only beyond its base ceiling |
@@ -183,6 +183,7 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | workflow.kernel.idle_min_use | float | 0.3 | 0-1 | workflow.toml | no | no | Share of the window in use from which idle compaction runs |
 | workflow.kernel.parallel_reads | int | 8 | 1-64 | workflow.toml | no | no | Most read-only tool calls run at once |
 | workflow.kernel.evidence_blob_kib | int | 64 | 1-4096 | workflow.toml | no | no | KiB of the end of a command's output kept in an evidence row |
+| workflow.kernel.escalate | enum | "on" | on\|off | workflow.toml | no | no | Climb the escalation ladder when a milestone keeps failing: more effort, a consult, a model switch, a pause |
 | workflow.stage.id | string |  |  | workflow.toml | no | no | Name of the extra stage |
 | workflow.stage.after | enum |  | plan\|work\|check\|verify | workflow.toml | no | no | Built-in point the stage follows |
 | workflow.stage.run | string |  |  | workflow.toml | no | no | Command the stage runs |
