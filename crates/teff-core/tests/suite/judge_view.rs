@@ -69,8 +69,8 @@ fn stored_counts_group_by_use_and_tier_and_exclude_older_than_seven_days() {
     let db = Db::open(&temp.path().join("teff.db")).unwrap();
     seed(&db);
     assert_eq!(stored_tiers(&db, teff_store::now_ms() - 7 * 24 * 60 * 60 * 1000).unwrap(), [
-        StoredTier { use_no: 1, judge: "scripted".into(), questions: 1, unknown: 1 },
         StoredTier { use_no: 1, judge: "remote".into(), questions: 2, unknown: 1 },
+        StoredTier { use_no: 1, judge: "scripted".into(), questions: 1, unknown: 1 },
         StoredTier { use_no: 3, judge: "fallback".into(), questions: 1, unknown: 1 },
     ]);
 }

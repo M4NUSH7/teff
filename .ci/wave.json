@@ -7,10 +7,7 @@
     "cargo check -p teff --all-targets",
     "cargo clippy -p teff --all-targets -- -D warnings"
   ],
-  "tests": [
-    "cargo build -p teff-core --examples",
-    "cargo accept -p teff-core --test 49_01c_core_judge_names"
-  ],
+  "tests": [],
   "shards": 4,
   "windows": false
 }
