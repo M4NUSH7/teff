@@ -12,6 +12,8 @@ use crate::tool::WriteSet;
 pub struct Leases {
     held: Mutex<Vec<(AgentId, WriteSet)>>,
     freed: Notify,
+    /// True when one writer holds the lease, whether or not the sets overlap.
+    single: bool,
 }
 
 impl Leases {
@@ -19,10 +21,20 @@ impl Leases {
         Self::default()
     }
 
+    // [SOT:agents:lease] Leases where one writer holds at a time, whether or not the sets overlap.
+    pub fn single_writer() -> Self {
+        Leases { single: true, ..Self::default() }
+    }
+
     /// Takes the lease if no other agent's set overlaps; false: someone holds a part of it.
     pub fn try_acquire(&self, agent: &AgentId, ws: &WriteSet) -> bool {
         let mut held = self.lock();
-        if held.iter().any(|(who, set)| who != agent && overlaps(set, ws)) {
+        let blocked = if self.single {
+            !ws.entries.is_empty() && held.iter().any(|(who, _)| who != agent)
+        } else {
+            held.iter().any(|(who, set)| who != agent && overlaps(set, ws))
+        };
+        if blocked {
             return false;
         }
         held.retain(|(who, _)| who != agent);
