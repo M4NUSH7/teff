@@ -5,7 +5,7 @@ use crate::tokens;
 use super::{MapRender, Symbol};
 
 /// The best symbols of the scope (rank, then id; enough for the budget) and how many the scope holds.
-pub(crate) fn render(ordered: &[Symbol], total: usize, budget_tokens: usize) -> MapRender {
+pub(crate) fn render(ordered: &[Symbol], total: usize, budget_tokens: usize, _typed: bool) -> MapRender {
     if budget_tokens == 0 || ordered.is_empty() {
         return MapRender {
             text: String::new(),

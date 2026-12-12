@@ -71,6 +71,16 @@ pub fn folder_name(name: &str, id: &str) -> String {
     format!("{name}-{id}")
 }
 
+// [SOT:nav:typed-project-id] How a project id is shown: bare until the `proj:` prefix is added.
+pub fn shown(id: &str) -> String {
+    id.to_string()
+}
+
+/// `text` as given until the `proj:` prefix exists; then without a leading `proj:`.
+pub fn strip(text: &str) -> &str {
+    text
+}
+
 /// `std::fs::canonicalize` without the Windows verbatim prefix.
 pub fn canonical(path: &Path) -> Result<PathBuf> {
     let c = std::fs::canonicalize(path).map_err(io("canonicalize", path))?;
