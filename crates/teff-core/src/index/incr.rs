@@ -39,6 +39,8 @@ pub(crate) struct Run<'a> {
     pub blob_maps: &'a AtomicU64,
     /// The shared parse cache, when one is attached.
     pub cache: Option<&'a ParseCache>,
+    /// Whether the folder is a git repository.
+    pub is_git: bool,
 }
 
 /// What a reconcile looks at.
@@ -46,8 +48,10 @@ pub(crate) struct Run<'a> {
 pub(crate) enum Scope {
     /// Walk and stat the whole tree: finds edits made outside this session.
     Tree,
-    /// Only the paths marked dirty, as a turn end does.
+    /// Only the paths marked dirty, as a turn end does: they were edited here, so git is not asked.
     Marked,
+    /// The marked paths a touch or the idle fill asks for; one never read may take its hash from git.
+    Asked,
 }
 
 pub(crate) struct Outcome {
@@ -99,7 +103,7 @@ pub(crate) fn reconcile(run: &Run<'_>, scope: Scope) -> super::Result<Outcome> {
             let gone = stored.iter().filter(|s| !on_disk.contains(s.path.as_str())).map(|s| s.path.clone()).collect();
             (walked, stored, gone)
         }
-        Scope::Marked => {
+        Scope::Marked | Scope::Asked => {
             let stored = run.db.read(|c| sql::stored_files(c, true))?;
             let mut walked = Vec::new();
             let mut gone = Vec::new();
@@ -120,15 +124,25 @@ pub(crate) fn reconcile(run: &Run<'_>, scope: Scope) -> super::Result<Outcome> {
             Some(s) => s.dirty || s.mtime != Some(w.mtime) || s.size != Some(w.size) || racy(s.indexed_at, w.mtime),
         })
         .collect();
-    // Only a file with no row of the same time and size may take its hash from git.
+    // Only a file with no row, or a clean row of another time or size, may take its hash from git.
     let unfilled: Vec<&StatFile> = todo
         .iter()
         .copied()
-        .filter(|w| by_path.get(w.rel.as_str()).is_none_or(|s| s.mtime != Some(w.mtime) || s.size != Some(w.size)))
+        .filter(|w| {
+            by_path.get(w.rel.as_str()).is_none_or(|s| {
+                if s.dirty {
+                    scope == Scope::Asked && s.mtime.is_none()
+                } else {
+                    s.mtime != Some(w.mtime) || s.size != Some(w.size)
+                }
+            })
+        })
         .collect();
     let blobs = run.cache.filter(|_| !unfilled.is_empty()).map(|cache| {
-        run.blob_maps.fetch_add(1, Ordering::Relaxed);
-        Blobs::load(run.root, run.opts, cache, unfilled.iter().copied())
+        if run.is_git {
+            run.blob_maps.fetch_add(1, Ordering::Relaxed);
+        }
+        Blobs::load(run.root, run.opts, cache, run.is_git, unfilled.iter().copied())
     });
     let total = todo.len();
     let mut outcome = Outcome { removed: 0 };

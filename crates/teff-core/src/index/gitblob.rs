@@ -34,7 +34,10 @@ pub async fn tracked_clean(git: &Git, _root: &Path) -> Option<HashMap<String, St
 }
 
 /// [`tracked_clean`] for the sync build loops, on its own thread so it also works inside a tokio runtime.
-fn tracked_clean_blocking(root: &Path) -> Option<HashMap<String, String>> {
+fn tracked_clean_blocking(root: &Path, is_git: bool) -> Option<HashMap<String, String>> {
+    if !is_git {
+        return None;
+    }
     let project = ProjectRef { id: "00000000".into(), name: String::new(), root: root.to_path_buf(), is_git: true };
     std::thread::scope(|scope| {
         let call = scope.spawn(|| -> Option<HashMap<String, String>> {
@@ -72,9 +75,10 @@ impl<'a> Blobs<'a> {
         root: &'a Path,
         opts: &'a IndexOptions,
         cache: &'a ParseCache,
+        is_git: bool,
         files: impl Iterator<Item = &'f StatFile>,
     ) -> Self {
-        let mut clean = tracked_clean_blocking(root).unwrap_or_default();
+        let mut clean = tracked_clean_blocking(root, is_git).unwrap_or_default();
         let map = files.filter_map(|f| clean.remove_entry(&f.rel)).collect();
         Self { root, opts, cache, map }
     }

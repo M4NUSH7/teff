@@ -51,7 +51,7 @@ impl CodeIndex {
             return Ok(false);
         }
         self.mark(vec![rel.clone()])?;
-        self.update(incr::Scope::Marked)?;
+        self.update(incr::Scope::Asked)?;
         let after = self.file_row(&rel)?.and_then(|row| row.hash);
         Ok(after.is_some() && after != before.and_then(|row| row.hash))
     }
@@ -153,7 +153,7 @@ impl CodeIndex {
     /// Reads one step of the plan with the incremental build.
     pub(crate) fn fill_step(&self, rels: Vec<String>) -> Result<()> {
         self.mark(rels)?;
-        self.update(incr::Scope::Marked)?;
+        self.update(incr::Scope::Asked)?;
         self.fill_state(if self.stop_requested() { "partial" } else { "building" })
     }
 
@@ -164,6 +164,12 @@ impl CodeIndex {
             return Ok(());
         }
         self.disarm_fill()
+    }
+
+    /// Closes a fill that failed, so no result reports it as still running.
+    pub(crate) fn fill_failed(&self) -> Result<()> {
+        let stated = self.fill_state("partial");
+        self.disarm_fill().and(stated)
     }
 
     /// What the status line shows between two steps.

@@ -140,6 +140,7 @@ pub fn open(p: Prepared, o: SessionOptions) -> Result<(FrontEnd, SessionHandle),
     b.index = index.clone();
     if let Some(i) = &index {
         i.set_typed_ids(cfg.typed_ids);
+        i.set_is_git(is_git);
         match crate::index::parse_cache::ParseCache::open(&p.home.library().join("parse-cache.db")) {
             Ok(cache) => i.set_parse_cache(Arc::new(cache)),
             Err(e) => log_index_error(&db, format!("parse cache unavailable: {e}")),
@@ -482,6 +483,9 @@ fn fill_index(
         }
         if let Err(e) = fill(&index).await {
             log_index_error(&db, format!("code index fill failed: {e}"));
+            if let Err(e) = off_runtime(&index, CodeIndex::fill_failed).await {
+                log_index_error(&db, format!("code index fill state failed: {e}"));
+            }
         }
     })
 }

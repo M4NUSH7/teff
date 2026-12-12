@@ -21,7 +21,7 @@ pub mod touch;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
@@ -115,6 +115,10 @@ pub struct CodeIndex {
     gate: IndexGate,
     /// Git blob maps this handle's builds asked for.
     blob_maps: AtomicU64,
+    /// Whether the folder is a git repository; without one no git command runs.
+    is_git: AtomicBool,
+    /// Held for the whole of one update, so two never reconcile at the same time.
+    updating: Mutex<()>,
 }
 
 impl CodeIndex {
@@ -143,6 +147,8 @@ impl CodeIndex {
             parse_cache: OnceLock::new(),
             gate: IndexGate::default(),
             blob_maps: AtomicU64::new(0),
+            is_git: AtomicBool::new(true),
+            updating: Mutex::new(()),
         })
     }
 
@@ -199,6 +205,11 @@ impl CodeIndex {
 
     pub fn typed_ids(&self) -> bool {
         self.typed_ids.load(Ordering::Relaxed)
+    }
+
+    /// Says whether the folder is a git repository (the default); builds ask git only then.
+    pub fn set_is_git(&self, on: bool) {
+        self.is_git.store(on, Ordering::Relaxed);
     }
 
     /// Attaches the shared parse cache once; a second call is ignored.
@@ -283,6 +294,7 @@ impl CodeIndex {
     }
 
     fn update(&self, scope: incr::Scope) -> Result<IndexReport> {
+        let _updating = self.updating.lock().unwrap_or_else(PoisonError::into_inner);
         let t0 = Instant::now();
         if self.off.load(Ordering::Relaxed) {
             return Ok(IndexReport { files_seen: 0, files_indexed: 0, files_removed: 0, files_failed: 0, symbols: 0, edges: 0, ms: 0 });
@@ -298,6 +310,7 @@ impl CodeIndex {
             parses: &self.parses,
             blob_maps: &self.blob_maps,
             cache: self.parse_cache.get().map(|c| &**c),
+            is_git: self.is_git.load(Ordering::Relaxed),
         };
         let outcome = incr::reconcile(&run, scope)?;
         let (files_seen, files_failed, symbols, edges) = self.read(|c| {
@@ -552,7 +565,8 @@ impl CodeIndex {
     /// The dump of the full algorithm over the tree on disk; the incremental engine must match it.
     #[doc(hidden)]
     pub fn reference_dump(&self) -> Result<String> {
-        full::reference_dump(&self.root, &self.opts, self.parse_cache.get().map(|c| &**c))
+        let is_git = self.is_git.load(Ordering::Relaxed);
+        full::reference_dump(&self.root, &self.opts, self.parse_cache.get().map(|c| &**c), is_git)
     }
 }
 

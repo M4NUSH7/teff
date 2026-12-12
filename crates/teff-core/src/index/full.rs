@@ -259,9 +259,10 @@ pub(crate) fn reference_dump(
     root: &Path,
     opts: &IndexOptions,
     cache: Option<&ParseCache>,
+    is_git: bool,
 ) -> super::Result<String> {
     let walked = walk_stat(root, opts, &AtomicBool::new(false), &AtomicU64::new(0))?;
-    let blobs = cache.map(|c| Blobs::load(root, opts, c, walked.iter()));
+    let blobs = cache.map(|c| Blobs::load(root, opts, c, is_git, walked.iter()));
     let mut snap = Vec::new();
     for f in &walked {
         if let Some(hit) = blobs.as_ref().and_then(|b| b.cached(f)) {

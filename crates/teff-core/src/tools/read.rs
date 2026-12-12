@@ -9,7 +9,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
-use crate::index::{CodeIndex, Symbol, SymbolId, strip};
+use crate::index::{CodeIndex, Symbol, SymbolId, shown, strip};
 use crate::tool::{
     ActionError,
     Action, ActionKind, Compression, Method, Tool, ToolCx, ToolDef, ToolOutput, half_size_ok,
@@ -396,10 +396,11 @@ fn symbol_text(index: &CodeIndex, symbol: &str, rel: Option<&str>) -> Result<(St
             Ok((text, format!("{} lines {}-{}", s.file, s.start_line, s.end_line)))
         }
         Found::Many(list, total) => {
+            let typed = index.typed_ids();
             let mut text = String::new();
             for s in &list {
                 let signature = s.signature.split_whitespace().collect::<Vec<_>>().join(" ");
-                text.push_str(&format!("{}  {}  {}  {}\n", s.file, s.kind.as_str(), signature, s.id.0));
+                text.push_str(&format!("{}  {}  {}  {}\n", s.file, s.kind.as_str(), signature, shown(&s.id, typed)));
             }
             if total > list.len() {
                 text.push_str(&format!("{} more not shown\n", total - list.len()));
