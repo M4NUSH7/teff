@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 use clap::Subcommand;
 use teff_core::config::TeffHome;
-use teff_store::Library;
+use teff_store::{Library, project};
 
 #[derive(Subcommand)]
 pub enum ProjectsCommand {
@@ -77,7 +77,7 @@ fn run_list(library: &Library) -> ExitCode {
     }
 
     println!(
-        "{:<20} {:<10} {:<24} {:<8} PATH",
+        "{:<20} {:<13} {:<24} {:<8} PATH",
         "NAME", "ID", "LAST OPENED", "EXISTS"
     );
 
@@ -85,9 +85,9 @@ fn run_list(library: &Library) -> ExitCode {
         let exists_str = if p.path.exists() { "yes" } else { "no" };
         let dt = format_timestamp(p.last_opened);
         println!(
-            "{:<20} {:<10} {:<24} {:<8} {}",
+            "{:<20} {:<13} {:<24} {:<8} {}",
             p.name,
-            p.id,
+            project::shown(&p.id),
             dt,
             exists_str,
             p.path.display()
@@ -104,7 +104,7 @@ fn run_relink(library: &Library, name_or_id: &str, new_path: &Path) -> ExitCode 
                 "relinked project '{}' to {} (id: {})",
                 new_row.name,
                 new_row.path.display(),
-                new_row.id
+                project::shown(&new_row.id)
             );
             ExitCode::SUCCESS
         }
@@ -129,7 +129,7 @@ fn run_rm(library: &Library, name_or_id: &str) -> ExitCode {
     };
 
     let folder = library.folder(&row);
-    print!("delete project '{}' ({})? [y/N] ", row.name, row.id);
+    print!("delete project '{}' ({})? [y/N] ", row.name, project::shown(&row.id));
     let _ = std::io::stdout().flush();
     let mut line = String::new();
     if std::io::stdin().read_line(&mut line).is_err()
@@ -265,7 +265,7 @@ fn run_export(library: &Library, name_or_id: &str, out: Option<&Path>) -> ExitCo
     println!(
         "exported project '{}' ({}) to {}",
         row.name,
-        row.id,
+        project::shown(&row.id),
         target_dir.display()
     );
     ExitCode::SUCCESS
