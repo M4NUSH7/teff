@@ -18,7 +18,7 @@ paths: [".teff/workflows/**", ".teff/agents/**"]
 ## Workflow file
 
 - `extends = "<name>"` names the base. A value set here replaces the base's value.
-- One table per workflow key group, written without the `workflow.` prefix: `[review]` with `when` sets `workflow.review.when`.
+- One table per workflow key group, written without the `workflow` prefix: `[review]` with `when` sets `workflow.review.when`.
 - `[config]` holds `config.toml` keys.
 - `[[hooks]]` holds hook entries. Use it or hooks under `[config]`, not both.
 - `preset` is not a key of a workflow file; use `extends`.
