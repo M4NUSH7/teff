@@ -117,10 +117,36 @@ const DEFAULT_LIMIT: usize = 10;
 /// Most words one query carries.
 const MAX_WORDS: usize = 32;
 
+/// How the words of a query combine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MatchMode {
+    /// Any word.
+    #[default]
+    Or,
+    /// All words first, any word when no row holds all.
+    AndThenOr,
+}
+
+/// How `query_with` matches: the word mode, stemming and the score floor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MatchOpts {
+    pub mode: MatchMode,
+    pub stem: bool,
+    pub floor: bool,
+}
+
+impl MatchOpts {
+    /// The options of the harness recall path.
+    pub fn recall() -> Self {
+        Self { mode: MatchMode::AndThenOr, stem: true, floor: true }
+    }
+}
+
 // [SOT:mem:recall] S1: the recall index; `query` ranks with bm25 over `recall_fts` using `memory.recall.weights`.
 pub struct RecallIndex {
     db: Arc<Db>,
     weights: RecallWeights,
+    floor: f64,
 }
 
 /// A non-negative finite weight, else the default.
@@ -131,6 +157,16 @@ fn weight(w: f64, default: f64) -> f64 {
 /// The FTS5 MATCH text: each word quoted, joined with OR; `None` without a word.
 /// With `content_only` a column filter leaves out `keys_meta`.
 fn match_text(words: &[String], content_only: bool) -> Option<String> {
+    quoted_match_text(words, content_only, " OR ")
+}
+
+/// The FTS5 MATCH text of every quoted word space-separated (implicit AND).
+fn and_match_text(words: &[String], content_only: bool) -> Option<String> {
+    quoted_match_text(words, content_only, " ")
+}
+
+/// The FTS5 MATCH text: the quoted words joined with `joiner`, under a content column filter when `content_only`.
+fn quoted_match_text(words: &[String], content_only: bool, joiner: &str) -> Option<String> {
     let quoted: Vec<String> = words
         .iter()
         .map(|w| w.trim())
@@ -138,7 +174,7 @@ fn match_text(words: &[String], content_only: bool) -> Option<String> {
         .take(MAX_WORDS)
         .map(|w| format!("\"{}\"", w.replace('"', "\"\"")))
         .collect();
-    let text = quoted.join(" OR ");
+    let text = quoted.join(joiner);
     (!quoted.is_empty()).then(|| {
         if content_only {
             format!("{{line body keys_path keys_symbol keys_tag}} : ({text})")
@@ -240,12 +276,75 @@ fn to_hits(found: Vec<HitRow>, as_of: Option<i64>) -> Vec<Hit> {
 
 impl RecallIndex {
     pub fn new(db: Arc<Db>, weights: RecallWeights) -> Self {
-        Self { db, weights }
+        Self { db, weights, floor: 0.0 }
     }
 
     /// The same index with other bm25 weights.
     pub fn reweighted(&self, weights: RecallWeights) -> Self {
-        Self { db: self.db.clone(), weights }
+        Self { db: self.db.clone(), weights, floor: self.floor }
+    }
+
+    /// The same index with a score floor: with `MatchOpts::floor` a hit needs `-bm25 >= floor`.
+    pub fn with_floor(mut self, floor: f64) -> Self {
+        self.floor = floor;
+        self
+    }
+
+    // [SOT:mem:query] S1: the word query with its mode, stemming and score floor.
+    /// Ranked hits matched as `opts` say; `query` is the default options.
+    pub fn query_with(&self, q: &Query, opts: &MatchOpts) -> Result<Vec<Hit>> {
+        self.db.flush()?;
+        let (conds, filter_args) = conditions(&q.filters);
+        let as_of = q.filters.as_of;
+        let limit = if q.limit == 0 { DEFAULT_LIMIT } else { q.limit };
+        let any = match_text(&q.words, q.content_only);
+        if any.is_none() && conds.is_empty() {
+            return Ok(Vec::new());
+        }
+        if opts.stem {
+            self.ensure_stem()?;
+        }
+        let table = if opts.stem { "recall_stem" } else { "recall_fts" };
+        // a query with no word ignores the floor
+        let floor = (opts.floor && any.is_some()).then_some(self.floor);
+        let filter: String = conds.iter().map(|c| format!(" AND {c}")).collect();
+        let mut hits = Vec::new();
+        if let Some(any) = &any {
+            if opts.mode == MatchMode::AndThenOr
+                && let Some(all) = and_match_text(&q.words, q.content_only)
+            {
+                hits = to_hits(self.scored(table, &all, &conds, &filter_args, limit, floor)?, as_of);
+            }
+            if hits.is_empty() {
+                hits = to_hits(self.scored(table, any, &conds, &filter_args, limit, floor)?, as_of);
+            }
+        } else {
+            let mut args: Vec<Value> = filter_args.clone();
+            args.push(Value::Integer(limit as i64));
+            let sql = format!(
+                "SELECT r.id, r.kind, r.at, r.keys_tag, r.verify, r.line, r.valid_to
+                 FROM recall_rows r WHERE 1 = 1{filter} ORDER BY r.at DESC, r.id LIMIT ?"
+            );
+            hits = to_hits(self.fetch(&sql, &args)?, as_of);
+        }
+        // the trigram fallback runs only when the main query leaves fewer than 3 hits; its hits go after
+        if !opts.stem && hits.len() < 3 && hits.len() < limit && let Some(tri) = tri_match_text(&q.words) {
+            let mut args: Vec<Value> = vec![Value::Text(tri)];
+            args.extend(filter_args);
+            args.push(Value::Integer(limit as i64));
+            let sql = format!(
+                "SELECT r.id, r.kind, r.at, r.keys_tag, r.verify, r.line, r.valid_to
+                 FROM recall_tri t JOIN recall_rows r ON r.rowid = t.rowid AND r.id = t.id
+                 WHERE recall_tri MATCH ?{filter} ORDER BY bm25(recall_tri), r.at DESC, r.id LIMIT ?"
+            );
+            self.ensure_tri()?;
+            for hit in to_hits(self.fetch(&sql, &args)?, as_of) {
+                if hits.len() < limit && !hits.iter().any(|h| h.id == hit.id) {
+                    hits.push(hit);
+                }
+            }
+        }
+        Ok(hits)
     }
 
     pub fn upsert(&self, r: &RecallRow) -> Result<()> {
@@ -264,60 +363,58 @@ impl RecallIndex {
     /// Ranked hits (bm25 over the weighted columns, newest first on ties); with no word, the newest rows.
     /// Fewer than 3 hits add trigram hits after them (partial paths, plurals).
     pub fn query(&self, q: &Query) -> Result<Vec<Hit>> {
-        self.db.flush()?;
-        let text = match_text(&q.words, q.content_only);
-        let (conds, filter_args) = conditions(&q.filters);
-        if text.is_none() && conds.is_empty() {
-            return Ok(Vec::new());
-        }
-        let limit = if q.limit == 0 { DEFAULT_LIMIT } else { q.limit };
-        let mut args: Vec<Value> = text.iter().map(|t| Value::Text(t.clone())).collect();
-        args.extend(filter_args);
+        self.query_with(q, &MatchOpts::default())
+    }
+
+    /// Rows matched by `text` in `table`, ranked by the query's own weights; under `floor`, weak hits are dropped.
+    fn scored(
+        &self,
+        table: &str,
+        text: &str,
+        conds: &[&'static str],
+        filter_args: &[Value],
+        limit: usize,
+        floor: Option<f64>,
+    ) -> Result<Vec<HitRow>> {
+        let bm25 = self.bm25(table);
+        let filter: String = conds.iter().map(|c| format!(" AND {c}")).collect();
+        let mut args: Vec<Value> = vec![Value::Text(text.to_string())];
+        args.extend(filter_args.iter().cloned());
         args.push(Value::Integer(limit as i64));
+        let sql = format!(
+            "SELECT r.id, r.kind, r.at, r.keys_tag, r.verify, r.line, r.valid_to, {bm25}
+             FROM {table} f JOIN recall_rows r ON r.rowid = f.rowid
+             WHERE {table} MATCH ?{filter} ORDER BY {bm25}, r.at DESC, r.id LIMIT ?"
+        );
+        let found = self.db.read(|c| {
+            let mut stmt = c.prepare(&sql)?;
+            let rows = stmt.query_map(params_from_iter(args.iter()), |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get::<_, f64>(7)?))
+            })?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })?;
+        Ok(found
+            .into_iter()
+            .filter(|row| match floor {
+                Some(floor) => -row.7 >= floor,
+                None => true,
+            })
+            .map(|(id, kind, at, tags, verify, line, valid_to, _)| (id, kind, at, tags, verify, line, valid_to))
+            .collect())
+    }
+
+    /// The bm25 rank of `table`, built from the weights of this index.
+    fn bm25(&self, table: &str) -> String {
         let (w, d) = (&self.weights, RecallWeights::default());
-        let bm25 = format!(
-            "bm25(recall_fts, {:?}, {:?}, {:?}, {:?}, {:?}, {:?})",
+        format!(
+            "bm25({table}, {:?}, {:?}, {:?}, {:?}, {:?}, {:?})",
             weight(w.line, d.line),
             weight(w.body, d.body),
             weight(w.keys_path, d.keys_path),
             weight(w.keys_symbol, d.keys_symbol),
             weight(w.keys_tag, d.keys_tag),
             weight(w.keys_meta, d.keys_meta)
-        );
-        let filter: String = conds.iter().map(|c| format!(" AND {c}")).collect();
-        let sql = if text.is_some() {
-            format!(
-                "SELECT r.id, r.kind, r.at, r.keys_tag, r.verify, r.line, r.valid_to
-                 FROM recall_fts f JOIN recall_rows r ON r.rowid = f.rowid
-                 WHERE recall_fts MATCH ?{filter} ORDER BY {bm25}, r.at DESC, r.id LIMIT ?"
-            )
-        } else {
-            format!(
-                "SELECT r.id, r.kind, r.at, r.keys_tag, r.verify, r.line, r.valid_to
-                 FROM recall_rows r WHERE 1 = 1{filter} ORDER BY r.at DESC, r.id LIMIT ?"
-            )
-        };
-        let as_of = q.filters.as_of;
-        let found = self.fetch(&sql, &args)?;
-        let mut hits = to_hits(found, as_of);
-        // the trigram fallback runs only when the main query leaves fewer than 3 hits; its hits go after
-        if hits.len() < 3 && hits.len() < limit && let Some(tri) = tri_match_text(&q.words) {
-            let mut args: Vec<Value> = vec![Value::Text(tri)];
-            args.extend(conditions(&q.filters).1);
-            args.push(Value::Integer(limit as i64));
-            let sql = format!(
-                "SELECT r.id, r.kind, r.at, r.keys_tag, r.verify, r.line, r.valid_to
-                 FROM recall_tri t JOIN recall_rows r ON r.rowid = t.rowid AND r.id = t.id
-                 WHERE recall_tri MATCH ?{filter} ORDER BY bm25(recall_tri), r.at DESC, r.id LIMIT ?"
-            );
-            self.ensure_tri()?;
-            for hit in to_hits(self.fetch(&sql, &args)?, as_of) {
-                if hits.len() < limit && !hits.iter().any(|h| h.id == hit.id) {
-                    hits.push(hit);
-                }
-            }
-        }
-        Ok(hits)
+        )
     }
 
     fn fetch(&self, sql: &str, args: &[Value]) -> Result<Vec<HitRow>> {
@@ -339,6 +436,22 @@ impl RecallIndex {
             self.db.write(|tx| {
                 if rows::ensure_tri(tx)? {
                     rows::tri_fill(tx)?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Creates and fills the stemmed table on first use.
+    fn ensure_stem(&self) -> Result<()> {
+        let ready = self.db.read(|c| {
+            Ok(c.query_row(&format!("SELECT count(*) = 4 FROM sqlite_master WHERE name IN {}", rows::STEM_OBJECTS), [], |r| r.get::<_, bool>(0))?)
+        })?;
+        if !ready {
+            self.db.write(|tx| {
+                if rows::ensure_stem(tx)? {
+                    rows::stem_fill(tx)?;
                 }
                 Ok(())
             })?;
@@ -394,6 +507,10 @@ impl RecallIndex {
                 }
             }
             let created = rows::ensure_tri(tx)?;
+            // a table just created is filled before the refresh writes reach its triggers
+            if rows::ensure_stem(tx)? {
+                rows::stem_fill(tx)?;
+            }
             let mut count = 0;
             for s in &rows::SOURCES {
                 let from: i64 = tx
@@ -415,6 +532,12 @@ impl RecallIndex {
                 rows::tri_fill(tx)?;
             } else if rows::tri_drifted(tx)? {
                 rows::tri_repair(tx)?;
+            }
+            // the stemmed table is rebuilt on a full reindex, else repaired on a drifted count
+            if full {
+                rows::stem_fill(tx)?;
+            } else if rows::stem_drifted(tx)? {
+                rows::stem_repair(tx)?;
             }
             Ok(ReindexReport { rows: count, full })
         })?)

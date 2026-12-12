@@ -112,6 +112,22 @@ END;";
 /// The sqlite_master names `TRI_SQL` creates.
 pub(super) const TRI_OBJECTS: &str = "('recall_tri', 'recall_tri_ai', 'recall_tri_au', 'recall_tri_ad')";
 
+/// S1: the stemmed table over the six weighted columns and the triggers that keep it in step with every write to `recall_rows`
+const STEM_SQL: &str = "CREATE VIRTUAL TABLE IF NOT EXISTS recall_stem USING fts5(line, body, keys_path, keys_symbol, keys_tag, keys_meta, content='recall_rows', content_rowid='rowid', tokenize='porter unicode61');
+CREATE TRIGGER IF NOT EXISTS recall_stem_ai AFTER INSERT ON recall_rows BEGIN
+  INSERT INTO recall_stem (rowid, line, body, keys_path, keys_symbol, keys_tag, keys_meta) VALUES (NEW.rowid, NEW.line, NEW.body, NEW.keys_path, NEW.keys_symbol, NEW.keys_tag, NEW.keys_meta);
+END;
+CREATE TRIGGER IF NOT EXISTS recall_stem_au AFTER UPDATE ON recall_rows BEGIN
+  INSERT INTO recall_stem (recall_stem, rowid, line, body, keys_path, keys_symbol, keys_tag, keys_meta) VALUES ('delete', OLD.rowid, OLD.line, OLD.body, OLD.keys_path, OLD.keys_symbol, OLD.keys_tag, OLD.keys_meta);
+  INSERT INTO recall_stem (rowid, line, body, keys_path, keys_symbol, keys_tag, keys_meta) VALUES (NEW.rowid, NEW.line, NEW.body, NEW.keys_path, NEW.keys_symbol, NEW.keys_tag, NEW.keys_meta);
+END;
+CREATE TRIGGER IF NOT EXISTS recall_stem_ad AFTER DELETE ON recall_rows BEGIN
+  INSERT INTO recall_stem (recall_stem, rowid, line, body, keys_path, keys_symbol, keys_tag, keys_meta) VALUES ('delete', OLD.rowid, OLD.line, OLD.body, OLD.keys_path, OLD.keys_symbol, OLD.keys_tag, OLD.keys_meta);
+END;";
+
+/// The sqlite_master names `STEM_SQL` creates.
+pub(super) const STEM_OBJECTS: &str = "('recall_stem', 'recall_stem_ai', 'recall_stem_au', 'recall_stem_ad')";
+
 const COLUMNS: &str = "id, kind, at, valid_from, valid_to, trust, verify, source_ref, line, body, keys_path, keys_symbol, keys_tag, keys_meta";
 const UPDATE_SET: &str = "kind = excluded.kind, at = excluded.at, valid_from = excluded.valid_from, valid_to = excluded.valid_to, trust = excluded.trust, verify = excluded.verify, source_ref = excluded.source_ref, line = excluded.line, body = excluded.body, keys_path = excluded.keys_path, keys_symbol = excluded.keys_symbol, keys_tag = excluded.keys_tag, keys_meta = excluded.keys_meta";
 
@@ -166,6 +182,15 @@ pub(super) fn ensure_tri(c: &Connection) -> rusqlite::Result<bool> {
     Ok(have < 4)
 }
 
+/// Creates the stemmed table and its triggers when absent; true when either was missing (the table needs a rebuild).
+pub(super) fn ensure_stem(c: &Connection) -> rusqlite::Result<bool> {
+    let have: i64 = c.query_row(&format!("SELECT count(*) FROM sqlite_master WHERE name IN {STEM_OBJECTS}"), [], |r| r.get(0))?;
+    if have < 4 {
+        c.execute_batch(STEM_SQL)?;
+    }
+    Ok(have < 4)
+}
+
 /// Refills the trigram table from every recall row.
 pub(super) fn tri_fill(c: &Connection) -> rusqlite::Result<()> {
     c.execute("DELETE FROM recall_tri", [])?;
@@ -178,6 +203,24 @@ pub(super) fn tri_drifted(c: &Connection) -> rusqlite::Result<bool> {
     let tri: i64 = c.query_row("SELECT count(*) FROM recall_tri", [], |r| r.get(0))?;
     let rows: i64 = c.query_row("SELECT count(*) FROM recall_rows", [], |r| r.get(0))?;
     Ok(tri != rows)
+}
+
+/// Rebuilds the stemmed table from every recall row.
+pub(super) fn stem_fill(c: &Connection) -> rusqlite::Result<()> {
+    c.execute("INSERT INTO recall_stem(recall_stem) VALUES ('rebuild')", [])?;
+    Ok(())
+}
+
+/// True when the stemmed table indexes a different number of documents than there are recall rows.
+pub(super) fn stem_drifted(c: &Connection) -> rusqlite::Result<bool> {
+    let stem: i64 = c.query_row("SELECT count(*) FROM recall_stem_docsize", [], |r| r.get(0))?;
+    let rows: i64 = c.query_row("SELECT count(*) FROM recall_rows", [], |r| r.get(0))?;
+    Ok(stem != rows)
+}
+
+/// Rebuilds the stemmed table from every recall row (a count that drifted).
+pub(super) fn stem_repair(c: &Connection) -> rusqlite::Result<()> {
+    stem_fill(c)
 }
 
 /// Upserts the rows of `s` after rowid `after`; returns the recall rowids it wrote.
@@ -199,4 +242,46 @@ pub(super) fn tri_repair(c: &Connection) -> rusqlite::Result<()> {
 /// The highest rowid of the source table, 0 when it is empty.
 pub(super) fn top(c: &Connection, s: &Source) -> rusqlite::Result<i64> {
     c.query_row(&format!("SELECT coalesce(max(rowid), 0) FROM {}", s.table), [], |r| r.get(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::Keys;
+    use crate::memory::store::{Trust, VerifyState};
+
+    fn row(id: &str) -> RecallRow {
+        RecallRow {
+            id: id.into(),
+            kind: RecallKind::Memory,
+            at: 1,
+            line: format!("line of {id}"),
+            body: String::new(),
+            keys: Keys::default(),
+            trust: Trust::Harness,
+            verify: VerifyState::Verified,
+            source_ref: id.into(),
+            valid_from: Some(1),
+            valid_to: None,
+        }
+    }
+
+    #[test]
+    fn stem_drift_is_seen_and_repaired() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE recall_rows (id TEXT PRIMARY KEY, kind TEXT NOT NULL, at INTEGER NOT NULL, valid_from INTEGER, valid_to INTEGER, trust TEXT NOT NULL, verify TEXT NOT NULL, source_ref TEXT NOT NULL, line TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', keys_path TEXT NOT NULL DEFAULT '', keys_symbol TEXT NOT NULL DEFAULT '', keys_tag TEXT NOT NULL DEFAULT '', keys_meta TEXT NOT NULL DEFAULT '');",
+        )
+        .unwrap();
+        assert!(ensure_stem(&c).unwrap());
+        upsert_in(&c, &row("mem:a")).unwrap();
+        stem_fill(&c).unwrap();
+        assert!(!stem_drifted(&c).unwrap());
+        c.execute_batch("DROP TRIGGER recall_stem_ai").unwrap();
+        upsert_in(&c, &row("mem:b")).unwrap();
+        c.execute_batch(STEM_SQL).unwrap();
+        assert!(stem_drifted(&c).unwrap());
+        stem_repair(&c).unwrap();
+        assert!(!stem_drifted(&c).unwrap());
+    }
 }

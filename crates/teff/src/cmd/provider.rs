@@ -2,6 +2,7 @@
 //! per configured provider.
 //!
 //! Keys live in the environment or the OS keychain; when the keychain refuses, the key goes to a file with mode 0600 and the command says so.
+//! That file is the credentials file that `OsVault` writes.
 
 use std::future::Future;
 use std::io::{BufRead, IsTerminal, Write};
