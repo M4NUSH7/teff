@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
-use loop_common::{Env, FnHook, finish, run_turn, started};
+use loop_common::{Env, FnHook, finish, next_event, run_turn};
 use serde_json::{Value, json};
 use teff_core::engine::{EngineError, Pipeline, Turn};
 use teff_core::hooks::{HookDecision, HookEvent, HookKind, HookReply};
@@ -65,7 +65,14 @@ where
         b.pipeline(pipeline);
     });
     let (mut front, handle) = (opened.front, opened.handle);
-    started(&mut front).await;
+    // With the code index off its status note can come before SessionStarted.
+    loop {
+        match next_event(&mut front).await {
+            Event::SessionStarted { .. } => break,
+            Event::StatusNote { .. } => {}
+            other => panic!("expected SessionStarted, got {other:?}"),
+        }
+    }
     let events = run_turn(&mut front, "go").await;
     finish(front, handle).await;
     let done = out.lock().unwrap().take().expect("the body ran");
