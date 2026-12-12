@@ -39,7 +39,11 @@ pub fn quote_lines(body: &str, question: &str, max: usize) -> Vec<String> {
 
 /// One item: the lines between the sieve's delimiters and the single yes-or-no question.
 fn item(lines: &[String], asked: &str) -> (Card, Vec<Question>) {
-    let body = lines.join("\n").replace("<<<", "<<").replace(">>>", ">>");
+    let mut body = lines.join("\n");
+    // Repeats until none is left: one pass turns `>>>>` into `>>>`.
+    while body.contains("<<<") || body.contains(">>>") {
+        body = body.replace("<<<", "<<").replace(">>>", ">>");
+    }
     let card = Card { text: format!("card: <<<CARD\n{body}\nCARD>>>") };
     let question = Question { kind: Kind::Noul, text: asked.to_string(), options: Vec::new() };
     (card, vec![question])

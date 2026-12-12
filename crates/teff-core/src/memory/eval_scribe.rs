@@ -1,8 +1,9 @@
 //! Scribe write quality: capture, support and tag accuracy over generated sessions (47-19).
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use futures_util::future::BoxFuture;
 use futures_util::stream;
@@ -316,10 +317,14 @@ impl Drop for Scratch {
     }
 }
 
-/// The rows the scribe stores for `case` in a fresh store under `root`; an unusable reply stores none.
-async fn replay(root: &Path, case: &ScribeCase, tags: &[String]) -> Result<Vec<Memory>, String> {
+/// Scratch folders made by this process.
+static SCRATCH_COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// The rows the scribe stores for `case` in a fresh store in the system temp folder; an unusable reply stores none.
+async fn replay(case: &ScribeCase, tags: &[String]) -> Result<Vec<Memory>, String> {
+    let name = format!("teff-scribe-eval-{}-{}", std::process::id(), SCRATCH_COUNT.fetch_add(1, Ordering::Relaxed));
     // Declared before the store so the database closes before its folder is removed.
-    let scratch = Scratch(root.join(format!("scribe-eval-{}", teff_store::new_id())));
+    let scratch = Scratch(std::env::temp_dir().join(name));
     let db = Arc::new(Db::open(&scratch.0.join("teff.db")).map_err(|e| e.to_string())?);
     let store = MemoryStore::new(db).with_root(scratch.0.clone());
     let models = ReplayModels(Arc::new(Replay(case.reply.clone())));
@@ -387,7 +392,7 @@ fn measure(report: &mut ScribeEvalReport, n: usize, case: &ScribeCase, rows: &[M
     }
 }
 
-// [SOT:mem:eval-scribe] Each case is replayed through the scribe into a scratch store under `ctx.root`, removed after.
+// [SOT:mem:eval-scribe] Each case is replayed through the scribe into a scratch store in the system temp folder, removed after.
 pub fn run(ctx: &EvalCtx) -> Result<ScribeEvalReport, String> {
     let mut cases = generate_cases(ctx.seed, CASES);
     if let Some(path) = &ctx.set {
@@ -405,15 +410,14 @@ pub fn run(ctx: &EvalCtx) -> Result<ScribeEvalReport, String> {
 }
 
 /// The measures of the given cases; `run` is this over 50 generated cases of the seed in `ctx`.
-pub fn score(ctx: &EvalCtx, cases: &[ScribeCase]) -> Result<ScribeEvalReport, String> {
+pub fn score(_ctx: &EvalCtx, cases: &[ScribeCase]) -> Result<ScribeEvalReport, String> {
     let vocab = Vocabulary::parse(VOCAB).map_err(|e| e.to_string())?;
-    let root = ctx.root.as_path();
     let measured = || -> Result<ScribeEvalReport, String> {
         let runtime = tokio::runtime::Builder::new_current_thread().build().map_err(|e| e.to_string())?;
         let mut report = ScribeEvalReport::default();
         for (i, case) in cases.iter().enumerate() {
             let tags = tags_by_path(&vocab, &case.span.paths);
-            let rows = runtime.block_on(replay(root, case, &tags))?;
+            let rows = runtime.block_on(replay(case, &tags))?;
             measure(&mut report, i + 1, case, &rows);
         }
         Ok(report)
