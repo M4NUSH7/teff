@@ -1,6 +1,6 @@
 //! The outline read shaper: a large indexed file's first whole read becomes its symbols.
 
-use crate::index::{CodeIndex, Symbol};
+use crate::index::{CodeIndex, Symbol, shown};
 use crate::tool::ToolCx;
 use crate::tools::ReadShaper;
 
@@ -28,11 +28,15 @@ pub fn shape_file(index: &CodeIndex, rel: &str, content: &str) -> Option<String>
     if symbols.is_empty() {
         return None;
     }
-    Some(outline(rel, lines, &symbols))
+    Some(outline_typed(rel, lines, &symbols, index.typed_ids()))
 }
 
 /// The outline text: a header, then one line per symbol in line order.
 pub fn outline(path: &str, lines: usize, symbols: &[Symbol]) -> String {
+    outline_typed(path, lines, symbols, false)
+}
+
+fn outline_typed(path: &str, lines: usize, symbols: &[Symbol], typed: bool) -> String {
     let mut ordered: Vec<&Symbol> = symbols.iter().collect();
     ordered.sort_by(|a, b| (a.start_line, &a.id.0).cmp(&(b.start_line, &b.id.0)));
     let mut out = format!(
@@ -42,7 +46,7 @@ pub fn outline(path: &str, lines: usize, symbols: &[Symbol]) -> String {
         out.push('\n');
         out.push_str(&format!(
             "{}  {}  {}  {}-{}",
-            s.id.0,
+            shown(&s.id, typed),
             if s.exported { '*' } else { ' ' },
             one_line(&s.signature),
             s.start_line,

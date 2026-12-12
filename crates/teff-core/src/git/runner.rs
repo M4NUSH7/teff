@@ -165,6 +165,8 @@ pub fn allowed(args: &[&str]) -> bool {
         // [SOT:gate:basediff] read-only shapes the review gate's diff check runs
         ["diff", "--name-only", sha] => (7..=64).contains(&sha.len()) && sha.bytes().all(|b| b.is_ascii_hexdigit()),
         ["ls-files", "--others", "--exclude-standard"] => true,
+        // the two read-only shapes the index content-hash lookup runs
+        ["ls-files", "-s", "-z"] | ["ls-files", "-m", "-z"] => true,
         // [SOT:git:diff-since] the kernel's diff and name-status against a base commit or branch
         ["diff", "--no-color", "--no-ext-diff", "--unified=3", base] | ["diff", "--name-status", "-z", base] => commit_id(base) || branch_name(base),
         _ => false,
@@ -484,6 +486,16 @@ impl Git {
             }
         }
         Ok(changed)
+    }
+
+    /// The index entries as `<mode> <blob> <stage>\t<path>` records, NUL-separated (`ls-files -s -z`).
+    pub async fn ls_files_staged(&self) -> Result<String, GitError> {
+        self.run(&["ls-files", "-s", "-z"]).await
+    }
+
+    /// The tracked paths whose working copy differs from the index, NUL-separated (`ls-files -m -z`).
+    pub async fn ls_files_modified(&self) -> Result<String, GitError> {
+        self.run(&["ls-files", "-m", "-z"]).await
     }
 
     /// A worktree of `sha` at `path` on a detached HEAD; remove it with `worktree remove --force`.
