@@ -14,6 +14,7 @@ use crate::commands::{
 };
 use crate::config::Gate;
 use crate::engine::CommandCx;
+use crate::judge_transport::Source;
 use crate::protocol::{Menu, MenuAct};
 use futures_util::future::BoxFuture;
 use teff_gate::{CheckOutcome, Conflict, Missing};
@@ -50,22 +51,45 @@ impl Command for GateCommand {
             let arg = args.trim();
             let (word, rest) = arg.split_once(char::is_whitespace).unwrap_or((arg, ""));
             let (status, consent, redactions, patterns) = judge::snapshot(cx);
+            let (report, serving) = judge::lanes(cx);
+            let (google_ok, jev_ok) = source_consent(cx);
+            let source_ok = move |source: Source| match source {
+                Source::Google => google_ok,
+                Source::Jev => jev_ok,
+            };
+            let router = cx.get::<crate::judge_source::SourceState>().and_then(|state| state.router());
+            let retries = [Source::Google, Source::Jev].map(|source| router.as_ref().and_then(|r| r.retry_in_s(source)));
+            let retry = move |source: Source| match source {
+                Source::Google => retries[0],
+                Source::Jev => retries[1],
+            };
             let judge = &cx.settings().config.judge;
             let (band, _) = crate::judge_remote::unsure_band(judge.unsure_low, judge.unsure_high);
             let shown = match word {
                 "" | "stats" => {
                     let menu_wanted = word.is_empty();
-                    blocking(move || overview(&db, &gate))
-                        .await
-                        .map(|(mut lines, rows)| {
-                            lines.insert(1, judge::overview_line(&status, consent));
-                            (lines, if menu_wanted { rows } else { Vec::new() })
-                        })
+                    blocking(move || {
+                        let (mut lines, rows) = overview(&db, &gate)?;
+                        let mut source_rows = judge::source_rows(&report, serving, &source_ok, &day_shares(&db));
+                        judge::set_retry(&mut source_rows, &retry);
+                        lines.insert(1, judge::overview_line(&status, consent));
+                        if let Some(line) = judge::decisions_line(&source_rows) {
+                            lines.insert(2, line);
+                        }
+                        Ok((lines, if menu_wanted { rows } else { Vec::new() }))
+                    })
+                    .await
                 }
                 "judge" => blocking(move || {
                     let stored = judge::stored_tiers(&db, teff_store::now_ms() - 7 * 24 * 60 * 60 * 1000)?;
                     let mut lines = judge::section_with_patterns(&status, &teff_gate::ask::judge_tier_counts(), &stored, redactions, consent, patterns);
                     lines.insert(2, judge::cascade_line(&teff_gate::ask::judge_cascade_counts()));
+                    let mut source_rows = judge::source_rows(&report, serving, &source_ok, &day_shares(&db));
+                    judge::set_retry(&mut source_rows, &retry);
+                    let decisions = judge::decisions_line(&source_rows);
+                    if let Some(text) = decisions.as_deref().and_then(|line| line.strip_prefix("decisions   ")) {
+                        lines.insert(2, format!("sources  {text}"));
+                    }
                     Ok(lines)
                 }).await.map(|lines| (lines, Vec::new())),
                 "calibration" => match parse_use(rest.trim()) {
@@ -115,6 +139,26 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|e| format!("the lookup failed: {e}"))?
+}
+
+/// Consent per source: the live gate when the session has one, else the settings.
+fn source_consent(cx: &CommandCx<'_>) -> (bool, bool) {
+    use crate::judge_privacy::ConsentGate;
+    let Some(gate) = cx.get::<ConsentGate>() else {
+        let judge = &cx.settings().config.judge;
+        return (
+            judge.consent_for(Source::Google),
+            judge.consent_for(Source::Jev),
+        );
+    };
+    let check = gate.checker();
+    (check(Source::Google), check(Source::Jev))
+}
+
+/// The rate-limited share of one source over the last day; an error counts as none.
+fn day_shares(db: &Db) -> impl Fn(Source) -> (u64, u64) + '_ {
+    let since = teff_store::now_ms() - 24 * 60 * 60 * 1000;
+    move |source| crate::gate::store::rate_limited_share(db, source, since).unwrap_or((0, 0))
 }
 
 fn parse_use(text: &str) -> Result<Option<i64>, String> {

@@ -30,6 +30,14 @@ pub struct LayaUseCount {
     pub skipped: u64,
 }
 
+// W0 shell: 44-13a replaces LayaUseCount with this type.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ScriptedUseCount {
+    pub questions: u64,
+    pub unknown: u64,
+    pub skipped: u64,
+}
+
 impl std::ops::AddAssign for LayaUseCount {
     fn add_assign(&mut self, other: Self) {
         self.questions += other.questions;
@@ -46,6 +54,9 @@ pub struct TierCount {
     pub fallback: u64,
     pub remote_unknown: u64,
     pub laya_unknown: u64,
+    // W0 shell: 44-13a renames `laya` and `laya_unknown` to these two.
+    pub scripted: u64,
+    pub scripted_unknown: u64,
 }
 
 impl std::ops::AddAssign for TierCount {
@@ -94,6 +105,19 @@ pub fn laya_counts() -> (u64, u64) {
 
 pub fn laya_use_counts() -> Vec<(Use, LayaUseCount)> {
     counts().by_use.iter().map(|(&use_, &count)| (use_, count)).collect()
+}
+
+// W0 shells: 44-13a renames the laya_* functions to these names.
+pub fn scripted_counts() -> (u64, u64) {
+    unimplemented!("44-13a: scripted_counts")
+}
+
+pub fn scripted_use_counts() -> Vec<(Use, ScriptedUseCount)> {
+    unimplemented!("44-13a: scripted_use_counts")
+}
+
+pub fn reset_scripted_counts() {
+    unimplemented!("44-13a: reset_scripted_counts")
 }
 
 pub fn judge_tier_counts() -> Vec<(Use, TierCount)> {
@@ -238,6 +262,9 @@ impl Asker {
     pub fn set_remote(&self, judge: Arc<dyn Judge>) {
         write(&self.remote, Some(judge));
     }
+    pub fn clear_remote(&self) {
+        write(&self.remote, None);
+    }
     pub fn set_context_source(&self, source: Arc<dyn ContextSource>) {
         write(&self.context, Some(source));
     }
@@ -263,6 +290,12 @@ impl Asker {
     /// Raises a warning once through the sink, as a tier's own failures do.
     pub fn warn_once(&self, cause: &'static str) {
         self.warn(cause);
+    }
+    /// Passes a notice's own text to the sink each time, with no once-per-cause set.
+    pub fn warn_text(&self, text: &str) {
+        if let Some(sink) = &self.sink {
+            sink.warning(text);
+        }
     }
     pub fn has_remote(&self) -> bool {
         read(&self.remote).is_some()
@@ -628,5 +661,30 @@ pub fn unknown(_n_options: usize) -> Answer {
         decoded: Decoded::Unknown,
         checkpoint: "none".into(),
         cached: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Recording(Mutex<Vec<String>>);
+
+    impl AnswerSink for Recording {
+        fn record(&self, _use_: Use, _card: &Card, _q: &Question, _a: &Answer) {}
+        fn warning(&self, cause: &str) {
+            self.0.lock().unwrap().push(cause.to_string());
+        }
+    }
+
+    #[test]
+    fn warn_text_reaches_the_sink_each_time() {
+        let sink = Arc::new(Recording::default());
+        let ask = Asker::new(Arc::new(|s| s.split_whitespace().count()), Some(sink.clone()));
+        ask.warn_text("a");
+        ask.warn_text("a");
+        ask.warn_text("b");
+        assert_eq!(*sink.0.lock().unwrap(), vec!["a", "a", "b"]);
     }
 }

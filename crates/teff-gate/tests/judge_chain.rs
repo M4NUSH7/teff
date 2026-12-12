@@ -135,7 +135,7 @@ fn a_failed_remote_falls_through_to_laya_and_a_good_remote_never_reaches_it() {
     assert!(sink.rows.lock().unwrap().iter().all(|(_, m)| m.tier == Tier::Scripted));
     assert_eq!(
         judge_tier_counts(),
-        vec![(Use::Scope, TierCount { remote: 0, laya: 3, fallback: 0, remote_unknown: 0, laya_unknown: 0 })]
+        vec![(Use::Scope, TierCount { remote: 0, laya: 3, fallback: 0, remote_unknown: 0, laya_unknown: 0, scripted: 0, scripted_unknown: 0 })]
     );
     ask.ask(Use::Scope, &card("c"), &[q()]);
     assert_eq!(*sink.warnings.lock().unwrap(), vec!["judge remote: timeout".to_string()]);
@@ -152,7 +152,7 @@ fn a_failed_remote_falls_through_to_laya_and_a_good_remote_never_reaches_it() {
     assert_eq!(sink.usage.load(Ordering::SeqCst), 1);
     assert_eq!(
         judge_tier_counts(),
-        vec![(Use::Scope, TierCount { remote: 2, laya: 0, fallback: 0, remote_unknown: 0, laya_unknown: 0 })]
+        vec![(Use::Scope, TierCount { remote: 2, laya: 0, fallback: 0, remote_unknown: 0, laya_unknown: 0, scripted: 0, scripted_unknown: 0 })]
     );
 }
 

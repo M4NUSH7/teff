@@ -1,0 +1,15 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo test -p teff-core --test 44_12b_judge_section --test 44_13b_no_laya --no-fail-fast",
+    "cargo test -p teff-core --test suite --no-fail-fast -- judge_view::",
+    "cargo test -p teff-gate --lib --test 44_13a_scripted_names --test judge_chain --no-fail-fast",
+    "cargo test -p teff --test 44_13c_no_laya --no-fail-fast"
+  ],
+  "shards": 4,
+  "windows": false
+}

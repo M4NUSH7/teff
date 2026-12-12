@@ -16,7 +16,7 @@ fn status(mode: JudgeMode) -> JudgeStatus {
 
 #[test]
 fn overview_and_section_goldens_cover_remote_scripted_and_off() {
-    let live = [(Use::NeedsPlan, TierCount { remote: 10, laya: 2, fallback: 0, remote_unknown: 2, laya_unknown: 1 })];
+    let live = [(Use::NeedsPlan, TierCount { remote: 10, laya: 2, fallback: 0, remote_unknown: 2, laya_unknown: 1, scripted: 0, scripted_unknown: 0 })];
     let stored = [StoredTier { use_no: 1, judge: "remote".into(), questions: 4, unknown: 1 }];
     let remote = status(JudgeMode::Auto);
     assert_eq!(destination(&remote).as_deref(), Some("mock/judge-model"));
