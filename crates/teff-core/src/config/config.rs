@@ -54,11 +54,15 @@ pub struct IndexConfig {
     pub nav_tools: bool,
     /// Most candidate files listed at the start of a request; 0 lists none.
     pub candidates: u32,
+    /// When the index is built: `start` at session open, or `touch` on the first file used.
+    pub when: String,
+    /// Symbol ids print with a `sym:` prefix; off until measured.
+    pub typed_ids: bool,
 }
 
 impl Default for IndexConfig {
     fn default() -> Self {
-        IndexConfig { enabled: true, max_files: 20_000, exclude: Vec::new(), languages: Vec::new(), nav_tools: false, candidates: 0 }
+        IndexConfig { enabled: true, max_files: 20_000, exclude: Vec::new(), languages: Vec::new(), nav_tools: false, candidates: 0, when: "start".into(), typed_ids: false }
     }
 }
 

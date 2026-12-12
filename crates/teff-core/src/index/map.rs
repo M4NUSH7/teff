@@ -5,7 +5,12 @@ use crate::tokens;
 use super::{MapRender, Symbol};
 
 /// The best symbols of the scope (rank, then id; enough for the budget) and how many the scope holds.
-pub(crate) fn render(ordered: &[Symbol], total: usize, budget_tokens: usize) -> MapRender {
+pub(crate) fn render(
+    ordered: &[Symbol],
+    total: usize,
+    budget_tokens: usize,
+    typed: bool,
+) -> MapRender {
     if budget_tokens == 0 || ordered.is_empty() {
         return MapRender {
             text: String::new(),
@@ -14,7 +19,7 @@ pub(crate) fn render(ordered: &[Symbol], total: usize, budget_tokens: usize) -> 
             tokens: 0,
         };
     }
-    let (shown, text) = largest(ordered, budget_tokens);
+    let (shown, text) = largest(ordered, budget_tokens, typed);
     let tokens = tokens::count(&text);
     MapRender {
         text,
@@ -24,14 +29,14 @@ pub(crate) fn render(ordered: &[Symbol], total: usize, budget_tokens: usize) -> 
     }
 }
 
-fn largest(ordered: &[Symbol], budget: usize) -> (usize, String) {
+fn largest(ordered: &[Symbol], budget: usize, typed: bool) -> (usize, String) {
     let mut best_k = 0;
     let mut best = String::new();
     let mut lo = 0usize;
     let mut hi = ordered.len();
     while lo <= hi {
         let mid = lo + (hi - lo) / 2;
-        let text = layout(&ordered[..mid]);
+        let text = layout(&ordered[..mid], typed);
         if tokens::count(&text) <= budget {
             best_k = mid;
             best = text;
@@ -51,7 +56,7 @@ fn largest(ordered: &[Symbol], budget: usize) -> (usize, String) {
     (best_k, best)
 }
 
-fn layout(selected: &[Symbol]) -> String {
+fn layout(selected: &[Symbol], typed: bool) -> String {
     if selected.is_empty() {
         return String::new();
     }
@@ -67,7 +72,10 @@ fn layout(selected: &[Symbol]) -> String {
             let star = if s.exported { "*" } else { " " };
             lines.push(format!(
                 "  {}  {star} {}  {}-{}",
-                s.id.0, s.signature, s.start_line, s.end_line
+                super::ids::shown(&s.id, typed),
+                s.signature,
+                s.start_line,
+                s.end_line
             ));
         }
     }

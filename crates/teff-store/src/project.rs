@@ -71,6 +71,18 @@ pub fn folder_name(name: &str, id: &str) -> String {
     format!("{name}-{id}")
 }
 
+const ID_PREFIX: &str = "proj:";
+
+// [SOT:nav:typed-project-id] A project id is shown as `proj:<id>` and read with or without the prefix.
+pub fn shown(id: &str) -> String {
+    format!("{ID_PREFIX}{id}")
+}
+
+/// `text` without a leading `proj:`; any other text is returned as is.
+pub fn strip(text: &str) -> &str {
+    text.strip_prefix(ID_PREFIX).unwrap_or(text)
+}
+
 /// `std::fs::canonicalize` without the Windows verbatim prefix.
 pub fn canonical(path: &Path) -> Result<PathBuf> {
     let c = std::fs::canonicalize(path).map_err(io("canonicalize", path))?;

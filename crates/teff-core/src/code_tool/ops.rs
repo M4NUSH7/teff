@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::index::{CodeIndex, Symbol, SymbolId};
+use crate::index::{CodeIndex, Symbol, SymbolId, shown, strip};
 use crate::tokens;
 use crate::tools::SearchFilter;
 
@@ -36,10 +36,10 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 }
 
 /// `{id}  {*| } {signature}  {file}:{start}-{end}`
-fn symbol_line(s: &Symbol) -> String {
+fn symbol_line(s: &Symbol, typed: bool) -> String {
     format!(
         "{}  {} {}  {}:{}-{}",
-        s.id.0,
+        shown(&s.id, typed),
         if s.exported { '*' } else { ' ' },
         s.signature.split_whitespace().collect::<Vec<_>>().join(" "),
         s.file,
@@ -70,7 +70,7 @@ pub(crate) fn map(
             let m = index.map(scope.as_deref(), budget).map_err(err)?;
             (m.text, m.shown, m.total, m.tokens)
         }
-        Some(pred) => filtered_map(index, scope.as_deref(), budget, &*pred)?,
+        Some(pred) => filtered_map(index, scope.as_deref(), budget, &*pred, index.typed_ids())?,
     };
     if total == 0 {
         return Ok("no symbols".into());
@@ -87,6 +87,7 @@ fn filtered_map(
     scope: Option<&str>,
     budget: usize,
     pred: &(dyn Fn(&str) -> bool + Send + Sync),
+    typed: bool,
 ) -> Result<(String, usize, usize, usize), String> {
     // An empty query matches every symbol; `find` returns them ranked, highest first.
     let mut all = index.find("", usize::MAX).map_err(err)?;
@@ -100,7 +101,7 @@ fn filtered_map(
     let mut best = (0usize, String::new());
     while lo <= hi {
         let mid = lo + (hi - lo) / 2;
-        let text = layout(&all[..mid]);
+        let text = layout(&all[..mid], typed);
         if tokens::count(&text) <= budget {
             best = (mid, text);
             lo = mid + 1;
@@ -115,7 +116,7 @@ fn filtered_map(
 }
 
 /// The same layout as the index's map: files in order, symbols in line order beneath.
-fn layout(selected: &[Symbol]) -> String {
+fn layout(selected: &[Symbol], typed: bool) -> String {
     let mut files: Vec<&str> = selected.iter().map(|s| s.file.as_str()).collect();
     files.sort();
     files.dedup();
@@ -127,7 +128,7 @@ fn layout(selected: &[Symbol]) -> String {
         for s in in_file {
             lines.push(format!(
                 "  {}  {} {}  {}-{}",
-                s.id.0,
+                shown(&s.id, typed),
                 if s.exported { '*' } else { ' ' },
                 s.signature,
                 s.start_line,
@@ -156,13 +157,14 @@ pub(crate) fn find(
             v
         }
     };
-    Ok(lines_or_none(&found, None))
+    Ok(lines_or_none(&found, None, index.typed_ids()))
 }
 
 pub(crate) fn show(index: &CodeIndex, id: &str) -> Result<String, String> {
-    let id = SymbolId(id.to_string());
+    let asked = id;
+    let id = SymbolId(strip(id).to_string());
     let Some(sym) = index.symbol(&id).map_err(err)? else {
-        return Err(unknown(&id.0));
+        return Err(unknown(asked));
     };
     let source = index.source(&id).map_err(err)?.unwrap_or_default();
     let mut out = format!("{}:{}-{}", sym.file, sym.start_line, sym.end_line);
@@ -188,19 +190,24 @@ fn related(
     id: &str,
     list: impl FnOnce(&CodeIndex, &SymbolId) -> crate::index::Result<Vec<Symbol>>,
 ) -> Result<String, String> {
-    let id = SymbolId(id.to_string());
+    let asked = id;
+    let id = SymbolId(strip(id).to_string());
     if index.symbol(&id).map_err(err)?.is_none() {
-        return Err(unknown(&id.0));
+        return Err(unknown(asked));
     }
     let found = list(index, &id).map_err(err)?;
-    Ok(lines_or_none(&found, Some(LOWER_BOUND)))
+    Ok(lines_or_none(&found, Some(LOWER_BOUND), index.typed_ids()))
 }
 
-fn lines_or_none(found: &[Symbol], note: Option<&str>) -> String {
+fn lines_or_none(found: &[Symbol], note: Option<&str>, typed: bool) -> String {
     if found.is_empty() {
         return "no symbols".into();
     }
-    let mut out = found.iter().map(symbol_line).collect::<Vec<_>>().join("\n");
+    let mut out = found
+        .iter()
+        .map(|s| symbol_line(s, typed))
+        .collect::<Vec<_>>()
+        .join("\n");
     if let Some(note) = note {
         out.push('\n');
         out.push_str(note);

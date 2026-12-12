@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::index::{CodeIndex, Symbol};
+use crate::index::{CodeIndex, Symbol, SymbolId, shown};
 use crate::tool::ToolCx;
 use crate::tools::{Hit, SearchShaper};
 
@@ -70,12 +70,17 @@ pub fn collapse(hits: &[Hit], index: &CodeIndex) -> Option<String> {
     }
     groups.sort_by(|a, b| (&a.file, a.first, &a.id).cmp(&(&b.file, b.first, &b.id)));
 
+    let typed = index.typed_ids();
     let mut lines: Vec<String> = groups
         .iter()
         .map(|g| {
             format!(
                 "{}:{}  {}  {}  ({} hits)",
-                g.file, g.first, g.id, g.signature, g.count
+                g.file,
+                g.first,
+                shown(&SymbolId(g.id.clone()), typed),
+                g.signature,
+                g.count
             )
         })
         .collect();

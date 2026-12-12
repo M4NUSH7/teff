@@ -14,12 +14,14 @@ mod sql;
 mod walk;
 
 pub mod candidates;
+pub mod gitblob;
 pub mod parse_cache;
+pub mod touch;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
@@ -32,6 +34,23 @@ pub use lang::{Lang, SymbolKind};
 pub use walk::{DEFAULT_EXCLUDES, IndexOptions, is_excluded, walker};
 
 use walk::{abs, normalize_rel, path_included};
+
+/// True while the engine runs a turn; the idle fill of an index built on first touch waits while it is set.
+#[derive(Debug, Default)]
+pub struct IndexGate {
+    busy: AtomicBool,
+}
+
+impl IndexGate {
+    /// Set by the engine at the start of a turn and cleared at its end.
+    pub fn set_busy(&self, on: bool) {
+        self.busy.store(on, Ordering::Relaxed);
+    }
+
+    pub fn busy(&self) -> bool {
+        self.busy.load(Ordering::Relaxed)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -92,6 +111,14 @@ pub struct CodeIndex {
     typed_ids: AtomicBool,
     /// The shared parse cache, attached once.
     parse_cache: OnceLock<Arc<parse_cache::ParseCache>>,
+    /// The idle signal the engine sets around each turn.
+    gate: IndexGate,
+    /// Git blob maps this handle's builds asked for.
+    blob_maps: AtomicU64,
+    /// Whether the folder is a git repository; without one no git command runs.
+    is_git: AtomicBool,
+    /// Held for the whole of one update, so two never reconcile at the same time.
+    updating: Mutex<()>,
 }
 
 impl CodeIndex {
@@ -118,6 +145,10 @@ impl CodeIndex {
             parses: AtomicU64::new(0),
             typed_ids: AtomicBool::new(false),
             parse_cache: OnceLock::new(),
+            gate: IndexGate::default(),
+            blob_maps: AtomicU64::new(0),
+            is_git: AtomicBool::new(true),
+            updating: Mutex::new(()),
         })
     }
 
@@ -176,9 +207,25 @@ impl CodeIndex {
         self.typed_ids.load(Ordering::Relaxed)
     }
 
+    /// Says whether the folder is a git repository (the default); builds ask git only then.
+    pub fn set_is_git(&self, on: bool) {
+        self.is_git.store(on, Ordering::Relaxed);
+    }
+
     /// Attaches the shared parse cache once; a second call is ignored.
     pub fn set_parse_cache(&self, cache: Arc<parse_cache::ParseCache>) {
         let _ = self.parse_cache.set(cache);
+    }
+
+    /// The idle signal: set by the engine around each turn.
+    pub fn gate(&self) -> &IndexGate {
+        &self.gate
+    }
+
+    /// Git blob maps this handle's builds have asked for so far (test hook).
+    #[doc(hidden)]
+    pub fn blob_maps_built(&self) -> u64 {
+        self.blob_maps.load(Ordering::Relaxed)
     }
 
     /// PageRank runs this handle has started (test hook).
@@ -247,6 +294,7 @@ impl CodeIndex {
     }
 
     fn update(&self, scope: incr::Scope) -> Result<IndexReport> {
+        let _updating = self.updating.lock().unwrap_or_else(PoisonError::into_inner);
         let t0 = Instant::now();
         if self.off.load(Ordering::Relaxed) {
             return Ok(IndexReport { files_seen: 0, files_indexed: 0, files_removed: 0, files_failed: 0, symbols: 0, edges: 0, ms: 0 });
@@ -260,7 +308,9 @@ impl CodeIndex {
             reads: &self.reads,
             stats: &self.stats,
             parses: &self.parses,
+            blob_maps: &self.blob_maps,
             cache: self.parse_cache.get().map(|c| &**c),
+            is_git: self.is_git.load(Ordering::Relaxed),
         };
         let outcome = incr::reconcile(&run, scope)?;
         let (files_seen, files_failed, symbols, edges) = self.read(|c| {
@@ -505,7 +555,7 @@ impl CodeIndex {
         let take = budget_tokens.saturating_add(1);
         let scope = scope.map(str::to_string);
         let (top, total) = self.read_ranked(|c| sql::ranked_in_scope(c, scope.as_deref(), take))?;
-        Ok(map::render(&top, total, budget_tokens))
+        Ok(map::render(&top, total, budget_tokens, self.typed_ids()))
     }
 
     pub fn dump(&self) -> Result<String> {
@@ -515,7 +565,8 @@ impl CodeIndex {
     /// The dump of the full algorithm over the tree on disk; the incremental engine must match it.
     #[doc(hidden)]
     pub fn reference_dump(&self) -> Result<String> {
-        full::reference_dump(&self.root, &self.opts, self.parse_cache.get().map(|c| &**c))
+        let is_git = self.is_git.load(Ordering::Relaxed);
+        full::reference_dump(&self.root, &self.opts, self.parse_cache.get().map(|c| &**c), is_git)
     }
 }
 

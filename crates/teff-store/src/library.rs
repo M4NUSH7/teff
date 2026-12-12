@@ -75,13 +75,14 @@ impl Library {
         Ok(rows)
     }
 
-    /// An exact id first, then an exact name. Two projects with that name is an error.
+    /// An exact id first (`proj:` optional), then an exact name. Two projects with that name is an error.
     pub fn get(&self, name_or_id: &str) -> Result<Option<ProjectRow>> {
+        let key = project::strip(name_or_id);
         let by_id = self
             .conn
             .query_row(
                 "SELECT id, name, path, created_at, last_opened FROM projects WHERE id = ?1",
-                [name_or_id],
+                [key],
                 project_row,
             )
             .optional()?;
@@ -92,13 +93,13 @@ impl Library {
             "SELECT id, name, path, created_at, last_opened FROM projects WHERE name = ?1 ORDER BY id",
         )?;
         let mut rows: Vec<ProjectRow> = stmt
-            .query_map([name_or_id], project_row)?
+            .query_map([key], project_row)?
             .collect::<rusqlite::Result<_>>()?;
         match rows.len() {
             0 | 1 => Ok(rows.pop()),
             _ => Err(StoreError::Ambiguous {
-                name: name_or_id.to_string(),
-                ids: rows.into_iter().map(|r| r.id).collect(),
+                name: key.to_string(),
+                ids: rows.into_iter().map(|r| project::shown(&r.id)).collect(),
             }),
         }
     }
@@ -123,7 +124,7 @@ impl Library {
             return Err(StoreError::Invalid(format!(
                 "{} is already registered as project {}",
                 new.path.display(),
-                new.id
+                project::shown(&new.id)
             )));
         }
         let (from, to) = (self.folder(&old), self.folder(&new));
