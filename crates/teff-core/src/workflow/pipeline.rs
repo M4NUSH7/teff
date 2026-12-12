@@ -522,7 +522,8 @@ async fn execute_waves(t: &mut Turn<'_>, state: &WorkflowState, gate: &Arc<GateB
     }
     let (t, mut reports) = exec.finish();
     let ran = !t.cancelled() && reports.iter().all(|r| r.ok);
-    if ran && !(stages_pass(t, Point::Work, size).await && closing_stages(t, size).await) {
+    // `work` and `check` ran before each wave shipped.
+    if ran && size == Size::Large && !stages_pass(t, Point::Verify, size).await {
         reports.iter_mut().for_each(|r| r.ok = false);
     }
     if simple && let Some(flow) = &flow {
@@ -532,7 +533,7 @@ async fn execute_waves(t: &mut Turn<'_>, state: &WorkflowState, gate: &Arc<GateB
 }
 
 /// The size of a planned run, by the kernel's promotion rules over its plan.
-fn planned_size(plan: &Plan) -> Size {
+pub(crate) fn planned_size(plan: &Plan) -> Size {
     let files: HashSet<&String> = plan.tasks.iter().flat_map(|task| &task.write_set).collect();
     let signal = Signal {
         files_written: files.len(),
@@ -543,7 +544,7 @@ fn planned_size(plan: &Plan) -> Size {
 }
 
 /// Runs the extra stages of `point`; `false` when a blocking one paused the run.
-async fn stages_pass(t: &mut Turn<'_>, point: Point, size: Size) -> bool {
+pub(crate) async fn stages_pass(t: &mut Turn<'_>, point: Point, size: Size) -> bool {
     set_stage(t.shared(), t.session(), point.as_str());
     match run_at(t, point, size).await {
         StageOutcome::Blocked { .. } if t.cancelled() => false,
@@ -556,7 +557,7 @@ async fn stages_pass(t: &mut Turn<'_>, point: Point, size: Size) -> bool {
 }
 
 /// The points after the work: `check` for every size, `verify` for the size that has that stage.
-async fn closing_stages(t: &mut Turn<'_>, size: Size) -> bool {
+pub(crate) async fn closing_stages(t: &mut Turn<'_>, size: Size) -> bool {
     stages_pass(t, Point::Check, size).await && (size != Size::Large || stages_pass(t, Point::Verify, size).await)
 }
 
