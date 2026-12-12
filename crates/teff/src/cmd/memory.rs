@@ -37,7 +37,7 @@ pub enum MemoryCommand {
         /// One JSON object instead of the table
         #[arg(long)]
         json: bool,
-        /// Run the eval through the memory_find and memory_show tools with a model (24/05)
+        /// Run the eval through the memory tool with a model (24/05)
         #[arg(long)]
         agentic: bool,
         /// Questions sampled in agentic mode
