@@ -1,15 +1,13 @@
-//! Prompt-caching settings per agent type (ADR 0007 section 5): four levels per key, nearest
-//! first, then a built-in default per agent type. `/cache` shows where each value comes from.
+//! Prompt-caching settings (ADR 0007 section 5): the project then the global `config.toml` per
+//! key, then a built-in default per agent type. `/cache` shows where each value comes from.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use teff_provider::CacheTtl;
 
-use super::layers::{Format, builtin_registry, workflow_path};
 use super::merge::normalise_path;
-use super::{CacheSettings, ConfigError, ProjectRef, Result, Role, Target, TeffHome, config, io, read_optional, workflow};
+use super::{CacheSettings, ConfigError, ProjectRef, Result, Role, Target, TeffHome, config, io, read_optional};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Breakpoints {
@@ -97,10 +95,6 @@ impl CachePolicy {
 /// Where one value of a resolved policy came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CacheSource {
-    /// The agent type in the project `workflow.json`.
-    AgentProject,
-    /// The agent type in the global `workflow.json`.
-    AgentGlobal,
     /// The project `config.toml`.
     Project,
     /// The global `config.toml`.
@@ -112,8 +106,6 @@ impl CacheSource {
     /// As `/cache` prints it.
     pub fn label(self) -> &'static str {
         match self {
-            Self::AgentProject => "project",
-            Self::AgentGlobal => "global",
             Self::Project => "project config",
             Self::Global => "global config",
             Self::BuiltIn => "built-in",
@@ -128,38 +120,23 @@ pub struct ResolvedCache {
     pub sources: [CacheSource; 4],
 }
 
-/// The `cache` keys of the four files, as written.
+/// The `cache` keys of the two files, as written.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CacheLayers {
-    pub agent_project: BTreeMap<String, CacheSettings>,
-    pub agent_global: BTreeMap<String, CacheSettings>,
     pub project: CacheSettings,
     pub global: CacheSettings,
 }
 
-/// Reads the `cache` keys of the global and project `config.toml` and `workflow.json` under
-/// `root`. A missing file sets nothing; a broken one is the error that names it.
+/// Reads `cache` from the global and project `config.toml`; a missing file sets nothing, a broken one is the error.
 pub fn layers(home: &TeffHome, root: &Path) -> Result<CacheLayers> {
-    let dir = root.join(".teff");
     let toml = |path: PathBuf| -> Result<CacheSettings> {
         let path = normalise_path(&path);
         let Some(text) = read_optional(&path)? else { return Ok(CacheSettings::default()) };
         let parsed = config::parse(&path, &text)?;
         typed(&path, parsed.value.get("cache"))
     };
-    let json = |dir: &Path| -> Result<BTreeMap<String, CacheSettings>> {
-        let (path, format) = workflow_path(dir);
-        let Some(text) = read_optional(&path)? else { return Ok(BTreeMap::new()) };
-        let parsed = match format {
-            Format::Json => workflow::parse(&path, &text)?,
-            Format::Toml => workflow::parse_toml(&path, &text, builtin_registry())?.parsed,
-        };
-        typed(&path, parsed.value.get("cache"))
-    };
     Ok(CacheLayers {
-        agent_project: json(&dir)?,
-        agent_global: json(home.root())?,
-        project: toml(dir.join("config.toml"))?,
+        project: toml(root.join(".teff").join("config.toml"))?,
         global: toml(home.config_toml())?,
     })
 }
@@ -176,35 +153,27 @@ fn typed<T: serde::de::DeserializeOwned + Default>(path: &Path, value: Option<&V
 
 /// The policy of `role` and the level each of its values came from.
 pub fn resolve(layers: &CacheLayers, role: Role) -> ResolvedCache {
-    let agent = role.as_str();
-    let levels = [
-        (layers.agent_project.get(agent), CacheSource::AgentProject),
-        (layers.agent_global.get(agent), CacheSource::AgentGlobal),
-        (Some(&layers.project), CacheSource::Project),
-        (Some(&layers.global), CacheSource::Global),
-    ];
-    resolve_levels(&levels, CachePolicy::builtin(role))
+    resolve_levels(&file_levels(layers), CachePolicy::builtin(role))
 }
 
-/// The `default` level alone (the `config.toml` files over [`CachePolicy::DEFAULT`]): what an
-/// agent type without its own keys and without a built-in difference gets.
+/// The `default` row: the `config.toml` files over [`CachePolicy::DEFAULT`].
 pub fn resolve_default(layers: &CacheLayers) -> ResolvedCache {
-    let levels = [
-        (Some(&layers.project), CacheSource::Project),
-        (Some(&layers.global), CacheSource::Global),
-    ];
-    resolve_levels(&levels, CachePolicy::DEFAULT)
+    resolve_levels(&file_levels(layers), CachePolicy::DEFAULT)
 }
 
-fn resolve_levels(levels: &[(Option<&CacheSettings>, CacheSource)], builtin: CachePolicy) -> ResolvedCache {
+fn file_levels(layers: &CacheLayers) -> [(&CacheSettings, CacheSource); 2] {
+    [(&layers.project, CacheSource::Project), (&layers.global, CacheSource::Global)]
+}
+
+fn resolve_levels(levels: &[(&CacheSettings, CacheSource)], builtin: CachePolicy) -> ResolvedCache {
     fn first<T>(
-        levels: &[(Option<&CacheSettings>, CacheSource)],
+        levels: &[(&CacheSettings, CacheSource)],
         get: impl Fn(&CacheSettings) -> Option<T>,
         builtin: T,
     ) -> (T, CacheSource) {
         levels
             .iter()
-            .find_map(|(s, source)| s.and_then(&get).map(|v| (v, *source)))
+            .find_map(|(s, source)| get(s).map(|v| (v, *source)))
             .unwrap_or((builtin, CacheSource::BuiltIn))
     }
     let (enabled, s0) = first(levels, |s| s.enabled, builtin.enabled);
@@ -222,78 +191,28 @@ fn resolve_levels(levels: &[(Option<&CacheSettings>, CacheSource)], builtin: Cac
     }
 }
 
-/// The policy of `role` from merged settings: the same values as [`resolve`], since merging
-/// already puts the project file over the global one within each file kind.
+/// The policy of `role` from merged settings, the same values as [`resolve`].
 pub fn policy(settings: &super::Settings, role: Role) -> CachePolicy {
-    let levels = [
-        (settings.workflow.cache.get(role.as_str()), CacheSource::AgentProject),
-        (Some(&settings.config.cache), CacheSource::Project),
-    ];
-    resolve_levels(&levels, CachePolicy::builtin(role)).policy
+    resolve_levels(&[(&settings.config.cache, CacheSource::Project)], CachePolicy::builtin(role)).policy
 }
 
-/// Removes `cache.<agent>` from the `workflow.json` of `target` (`agent` = `None`: the `[cache]`
-/// table from its `config.toml`). `Ok(None)` when that file sets nothing there.
-pub fn clear(home: &TeffHome, project: &ProjectRef, agent: Option<&str>, target: Target) -> Result<Option<PathBuf>> {
+/// Removes the `[cache]` table from the `config.toml` of `target`. `Ok(None)` when that file has none.
+pub fn clear(home: &TeffHome, project: &ProjectRef, target: Target) -> Result<Option<PathBuf>> {
     let dir = match target {
         Target::Global => home.root().to_path_buf(),
         Target::Project => project.root.join(".teff"),
     };
-    let (path, text) = match agent {
-        Some(agent) if workflow_path(&dir).1 == Format::Toml => {
-            let path = workflow_path(&dir).0;
-            let Some(text) = read_optional(&path)? else { return Ok(None) };
-            let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| {
-                let at = e.span().map_or(0, |s| s.start);
-                super::merge::parse_error(&path, &text, at, e.message())
-            })?;
-            let Some(cache) = doc.get_mut("cache").and_then(|c| c.as_table_like_mut()) else { return Ok(None) };
-            if cache.remove(agent).is_none() {
-                return Ok(None);
-            }
-            let empty = cache.is_empty();
-            if empty {
-                doc.remove("cache");
-            }
-            let out = doc.to_string();
-            workflow::parse_toml(&path, &out, builtin_registry())?;
-            (path, out)
-        }
-        Some(agent) => {
-            let path = workflow_path(&dir).0;
-            let Some(text) = read_optional(&path)? else { return Ok(None) };
-            let mut root: Value = serde_json::from_str(&text).map_err(|e| ConfigError::Parse {
-                path: path.clone(),
-                line: e.line(),
-                column: e.column(),
-                message: e.to_string(),
-            })?;
-            let Some(Value::Object(cache)) = root.get_mut("cache") else { return Ok(None) };
-            if cache.shift_remove(agent).is_none() {
-                return Ok(None);
-            }
-            if cache.is_empty() {
-                root.as_object_mut().map(|o| o.shift_remove("cache"));
-            }
-            let out = serde_json::to_string_pretty(&root).expect("JSON values serialise") + "\n";
-            workflow::parse(&path, &out)?;
-            (path, out)
-        }
-        None => {
-            let path = normalise_path(&dir.join("config.toml"));
-            let Some(text) = read_optional(&path)? else { return Ok(None) };
-            let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| {
-                let at = e.span().map_or(0, |s| s.start);
-                super::merge::parse_error(&path, &text, at, e.message())
-            })?;
-            if doc.remove("cache").is_none() {
-                return Ok(None);
-            }
-            let out = doc.to_string();
-            config::parse(&path, &out)?;
-            (path, out)
-        }
-    };
-    std::fs::write(&path, text).map_err(io("write", &path))?;
+    let path = normalise_path(&dir.join("config.toml"));
+    let Some(text) = read_optional(&path)? else { return Ok(None) };
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| {
+        let at = e.span().map_or(0, |s| s.start);
+        super::merge::parse_error(&path, &text, at, e.message())
+    })?;
+    if doc.remove("cache").is_none() {
+        return Ok(None);
+    }
+    let out = doc.to_string();
+    config::parse(&path, &out)?;
+    std::fs::write(&path, out).map_err(io("write", &path))?;
     Ok(Some(path))
 }

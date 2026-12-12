@@ -1,11 +1,8 @@
 # For a rate-limited provider serving one inexpensive model.
-# Changes from standard: use one model for every agent and allow only two subagents.
+# Changes from standard: use one model for every agent. The cap of two subagents is a machine setting in config.toml.
 # Install: copy to .teff/workflow.toml with config.toml; replace local/compact with your provider/model id.
 version = 2
 preset = "standard"
-
-[subagents]
-max = 2
 
 [agents.default]
 models = ["local/compact"]

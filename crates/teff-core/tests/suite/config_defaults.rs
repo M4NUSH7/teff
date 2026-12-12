@@ -96,7 +96,6 @@ fn workflow_defaults_equal_plan_section_6_with_empty_roles() {
         ),
         (0.85, 0.75, 2, 2)
     );
-    assert_eq!(w.subagents.max, 3);
     assert_eq!(w.review.when, "per_task");
     assert!(w.review.independent_model);
     assert_eq!(w.git.base, "main");
@@ -109,9 +108,7 @@ fn workflow_defaults_equal_plan_section_6_with_empty_roles() {
     assert_eq!(w.git.push, "ask");
     assert_eq!(w.git.protect, ["main"]);
     assert_eq!(w.git.dirty_tree, "ask");
-    assert_eq!(w.output_style, OutputStyle::Efficient);
     assert_eq!(w.budget.session_usd, 5.0);
-    assert_eq!(w.budget.on_limit, "pause");
     assert!(w.mcp.is_empty());
     // Proposed from the files at the root, never a shipped default.
     assert_eq!(w.checks.typecheck, None);

@@ -32,7 +32,7 @@ pub struct Config {
     pub routing: Routing,
     pub mcp: McpServers,
     pub hooks: Vec<Hook>,
-    /// `[cache]`: prompt caching for every agent type without its own `workflow.cache` entry.
+    /// `[cache]`: prompt caching for every agent type.
     pub cache: CacheSettings,
     /// `[harness]`: per-session harness toggles (ADR 0030).
     pub harness: Harness,

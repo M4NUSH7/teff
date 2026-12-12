@@ -1,6 +1,6 @@
 //! `/cache`: each agent type's prompt-caching values and where each comes from, in
-//! `/agent-config`'s layout; `d` makes an agent type inherit again, `c` customizes one key at
-//! project or global scope (ADR 0007 section 5).
+//! `/agent-config`'s layout; `c` sets one key at project or global scope and `d` clears the
+//! scope's `[cache]` table, for every agent type (ADR 0007 section 5).
 
 use std::sync::Mutex;
 
@@ -55,13 +55,9 @@ pub struct CacheCommand {
     flow: Mutex<Option<Flow>>,
 }
 
-fn role_of(row: &str) -> Option<Role> {
-    AGENTS.into_iter().find(|r| r.as_str() == row)
-}
-
-/// What a row is called in a sentence: `Worker caching`, `Default caching`.
-fn caching_label(row: &str) -> String {
-    format!("{} caching", sentence_case(row))
+/// The one setting's name in a sentence; it holds for every agent type.
+fn caching_label() -> String {
+    format!("{} caching", sentence_case(DEFAULT_ROLE))
 }
 
 fn sentence_case(text: &str) -> String {
@@ -69,12 +65,9 @@ fn sentence_case(text: &str) -> String {
     chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
-/// The settings key a row's `key` (a file key of [`KEYS`]) is written under.
-fn setting(row: &str, key: &str) -> String {
-    match role_of(row) {
-        Some(role) => format!("workflow.cache.{}.{key}", role.as_str()),
-        None => format!("cache.{key}"),
-    }
+/// The settings key a file key of [`KEYS`] is written under.
+fn setting(key: &str) -> String {
+    format!("cache.{key}")
 }
 
 fn values(r: &ResolvedCache) -> [String; 4] {
@@ -145,7 +138,7 @@ impl CacheCommand {
                 columns: ["agent", "cache", "ttl", "breakpoints", "min prefix"].map(String::from).to_vec(),
                 rows: rows(&layers),
                 keys: vec![menu_key("c", "customize"), menu_key("d", "inherit"), menu_key("esc", "close")],
-                footer: Some("an agent type without its own value takes default's, then its built-in".into()),
+                footer: Some("one setting for every agent type; a value not set takes the type's built-in".into()),
                 selected,
                 ..Menu::default()
             },
@@ -164,34 +157,28 @@ impl CacheCommand {
             Action::Inherit => "Inherit",
             Action::Customize => "Customize",
         };
-        let file = if role_of(row).is_some() { "workflow.json" } else { "config.toml" };
-        open_menu(cx, &self.spec.name, scope_menu(SCOPE_MENU, format!("{verb} {row} caching: where"), file));
+        open_menu(cx, &self.spec.name, scope_menu(SCOPE_MENU, format!("{verb} {DEFAULT_ROLE} caching: where"), "config.toml"));
     }
 
-    /// `d` after the scope: removes the row's keys from that file.
-    fn inherit(&self, cx: &mut CommandCx<'_>, flow: &Flow, target: Target) {
-        let agent = role_of(&flow.row).map(Role::as_str);
-        match cache::clear(&self.home, cx.project(), agent, target) {
+    /// `d` after the scope: removes the caching table from that file.
+    fn inherit(&self, cx: &mut CommandCx<'_>, target: Target) {
+        match cache::clear(&self.home, cx.project(), target) {
             Ok(Some(_)) => {
-                say(cx, &confirm::cleared(&caching_label(&flow.row), target.into()));
+                say(cx, &confirm::cleared(&caching_label(), target.into()));
                 applied(cx);
             }
             Ok(None) => {
                 let file = if target == Target::Project { "project" } else { "user" };
-                say(cx, &format!("{} is not set in the {file} file", sentence_case(&caching_label(&flow.row))));
+                say(cx, &format!("{} is not set in the {file} file", sentence_case(&caching_label())));
             }
             Err(e) => complain(cx, &e.to_string()),
         }
     }
 
-    /// `c` after the scope: the key picker with the row's current values.
+    /// `c` after the scope: the key picker with the current values.
     fn pick_key(&self, cx: &CommandCx<'_>, flow: &Flow) {
         let Some(layers) = self.layers(cx) else { return };
-        let resolved = match role_of(&flow.row) {
-            Some(role) => cache::resolve(&layers, role),
-            None => cache::resolve_default(&layers),
-        };
-        let now = values(&resolved);
+        let now = values(&cache::resolve_default(&layers));
         let rows = KEYS
             .iter()
             .zip(now)
@@ -202,7 +189,7 @@ impl CacheCommand {
             &self.spec.name,
             Menu {
                 menu: KEY_MENU.into(),
-                title: format!("Customize {} ({}): key", flow.row, scope_name(flow.target)),
+                title: format!("Customize {DEFAULT_ROLE} ({}): key", scope_name(flow.target)),
                 columns: vec!["key".into(), "now".into()],
                 rows,
                 keys: vec![menu_key("enter", "choose"), menu_key("esc", "back")],
@@ -216,8 +203,8 @@ impl CacheCommand {
     /// After the key: a picker of its values, or a prompt for a number.
     fn pick_value(&self, cx: &CommandCx<'_>, flow: &Flow, index: usize) {
         let (label, key, options) = KEYS[index];
-        let setting = setting(&flow.row, key);
-        let title = format!("{} {label} ({})", flow.row, scope_name(flow.target));
+        let setting = setting(key);
+        let title = format!("{DEFAULT_ROLE} {label} ({})", scope_name(flow.target));
         let menu = if options.is_empty() {
             let bound = rules::rule(&setting).and_then(|r| r.kind.label()).unwrap_or_default();
             Menu {
@@ -259,7 +246,7 @@ impl CacheCommand {
 
     /// Checks `value` against the key's rule and writes it to the flow's file.
     fn write(&self, cx: &mut CommandCx<'_>, flow: &Flow, index: usize, value: &str) {
-        let setting = setting(&flow.row, KEYS[index].1);
+        let setting = setting(KEYS[index].1);
         let typed = serde_json::from_str::<Value>(value).unwrap_or_else(|_| Value::String(value.into()));
         let checked = rules::check(&setting, &typed)
             .or_else(|first| rules::check(&setting, &Value::String(value.into())).map_err(|_| first));
@@ -269,7 +256,7 @@ impl CacheCommand {
         let target = flow.target.unwrap_or(Target::Global);
         match config::set(&self.home, cx.project(), &setting, value, target) {
             Ok(_) => {
-                let label = format!("{} {}", caching_label(&flow.row), KEYS[index].0);
+                let label = format!("{} {}", caching_label(), KEYS[index].0);
                 say(cx, &confirm::set(&label, value, Scope::from(target)));
                 applied(cx);
             }
@@ -290,7 +277,7 @@ impl CacheCommand {
                 close_menu(cx, SCOPE_MENU);
                 match flow.action {
                     Action::Inherit => {
-                        self.inherit(cx, &flow, target);
+                        self.inherit(cx, target);
                         self.back(cx, flow);
                     }
                     Action::Customize => {

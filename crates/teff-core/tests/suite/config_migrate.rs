@@ -10,12 +10,12 @@ use teff_core::config::layers::{self, Format};
 use teff_core::config::schema::Registry;
 use teff_core::config::{self, Checks, DEFAULT_WORKFLOW_JSON, TrustState, migrate};
 
-/// Every effective setting except `output_style`, which migration drops.
+/// Every effective setting except those a removed key of the JSON moves to in `config.toml`.
 fn dump(env: &Env) -> Vec<(String, serde_json::Value)> {
     let (s, sources) = env.load();
     config::leaves(&s, &sources)
         .into_iter()
-        .filter(|l| l.key != "workflow.output_style")
+        .filter(|l| l.key != "general.output_style" && !l.key.starts_with("cache."))
         .map(|l| (l.key, l.value))
         .collect()
 }
@@ -137,8 +137,10 @@ fn roles_and_mcp_lists_move_under_agents() {
     assert_eq!(agents["judge"]["models"][0].as_str(), Some("acme/judge-small"));
     assert_eq!(agents["worker"]["mcp"][0].as_str(), Some("docs"));
     assert_eq!(agents["reviewer"]["mcp"].as_array().map(Vec::len), Some(2));
-    // output_style is dropped with a note.
+    // output_style moves to config.toml, with a note.
     assert!(plan.converted.notes.iter().any(|n| n.contains("output_style")), "{:?}", plan.converted.notes);
+    let config = plan.converted.config.as_deref().map(table).expect("a new config.toml");
+    assert_eq!(config["general"]["output_style"].as_str(), Some("descriptive"));
 }
 
 #[test]

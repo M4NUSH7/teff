@@ -1,16 +1,12 @@
-# For unattended builds that must stop on budget, CI failure or repeated deviations.
-# Changes from standard: cap spend, block on failed CI and stop after one deviation.
+# For unattended builds that must stop on budget or CI failure.
+# Changes from standard: cap spend and block on failed CI.
+# Not set here: the run pauses at the budget limit, and the deviation limits belong in the agent file.
 # Install: copy to .teff/workflow.toml and approve the project configuration.
 version = 2
 preset = "standard"
 
 [budget]
 session_usd = 20.0
-on_limit = "pause"
 
 [ci]
 enforce = "block"
-
-[deviation]
-on_unapproved = "stop"
-stop_after = 1

@@ -918,7 +918,7 @@ async fn the_default_runner_briefs_the_task_confines_its_writes_and_reviews() {
 async fn a_default_runner_task_agent_is_not_bound_to_the_first_task_contract_of_the_main_agent() {
     let env = Env::new();
     configure(&env.home(), true, "", None);
-    std::fs::write(env.home().join("workflow.toml"), "version = 2\n[deviation]\nmain_contract = true\n").unwrap();
+    std::fs::write(env.home().join("workflow.toml"), "version = 2\n[agents.orchestrator.deviation]\nmain_contract = true\n").unwrap();
     let script = vec![
         plan_call("p", "two changes", vec![task("T1", &["a.txt"]), task("T2", &["b.txt"])]),
         done("planned"),

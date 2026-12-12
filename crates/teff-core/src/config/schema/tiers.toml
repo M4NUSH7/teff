@@ -716,34 +716,6 @@ why = "Raise it so small prompts do not pay for a cache write."
 example = 'cache.min_prefix_tokens = 2048'
 
 [[key]]
-path = "workflow.cache.*.enabled"
-tier = "advanced"
-help = "Turn prompt caching on or off for one kind of agent"
-why = "Turn it off for agents that run once and never reuse their prompt."
-example = 'cache.worker.enabled = false'
-
-[[key]]
-path = "workflow.cache.*.ttl"
-tier = "advanced"
-help = "Cache lifetime for one kind of agent"
-why = "Choose the longer one for an agent that is called again after long gaps."
-example = 'cache.orchestrator.ttl = "1h"'
-
-[[key]]
-path = "workflow.cache.*.breakpoints"
-tier = "advanced"
-help = "Which prompt parts one kind of agent marks for caching"
-why = "Change it when one agent's prompt changes differently from the others'."
-example = 'cache.reviewer.breakpoints = "tools"'
-
-[[key]]
-path = "workflow.cache.*.min_prefix_tokens"
-tier = "file"
-help = "Shortest prompt start one kind of agent will cache"
-why = "Raise it for small agents so they skip pointless cache writes."
-example = 'cache.utility.min_prefix_tokens = 4096'
-
-[[key]]
 path = "memory.unfiltered_max"
 tier = "file"
 help = "How many notes are recalled when no judge can rank them"
@@ -1080,13 +1052,6 @@ why = "Raise it for very long outputs, or set 0 to stop at the first cut."
 example = 'output.continue_max = 5'
 
 [[key]]
-path = "workflow.output_style"
-tier = "advanced"
-help = "Has no effect; reply style is set by general.output_style"
-why = "Leave it alone and change general.output_style when you want shorter or longer replies."
-example = 'output_style = "descriptive"'
-
-[[key]]
 path = "workflow.routing.worker_min_confidence"
 tier = "file"
 help = "How sure the judge must be before a cheap agent takes a task"
@@ -1134,13 +1099,6 @@ tier = "advanced"
 help = "What happens when a turn arrives without a plan"
 why = "Choose fail when no change should ever happen unplanned."
 example = 'gate.on_missing_plan = "fail"'
-
-[[key]]
-path = "workflow.subagents.max"
-tier = "file"
-help = "Limit on helper agents running at once in this workflow"
-why = "Set it when this project needs a different limit from your machine default."
-example = 'subagents.max = 5'
 
 [[key]]
 path = "workflow.review.when"
@@ -1444,13 +1402,6 @@ why = "Raise it for long jobs or lower it to guard against surprises."
 example = 'budget.session_usd = 20.0'
 
 [[key]]
-path = "workflow.budget.on_limit"
-tier = "advanced"
-help = "What happens when the spending limit is reached"
-why = "Only pause exists today, so the session waits for you at the limit."
-example = 'budget.on_limit = "pause"'
-
-[[key]]
 path = "workflow.budget.unpriced"
 tier = "advanced"
 help = "What to do with calls whose cost is unknown"
@@ -1603,34 +1554,6 @@ tier = "file"
 help = "Letter that marks this agent's id on screen"
 why = "Set it when two agents would otherwise show the same initial."
 example = 'agents.tester.id_prefix = "T"'
-
-[[key]]
-path = "workflow.deviation.require_reason"
-tier = "advanced"
-help = "Whether going off scope needs a stated reason"
-why = "Choose block to refuse unexplained detours, off if you do not care why."
-example = 'deviation.require_reason = "block"'
-
-[[key]]
-path = "workflow.deviation.on_unapproved"
-tier = "advanced"
-help = "What happens to an agent after repeated refused detours"
-why = "Choose stop or kill when persisting agents waste time or money."
-example = 'deviation.on_unapproved = "stop"'
-
-[[key]]
-path = "workflow.deviation.stop_after"
-tier = "file"
-help = "Refused detours allowed before the agent is stopped"
-why = "Lower it to cut off wandering agents sooner."
-example = 'deviation.stop_after = 2'
-
-[[key]]
-path = "workflow.deviation.main_contract"
-tier = "advanced"
-help = "Hold the main agent to the limits of the plan task it is on"
-why = "Turn it on when even the main agent must stay inside each task's scope."
-example = 'deviation.main_contract = true'
 
 [[key]]
 path = "harness.rtk"

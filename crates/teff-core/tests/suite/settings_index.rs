@@ -135,11 +135,9 @@ fn the_categories_follow_the_key() {
     assert_eq!(of("harness.rtk"), "harness");
     assert_eq!(of("harness.prompt.sot"), "harness");
     assert_eq!(of("general.output_style"), "output");
-    assert_eq!(of("workflow.output_style"), "output");
     assert_eq!(of("workflow.checks.test_at_end"), "workflow");
     assert_eq!(of("workflow.output.narration"), "workflow");
     assert_eq!(of("cache.ttl"), "cache");
-    assert_eq!(of("workflow.cache.*.ttl"), "cache");
     assert_eq!(of("hooks.run"), "hooks");
     assert_eq!(of("hooks.run"), "hooks");
     assert_eq!(of("context.compact_at"), "general");
