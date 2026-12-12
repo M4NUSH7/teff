@@ -24,10 +24,18 @@ pub mod cards;
 pub mod check;
 pub mod dedupe;
 pub mod dig;
+pub mod eval_calib;
+pub mod eval_inject;
+pub mod eval_scribe;
+pub mod eval_tiers;
 pub mod failures;
+pub mod harness_lookups;
 pub mod hash;
 pub mod ids;
 pub mod lookup;
+pub mod packet;
+pub mod passage;
+pub mod pipeline;
 pub mod route;
 pub mod scribe;
 pub mod sieve;
@@ -157,6 +165,15 @@ impl MemorySource for GateMemory {
     fn failures(&self, paths: &[String]) -> Vec<String> {
         self.store.failures(paths).unwrap_or_default()
     }
+}
+
+/// The asker of a command-line run: the settings' judge mode and no remote lane, so a model tier is never assumed.
+pub fn cli_asker(p: &Prepared, db: Arc<teff_store::Db>) -> Option<Arc<Asker>> {
+    let sink = Arc::new(crate::gate::DecisionSink::new(db));
+    let ask = Arc::new(Asker::new(Arc::new(crate::tokens::count), Some(sink)));
+    let judge = &p.settings.config.judge;
+    ask.set_mode(judge.mode.with_remote_consent(judge.any_consent()));
+    Some(ask)
 }
 
 /// The wiring line: the two hooks, the retrieval part, `/compile-memory` and `/memory`, the
