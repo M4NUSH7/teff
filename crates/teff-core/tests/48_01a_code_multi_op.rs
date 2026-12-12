@@ -238,5 +238,5 @@ async fn one_action_for_a_batch() {
         .unwrap();
     assert_eq!(actions.len(), 1);
     assert_eq!(actions[0].kind, ActionKind::Read);
-    assert_eq!(actions[0].paths, std::slice::from_ref(&f.env.root));
+    assert_eq!(actions[0].paths, vec![f.env.root.clone(), f.cx().resolve("src/web")]);
 }

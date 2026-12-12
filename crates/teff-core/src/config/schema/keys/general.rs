@@ -17,6 +17,8 @@ pub fn rows() -> Vec<Key> {
         Key::config("index.candidates", ValueKind::Int { min: 0, max: 10 }, "Most candidate files listed at the start of a request; 0 lists none").d_int(0),
         Key::config("index.exclude", ValueKind::Text, "Extra globs the code index skips; a leading ! brings back a default exclusion").with_range("string[]").d_list(&[]),
         Key::config("index.languages", ValueKind::Text, "Languages the code index covers; empty covers every supported language").with_range("string[]").d_list(&[]),
+        Key::config("index.when", ValueKind::Choice(&["start", "touch"]), "When the code index is built: at session start, or on the first file the model uses").d_text("start"),
+        Key::config("index.typed_ids", ValueKind::Bool, "Print symbol ids with a sym: prefix").d_bool(false),
         Key::config("subagents.max", SUBAGENTS, "Most subagents running at once").d_int(3).locked(Strict::Lower),
         Key::config("orchestrators.ttl", ORCHESTRATOR_TTL, "How long a stopped orchestrator session stays reachable").d_text("30m").locked(Strict::Lower),
     ]

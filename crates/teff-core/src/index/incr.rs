@@ -34,6 +34,9 @@ pub(crate) struct Run<'a> {
     pub stats: &'a AtomicU64,
     /// Files this handle passed to the extractor.
     pub parses: &'a AtomicU64,
+    /// Git blob maps this handle's builds asked for.
+    #[allow(dead_code)]
+    pub blob_maps: &'a AtomicU64,
     /// The shared parse cache, when one is attached.
     pub cache: Option<&'a ParseCache>,
 }

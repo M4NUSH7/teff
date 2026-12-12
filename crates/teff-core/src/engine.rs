@@ -1620,6 +1620,26 @@ fn decode_images(inputs: Vec<crate::protocol::ImageInput>) -> Result<Vec<Image>,
         .collect()
 }
 
+/// Marks the session's code index busy while a turn runs, on every way out of it.
+struct TurnBusy(Option<Arc<crate::index::CodeIndex>>);
+
+impl TurnBusy {
+    fn begin(shared: &Shared) -> Self {
+        if let Some(index) = &shared.index {
+            index.gate().set_busy(true);
+        }
+        TurnBusy(shared.index.clone())
+    }
+}
+
+impl Drop for TurnBusy {
+    fn drop(&mut self) {
+        if let Some(index) = &self.0 {
+            index.gate().set_busy(false);
+        }
+    }
+}
+
 /// One turn: `TurnStarted`, `UserPrompt` hooks, the pipeline, `TurnEnd` hooks, the `turn`
 /// fact, `TurnEnded`, then the compactor check.
 async fn run_turn(
@@ -1630,6 +1650,7 @@ async fn run_turn(
     io: TurnIo,
     prompt: String,
 ) -> SessionState {
+    let _busy = TurnBusy::begin(&shared);
     st.agent.context_mut().set_harness(shared.harness.clone());
     if let Some(state) = shared.get::<crate::workflow::reload::ReloadState>()
         && let Some(done) = crate::workflow::reload::at_boundary(&shared, &state)

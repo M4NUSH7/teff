@@ -210,6 +210,8 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | index.candidates | int | 0 | 0-10 | config.toml | no | no | Most candidate files listed at the start of a request; 0 lists none |
 | index.exclude | string[] | [] |  | config.toml | no | no | Extra globs the code index skips; a leading ! brings back a default exclusion |
 | index.languages | string[] | [] |  | config.toml | no | no | Languages the code index covers; empty covers every supported language |
+| index.when | enum | "start" | start\|touch | config.toml | no | no | When the code index is built: at session start, or on the first file the model uses |
+| index.typed_ids | bool | false | true\|false | config.toml | no | no | Print symbol ids with a sym: prefix |
 | subagents.max | int | 3 | 1-16 | config.toml | yes (lower) | no | Most subagents running at once |
 | orchestrators.ttl | duration | "30m" | 60000-86400000 ms | config.toml | yes (lower) | no | How long a stopped orchestrator session stays reachable |
 | providers.*.base_url | string |  |  | config.toml | no | no | Endpoint of a custom provider |
