@@ -16,6 +16,7 @@ use crate::sot::SotState;
 
 pub mod archive;
 pub mod ask;
+pub mod backfill;
 pub mod c2;
 pub mod c2_questions;
 pub mod candidates;
@@ -29,6 +30,7 @@ pub mod ids;
 pub mod lookup;
 pub mod route;
 pub mod scribe;
+pub mod sieve;
 pub mod support;
 pub mod tool;
 mod commands;
