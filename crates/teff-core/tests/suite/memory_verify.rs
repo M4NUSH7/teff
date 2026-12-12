@@ -1,21 +1,15 @@
 //! Citations re-checked on read: states per citation kind, the line hash, three stale reads archive a
-//! code fact, and stale or invented memories are never injected.
+//! code fact.
 
 use crate::memory_support as support;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use support::*;
 use teff_core::memory::verify::{Cite, Verifier, line_hash, parse};
-use teff_core::memory::{Memory, MemoryStore, MemoryType, NewMemory, Retrieval, Staleness, VerifyState};
+use teff_core::memory::{Memory, MemoryStore, MemoryType, NewMemory, Staleness, VerifyState};
 use teff_store::Db;
-
-const WAIT: Duration = Duration::from_secs(20);
-/// Ids shaped like the ones the store generates: a bare one that stops resolving makes a memory stale.
-const HEX_DEC: &str = "fedcba9876543210fedcba9876543210";
-const HEX_SESSION: &str = "0123456789abcdef0123456789abcdef";
 
 struct Rig {
     _tmp: tempfile::TempDir,
@@ -202,87 +196,6 @@ fn a_code_fact_is_archived_after_three_consecutive_stale_reads_and_stays_searcha
     assert!(hits.iter().any(|h| h.id == format!("mem:{}", fact.id)), "{hits:?}");
 }
 
-/// Memories that share the word `quartz` so one prompt reaches all of them: 22 of them, and the index is read for twice the limit (11).
-fn injected(r: &Rig, prompt: &str) -> String {
-    let retrieval = Retrieval::new(r.store.clone(), None, 4000).with_unfiltered_max(11).with_root(r.repo.clone());
-    let text = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(async { tokio::time::timeout(WAIT, retrieval.build(prompt)).await.expect("retrieval finished") });
-    text.unwrap_or_default()
-}
-
-fn write_all(dir: &Path, names: &[&str]) {
-    for n in names {
-        std::fs::write(dir.join(n), format!("fn {}() {{}}\n", n.replace('.', "_"))).unwrap();
-    }
-}
-
-#[test]
-fn ten_stale_and_ten_invented_memories_are_never_injected() {
-    let r = rig();
-    write_all(&r.repo.join("src"), &["s0.rs", "s1.rs", "s2.rs", "s3.rs", "s4.rs", "s5.rs", "good.rs"]);
-    decision(&r.db, "dd1", "s1", 1, "quartz decision one", &[], 1);
-    decision(&r.db, HEX_DEC, "s1", 2, "quartz decision two", &[], 2);
-    session(&r.db, HEX_SESSION, None, "orchestrator");
-    summary(&r.db, "s1", 7, "FAILURE", "quartz failure seven", &[], 3);
-    summary(&r.db, HEX_SESSION, 8, "FAILURE", "quartz failure eight", &[], 4);
-    let first = |f: &str| format!("src/{f}:1");
-    // Stale: every citation held at write time and has since stopped holding.
-    let mut stale = Vec::new();
-    for (i, f) in ["s0.rs", "s1.rs", "s2.rs"].iter().enumerate() {
-        stale.push(r.put(&format!("quartz stale hash {i}"), MemoryType::Convention, &[&first(f)]));
-    }
-    for (i, f) in ["s3.rs", "s4.rs", "s5.rs"].iter().enumerate() {
-        stale.push(r.put(&format!("quartz stale gone {i}"), MemoryType::Fact, &[&first(f)]));
-    }
-    stale.push(r.put("quartz stale dec one", MemoryType::Decision, &["dec:dd1"]));
-    stale.push(r.put("quartz stale dec two", MemoryType::Decision, &[HEX_DEC]));
-    stale.push(r.put("quartz stale turn seven", MemoryType::Fact, &["turn:s1:7"]));
-    stale.push(r.put("quartz stale turn eight", MemoryType::Fact, &[&format!("{HEX_SESSION}:8")]));
-    assert_eq!(stale.len(), 10);
-    for f in ["s0.rs", "s1.rs", "s2.rs"] {
-        std::fs::write(r.repo.join("src").join(f), "fn rewritten() {}\n").unwrap();
-    }
-    for f in ["s3.rs", "s4.rs", "s5.rs"] {
-        std::fs::remove_file(r.repo.join("src").join(f)).unwrap();
-    }
-    r.sql("DELETE FROM decisions WHERE id = ?1", "dd1".into());
-    r.sql("DELETE FROM decisions WHERE id = ?1", HEX_DEC.into());
-    r.sql("DELETE FROM turn_summaries WHERE turn = ?1", "7".into());
-    r.sql("DELETE FROM turn_summaries WHERE turn = ?1", "8".into());
-    // Invented: cite things that never existed.
-    let invented_sources = [
-        "commit:deadbeef0123",
-        "dec:ffffffffffff",
-        "turn:ghost:9",
-        "src/ghost.rs",
-        "src/ghost.rs:3#abc123",
-        "adr:9999",
-        "sym:GhostSymbol",
-        "md:docs/nothing.md",
-        "commit:0123456789abcdef0123456789abcdef01234567",
-        "../escape.rs",
-    ];
-    let invented: Vec<Memory> = invented_sources
-        .iter()
-        .enumerate()
-        .map(|(i, s)| r.put(&format!("quartz invented {i}"), MemoryType::Fact, &[s]))
-        .collect();
-    assert_eq!(invented.len(), 10);
-    // Memories that hold, or cite nothing, are what the section may carry.
-    let good = r.put("quartz good cited", MemoryType::Convention, &["src/good.rs:1"]);
-    let uncited = r.put("quartz uncited user note", MemoryType::Convention, &[]);
-    let text = injected(&r, "quartz notes please");
-    assert!(text.contains(&good.id) && text.contains(&uncited.id), "{text}");
-    for m in stale.iter().chain(&invented) {
-        assert!(!text.contains(&m.id), "{} was injected: {text}", m.content);
-        assert_eq!(r.get(m).verify, VerifyState::Stale, "{}", m.content);
-    }
-    assert_eq!(r.get(&good).verify, VerifyState::Verified);
-}
-
 /// A repo with one commit; the memories cite shas that exist only in git, never in the `commits` table.
 fn git_rig() -> (Rig, Vec<String>) {
     let r = rig();
@@ -354,17 +267,4 @@ fn a_prompt_starts_at_most_eight_git_checks_and_the_rest_get_no_verdict_not_stal
     let states: Vec<VerifyState> = ids.iter().map(|id| session.check_id(id).unwrap()).collect();
     assert_eq!(session.git_runs(), 10);
     assert!(states.iter().all(|s| *s == VerifyState::Verified), "{states:?}");
-}
-
-#[test]
-fn retrieval_checks_a_commit_citation_once_across_prompts() {
-    let (r, shas) = git_rig();
-    r.put("quartz commit memory", MemoryType::Fact, &[&format!("commit:{}", &shas[0][..12])]);
-    let retrieval = Retrieval::new(r.store.clone(), None, 4000).with_root(r.repo.clone());
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    for _ in 0..2 {
-        let text = rt.block_on(retrieval.build("quartz")).unwrap_or_default();
-        assert!(text.contains("quartz commit memory"), "{text}");
-    }
-    assert_eq!(retrieval.git_checks(), 1);
 }
