@@ -257,11 +257,9 @@ impl Tool for CodeTool {
                 Err(e) => return ToolOutput::failed(e),
                 Ok(None) => {}
                 Ok(Some(items)) => {
-                    let Some(index) = cx.index.clone() else {
-                        return ToolOutput::failed("code index unavailable");
-                    };
                     let filters = self.filters();
-                    let done = batch::run(&index, items, &filters, &cx.root, &cx.cancel).await;
+                    let done =
+                        batch::run(cx.index.clone(), items, &filters, &cx.root, &cx.cancel).await;
                     let sections: Vec<String> = done
                         .iter()
                         .enumerate()
