@@ -118,6 +118,8 @@ pub enum Effort {
     Low,
     Medium,
     High,
+    // [SOT:provider:effort-none] the effort level that asks for no extended thinking.
+    None,
 }
 
 impl Effort {
@@ -126,6 +128,7 @@ impl Effort {
             Effort::Low => "low",
             Effort::Medium => "medium",
             Effort::High => "high",
+            Effort::None => "none",
         }
     }
 }
