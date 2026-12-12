@@ -33,6 +33,7 @@ pub mod settings_first;
 pub mod settings_index;
 pub mod settings_units;
 mod stats_cmd;
+pub mod table_md;
 
 pub use agent_config::{AGENT_ROLES, AgentConfig, RoleRow, role_rows, rows as agent_rows};
 pub use builtin::{Handoff, HandoffSlot, OUTPUT_STYLE_KEY, stored_style, style_name};
