@@ -14,7 +14,7 @@ use crate::engine::{Turn, wait_cancel};
 use crate::git::Git;
 use crate::kernel::types::Size;
 use crate::protocol::{Event, Role, TextKind};
-use crate::subagents::{Manager, SpawnRequest, run_declared};
+use crate::subagents::{Manager, SpawnRequest, run_declared_with_timeout};
 
 const POINTS: &str = "plan, work, check, verify";
 const FIELDS: &str = "id, after, run, agent, sizes, gate, max_rounds, timeout";
@@ -296,12 +296,7 @@ async fn command(t: &Turn<'_>, stage: &Stage, source: &str) -> Round {
         Err(why) => return Round::Failed(Failure::fatal(why)),
     };
     let skip = HashSet::new();
-    let run = run_declared(t, Role::Implementor, &stage.id, &commands, &skip);
-    // Dropping the run kills the command's process tree.
-    let Ok(done) = tokio::time::timeout(Duration::from_millis(stage.timeout_ms), run).await else {
-        let why = format!("timed out after {} ms", stage.timeout_ms);
-        return Round::Failed(Failure { short: why.clone(), tail: why, fatal: false });
-    };
+    let done = run_declared_with_timeout(t, Role::Implementor, &stage.id, &commands, &skip, Duration::from_millis(stage.timeout_ms)).await;
     if let Some(why) = done.refused {
         return Round::Failed(Failure::fatal(why));
     }
