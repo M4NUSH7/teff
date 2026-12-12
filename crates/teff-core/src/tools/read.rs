@@ -210,6 +210,12 @@ impl Tool for ReadTool {
                 return ToolOutput::ok(format!("[binary file, {} bytes]", bytes.len()))
                     .with_summary(format!("{shown} (binary)"));
             }
+            // The file is indexed before anything shapes the answer.
+            if let Some(index) = cx.index.clone()
+                && let Some(rel) = abs.as_deref().and_then(|a| cx.rel(a))
+            {
+                let _ = tokio::task::spawn_blocking(move || index.touch_logged(&rel)).await;
+            }
             let text = String::from_utf8_lossy(&bytes);
             let lines: Vec<&str> = text.lines().collect();
             let total = lines.len();
@@ -326,8 +332,18 @@ impl ReadTool {
             None => None,
         };
         let symbol = symbol.to_string();
-        let ran = tokio::task::spawn_blocking(move || symbol_text(&index, &symbol, rel.as_deref()))
-            .await;
+        let ran = tokio::task::spawn_blocking(move || {
+            match &rel {
+                Some(r) => index.touch_logged(r),
+                None => {
+                    if let Ok(Found::One(s)) = resolve_symbol(&index, &symbol, None) {
+                        index.touch_logged(&s.file);
+                    }
+                }
+            }
+            symbol_text(&index, &symbol, rel.as_deref())
+        })
+        .await;
         match ran {
             Ok(Ok((text, summary))) => ToolOutput::ok(text).with_summary(summary),
             Ok(Err(e)) => ToolOutput::failed(e),
@@ -338,7 +354,8 @@ impl ReadTool {
 
 enum Found {
     One(Symbol),
-    Many(Vec<Symbol>),
+    /// The candidates listed (at most 8) and the number that matched.
+    Many(Vec<Symbol>, usize),
 }
 
 fn index_err(e: impl std::fmt::Display) -> String {
@@ -357,9 +374,9 @@ fn resolve_symbol(index: &CodeIndex, symbol: &str, rel: Option<&str>) -> Result<
     match found.len() {
         0 => Err(format!("no symbol named {name}")),
         1 => Ok(Found::One(found.remove(0))),
-        _ => {
+        total => {
             found.truncate(8);
-            Ok(Found::Many(found))
+            Ok(Found::Many(found, total))
         }
     }
 }
@@ -378,14 +395,17 @@ fn symbol_text(index: &CodeIndex, symbol: &str, rel: Option<&str>) -> Result<(St
             }
             Ok((text, format!("{} lines {}-{}", s.file, s.start_line, s.end_line)))
         }
-        Found::Many(list) => {
+        Found::Many(list, total) => {
             let mut text = String::new();
             for s in &list {
                 let signature = s.signature.split_whitespace().collect::<Vec<_>>().join(" ");
                 text.push_str(&format!("{}  {}  {}  {}\n", s.file, s.kind.as_str(), signature, s.id.0));
             }
+            if total > list.len() {
+                text.push_str(&format!("{} more not shown\n", total - list.len()));
+            }
             text.push_str("pass path or id to choose one");
-            Ok((text, format!("{} symbols named {}", list.len(), strip(symbol))))
+            Ok((text, format!("{total} symbols named {}", strip(symbol))))
         }
     }
 }

@@ -13,8 +13,12 @@ pub fn strip(id: &str) -> &str {
 }
 
 // [SOT:nav:typed-ids] How an id is printed: bare, or with `sym:` when `typed`.
-pub fn shown(id: &SymbolId, _typed: bool) -> String {
-    id.0.clone()
+pub fn shown(id: &SymbolId, typed: bool) -> String {
+    if typed {
+        format!("sym:{}", id.0)
+    } else {
+        id.0.clone()
+    }
 }
 
 /// Identity string for the first occurrence of a key.
