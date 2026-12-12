@@ -1,59 +1,32 @@
-//! The turn compiler: after each turn, the utility model writes the three-field summary
-//! (`status`, `summary`, tags from path rules) into `turn_summaries`, off the turn's path.
+//! The turn compiler: a mechanical summary of each turn, and the scribe run at the configured triggers.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use serde::Deserialize;
+use teff_gate::ask::Asker;
+use teff_gate::judge::Redactor;
+use teff_provider::fallback::ModelKey;
+use teff_provider::{ProviderError, Usage};
 use teff_store::{Db, new_id, now_ms, rows};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
-use super::{CompileError, Compiler, MAX_CONTENT, MemoryStore, ModelsCell, RunRecord};
+use super::scribe::{self, ScribeError, ScribeSpan};
+use super::{MAX_CONTENT, MemoryStore, ModelsCell, RunMark, RunRecord, tagging};
 use crate::config::CompileConfig;
 use crate::facts::{Fact, FactKind, Facts, TurnSummary};
 use crate::hooks::{Hook, HookEvent, HookKind, HookReply};
+use crate::models::{Models, PickError, Picked};
 use crate::protocol::{Role, SessionId};
 use crate::sot::SotState;
-use crate::tokens;
-use crate::utility::{self, Recorder, UtilityError};
 
-const SYSTEM: &str = "You summarise one turn of a coding agent for a project log. Answer with only a JSON \
-object {\"status\": \"INFO|SUCCESS|FAILURE|PARTIAL\", \"summary\": \"<=200 chars\"} and nothing else. \
-SUCCESS: the request was done. FAILURE: it failed, or a tool error was left unresolved. PARTIAL: only part \
-was done. INFO: the turn only answered or discussed. The summary says what was attempted and how it ended, \
-in at most 200 characters, on one line.";
-
-const STATUSES: [&str; 4] = ["INFO", "SUCCESS", "FAILURE", "PARTIAL"];
-/// Tokens of the prompt and of the final text the model sees.
-const TEXT_TOKENS: usize = 1000;
-/// Tool facts listed to the model.
-const MAX_FACT_LINES: usize = 40;
-const MAX_OUTPUT: u32 = 256;
 /// How long a session end waits for summaries still being written.
 const SETTLE: Duration = Duration::from_secs(30);
-
-#[derive(Debug, Deserialize)]
-struct Reply {
-    status: String,
-    summary: String,
-}
-
-fn validate(r: &Reply) -> Result<(), String> {
-    if !STATUSES.contains(&r.status.as_str()) {
-        return Err(format!("status `{}` is not one of INFO, SUCCESS, FAILURE, PARTIAL", r.status));
-    }
-    let n = r.summary.chars().count();
-    if r.summary.trim().is_empty() {
-        Err("the summary is empty".into())
-    } else if n > MAX_CONTENT {
-        Err(format!("the summary has {n} characters; the limit is {MAX_CONTENT}"))
-    } else {
-        Ok(())
-    }
-}
+/// Prompts one scribe span reads; a full span means more may be pending.
+const SPAN_PROMPTS: usize = 30;
 
 /// `status` and `summary` from the facts alone, for when no model answered.
 pub fn mechanical_summary(facts: &[Fact]) -> (String, String) {
@@ -82,37 +55,13 @@ pub fn mechanical_summary(facts: &[Fact]) -> (String, String) {
     (status.to_string(), text.chars().take(MAX_CONTENT).collect::<String>().trim_end().to_string())
 }
 
-/// The longest head of `text` within `max` tokens.
-fn head_tokens(text: &str, max: usize) -> String {
-    let text: String = text.chars().take(max * 12).collect();
-    if tokens::count(&text) <= max {
-        return text;
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let (mut lo, mut hi) = (0, chars.len());
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        if tokens::count(&chars[..mid].iter().collect::<String>()) <= max {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    chars[..lo].iter().collect()
-}
-
-struct Turn {
-    prompt: String,
-    final_text: String,
-    facts: Vec<Fact>,
-}
-
 struct Inner {
     db: Arc<Db>,
     facts: Arc<Facts>,
     models: Arc<ModelsCell>,
     sot: Option<Arc<SotState>>,
-    warned: Mutex<HashSet<String>>,
+    asker: OnceLock<Arc<Asker>>,
+    redactor: OnceLock<Arc<dyn Redactor>>,
     /// Background tasks with the session that started each.
     tasks: Mutex<Vec<(String, JoinHandle<()>)>>,
     sessions: Mutex<HashMap<String, CompileSession>>,
@@ -124,13 +73,50 @@ struct Inner {
 
 #[derive(Default)]
 struct CompileSession {
-    project: String,
     root: PathBuf,
     last_turn: u32,
     idle: Option<JoinHandle<()>>,
 }
 
-/// Summarises turns in the background and compiles durable memory at configured triggers.
+/// The run's models, keeping the failover notices a call drains so they can be recorded.
+struct Noting<'a> {
+    inner: &'a dyn Models,
+    notices: Mutex<Vec<String>>,
+}
+
+impl Models for Noting<'_> {
+    fn pick(&self, role: Role) -> Result<Picked, PickError> {
+        self.inner.pick(role)
+    }
+
+    fn report(&self, key: &ModelKey, err: &ProviderError) {
+        self.inner.report(key, err);
+    }
+
+    fn key_in_use(&self, key: &ModelKey) -> Option<String> {
+        self.inner.key_in_use(key)
+    }
+
+    fn report_used(&self, key: &ModelKey, used: Option<&str>, err: &ProviderError) {
+        self.inner.report_used(key, used, err);
+    }
+
+    fn price(&self, key: &ModelKey, usage: &Usage) -> Option<f64> {
+        self.inner.price(key, usage)
+    }
+
+    fn is_fallback(&self, role: Role, key: &ModelKey) -> bool {
+        self.inner.is_fallback(role, key)
+    }
+
+    fn take_notices(&self) -> Vec<String> {
+        let notices = self.inner.take_notices();
+        self.notices.lock().unwrap_or_else(|p| p.into_inner()).extend(notices.iter().cloned());
+        notices
+    }
+}
+
+/// Summarises turns in the background and runs the scribe at the configured triggers.
 pub struct TurnCompiler {
     inner: Arc<Inner>,
     triggers: CompileConfig,
@@ -150,7 +136,8 @@ impl TurnCompiler {
                 facts,
                 models,
                 sot,
-                warned: Mutex::new(HashSet::new()),
+                asker: OnceLock::new(),
+                redactor: OnceLock::new(),
                 tasks: Mutex::new(Vec::new()),
                 sessions: Mutex::new(HashMap::new()),
                 root: Mutex::new(PathBuf::new()),
@@ -171,6 +158,18 @@ impl TurnCompiler {
     /// The project root a session without its own root compiles against.
     pub fn with_root(self, root: PathBuf) -> Self {
         *self.inner.root.lock().unwrap_or_else(|p| p.into_inner()) = root;
+        self
+    }
+
+    /// The asker `tags_for_span` asks with; without one the path rules alone tag a span.
+    pub fn with_asker(self, asker: Arc<Asker>) -> Self {
+        let _ = self.inner.asker.set(asker);
+        self
+    }
+
+    /// The redactor the scribe's rows pass through before they are stored.
+    pub fn with_redactor(self, redactor: Arc<dyn Redactor>) -> Self {
+        let _ = self.inner.redactor.set(redactor);
         self
     }
 
@@ -201,24 +200,28 @@ impl TurnCompiler {
             *all = rest;
             mine.into_iter().map(|(_, task)| task).collect()
         };
-        let deadline = tokio::time::Instant::now() + self.budget;
+        let deadline = Instant::now() + self.budget;
         for mut task in tasks {
             let _ = tokio::time::timeout_at(deadline, &mut task).await;
         }
     }
 
     fn start(&self, session: &SessionId, compile: bool) {
-        let (inner, owner, budget) = (self.inner.clone(), session.clone(), self.budget);
-        let session = session.clone();
-        let task = tokio::spawn(async move {
-            inner.run_pending(&session).await;
+        let (inner, budget, sid) = (self.inner.clone(), self.budget, session.clone());
+        self.track(session, async move {
+            inner.run_pending(&sid).await;
             if compile {
-                inner.compile_memory(&session, tokio::time::Instant::now() + budget).await;
+                inner.compile_memory(&sid, Instant::now() + budget, false).await;
             }
         });
+    }
+
+    /// Runs `work` in the background as a task of `session`.
+    fn track(&self, session: &SessionId, work: impl Future<Output = ()> + Send + 'static) {
+        let task = tokio::spawn(work);
         let mut tasks = self.inner.tasks.lock().unwrap_or_else(|p| p.into_inner());
         tasks.retain(|(_, t)| !t.is_finished());
-        tasks.push((owner.0, task));
+        tasks.push((session.0.clone(), task));
     }
 
     fn cancel_idle(&self, session: &SessionId) {
@@ -245,7 +248,7 @@ impl TurnCompiler {
             tokio::time::sleep(delay).await;
             if let Some(inner) = inner.upgrade() {
                 inner.run_pending(&sid).await;
-                inner.compile_memory(&sid, tokio::time::Instant::now() + budget).await;
+                inner.compile_memory(&sid, Instant::now() + budget, false).await;
             }
         });
         self.inner
@@ -270,6 +273,7 @@ impl Hook for TurnCompiler {
                 | HookKind::UserPrompt
                 | HookKind::PostTool
                 | HookKind::TurnEnd
+                | HookKind::Checkpoint
                 | HookKind::PreCompact
                 | HookKind::SessionEnd
         )
@@ -280,8 +284,8 @@ impl Hook for TurnCompiler {
             match ev {
                 HookEvent::SessionStart {
                     session,
-                    project,
                     root,
+                    resumed,
                     ..
                 } => {
                     self.cancel_idle(session);
@@ -292,11 +296,13 @@ impl Hook for TurnCompiler {
                         .insert(
                             session.0.clone(),
                             CompileSession {
-                                project: project.clone(),
                                 root: PathBuf::from(root),
                                 ..Default::default()
                             },
                         );
+                    // Writes the span a crashed earlier session left behind.
+                    let (inner, sid, resumed, budget) = (self.inner.clone(), session.clone(), *resumed, self.budget);
+                    self.track(session, async move { inner.recover(&sid, resumed, Instant::now() + budget).await });
                 }
                 HookEvent::UserPrompt { session, .. } => self.cancel_idle(session),
                 HookEvent::PostTool {
@@ -327,21 +333,26 @@ impl Hook for TurnCompiler {
                     self.start(session, compile);
                     self.arm_idle(session);
                 }
+                HookEvent::Checkpoint { session, .. } if self.triggers.at_checkpoint => {
+                    // Mid-turn: the scribe only, over ended turns, no summary of the turn still running.
+                    let (inner, sid, budget) = (self.inner.clone(), session.clone(), self.budget);
+                    self.track(session, async move { inner.compile_memory(&sid, Instant::now() + budget, true).await });
+                }
                 HookEvent::PreCompact { session, .. } => {
-                    let deadline = tokio::time::Instant::now() + self.budget;
+                    let deadline = Instant::now() + self.budget;
                     self.inner.run_pending(session).await;
                     if self.triggers.before_compaction {
-                        self.inner.compile_memory(session, deadline).await;
+                        self.inner.compile_memory(session, deadline, false).await;
                     }
                 }
                 HookEvent::SessionEnd { session } => {
                     self.cancel_idle(session);
                     self.wait_tasks(Some(session)).await;
                     if self.triggers.session_end {
-                        // One budget for the pending summaries and the compile together.
-                        let deadline = tokio::time::Instant::now() + self.budget;
+                        // One budget for the pending summaries and the scribe together.
+                        let deadline = Instant::now() + self.budget;
                         let _ = tokio::time::timeout_at(deadline, self.inner.run_pending(session)).await;
-                        self.inner.compile_memory(session, deadline).await;
+                        self.inner.compile_memory(session, deadline, false).await;
                     }
                     self.inner
                         .sessions
@@ -357,33 +368,37 @@ impl Hook for TurnCompiler {
 }
 
 impl Inner {
-    /// Compiles memory for `session` and waits for it until `deadline`. The compile runs as its own
-    /// task and finishes under its lock even when the wait ends or the caller is dropped; its
-    /// extraction stops at the deadline.
-    async fn compile_memory(self: &Arc<Self>, session: &SessionId, deadline: tokio::time::Instant) {
+    /// Runs the scribe in its own task, which outlives a dropped caller; waits until `deadline`.
+    async fn compile_memory(self: &Arc<Self>, session: &SessionId, deadline: Instant, ended_only: bool) {
         let (inner, session) = (self.clone(), session.clone());
-        let task = tokio::spawn(async move { inner.compile_locked(&session, deadline).await });
+        let task = tokio::spawn(async move { inner.compile_locked(&session, deadline, ended_only).await });
         let _ = tokio::time::timeout_at(deadline, task).await;
     }
 
-    async fn compile_locked(&self, session: &SessionId, deadline: tokio::time::Instant) {
-        let _guard = self.compiling.lock().await;
-        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if left.is_zero() {
-            return;
+    /// Runs the scribe for every session with prompts left unwritten, oldest first.
+    async fn recover(&self, current: &SessionId, resumed: bool, deadline: Instant) {
+        // A new session's own prompts are not left over.
+        let (db, skip) = (self.db.clone(), (!resumed).then(|| current.0.clone()));
+        let left = tokio::task::spawn_blocking(move || unwritten_sessions(&db, skip.as_deref()))
+            .await
+            .unwrap_or_default();
+        for session in left {
+            if !self.compile_locked(&SessionId(session), deadline, false).await {
+                break;
+            }
         }
-        let (project, root) = {
-            let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
-            sessions
-                .get(&session.0)
-                .map(|s| (s.project.clone(), s.root.clone()))
-                .unwrap_or_default()
-        };
-        let folder = self
-            .db
-            .path()
-            .parent()
-            .unwrap_or_else(|| std::path::Path::new("."));
+    }
+
+    // [SOT:mem:scribe-run] Scribe runs over the prompts after the mark; false when some stay unwritten.
+    async fn compile_locked(&self, session: &SessionId, deadline: Instant, ended_only: bool) -> bool {
+        let _guard = self.compiling.lock().await;
+        let root = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&session.0)
+            .map(|s| s.root.clone())
+            .unwrap_or_default();
         let root = if root.as_os_str().is_empty() {
             self.root.lock().unwrap_or_else(|p| p.into_inner()).clone()
         } else {
@@ -391,47 +406,129 @@ impl Inner {
         };
         // no root at all defers: a rootless store would drop every path citation
         if root.as_os_str().is_empty() {
-            return;
+            return false;
         }
-        let store = Arc::new(MemoryStore::new(self.db.clone()).with_root(root));
-        let project = if project.is_empty() {
-            "project"
-        } else {
-            &project
+        let store = MemoryStore::new(self.db.clone()).with_root(root);
+        while Instant::now() < deadline {
+            match self.scribe_span(&store, session, deadline, ended_only).await {
+                Some(true) => {}
+                Some(false) => return true,
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// The next span of `session` (only its ended turns when `ended_only`) and the mark of the last run.
+    fn next_span(&self, store: &MemoryStore, session: &SessionId, ended_only: bool) -> super::Result<(ScribeSpan, RunMark)> {
+        let previous = store.last_run()?;
+        // The session's own mark wins: the last run may have been another session's.
+        let mark = RunMark {
+            through_decision: session_mark(&self.db, &session.0).or_else(|| previous.through_decision.clone()),
+            through_summary_at: previous.through_summary_at,
         };
+        let span = scribe::load_span(&self.db, session, &mark)?;
+        if !ended_only {
+            return Ok((span, previous));
+        }
+        let ended = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&session.0)
+            .map_or(0, |s| s.last_turn);
+        Ok((ended_part(span, ended), previous))
+    }
+
+    /// One scribe call: `Some(true)` when more prompts may be pending, `None` when the mark did not move.
+    async fn scribe_span(&self, store: &MemoryStore, session: &SessionId, deadline: Instant, ended_only: bool) -> Option<bool> {
+        let started_at = now_ms();
+        let (span, previous) = match self.next_span(store, session, ended_only) {
+            Ok(next) => next,
+            Err(e) => {
+                self.log(session, "scribe", e.to_string());
+                return None;
+            }
+        };
+        if span.prompts.is_empty() {
+            return Some(false);
+        }
         let models = match self.models.models().await {
             Ok(models) => models,
             Err(hint) => {
-                if let Ok(mark) = store.last_run() {
-                    let _ = store.record_run(&RunRecord {
-                        started_at: now_ms(),
-                        mark,
-                        report: format!("compile deferred: {hint}"),
-                        ..Default::default()
-                    });
-                }
-                return;
+                self.defer(store, session, started_at, previous, &hint);
+                return None;
             }
         };
-        let compiler = Compiler::new(store.clone(), None, self.sot.clone()).with_budget(left);
-        match compiler
-            .run(models.as_ref(), Some(session), project, folder)
-            .await
-        {
-            Ok(_) => {}
-            // No utility model is a deferral, like the check above, not an error row.
-            Err(CompileError::NoModel(hint)) => {
-                if let Ok(mark) = store.last_run() {
-                    let _ = store.record_run(&RunRecord {
-                        started_at: now_ms(),
-                        mark,
-                        report: format!("compile deferred: {hint}"),
-                        ..Default::default()
-                    });
-                }
-            }
-            Err(error) => self.log(session, "compile", error.to_string()),
+        let tags = self.span_tags(&span).await;
+        let noting = Noting {
+            inner: models.as_ref(),
+            notices: Mutex::new(Vec::new()),
+        };
+        let redactor = self.redactor.get().map(|r| &**r);
+        let run = tokio::time::timeout_at(deadline, scribe::run_scribe(&noting, store, &span, &tags, redactor)).await;
+        let turn = span.turns.last().copied().unwrap_or_default();
+        for notice in noting.notices.into_inner().unwrap_or_else(|p| p.into_inner()) {
+            let mut fact = Fact::new(FactKind::Hook);
+            fact.tool = Some("memory".into());
+            fact.detail = Some(serde_json::json!({"notice": notice}));
+            self.facts.record(session, turn, fact);
         }
+        let report = match run {
+            Ok(Ok(report)) => report,
+            Ok(Err(ScribeError::NoModel(hint))) => {
+                self.defer(store, session, started_at, previous, &hint);
+                return None;
+            }
+            Ok(Err(e)) => {
+                self.log(session, "scribe", e.to_string());
+                return None;
+            }
+            // The budget ran out: the span stays for the next trigger.
+            Err(_) => return None,
+        };
+        let record = RunRecord {
+            started_at,
+            mark: RunMark {
+                through_decision: span.last_decision.clone(),
+                through_summary_at: previous.through_summary_at,
+            },
+            created: report.created,
+            merged: report.duplicates,
+            superseded: report.superseded,
+            report: format!(
+                "scribe: {} created, {} duplicates, {} superseded, {} rejected, {} unverified",
+                report.created, report.duplicates, report.superseded, report.rejected, report.unverified
+            ),
+        };
+        if let Err(e) = store.record_run(&record) {
+            self.log(session, "scribe", e.to_string());
+            return None;
+        }
+        Some(span.prompts.len() >= SPAN_PROMPTS)
+    }
+
+    /// Records a run that wrote nothing because no model is set; the mark stays.
+    fn defer(&self, store: &MemoryStore, session: &SessionId, started_at: i64, mark: RunMark, hint: &str) {
+        let record = RunRecord {
+            started_at,
+            mark,
+            report: format!("scribe deferred: {hint}"),
+            ..Default::default()
+        };
+        if let Err(e) = store.record_run(&record) {
+            self.log(session, "scribe", e.to_string());
+        }
+    }
+
+    /// Tags of a span: the path rules, else the prompts' text.
+    async fn span_tags(&self, span: &ScribeSpan) -> Vec<String> {
+        let Some(sot) = &self.sot else { return Vec::new() };
+        let (vocab, asker, paths) = (sot.snapshot(), self.asker.get().cloned(), span.paths.clone());
+        let text = span.prompts.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n");
+        tokio::task::spawn_blocking(move || tagging::tags_for_span(asker.as_deref(), &vocab, &paths, &text))
+            .await
+            .unwrap_or_default()
     }
 
     async fn run_pending(&self, session: &SessionId) {
@@ -450,11 +547,11 @@ impl Inner {
     async fn compile_turn(&self, session: &SessionId, turn: u32) {
         let loaded = {
             let (db, facts, session) = (self.db.clone(), self.facts.clone(), session.clone());
-            tokio::task::spawn_blocking(move || load_turn(&db, &facts, &session, turn)).await
+            tokio::task::spawn_blocking(move || tool_facts(&db, &facts, &session, turn)).await
         };
-        let Ok(Some(t)) = loaded else { return };
-        let (status, summary, model) = self.summarise(session, turn, &t).await;
-        let tags = self.tags_for(&t.facts);
+        let Ok(Some(tool_facts)) = loaded else { return };
+        let (status, summary) = mechanical_summary(&tool_facts);
+        let tags = self.tags_for(&tool_facts);
         if !tags.is_empty() {
             self.tag_decision(session, turn, &tags).await;
         }
@@ -464,7 +561,7 @@ impl Inner {
             status,
             summary,
             sot_tags: tags,
-            model,
+            model: None,
         };
         let facts = self.facts.clone();
         let written = tokio::task::spawn_blocking(move || {
@@ -496,57 +593,6 @@ impl Inner {
         }
     }
 
-    /// The model's summary, else the mechanical one; the third value is the model used.
-    async fn summarise(&self, session: &SessionId, turn: u32, t: &Turn) -> (String, String, Option<String>) {
-        let mechanical = || {
-            let (status, summary) = mechanical_summary(&t.facts);
-            (status, summary, None)
-        };
-        let models = match self.models.models().await {
-            Ok(m) => m,
-            Err(hint) => {
-                self.warn_once(session, turn, hint);
-                return mechanical();
-            }
-        };
-        let prompt = model_prompt(t);
-        let rec = Recorder {
-            db: &self.db,
-            session,
-            turn,
-        };
-        match utility::complete_json::<Reply>(
-            models.as_ref(),
-            Role::Utility,
-            SYSTEM,
-            &prompt,
-            MAX_OUTPUT,
-            validate,
-            Some(rec),
-        )
-        .await
-        {
-            Ok(reply) => {
-                let model = models.current(Role::Utility).map(|k| k.to_string());
-                (reply.status, reply.summary.trim().to_string(), model)
-            }
-            Err(UtilityError::NoModel { hint, .. }) => {
-                self.warn_once(session, turn, hint);
-                mechanical()
-            }
-            Err(UtilityError::FailedOver { notices, .. }) => {
-                for notice in notices {
-                    let mut fact = Fact::new(FactKind::Hook);
-                    fact.tool = Some("memory".into());
-                    fact.detail = Some(serde_json::json!({"notice": notice}));
-                    self.facts.record(session, turn, fact);
-                }
-                mechanical()
-            }
-            Err(_) => mechanical(),
-        }
-    }
-
     /// Tags from the path rules over the turn's paths; the model never picks them.
     fn tags_for(&self, facts: &[Fact]) -> Vec<String> {
         let Some(sot) = &self.sot else { return Vec::new() };
@@ -559,16 +605,6 @@ impl Inner {
         tags.sort();
         tags.dedup();
         tags
-    }
-
-    /// One warning per session, kept as a hook fact of the turn so no error row is raised.
-    fn warn_once(&self, session: &SessionId, turn: u32, hint: String) {
-        if self.warned.lock().unwrap_or_else(|p| p.into_inner()).insert(session.0.clone()) {
-            let mut fact = Fact::new(FactKind::Hook);
-            fact.tool = Some("memory".into());
-            fact.detail = Some(serde_json::json!({"warning": format!("turn summaries are mechanical: {hint}")}));
-            self.facts.record(session, turn, fact);
-        }
     }
 
     fn log(&self, session: &SessionId, code: &str, message: String) {
@@ -586,6 +622,27 @@ impl Inner {
 }
 
 /// The session's turns with a prompt and no summary, in order.
+/// `span` cut before the first prompt of a turn above `ended`; its facts and mark follow the kept prompts.
+fn ended_part(mut span: ScribeSpan, ended: u32) -> ScribeSpan {
+    // no turn end seen in this process (a resumed session): the span is left whole
+    if ended == 0 {
+        return span;
+    }
+    let keep = span.prompts.iter().take_while(|p| p.turn <= ended).count();
+    if keep == span.prompts.len() {
+        return span;
+    }
+    span.prompts.truncate(keep);
+    span.turns = span.prompts.iter().map(|p| p.turn).collect();
+    span.turns.dedup();
+    let turns = span.turns.clone();
+    span.facts.retain(|line| {
+        line.split(' ').next().and_then(|t| t.parse::<u32>().ok()).is_some_and(|t| turns.contains(&t))
+    });
+    span.last_decision = span.prompts.last().map(|p| p.decision_id.clone());
+    span
+}
+
 fn pending_turns(db: &Db, session: &str) -> Vec<u32> {
     let _ = db.flush();
     db.read(|c| {
@@ -601,77 +658,49 @@ fn pending_turns(db: &Db, session: &str) -> Vec<u32> {
     .unwrap_or_default()
 }
 
-fn load_turn(db: &Db, facts: &Facts, session: &SessionId, turn: u32) -> Option<Turn> {
+fn tool_facts(db: &Db, facts: &Facts, session: &SessionId, turn: u32) -> Option<Vec<Fact>> {
     let _ = db.flush();
-    let (prompt, final_text) = db
-        .read(|c| {
-            let prompt: Option<String> = c
-                .query_row(
-                    "SELECT input FROM decisions WHERE session_id = ?1 AND turn = ?2 ORDER BY created_at, id LIMIT 1",
-                    (&session.0, turn),
-                    |r| r.get(0),
-                )
-                .ok();
-            let prompt = prompt.or_else(|| {
-                c.query_row(
-                    "SELECT content FROM messages WHERE session_id = ?1 AND turn = ?2 AND role = 'user'
-                     AND content IS NOT NULL ORDER BY seq LIMIT 1",
-                    (&session.0, turn),
-                    |r| r.get(0),
-                )
-                .ok()
-            });
-            let last: Option<String> = c
-                .query_row(
-                    "SELECT content FROM messages WHERE session_id = ?1 AND turn = ?2 AND role = 'assistant'
-                     AND content IS NOT NULL ORDER BY seq DESC LIMIT 1",
-                    (&session.0, turn),
-                    |r| r.get(0),
-                )
-                .ok();
-            Ok((prompt.unwrap_or_default(), last.unwrap_or_default()))
-        })
-        .ok()?;
-    let facts = facts
-        .for_turn(session, turn)
-        .ok()?
-        .into_iter()
-        .map(|s| s.fact)
-        .filter(|f| f.kind == FactKind::Tool)
-        .collect();
-    Some(Turn {
-        prompt,
-        final_text,
-        facts,
-    })
+    let stored = facts.for_turn(session, turn).ok()?;
+    Some(stored.into_iter().map(|s| s.fact).filter(|f| f.kind == FactKind::Tool).collect())
 }
 
-fn model_prompt(t: &Turn) -> String {
-    let mut out = format!(
-        "prompt:\n{}\n\nfinal text:\n{}\n\nfacts:",
-        head_tokens(&t.prompt, TEXT_TOKENS),
-        head_tokens(&t.final_text, TEXT_TOKENS)
-    );
-    if t.facts.is_empty() {
-        out.push_str("\n(no tool calls)");
-    }
-    for f in t.facts.iter().take(MAX_FACT_LINES) {
-        out.push_str(&format!("\n- {}", f.tool.as_deref().unwrap_or("tool")));
-        if !f.paths.is_empty() {
-            out.push_str(&format!(" paths={}", f.paths.join(",")));
-        }
-        if let Some(code) = f.exit_code {
-            out.push_str(&format!(" exit={code}"));
-        }
-        if let Some(e) = f.error.as_deref().filter(|e| !e.is_empty()) {
-            let one_line = e.split_whitespace().collect::<Vec<_>>().join(" ");
-            out.push_str(&format!(" error={}", one_line.chars().take(200).collect::<String>()));
-        }
-    }
-    if t.facts.len() > MAX_FACT_LINES {
-        out.push_str(&format!("\n(+{} more)", t.facts.len() - MAX_FACT_LINES));
-    }
-    out
+/// The furthest decision a run of `session` reached, if any did.
+fn session_mark(db: &Db, session: &str) -> Option<String> {
+    let _ = db.flush();
+    db.read(|c| {
+        Ok(c.query_row(
+            "SELECT d.id FROM compile_runs r JOIN decisions d ON d.id = r.through_decision
+             WHERE d.session_id = ?1 AND r.finished_at IS NOT NULL ORDER BY d.created_at DESC, d.id DESC LIMIT 1",
+            [session],
+            |r| r.get::<_, String>(0),
+        )
+        .ok())
+    })
+    .ok()
+    .flatten()
+}
+
+/// Sessions with a prompt after their own mark, or after the furthest mark for one never written; oldest first.
+fn unwritten_sessions(db: &Db, skip: Option<&str>) -> Vec<String> {
+    let _ = db.flush();
+    let sessions: Vec<String> = db
+        .read(|c| {
+            let mut stmt = c.prepare(
+                "SELECT s.session_id FROM
+                   (SELECT session_id, MIN(created_at) AS first, MAX(created_at) AS last FROM decisions
+                    WHERE session_id IS NOT NULL GROUP BY session_id) s
+                 WHERE s.last > COALESCE(
+                   (SELECT MAX(d.created_at) FROM compile_runs r JOIN decisions d ON d.id = r.through_decision
+                    WHERE d.session_id = s.session_id),
+                   (SELECT MAX(d.created_at) FROM compile_runs r JOIN decisions d ON d.id = r.through_decision),
+                   -1)
+                 ORDER BY s.first",
+            )?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+        .unwrap_or_default();
+    sessions.into_iter().filter(|s| skip != Some(s.as_str())).collect()
 }
 
 #[cfg(test)]
@@ -701,14 +730,5 @@ mod tests {
         let long = "e".repeat(500);
         let (_, text) = mechanical_summary(&[fact("shell", Some(&long))]);
         assert_eq!(text.chars().count(), 200);
-    }
-
-    #[test]
-    fn head_keeps_the_start_within_the_token_budget() {
-        let text = "alpha beta gamma delta ".repeat(400);
-        let head = head_tokens(&text, 50);
-        assert!(tokens::count(&head) <= 50 && !head.is_empty());
-        assert!(text.starts_with(&head));
-        assert_eq!(head_tokens("short", 50), "short");
     }
 }
