@@ -305,6 +305,9 @@ async fn without_an_agents_table_the_spawn_tool_reads_as_it_always_did() {
     finish(front, handle).await;
 
     let (description, schema) = tool_text(&orchestrator_requests(&script)[0]);
-    assert!(!description.contains("Agents you may start") && !schema.contains("\"agent\""), "{description} {schema}");
-    assert!(schema.contains("\"required\":[\"role\",\"goal\",\"context\"]"), "{schema}");
+    assert!(description.contains("Agents you may start: "), "{description}");
+    assert!(description.contains("scout (") && description.contains("verifier ("), "{description}");
+    assert!(!description.contains("scribe"), "{description}");
+    assert!(schema.contains("\"agent\"") && schema.contains("scout"), "{schema}");
+    assert!(schema.contains("\"required\":[\"goal\",\"context\"]"), "{schema}");
 }

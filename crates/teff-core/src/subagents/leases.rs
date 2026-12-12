@@ -1,4 +1,4 @@
-//! Single-writer file leases: overlapping write sets run one after another.
+//! File leases: overlapping write sets run one after another; under `single_writer` any two writers do.
 
 use std::sync::Mutex;
 
@@ -12,6 +12,8 @@ use crate::tool::WriteSet;
 pub struct Leases {
     held: Mutex<Vec<(AgentId, WriteSet)>>,
     freed: Notify,
+    /// True when one writer holds the lease, whether or not the sets overlap.
+    single: bool,
 }
 
 impl Leases {
@@ -19,10 +21,20 @@ impl Leases {
         Self::default()
     }
 
+    // [SOT:agents:lease] Leases where one writer holds at a time, whether or not the sets overlap.
+    pub fn single_writer() -> Self {
+        Leases { single: true, ..Self::default() }
+    }
+
     /// Takes the lease if no other agent's set overlaps; false: someone holds a part of it.
     pub fn try_acquire(&self, agent: &AgentId, ws: &WriteSet) -> bool {
         let mut held = self.lock();
-        if held.iter().any(|(who, set)| who != agent && overlaps(set, ws)) {
+        let blocked = if self.single {
+            !ws.entries.is_empty() && held.iter().any(|(who, _)| who != agent)
+        } else {
+            held.iter().any(|(who, set)| who != agent && overlaps(set, ws))
+        };
+        if blocked {
             return false;
         }
         held.retain(|(who, _)| who != agent);
@@ -32,7 +44,7 @@ impl Leases {
         true
     }
 
-    /// Waits while any held set overlaps `ws`, then holds it.
+    /// Waits while a held set overlaps `ws` (single writer: while any other agent holds one), then holds it.
     pub async fn acquire(&self, agent: &AgentId, ws: &WriteSet) {
         loop {
             let notified = self.freed.notified();
@@ -45,11 +57,11 @@ impl Leases {
         }
     }
 
-    /// Adds one exact file to the agent's lease; `Err(holder)`: another agent's set overlaps it.
+    /// Adds one exact file to the agent's lease; `Err(holder)`: another agent's set overlaps it (single writer: holds any).
     pub fn extend(&self, agent: &AgentId, rel: &str) -> Result<(), AgentId> {
         let one = WriteSet { entries: vec![rel.to_string()] };
         let mut held = self.lock();
-        if let Some((who, _)) = held.iter().find(|(who, set)| who != agent && overlaps(set, &one)) {
+        if let Some((who, _)) = held.iter().find(|(who, set)| who != agent && (self.single || overlaps(set, &one))) {
             return Err(who.clone());
         }
         match held.iter_mut().find(|(who, _)| who == agent) {

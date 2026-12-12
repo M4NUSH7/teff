@@ -1,0 +1,13 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff-core --all-targets",
+    "cargo clippy -p teff-core --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo accept -p teff-core --test 45_23_w3_review_fixes --test 45_13_reload_trust_blocking --test 45_05_spawn_line_write_lease --test 45_02b_agents_trust_command --test 45_06_agents_migrate"
+  ],
+  "shards": 4,
+  "windows": false
+}

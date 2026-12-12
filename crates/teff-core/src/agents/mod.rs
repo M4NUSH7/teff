@@ -12,8 +12,10 @@ pub mod bundled;
 mod ceiling;
 pub mod files;
 pub mod layers;
+pub mod migrate;
 mod resolve;
 pub mod trust;
+pub mod trust_cmd;
 
 pub use access::{Access, Network};
 pub use ceiling::ceiling;
@@ -61,14 +63,15 @@ impl Base {
         }
     }
 
-    /// The spawn role of the base; the orchestrator and the utility model are not spawnable.
+    /// The spawn role of the base; the orchestrator is not spawnable.
     pub fn sub_role(self) -> Option<SubRole> {
         match self {
             Base::Implementor => Some(SubRole::Implementor),
             Base::Worker => Some(SubRole::Worker),
             Base::Explore => Some(SubRole::Explore),
             Base::Reviewer => Some(SubRole::Reviewer),
-            Base::Orchestrator | Base::Utility => None,
+            Base::Orchestrator => None,
+            Base::Utility => Some(SubRole::Utility),
         }
     }
 
