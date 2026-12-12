@@ -1,0 +1,13 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff-core --all-targets",
+    "cargo clippy -p teff-core --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo accept -p teff-core --test 47_30_hook_events_fired --test 47_04b_scribe_triggers --test 47_28_checkpoint_running_turn --test 45_14a_hook_events_one_key_set"
+  ],
+  "shards": 4,
+  "windows": false
+}
