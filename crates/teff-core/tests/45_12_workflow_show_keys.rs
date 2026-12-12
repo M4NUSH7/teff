@@ -34,8 +34,8 @@ fn show_lists_values_with_their_layer() {
     assert!(set.contains("per_wave"), "{set}");
     assert!(set.ends_with(&format!("[global {}:3]", path.display())), "{set}");
 
-    let default = line_for(&lines, "workflow.deviation.stop_after");
-    assert!(default.starts_with("workflow.deviation.stop_after = 3"), "{default}");
+    let default = line_for(&lines, "workflow.gate.max_replans");
+    assert!(default.starts_with("workflow.gate.max_replans = 2"), "{default}");
     assert!(default.ends_with("[builtin]"), "{default}");
 
     let listed: Vec<&str> = lines
@@ -73,7 +73,7 @@ fn show_lists_what_is_off() {
     let at = lines.iter().position(|l| l == "off:").unwrap_or_else(|| panic!("no `off:` line: {lines:?}"));
     let off = &lines[at + 1..];
     assert!(off.iter().any(|l| l.trim_start().starts_with("workflow.review.independent_model = false")), "{off:?}");
-    assert!(off.iter().all(|l| !l.contains("workflow.deviation.stop_after")), "a value that is not off is not listed: {off:?}");
+    assert!(off.iter().all(|l| !l.contains("workflow.gate.max_replans")), "a value that is not off is not listed: {off:?}");
 }
 
 #[test]
@@ -125,10 +125,10 @@ fn keys_json_is_a_valid_schema() {
     assert!(choices.contains(&"per_task") && choices.contains(&"off"), "{choices:?}");
     assert!(when["description"].as_str().is_some_and(|d| !d.is_empty()), "{when}");
 
-    let stop = &schema["properties"]["deviation"]["properties"]["stop_after"];
-    assert_eq!(stop["type"], "integer", "{stop}");
-    assert_eq!((stop["minimum"].as_i64(), stop["maximum"].as_i64()), (Some(1), Some(20)), "{stop}");
-    assert_eq!(stop["default"].as_i64(), Some(3), "{stop}");
+    let replans = &schema["properties"]["gate"]["properties"]["max_replans"];
+    assert_eq!(replans["type"], "integer", "{replans}");
+    assert_eq!((replans["minimum"].as_i64(), replans["maximum"].as_i64()), (Some(0), Some(10)), "{replans}");
+    assert_eq!(replans["default"].as_i64(), Some(2), "{replans}");
 }
 
 #[test]

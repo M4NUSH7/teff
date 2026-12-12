@@ -9,6 +9,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use teff_store::{Library, ProjectRef};
 
+use crate::contract::DeviationPolicy;
+
 use super::Result;
 use super::layers::{looser, registry_find};
 use super::merge::{flatten, get_path};
@@ -31,6 +33,9 @@ pub(crate) const WORKFLOW_SURFACE_V2: [&str; 5] = ["checks", "mcp", "repo", "ci"
 pub(crate) const AGENT_SURFACE: [&str; 6] = ["tools", "exec", "network", "write", "mcp", "prompt"];
 /// Trusted in a `workflow.toml` table only: an unapproved agent file may still set its return shape and switches.
 const AGENT_TABLE_SURFACE: [&str; 4] = ["prompt_text", "returns", "slash", "spawnable"];
+
+/// The values of `deviation.on_unapproved`, loosest first.
+const ON_UNAPPROVED_ORDER: [&str; 3] = ["refuse", "stop", "kill"];
 
 /// Every trusted field of an `agents.<name>` table.
 fn table_surface() -> impl Iterator<Item = &'static str> {
@@ -108,20 +113,26 @@ pub(crate) fn filter_weakening(
             let under = |key: &str| [&below, base].into_iter().find_map(|v| get_path(v, key).filter(|v| !v.is_null()));
             let own = serde_json::to_value(&*table).unwrap_or_default();
             for (key, now) in flatten(&own, "") {
+                let Some(def) = registry_find(registry, &format!("{prefix}{key}")) else { continue };
+                let field = key.strip_prefix("agents.").and_then(|r| r.split_once('.')).and_then(|(_, f)| f.strip_prefix("deviation."));
+                // `on_unapproved` has no lock row, yet an unapproved file must not lower it.
+                let strict = if field == Some("on_unapproved") { Strict::Order(&ON_UNAPPROVED_ORDER) } else { def.strict };
                 // A text key is not lockable; the same rows as a `[policy].lock` entry.
-                let def = registry_find(registry, &format!("{prefix}{key}")).filter(|d| {
-                    matches!(d.strict, Strict::Subset | Strict::Superset)
-                        || (d.strict != Strict::None && !matches!(d.kind.0, ValueKind::Text))
+                if !(matches!(strict, Strict::Subset | Strict::Superset) || (strict != Strict::None && !matches!(def.kind.0, ValueKind::Text))) {
+                    continue;
+                }
+                // An unset per-agent deviation key inherits the orchestrator's, else the built-in policy.
+                let inherited = field.and_then(|f| {
+                    let main = format!("agents.orchestrator.deviation.{f}");
+                    let set = global.and_then(|g| get_path(g, &main)).or_else(|| under(&main)).cloned();
+                    set.or_else(|| super::to_json(&DeviationPolicy::default()).get(f).cloned())
                 });
-                let Some(def) = def else { continue };
-                // An unset per-agent deviation key inherits the top-level one.
-                let top = key.strip_prefix("agents.").and_then(|r| r.split_once('.')).map(|(_, f)| f).filter(|f| f.starts_with("deviation."));
                 let locked = under(&key)
-                    .or_else(|| top.and_then(|t| global.and_then(|g| get_path(g, t)).or_else(|| under(t))))
                     .cloned()
+                    .or(inherited)
                     .or_else(|| def.default.as_ref().and_then(|d| serde_json::to_value(d).ok()));
                 let Some(locked) = locked else { continue };
-                if matches!(looser(def.strict, &locked, &now), Ok(false)) {
+                if matches!(looser(strict, &locked, &now), Ok(false)) {
                     continue;
                 }
                 remove_leaf(table, &key);

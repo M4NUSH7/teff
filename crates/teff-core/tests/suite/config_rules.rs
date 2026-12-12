@@ -228,11 +228,11 @@ fn every_numeric_enum_and_boolean_leaf_has_a_rule() {
 }
 
 #[test]
-fn review_when_and_budget_on_limit_refuse_a_value_outside_their_choices() {
+fn review_when_and_budget_unpriced_refuse_a_value_outside_their_choices() {
     let env = Env::new();
     for (key, bad, good) in [
         ("workflow.review.when", "sometimes", "per_plan"),
-        ("workflow.budget.on_limit", "explode", "pause"),
+        ("workflow.budget.unpriced", "explode", "block"),
     ] {
         let err = set(&env, key, bad).unwrap_err().to_string();
         assert!(err.contains(&format!("{key} must be one of")), "{err}");

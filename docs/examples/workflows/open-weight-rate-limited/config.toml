@@ -1,5 +1,5 @@
 # For a rate-limited provider where background model calls consume scarce capacity.
-# Changes from standard: disable judging and automatic memory compilation by turn count.
+# Changes from standard: disable judging and automatic memory compilation by turn count, and allow only two subagents.
 # Install: copy to .teff/config.toml together with this folder's workflow.toml.
 [judge]
 mode = "off"
@@ -7,3 +7,6 @@ mode = "off"
 # Memory compilation is a machine setting in the current registry.
 [memory.compile]
 every_turns = 0
+
+[subagents]
+max = 2

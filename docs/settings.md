@@ -23,10 +23,6 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | workflow.merge.replace | string[] | [] |  | workflow.toml | no | no | Dotted table keys this file replaces instead of merging |
 | workflow.vars.* | string |  |  | workflow.toml | no | yes | User variable, used as ${vars.<name>}; the value is a template |
 | workflow.mcp.* | string[] |  |  | workflow.toml | no | no | Server names a role may see, per role |
-| workflow.cache.*.enabled | bool |  | true\|false | workflow.toml | no | no | Use prompt caching for this agent type |
-| workflow.cache.*.ttl | enum |  | 5m\|1h | workflow.toml | no | no | How long a cached prefix lives for this agent type |
-| workflow.cache.*.breakpoints | enum |  | auto\|tools\|tools+system\|off | workflow.toml | no | no | Where cache breakpoints are placed for this agent type |
-| workflow.cache.*.min_prefix_tokens | int |  | 0-1000000 | workflow.toml | no | no | Smallest prefix worth caching for this agent type |
 | workflow.profile | enum | "balanced" | economy\|balanced\|quality | workflow.toml | no | no | Which roles use the lead model and which the worker model; never a model name |
 | workflow.roles.orchestrator | model[] | [] | provider/model | workflow.toml | no | no | Models of the orchestrator, first to last |
 | workflow.roles.implementor | model[] | [] | provider/model | workflow.toml | no | no | Models of the implementor |
@@ -48,7 +44,6 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | workflow.output.max_output.reviewer | int | 4096 | 0-1000000 | workflow.toml | no | no | Output token cap of the reviewer; 0 = none |
 | workflow.output.max_output.utility | int | 1024 | 0-1000000 | workflow.toml | no | no | Output token cap of the utility agent; 0 = none |
 | workflow.output.continue_max | int | 3 | 0-10 | workflow.toml | yes (lower) | no | Continuations after a reply is cut at its cap |
-| workflow.output_style | enum | "efficient" | efficient\|descriptive | workflow.toml | no | no | How terse the replies are; nothing reads it, general.output_style applies |
 | workflow.routing.worker_min_confidence | float | 0.85 | 0-1 | workflow.toml | yes (higher) | no | Lowest judge confidence at which the worker takes a task |
 | workflow.routing.worker_max_difficulty | float | 0.5 | 0-1 | workflow.toml | yes (lower) | no | Highest difficulty the worker takes |
 | workflow.gate.pass | float | 0.85 | 0-1 | workflow.toml | yes (higher) | no | Score at which the gate passes |
@@ -56,7 +51,6 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | workflow.gate.max_fill_rounds | int | 2 | 0-10 | workflow.toml | no | no | Fill rounds before the gate fails |
 | workflow.gate.max_replans | int | 2 | 0-10 | workflow.toml | no | no | Replans before the gate fails |
 | workflow.gate.on_missing_plan | enum | "direct" | direct\|fail | workflow.toml | no | no | What the gate does when a turn has no plan |
-| workflow.subagents.max | int | 3 | 1-16 | workflow.toml | yes (lower) | no | Most subagents running at once; config.toml sets it until a workflow does |
 | workflow.review.when | enum | "per_task" | per_task\|per_wave\|per_plan\|off | workflow.toml | no | no | When the reviewer runs |
 | workflow.review.independent_model | bool | true | true\|false | workflow.toml | yes (true) | no | The reviewer uses a model other than the author's |
 | workflow.review.diff_check | enum | "warn" | off\|warn\|block | workflow.toml | yes (off<warn<block) | no | Files the diff shows changed without a recorded edit |
@@ -100,7 +94,6 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | workflow.agents.audit | bool | true | true\|false | workflow.toml | yes (true) | no | Record agent messages in the audit trail |
 | workflow.agents.digest_max | int | 5 | 1-20 | workflow.toml | no | no | Open messages listed in the orchestrator digest |
 | workflow.budget.session_usd | float | 5.0 | 0-10000 | workflow.toml | yes (lower) | no | Spend at which a session stops |
-| workflow.budget.on_limit | enum | "pause" | pause | workflow.toml | no | no | What happens at the limit |
 | workflow.budget.unpriced | enum | "warn" | warn\|block | workflow.toml | yes (off<warn<block) | no | A model call with no catalogue price and no reported cost |
 | workflow.agents.*.base | enum |  | orchestrator\|implementor\|worker\|explore\|reviewer\|utility | workflow.toml | no | no | Built-in role the agent derives from; sets its ceiling; required for a new name |
 | workflow.agents.*.description | string |  |  | workflow.toml | no | no | Shown in /agents and in the spawn tool's list |
@@ -123,10 +116,6 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | workflow.agents.*.deviation.main_contract | bool |  | true\|false | workflow.toml | yes (true) | no | Per-agent override: the agent runs under its plan task's contract |
 | workflow.agents.*.may_spawn | string[] |  |  | workflow.toml | yes (subset) | no | Agents this one may start; only a depth-0 agent spawns |
 | workflow.agents.*.id_prefix | one letter |  |  | workflow.toml | no | no | One letter that starts the agent's display id; the base's initial when unset |
-| workflow.deviation.require_reason | enum | "warn" | off\|warn\|block | workflow.toml | yes (off<warn<block) | no | Whether a deviation must say why; block refuses one with no reason |
-| workflow.deviation.on_unapproved | enum | "refuse" | refuse\|stop\|kill | workflow.toml | yes (refuse<stop<kill) | no | What stop_after unapproved deviations lead to: refuse each, stop the agent, or kill it |
-| workflow.deviation.stop_after | int | 3 | 1-20 | workflow.toml | yes (lower) | no | Unapproved deviations before the agent is stopped or killed |
-| workflow.deviation.main_contract | bool | false | true\|false | workflow.toml | yes (true) | no | Bind the main agent to the contract of the plan task it runs |
 | workflow.waves.enabled | bool | false | true\|false | workflow.toml | no | no | Run a plan with enough tasks as ordered waves |
 | workflow.waves.min_tasks | int | 4 | 1-1000 | workflow.toml | no | no | Fewest plan tasks that run in waves; a smaller plan runs task by task |
 | workflow.waves.min_units | int | 3 | 1-1000 | workflow.toml | no | no | Fewest tasks a wave should hold |

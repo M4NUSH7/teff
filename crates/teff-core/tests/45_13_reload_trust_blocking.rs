@@ -13,7 +13,7 @@ use futures_util::future::BoxFuture;
 use tempfile::TempDir;
 use teff_core::config::schema::Enforce;
 use teff_core::config::{Settings, TeffHome, TrustState, trust_hash};
-use teff_core::contract::OnUnapproved;
+use teff_core::contract::{OnUnapproved, main_policy};
 use teff_core::engine::{DirectPipeline, EngineError, Pipeline, Shared, Turn};
 use teff_core::models::{ModelChoice, Models, PickError, Picked};
 use teff_core::protocol::{Event, Op, Role};
@@ -342,9 +342,9 @@ fn workflow_files_are_part_of_the_trust_hash() {
 fn an_unapproved_project_file_cannot_weaken_a_blocking_rule() {
     let env = Env::new();
     env.project_toml("preset = \"mine\"\n");
-    let path = env.write_project(".teff/workflows/mine.toml", "[deviation]\nrequire_reason = \"off\"\n");
+    let path = env.write_project(".teff/workflows/mine.toml", "[agents.orchestrator.deviation]\nrequire_reason = \"off\"\n");
     let (s, _) = env.load();
-    assert_eq!(s.workflow.deviation.require_reason, Enforce::Warn, "the value below stays");
+    assert_eq!(main_policy(&s).require_reason, Enforce::Warn, "the value below stays");
     assert_one_weaken_warning(&s, &path, 2, "deviation.require_reason");
 }
 
@@ -355,12 +355,12 @@ fn a_tightening_value_is_kept_while_unapproved() {
     env.project_toml("preset = \"mine\"\n");
     let path = env.write_project(
         ".teff/workflows/mine.toml",
-        "[deviation]\nrequire_reason = \"off\"\nstop_after = 2\non_unapproved = \"kill\"\n",
+        "[agents.orchestrator.deviation]\nrequire_reason = \"off\"\nstop_after = 2\non_unapproved = \"kill\"\n",
     );
     let (s, _) = env.load();
-    assert_eq!(s.workflow.deviation.stop_after, 2);
-    assert_eq!(s.workflow.deviation.on_unapproved, OnUnapproved::Kill);
-    assert_eq!(s.workflow.deviation.require_reason, Enforce::Warn);
+    assert_eq!(main_policy(&s).stop_after, 2);
+    assert_eq!(main_policy(&s).on_unapproved, OnUnapproved::Kill);
+    assert_eq!(main_policy(&s).require_reason, Enforce::Warn);
     assert_one_weaken_warning(&s, &path, 2, "deviation.require_reason");
 }
 
@@ -369,13 +369,13 @@ fn a_tightening_value_is_kept_while_unapproved() {
 fn an_approved_project_applies_the_weakening_value() {
     let env = Env::new();
     env.project_toml("preset = \"mine\"\n");
-    env.write_project(".teff/workflows/mine.toml", "[deviation]\nrequire_reason = \"off\"\n");
+    env.write_project(".teff/workflows/mine.toml", "[agents.orchestrator.deviation]\nrequire_reason = \"off\"\n");
     let (before, _) = env.load();
-    assert_eq!(before.workflow.deviation.require_reason, Enforce::Warn, "dropped until approved");
+    assert_eq!(main_policy(&before).require_reason, Enforce::Warn, "dropped until approved");
     env.approve();
     let (after, _) = env.load();
     assert_eq!(after.trust, TrustState::Trusted);
-    assert_eq!(after.workflow.deviation.require_reason, Enforce::Off);
+    assert_eq!(main_policy(&after).require_reason, Enforce::Off);
     assert!(weaken_warnings(&after).is_empty(), "{:?}", after.warnings);
 }
 
@@ -385,9 +385,9 @@ fn a_project_file_in_a_global_extends_chain_is_filtered_too() {
     let env = Env::new();
     env.global_toml("preset = \"mine\"\n");
     env.write_home("workflows/mine.toml", "extends = \"shared\"\n[review]\nwhen = \"per_wave\"\n");
-    let path = env.write_project(".teff/workflows/shared.toml", "[deviation]\nrequire_reason = \"off\"\n");
+    let path = env.write_project(".teff/workflows/shared.toml", "[agents.orchestrator.deviation]\nrequire_reason = \"off\"\n");
     let (s, _) = env.load();
     assert_eq!(s.workflow.review.when, "per_wave", "the global file's own value applies");
-    assert_eq!(s.workflow.deviation.require_reason, Enforce::Warn);
+    assert_eq!(main_policy(&s).require_reason, Enforce::Warn);
     assert_one_weaken_warning(&s, &path, 2, "deviation.require_reason");
 }

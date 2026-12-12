@@ -152,15 +152,15 @@ fn keys_that_had_no_row_have_one() {
 }
 
 #[test]
-fn review_when_and_budget_on_limit_are_choices() {
+fn review_when_and_budget_unpriced_are_choices() {
     let kind = |key: &str| rules::rule(key).unwrap().kind;
     assert_eq!(kind("workflow.review.when"), rules::ValueKind::Choice(&["per_task", "per_wave", "per_plan", "off"]));
-    assert_eq!(kind("workflow.budget.on_limit"), rules::ValueKind::Choice(&["pause"]));
+    assert_eq!(kind("workflow.budget.unpriced"), rules::ValueKind::Choice(&["warn", "block"]));
     for ok in ["per_task", "per_wave", "per_plan", "off"] {
         assert!(rules::check("workflow.review.when", &serde_json::json!(ok)).is_ok(), "{ok}");
     }
     assert!(rules::check("workflow.review.when", &serde_json::json!("sometimes")).is_err());
-    assert!(rules::check("workflow.budget.on_limit", &serde_json::json!("explode")).is_err());
+    assert!(rules::check("workflow.budget.unpriced", &serde_json::json!("explode")).is_err());
 }
 
 #[test]

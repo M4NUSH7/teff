@@ -494,7 +494,7 @@ impl Manager {
         if let Some(book) = shared.get::<crate::contract::ContractBook>() {
             let mut contract = crate::contract::Contract::from_request(&id, &parent, &SpawnRequest { write_set: granted, ..req.clone() }, &tool_names);
             contract.resolved = Some((*entry).clone());
-            contract.deviation = Some(shared.settings.workflow.deviation.resolved(entry.deviation.as_ref()));
+            contract.deviation = Some(crate::contract::main_policy(&shared.settings).resolved(entry.deviation.as_ref()));
             book.register(contract);
         }
         let notes = set.map(|set| self.missing_skills(&parent, &entry, &set.get())).unwrap_or_default();
