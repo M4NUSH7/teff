@@ -365,10 +365,11 @@ async fn schema_adds_pattern_and_preserves_the_existing_operations() {
     ] {
         assert!(def.schema["properties"].get(key).is_some(), "{key}");
     }
-    assert!(def.description.contains("`pattern` finds code by shape"));
-    assert!(def.description.contains("`$X` one node"));
-    assert!(def.description.contains("`$$$X` a list"));
-    assert!(def.description.contains("`$_` any"));
+    assert!(def.description.starts_with("Query the code index with one operation: map, find, show, callers, callees or pattern."));
+    assert_eq!(
+        def.schema["properties"]["pattern"]["description"],
+        json!("pattern: code with $X, $$$X and $_; exclusive with rule")
+    );
     let map = f.run(json!({"op": "map"})).await;
     assert_eq!(map.status, ToolStatus::Ok);
     let find = f.run(json!({"op": "find", "query": "rotate"})).await;

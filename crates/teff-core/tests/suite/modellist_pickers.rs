@@ -149,7 +149,7 @@ async fn the_model_workflow_and_config_pickers_omit_a_disallowed_model_but_a_typ
     assert_eq!(rows_of(&add, "workflow.add"), ["fa/a-two", "fa/a-one"]);
 
     // /config: the model picker of a role key
-    command(&mut front, "config", "").await;
+    open_advanced(&mut front).await;
     let picker = menu_action(&mut front, "config", Some("workflow.roles.worker"), "enter", None).await;
     assert_eq!(rows_of(&picker, "config.pick"), ["fa/a-two", "fa/a-one"]);
 
@@ -205,7 +205,7 @@ async fn the_pickers_show_the_modellist_parse_notice_once() {
 
     let env = Env::new();
     let (mut front, handle) = broken_list_session(&env).await;
-    command(&mut front, "config", "").await;
+    open_advanced(&mut front).await;
     let pick = menu_action(&mut front, "config", Some("workflow.roles.worker"), "enter", None).await;
     assert_eq!(parse_notices(&pick).len(), 1, "/config pick: {pick:?}");
     finish(front, handle).await;
