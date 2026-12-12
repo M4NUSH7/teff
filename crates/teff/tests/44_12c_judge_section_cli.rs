@@ -125,5 +125,6 @@ fn teff_config_refuses_local_judge() {
     let out = common::run_teff(&["config", "local.judge", "auto"], tmp.path(), &[]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "the old key was accepted: {}", String::from_utf8_lossy(&out.stdout));
-    assert!(stderr.contains("unknown key `local.judge`"), "{stderr}");
+    assert!(stderr.contains("use judge.mode"), "{stderr}");
+    assert!(stderr.contains("run teff config upgrade"), "{stderr}");
 }
