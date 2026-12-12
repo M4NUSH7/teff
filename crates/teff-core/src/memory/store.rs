@@ -391,11 +391,13 @@ fn need(c: &Connection, id: &str) -> teff_store::Result<Memory> {
 pub struct MemoryStore {
     db: Arc<Db>,
     root: Option<PathBuf>,
+    #[allow(dead_code)] // stub: 47-16 sets and reads the last written id
+    pub(super) last_written: std::sync::Mutex<Option<String>>,
 }
 
 impl MemoryStore {
     pub fn new(db: Arc<Db>) -> Self {
-        MemoryStore { db, root: None }
+        MemoryStore { db, root: None, last_written: std::sync::Mutex::new(None) }
     }
 
     /// The project root cited `file:line` sources are read under; the working folder without one.
@@ -889,9 +891,19 @@ impl MemoryStore {
 
     /// Summaries of failed turns that touched any of `paths` (a path ending in `/` names a folder).
     pub fn failures(&self, paths: &[String]) -> Result<Vec<String>> {
+        let filter = super::failures::FailureFilter {
+            now_ms: now_ms(),
+            days: 30,
+            version: Some(env!("CARGO_PKG_VERSION").to_string()),
+            paths: paths.to_vec(),
+        };
+        let mut lines: Vec<String> = super::failures::failures_view(&self.db, &filter)?
+            .into_iter()
+            .map(|r| format!("{} {}: {}", r.tool, r.path, r.error))
+            .collect();
         self.db.flush()?;
         let wanted = serde_json::json!(paths).to_string();
-        Ok(self.db.read(|c| {
+        let old = self.db.read(|c| {
             let mut stmt = c.prepare(
                 "SELECT DISTINCT s.summary FROM turn_summaries s
                  JOIN turn_facts f ON f.session_id = s.session_id AND f.turn = s.turn,
@@ -902,7 +914,13 @@ impl MemoryStore {
             )?;
             let rows = stmt.query_map([wanted], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
             Ok(rows)
-        })?)
+        })?;
+        for line in old {
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+        Ok(lines)
     }
 
     /// A decision's prompt and understanding.

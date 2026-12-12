@@ -12,9 +12,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use teff_store::Db;
 
+use super::ask::AskPipeline;
 use super::recall::{Filters, Hit, MessageHit, Query, RecallIndex};
+use super::support::PacketLog;
 use super::{LinkKind, MemoryError, MemoryStore, Result, archive, store::VerifyState, verify::Verifier};
 use crate::config::Settings;
+use crate::sot::SotState;
 use crate::tool::{Action, ActionError, ActionKind, AgentInfo, Tool, ToolCx, ToolDef, ToolOutput, ToolProvider};
 
 // [SOT:mem:tools] Shared read-only query surface for memory_find and memory_show.
@@ -27,6 +30,21 @@ pub struct MemoryTools {
 impl MemoryTools {
     pub fn new(db: Arc<Db>, root: PathBuf, settings: Arc<Settings>) -> Self {
         MemoryTools { db, root, settings }
+    }
+
+    /// The pipeline `ask` answers through.
+    pub fn with_pipeline(self, _pipeline: Arc<dyn AskPipeline>) -> Self {
+        unimplemented!("47-06a: with_pipeline")
+    }
+
+    /// The log each `ask` packet is recorded in.
+    pub fn with_log(self, _log: Arc<PacketLog>) -> Self {
+        unimplemented!("47-06a: with_log")
+    }
+
+    /// The vocabulary `note` tags by path with.
+    pub fn with_sot(self, _sot: Arc<SotState>) -> Self {
+        unimplemented!("47-06a: with_sot")
     }
 
     pub fn find(&self, query: &Query) -> Result<String> {
