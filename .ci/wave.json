@@ -1,0 +1,13 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff-store --all-targets",
+    "cargo clippy -p teff-store --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo accept -p teff-store --test 49_01a_store_rename_migration"
+  ],
+  "shards": 4,
+  "windows": false
+}
