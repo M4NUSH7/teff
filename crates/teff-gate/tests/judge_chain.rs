@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use teff_gate::ask::{AnswerSink, Asker, TierCount, Use, judge_tier_counts, reset_scripted_counts};
+use teff_gate::ask::{AnswerSink, Asker, TierCount, Use, judge_tier_counts, reset_laya_counts};
 use teff_gate::judge::{
     AnswerMeta, ContextSource, Judge, JudgeContext, JudgeError, JudgeMode, JudgeReply, JudgeRequest, JudgeUsage,
     Limits, Redactor, Tier,
@@ -12,14 +12,14 @@ static SERIAL: Mutex<()> = Mutex::new(());
 struct Restore;
 impl Drop for Restore {
     fn drop(&mut self) {
-        reset_scripted_counts();
+        reset_laya_counts();
     }
 }
 
 fn setup() -> (std::sync::MutexGuard<'static, ()>, Restore) {
     let guard = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
     let restore = Restore;
-    reset_scripted_counts();
+    reset_laya_counts();
     (guard, restore)
 }
 
@@ -112,7 +112,7 @@ fn local(sink: &Arc<Sink>) -> (Asker, Arc<AtomicUsize>) {
     let seen = calls.clone();
     let ask = Asker::scripted(Arc::new(move |_, _, qs| {
         seen.fetch_add(1, Ordering::SeqCst);
-        qs.iter().map(|_| answer(0.2, "scripted-fixture")).collect()
+        qs.iter().map(|_| answer(0.2, "laya-fixture")).collect()
     }))
     .with_sink(sink.clone());
     (ask, calls)
@@ -123,36 +123,36 @@ fn card(text: &str) -> Card {
 }
 
 #[test]
-fn a_failed_remote_falls_through_to_scripted_and_a_good_remote_never_reaches_it() {
+fn a_failed_remote_falls_through_to_laya_and_a_good_remote_never_reaches_it() {
     let (_serial, _restore) = setup();
     let sink = Arc::new(Sink::default());
-    let (ask, scripted_calls) = local(&sink);
+    let (ask, laya_calls) = local(&sink);
     let remote = Stub::remote(Err(JudgeError::Timeout));
     ask.set_remote(remote.clone());
     let rows = ask.ask_batch(Use::Scope, &[(card("c"), vec![q(), q()]), (card("d"), vec![q()])]);
-    assert_eq!(rows[0][0].checkpoint, "scripted-fixture");
-    assert_eq!((remote.calls(), scripted_calls.load(Ordering::SeqCst)), (1, 2));
+    assert_eq!(rows[0][0].checkpoint, "laya-fixture");
+    assert_eq!((remote.calls(), laya_calls.load(Ordering::SeqCst)), (1, 2));
     assert!(sink.rows.lock().unwrap().iter().all(|(_, m)| m.tier == Tier::Scripted));
     assert_eq!(
         judge_tier_counts(),
-        vec![(Use::Scope, TierCount { remote: 0, scripted: 3, fallback: 0, remote_unknown: 0, scripted_unknown: 0 })]
+        vec![(Use::Scope, TierCount { remote: 0, laya: 3, fallback: 0, remote_unknown: 0, laya_unknown: 0 })]
     );
     ask.ask(Use::Scope, &card("c"), &[q()]);
     assert_eq!(*sink.warnings.lock().unwrap(), vec!["judge remote: timeout".to_string()]);
 
-    reset_scripted_counts();
+    reset_laya_counts();
     let sink = Arc::new(Sink::default());
-    let (ask, scripted_calls) = local(&sink);
+    let (ask, laya_calls) = local(&sink);
     ask.set_remote(Stub::remote(Ok(())));
     let rows = ask.ask(Use::Scope, &card("c"), &[q(), q()]);
     assert_eq!(rows[0].checkpoint, "remote-model");
-    assert_eq!(scripted_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(laya_calls.load(Ordering::SeqCst), 0);
     let recorded = sink.rows.lock().unwrap().clone();
     assert!(recorded.iter().all(|(_, m)| m.tier == Tier::Remote && m.model.as_deref() == Some("remote-model")));
     assert_eq!(sink.usage.load(Ordering::SeqCst), 1);
     assert_eq!(
         judge_tier_counts(),
-        vec![(Use::Scope, TierCount { remote: 2, scripted: 0, fallback: 0, remote_unknown: 0, scripted_unknown: 0 })]
+        vec![(Use::Scope, TierCount { remote: 2, laya: 0, fallback: 0, remote_unknown: 0, laya_unknown: 0 })]
     );
 }
 
@@ -195,16 +195,16 @@ fn unknown_answer() -> Answer {
 }
 
 #[test]
-fn a_malformed_or_short_remote_reply_goes_on_to_scripted_in_auto() {
+fn a_malformed_or_short_remote_reply_goes_on_to_laya_in_auto() {
     let (_serial, _restore) = setup();
     for shape in [Shape::Empty, Shape::NoProbabilities, Shape::Short] {
-        reset_scripted_counts();
+        reset_laya_counts();
         let sink = Arc::new(Sink::default());
-        let (ask, scripted_calls) = local(&sink);
+        let (ask, laya_calls) = local(&sink);
         ask.set_remote(Arc::new(Odd(shape)));
         let rows = ask.ask_batch(Use::Scope, &[(card("c"), vec![q(), q()]), (card("d"), vec![q()])]);
-        assert!(rows.iter().flatten().all(|a| a.checkpoint == "scripted-fixture"), "{:?}", rows);
-        assert_eq!(scripted_calls.load(Ordering::SeqCst), 2);
+        assert!(rows.iter().flatten().all(|a| a.checkpoint == "laya-fixture"), "{:?}", rows);
+        assert_eq!(laya_calls.load(Ordering::SeqCst), 2);
         assert!(sink.rows.lock().unwrap().iter().all(|(_, m)| m.tier == Tier::Scripted));
         assert!(sink.warnings.lock().unwrap().contains(&"judge remote: malformed reply".to_string()));
     }
@@ -214,12 +214,12 @@ fn a_malformed_or_short_remote_reply_goes_on_to_scripted_in_auto() {
 fn a_malformed_remote_reply_alone_leaves_the_answers_unknown() {
     let (_serial, _restore) = setup();
     let sink = Arc::new(Sink::default());
-    let (ask, scripted_calls) = local(&sink);
+    let (ask, laya_calls) = local(&sink);
     ask.set_remote(Arc::new(Odd(Shape::NoProbabilities)));
     ask.set_mode(JudgeMode::Remote);
     let rows = ask.ask(Use::Scope, &card("c"), &[q(), q()]);
     assert!(rows.iter().all(|a| a.decoded == Decoded::Unknown));
-    assert_eq!(scripted_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(laya_calls.load(Ordering::SeqCst), 0);
     assert!(sink.rows.lock().unwrap().iter().all(|(_, m)| m.tier == Tier::Fallback));
 }
 
@@ -227,14 +227,14 @@ fn a_malformed_remote_reply_alone_leaves_the_answers_unknown() {
 fn modes_off_remote_and_missing_consent_keep_cards_where_they_belong() {
     let (_serial, _restore) = setup();
     let sink = Arc::new(Sink::default());
-    let (ask, scripted_calls) = local(&sink);
+    let (ask, laya_calls) = local(&sink);
     let remote = Stub::remote(Ok(()));
     ask.set_remote(remote.clone());
 
     ask.set_mode(JudgeMode::Off);
     let rows = ask.ask(Use::Scope, &card("secret card"), &[q(), q()]);
     assert!(rows.iter().all(|a| a.decoded == Decoded::Unknown));
-    assert_eq!((remote.calls(), scripted_calls.load(Ordering::SeqCst)), (0, 0));
+    assert_eq!((remote.calls(), laya_calls.load(Ordering::SeqCst)), (0, 0));
     assert!(sink.rows.lock().unwrap().iter().all(|(_, m)| m.tier == Tier::Fallback));
     assert!(!ask.available());
 
@@ -243,7 +243,7 @@ fn modes_off_remote_and_missing_consent_keep_cards_where_they_belong() {
     ask.set_mode(JudgeMode::Remote);
     let rows = ask.ask(Use::Scope, &card("c"), &[q()]);
     assert_eq!(rows[0].decoded, Decoded::Unknown);
-    assert_eq!((failing.calls(), scripted_calls.load(Ordering::SeqCst)), (1, 0));
+    assert_eq!((failing.calls(), laya_calls.load(Ordering::SeqCst)), (1, 0));
 
     // Without judge_remote_ok the mode that reaches the asker has no remote tier.
     ask.set_remote(remote.clone());
@@ -252,10 +252,10 @@ fn modes_off_remote_and_missing_consent_keep_cards_where_they_belong() {
     assert_eq!(JudgeMode::Auto.with_remote_consent(true), JudgeMode::Auto);
     ask.set_mode(JudgeMode::Auto.with_remote_consent(false));
     ask.ask(Use::Scope, &card("c"), &[q()]);
-    assert_eq!((remote.calls(), scripted_calls.load(Ordering::SeqCst)), (0, 0));
+    assert_eq!((remote.calls(), laya_calls.load(Ordering::SeqCst)), (0, 0));
     ask.set_mode(JudgeMode::Remote.with_remote_consent(false));
     ask.ask(Use::Scope, &card("c"), &[q()]);
-    assert_eq!((remote.calls(), scripted_calls.load(Ordering::SeqCst)), (0, 0));
+    assert_eq!((remote.calls(), laya_calls.load(Ordering::SeqCst)), (0, 0));
     assert!(!ask.available());
 }
 
@@ -263,23 +263,23 @@ fn modes_off_remote_and_missing_consent_keep_cards_where_they_belong() {
 fn size_limits_skip_a_tier_not_the_call() {
     let (_serial, _restore) = setup();
     let sink = Arc::new(Sink::default());
-    let (ask, scripted_calls) = local(&sink);
+    let (ask, laya_calls) = local(&sink);
     let remote = Stub::remote(Ok(()));
     ask.set_remote(remote.clone());
     let big = card(&"word ".repeat(2000));
 
     ask.set_mode(JudgeMode::Off);
     assert_eq!(ask.ask(Use::Scope, &big, &[q()])[0].decoded, Decoded::Unknown);
-    assert_eq!(scripted_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(laya_calls.load(Ordering::SeqCst), 0);
 
     ask.set_mode(JudgeMode::Auto);
     let rows = ask.ask(Use::Scope, &big, &[q()]);
     assert_eq!(rows[0].checkpoint, "remote-model");
-    assert_eq!((remote.calls(), scripted_calls.load(Ordering::SeqCst)), (1, 0));
+    assert_eq!((remote.calls(), laya_calls.load(Ordering::SeqCst)), (1, 0));
 
     let rows = ask.ask(Use::Scope, &card("c"), &vec![q(); 13]);
     assert!(rows.iter().all(|a| a.decoded == Decoded::Unknown));
-    assert_eq!((remote.calls(), scripted_calls.load(Ordering::SeqCst)), (1, 0));
+    assert_eq!((remote.calls(), laya_calls.load(Ordering::SeqCst)), (1, 0));
 }
 
 struct Mask;
@@ -301,7 +301,7 @@ impl ContextSource for Ctx {
 fn only_a_tier_that_leaves_the_machine_gets_context_and_redaction() {
     let (_serial, _restore) = setup();
     let sink = Arc::new(Sink::default());
-    let (ask, scripted_calls) = local(&sink);
+    let (ask, laya_calls) = local(&sink);
     let source = Arc::new(Ctx(AtomicUsize::new(0)));
     ask.set_context_source(source.clone());
     ask.set_redactor(Arc::new(Mask));
@@ -328,7 +328,7 @@ fn only_a_tier_that_leaves_the_machine_gets_context_and_redaction() {
     alone.ask(Use::Scope, &card("token SECRET"), &[q()]);
     assert_eq!(source.0.load(Ordering::SeqCst), before);
     assert_eq!(alone_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(scripted_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(laya_calls.load(Ordering::SeqCst), 1);
     assert_eq!(sink.rows.lock().unwrap()[0].0, "token SECRET");
 }
 

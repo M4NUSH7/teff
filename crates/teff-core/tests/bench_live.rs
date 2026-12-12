@@ -10,7 +10,7 @@ use teff_core::engine::{DirectPipeline, EngineError, Pipeline, Turn};
 use teff_core::protocol::{AgentId, Event, Op};
 use teff_core::session::{Approvals, BuilderFn, SessionOptions, prepare_in};
 use teff_core::testing::{ScriptedProvider, StaticModels, text_reply, tool_reply};
-use teff_gate::ask::{Asker, ScriptedUseCount, Use, unknown};
+use teff_gate::ask::{Asker, LayaUseCount, Use, unknown};
 use teff_gate::protocol::{Answer, Card, Decoded, Kind, Question};
 use teff_provider::StreamEvent;
 use teff_store::TeffHome;
@@ -97,14 +97,14 @@ async fn scripted_task_completes_all_arms_and_writes_measured_results() {
         assert!((row.cost_usd - 0.02).abs() < 0.000001);
         assert_eq!(row.unpriced_calls, 0);
         assert!(row.tool_bytes > 0);
-        assert!(row.scripted_questions >= 2);
+        assert!(row.laya_questions >= 2);
     }
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert_eq!(std::fs::read_to_string(project.join("value.txt")).unwrap(), "keep this fixture\n");
     assert!(!project.join(".git").exists());
     no_projects_left(&home);
     let report = std::fs::read_to_string(&out).unwrap();
-    for expected in ["Measured on this task set", "Machine:", "Baseline", "NoCompression", "Scripted questions", "Scripted unknown", "Arm totals", "Tokens per session delta", "Cost delta USD", "Success delta", "Scored", "Task set: ts1-"] {
+    for expected in ["Measured on this task set", "Machine:", "Baseline", "NoCompression", "Laya questions", "Laya unknown", "Arm totals", "Tokens per session delta", "Cost delta USD", "Success delta", "Scored", "Task set: ts1-"] {
         assert!(report.contains(expected), "missing {expected}");
     }
     assert!(report.contains(&format!("Task set: {} (1 tasks: tiny)", task_set_revision(&tasks).unwrap())));
@@ -261,12 +261,12 @@ fn result_path_never_reuses_a_name() {
 }
 
 #[test]
-fn results_without_scripted_questions_explain_that_no_uses_were_counted() {
+fn results_without_laya_questions_explain_that_no_uses_were_counted() {
     let temp = tempfile::tempdir().unwrap();
     let out = temp.path().join("results.md");
     write_results(&out, "fixture", &[]).unwrap();
     let report = std::fs::read_to_string(&out).unwrap();
-    assert!(report.contains("Scripted per use: none counted."));
+    assert!(report.contains("Laya per use: none counted."));
     assert!(!report.contains("| Arm | Use | Questions | Unknown | Skipped |"));
 }
 
@@ -433,21 +433,21 @@ async fn questions_asked_while_the_session_opens_are_not_the_tasks() {
         Ok((offline(&home, root), Some(builder)))
     })).await.unwrap().unwrap();
     assert!(rows[0].success, "{:?}", rows[0].failure);
-    assert_eq!((rows[0].scripted_questions, rows[0].scripted_unknown), (2, 1));
-    assert_eq!(rows[0].scripted_use_counts, vec![(Use::NeedsPlan, ScriptedUseCount { questions: 2, unknown: 1, skipped: 0 })]);
+    assert_eq!((rows[0].laya_questions, rows[0].laya_unknown), (2, 1));
+    assert_eq!(rows[0].laya_use_counts, vec![(Use::NeedsPlan, LayaUseCount { questions: 2, unknown: 1, skipped: 0 })]);
     let report = std::fs::read_to_string(&out).unwrap();
-    let table = report.split("Scripted per use\n").nth(1).unwrap().split("\nDeltas against Baseline").next().unwrap();
+    let table = report.split("Laya per use\n").nth(1).unwrap().split("\nDeltas against Baseline").next().unwrap();
     assert_eq!(table.trim(), "| Arm | Use | Questions | Unknown | Skipped |\n|---|---|---:|---:|---:|\n| Baseline | NeedsPlan | 2 | 1 | 0 |");
     let mut other = rows[0].clone();
     other.arm = Arm::NoCompression;
-    other.scripted_use_counts = vec![
-        (Use::Scope, ScriptedUseCount { questions: 3, unknown: 3, skipped: 3 }),
-        (Use::Coverage, ScriptedUseCount { questions: 1, unknown: 1, skipped: 1 }),
-        (Use::Narration, ScriptedUseCount::default()),
+    other.laya_use_counts = vec![
+        (Use::Scope, LayaUseCount { questions: 3, unknown: 3, skipped: 3 }),
+        (Use::Coverage, LayaUseCount { questions: 1, unknown: 1, skipped: 1 }),
+        (Use::Narration, LayaUseCount::default()),
     ];
     write_results(&out, "fixture", &[other.clone(), rows[0].clone(), other, rows[0].clone()]).unwrap();
     let report = std::fs::read_to_string(&out).unwrap();
-    let table = report.split("Scripted per use\n").nth(1).unwrap().split("\nDeltas against Baseline").next().unwrap();
+    let table = report.split("Laya per use\n").nth(1).unwrap().split("\nDeltas against Baseline").next().unwrap();
     assert_eq!(table.trim(), "| Arm | Use | Questions | Unknown | Skipped |\n|---|---|---:|---:|---:|\n| Baseline | NeedsPlan | 4 | 2 | 0 |\n| NoCompression | Coverage | 2 | 2 | 2 |\n| NoCompression | Scope | 6 | 6 | 6 |");
 }
 

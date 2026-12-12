@@ -12,7 +12,7 @@ pub(super) struct Row<'a> {
     pub turn: u32,
     pub task: &'a RoutedTask,
     pub static_difficulty: f32,
-    pub judge_difficulty: Option<f32>,
+    pub laya_difficulty: Option<f32>,
     pub outcome: &'static str,
 }
 
@@ -20,7 +20,7 @@ pub(super) fn record(db: &Db, row: Row<'_>) {
     let (id, session, turn) = (new_id(), row.session.0.clone(), i64::from(row.turn));
     let (task, role) = (row.task.task.id.clone(), super::route::label(row.task.role));
     let (attempt, difficulty) = (i64::from(row.task.attempt), f64::from(row.task.difficulty));
-    let (stat, judge) = (f64::from(row.static_difficulty), row.judge_difficulty.map(f64::from));
+    let (stat, laya) = (f64::from(row.static_difficulty), row.laya_difficulty.map(f64::from));
     let (confidence, outcome) = (f64::from(row.task.confidence), row.outcome);
     db.submit(move |tx| {
         tx.execute(
@@ -35,7 +35,7 @@ pub(super) fn record(db: &Db, row: Row<'_>) {
                (SELECT SUM(u.cost_usd) FROM usage_log u
                  WHERE u.session_id = (SELECT r.session_id FROM subagent_runs r
                    WHERE r.parent_session = ?2 AND r.task_id = ?4 AND r.role = ?5 ORDER BY r.attempt DESC, r.rowid DESC LIMIT 1)))",
-            rusqlite::params![id, session, turn, task, role, attempt, difficulty, stat, judge, confidence, outcome, now_ms()],
+            rusqlite::params![id, session, turn, task, role, attempt, difficulty, stat, laya, confidence, outcome, now_ms()],
         )?;
         Ok(())
     });

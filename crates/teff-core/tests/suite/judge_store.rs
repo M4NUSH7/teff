@@ -41,7 +41,7 @@ fn version_14(path: &Path) {
     for sql in V14 {
         c.execute_batch(sql).unwrap();
     }
-    for (id, checkpoint) in [("old-scripted", "typed-decisions"), ("old-none", "none")] {
+    for (id, checkpoint) in [("old-laya", "laya-typed-decisions"), ("old-none", "none")] {
         c.execute(
             "INSERT INTO laya_answers (id,session_id,use_no,card_sha,card,question,kind,options,
             probabilities,decoded,checkpoint,cached,created_at)
@@ -64,7 +64,7 @@ fn migration_15_tags_old_rows_and_stores_new_tier_fields() {
     let path = dir.path().join("teff.db");
     version_14(&path);
     let db = Arc::new(Db::open(&path).unwrap());
-    assert_eq!(judge_of(&db, "old-scripted"), "laya");
+    assert_eq!(judge_of(&db, "old-laya"), "laya");
     assert_eq!(judge_of(&db, "old-none"), "fallback");
 
     let sink = DecisionSink::new(db.clone());

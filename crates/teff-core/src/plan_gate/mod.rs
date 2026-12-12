@@ -112,7 +112,7 @@ pub fn needs_plan_card(prompt: &str, named: &[String]) -> String {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DepthSource {
-    Judge,
+    Laya,
     Rule,
 }
 #[derive(Clone, Debug)]
@@ -131,7 +131,7 @@ pub struct DepthDecision {
     pub depth: Depth,
     pub source: DepthSource,
     pub rule: RuleScore,
-    pub judge: Option<DepthAnswer>,
+    pub laya: Option<DepthAnswer>,
     pub waited_ms: u64,
 }
 #[derive(Clone, Debug)]
