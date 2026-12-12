@@ -46,7 +46,7 @@ fn the_v01_default_migrates_to_the_same_settings() {
 
     let written = fs::read_to_string(&plan.toml).unwrap();
     assert!(written.contains("version = 2"), "{written}");
-    assert!(written.contains("preset = \"none\""), "{written}");
+    assert!(written.contains("preset = \"classic\""), "{written}");
     assert!(!plan.json.exists(), "the JSON is renamed");
     assert_eq!(fs::read_to_string(&plan.backup).unwrap(), DEFAULT_WORKFLOW_JSON);
     assert_eq!(layers::workflow_path(env.home.root()).1, Format::Toml);
@@ -78,7 +78,7 @@ fn a_dry_run_plan_writes_nothing() {
     let env = Env::new();
     env.write_home("workflow.json", DEFAULT_WORKFLOW_JSON);
     let plan = migrate::plan(env.home.root()).unwrap();
-    assert!(plan.converted.toml.contains("preset = \"none\""));
+    assert!(plan.converted.toml.contains("preset = \"classic\""));
     assert!(plan.json.exists());
     assert!(!plan.toml.exists());
     assert!(!plan.backup.exists());

@@ -175,7 +175,10 @@ impl DeviationGate {
             Ok(None) => return None,
             Err(e) => return Some(refuse(e.to_string())),
         };
-        let rel = cx.rel(Path::new(reason.strip_prefix(WRITE_REFUSAL)?.trim())).filter(|r| r.as_str() != ".")?;
+        let named = reason.strip_prefix(WRITE_REFUSAL)?;
+        // the guard text ends in `; next: ...`, which is not part of the path
+        let named = named.rsplit_once("; next:").map_or(named, |(path, _)| path);
+        let rel = cx.rel(Path::new(named.trim())).filter(|r| r.as_str() != ".")?;
         if c.allows_write(&rel) {
             return Some(Outcome::Allow { by: DecidedBy::Default });
         }
