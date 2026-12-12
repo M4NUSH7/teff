@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
-use loop_common::{Env, FnHook, finish, run_turn, started};
+use loop_common::{Env, FnHook, finish, next_event, run_turn};
 use serde_json::{Value, json};
 use teff_core::engine::{EngineError, Pipeline, Turn};
 use teff_core::hooks::{HookDecision, HookEvent, HookKind, HookReply};
@@ -55,7 +55,7 @@ where
     R: Send + 'static,
     F: for<'a, 'b> FnOnce(&'a mut Turn<'b>) -> BoxFuture<'a, R> + Send + 'static,
 {
-    kit::configure(&env.home(), "auto", "", Some(workflow));
+    kit::configure(&env.home(), "auto", "[index]\nenabled = false\n", Some(workflow));
     let out = Arc::new(Mutex::new(None));
     let pipeline = Arc::new(Scenario { body: Mutex::new(Some(Box::new(body))), out: out.clone() });
     let opened = kit::open(&env.home(), &env.root, models, kit::direct_ask(), Approvals::DenyAll, move |b| {
@@ -65,7 +65,14 @@ where
         b.pipeline(pipeline);
     });
     let (mut front, handle) = (opened.front, opened.handle);
-    started(&mut front).await;
+    // With the code index off its status note can come before SessionStarted.
+    loop {
+        match next_event(&mut front).await {
+            Event::SessionStarted { .. } => break,
+            Event::StatusNote { .. } => {}
+            other => panic!("expected SessionStarted, got {other:?}"),
+        }
+    }
     let events = run_turn(&mut front, "go").await;
     finish(front, handle).await;
     let done = out.lock().unwrap().take().expect("the body ran");
@@ -170,7 +177,7 @@ async fn changed_since_error_pauses() {
                     if ours.iter().any(|l| l.contains(" diff ") && l.contains("wait_for_partner")) {
                         drop(std::fs::OpenOptions::new().write(true).open(&fifo).expect("the FIFO opens for the waiting diff"));
                     }
-                    let pid = ours.iter().find(|l| l.contains(" ls-files ")).and_then(|l| l.split_whitespace().next().map(str::to_string));
+                    let pid = ours.iter().find(|l| l.contains(" ls-files ") && l.contains("--others")).and_then(|l| l.split_whitespace().next().map(str::to_string));
                     if let Some(pid) = pid {
                         let killed = Command::new("kill").args(["-9", &pid]).status();
                         eprintln!("diag: killed {pid} after {:?}: {killed:?}", started.elapsed());

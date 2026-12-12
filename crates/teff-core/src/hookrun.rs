@@ -101,6 +101,23 @@ impl HookRunner {
             .collect()
     }
 
+    /// Sets the status row of an agent hook after a run; a failed run also logs an error row.
+    pub fn record_agent(&self, agent: &str, kind: HookKind, ms: u64, ok: bool, detail: Option<String>) {
+        let name = format!("agent:{agent}");
+        {
+            let mut entries = self.entries.lock().unwrap_or_else(|p| p.into_inner());
+            for e in entries.iter_mut().filter(|e| e.status.name == name && e.status.event == kind) {
+                e.status.at = now_ms();
+                e.status.ms = ms;
+                e.status.ok = ok;
+                e.status.detail = detail.clone();
+            }
+        }
+        if !ok {
+            self.log(None, format!("agent hook `{agent}` failed on {}", kind.as_str()), detail);
+        }
+    }
+
     /// Logs a warning the first time `key` is seen.
     fn warn_once(&self, key: String, message: String) {
         let fresh = self.warned.lock().unwrap_or_else(|p| p.into_inner()).insert(key);

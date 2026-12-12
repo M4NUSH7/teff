@@ -338,7 +338,7 @@ async fn a_unique_prefix_prefers_the_visible_names() {
     assert_eq!(err, ["/neverprune fits several commands: /neverprune-false, /neverprune-true"], "{err:?}");
     // Several visible names: they are the candidates.
     let several = errors(&command(&mut front, "s", "").await);
-    assert_eq!(several, ["/s fits several commands: /session, /settings, /skills"], "{several:?}");
+    assert_eq!(several, ["/s fits several commands: /scout, /session, /settings, /skills"], "{several:?}");
     // A primary typed in full, with no command of that name, runs the one that implements it.
     assert!(errors(&command(&mut front, "settings", "").await).is_empty());
     // An unknown name still names the nearest.
@@ -598,7 +598,13 @@ async fn a_slash_command_is_routed_once() {
     let said: Vec<String> = errors(&events).into_iter().chain(findings(&events)).collect();
     assert!(said.iter().all(|m| !m.contains("orchestrator")), "{said:?}");
     // The word after a Bare child is not a second child: `/context usage budget` is `/context`.
-    let usage = format!("{:?}", command(&mut front, "context", "").await);
-    assert_eq!(format!("{:?}", command(&mut front, "context", "usage budget").await), usage);
+    // The index note races the start build, so it is left out of the comparison.
+    let shown = |events: Vec<Event>| {
+        let kept: Vec<Event> =
+            events.into_iter().filter(|e| !matches!(e, Event::StatusNote { key, .. } if key == "index")).collect();
+        format!("{kept:?}")
+    };
+    let usage = shown(command(&mut front, "context", "").await);
+    assert_eq!(shown(command(&mut front, "context", "usage budget").await), usage);
     finish(front, handle).await;
 }

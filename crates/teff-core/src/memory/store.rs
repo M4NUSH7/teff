@@ -447,8 +447,27 @@ fn written_queue(db: &Arc<Db>) -> Written {
     queues.entry(Arc::as_ptr(db) as usize).or_insert_with(|| (Arc::downgrade(db), Written::default())).1.clone()
 }
 
+/// What a successful `insert` or `add_agent` tells the notifier: the memory id and kind, and the session its first `session:turn` source names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryWritten {
+    pub id: String,
+    pub kind: String,
+    pub session: Option<String>,
+}
+
+type Notifier = Arc<dyn Fn(MemoryWritten) + Send + Sync>;
+
+/// The session part of the first `session:turn` source.
+fn session_of(sources: &[String]) -> Option<String> {
+    sources.iter().find_map(|s| match super::verify::parse(s) {
+        super::verify::Cite::Turn { session, .. } => Some(session),
+        _ => None,
+    })
+}
+
 pub struct MemoryStore {
     db: Arc<Db>,
+    notifier: Mutex<Option<Notifier>>,
     root: Option<PathBuf>,
     pub(super) last_written: std::sync::Mutex<Option<String>>,
     pub(super) written: Written,
@@ -457,7 +476,16 @@ pub struct MemoryStore {
 impl MemoryStore {
     pub fn new(db: Arc<Db>) -> Self {
         let written = written_queue(&db);
-        MemoryStore { db, root: None, last_written: std::sync::Mutex::new(None), written }
+        MemoryStore { db, notifier: Mutex::default(), root: None, last_written: std::sync::Mutex::new(None), written }
+    }
+
+    // [SOT:hooks:memory-write] The notifier called after each successful `insert` and `add_agent`.
+    pub fn set_notifier(&self, notifier: Arc<dyn Fn(MemoryWritten) + Send + Sync>) {
+        *self.notifier.lock().unwrap_or_else(PoisonError::into_inner) = Some(notifier);
+    }
+
+    fn notifier(&self) -> Option<Notifier> {
+        self.notifier.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// The project root cited `file:line` sources are read under; the working folder without one.
@@ -655,7 +683,11 @@ impl MemoryStore {
     pub fn insert(&self, n: &NewMemory) -> Result<Memory> {
         let n = self.prepared(n)?;
         let made = self.db.write(move |tx| insert_in(tx, &n))?;
-        self.queue_written(&made.id, made.kind.as_str());
+        // A notified write is not queued as well, so `memory_write` fires once.
+        match self.notifier() {
+            Some(notify) => notify(MemoryWritten { id: made.id.clone(), kind: made.kind.as_str().to_string(), session: session_of(&made.sources) }),
+            None => self.queue_written(&made.id, made.kind.as_str()),
+        }
         Ok(made)
     }
 
@@ -834,8 +866,11 @@ impl MemoryStore {
     /// An agent memory for `role`; false when the same content is already stored for it.
     pub fn add_agent(&self, role: Role, content: &str, kind: MemoryType, sources: &[String]) -> Result<bool> {
         check_content(content).map_err(StoreError::Invalid)?;
+        let session = session_of(sources);
         let (role, content, sources) = (enum_str(&role), content.to_string(), sources.to_vec());
-        Ok(self.db.write(move |tx| {
+        let id = new_id();
+        let row_id = id.clone();
+        let added = self.db.write(move |tx| {
             let have: i64 = tx.query_row(
                 "SELECT count(*) FROM agent_memory WHERE role = ?1 AND content = ?2",
                 params![role, content],
@@ -848,10 +883,14 @@ impl MemoryStore {
             tx.execute(
                 "INSERT INTO agent_memory (id, role, content, type, sources, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
-                params![new_id(), role, content, kind.as_str(), to_json(&sources), now],
+                params![row_id, role, content, kind.as_str(), to_json(&sources), now],
             )?;
             Ok(true)
-        })?)
+        })?;
+        if added && let Some(notify) = self.notifier() {
+            notify(MemoryWritten { id, kind: kind.as_str().to_string(), session });
+        }
+        Ok(added)
     }
 
     pub fn agent_memories(&self, role: Role) -> Result<Vec<AgentMemory>> {

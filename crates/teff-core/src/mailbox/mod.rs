@@ -27,7 +27,7 @@ const ORCHESTRATOR: &str = "orchestrator";
 /// What a timed-out question is told to do.
 pub const QUESTION_DEFAULT: &str = "no answer; continue with your best judgement and state the assumption";
 /// What a timed-out deviation or override request is told.
-pub const DENY_DEFAULT: &str = "no answer in time; denied";
+pub const DENY_DEFAULT: &str = "no answer in time; denied; next: ask again with a shorter question or stop";
 
 /// Who a message is for.
 #[derive(Clone, Debug, PartialEq, Eq)]

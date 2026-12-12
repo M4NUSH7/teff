@@ -41,7 +41,7 @@ fn rig(specs: &[(&str, &str, &str)]) -> Rig {
     for (name, extra, body) in specs {
         write_skill(&home.skills(), name, name, &format!("Guards the {name} files."), extra, body);
     }
-    let (skills, warnings) = Skills::load(&home, &env.root, &[]);
+    let (skills, warnings) = Skills::load(&home, &env.root, &["workflow-reference".to_string()]);
     let skills = Arc::new(skills);
     let triggers = Arc::new(SkillTriggers::new());
     let log = Arc::new(InvocationLog::new(Some(env.db.clone())));

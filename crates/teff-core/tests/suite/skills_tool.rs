@@ -39,7 +39,7 @@ fn every_agent_has_the_tool_when_a_skill_is_enabled_and_none_otherwise() {
         assert!(tools[0].def().read_only);
     }
     let empty = Env::new();
-    let (none, _) = Skills::load(&TeffHome::at(empty.home.clone()), &empty.root, &[]);
+    let (none, _) = Skills::load(&TeffHome::at(empty.home.clone()), &empty.root, &["workflow-reference".to_string()]);
     let provider = SkillTools::new(Arc::new(none), Arc::new(InvocationLog::new(None)));
     assert!(provider.tools(&session_agent()).is_empty());
 }
