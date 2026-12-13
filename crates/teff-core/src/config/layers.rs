@@ -511,6 +511,9 @@ fn session_values(session: &[(String, String)], registry: &Registry) -> Result<(
     let mut wf = Value::Object(Default::default());
     let mut preset = None;
     for (key, raw) in session {
+        if super::edit::is_agent_table_key(key) {
+            return Err(super::edit::unknown_key(key));
+        }
         let (is_wf, rel) = match key.strip_prefix("workflow.") {
             Some(rel) => (true, rel),
             None => {

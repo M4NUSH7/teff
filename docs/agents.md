@@ -1,0 +1,113 @@
+<!-- [SOT:docs:user-pages] Agents, agent files and presets. -->
+# Agents and presets
+
+An agent is a model with a role, a prompt and limits on what it may touch. The lead agent plans and talks to you; it can hand a task to other agents.
+
+## Built-in agents
+
+| Name | What it may do |
+|---|---|
+| `orchestrator` | Every tool; plans, talks to you and delegates |
+| `implementor`, `worker` | Read, search, edit, write and run commands |
+| `explore` | Read and search only |
+| `reviewer` | Read, search and run commands; no writes |
+| `utility` | No tools; titles, summaries and memory text |
+
+Three ready-made files ship inside the program: `scout` (finds where something lives), `verifier` (checks finished work in a fresh context) and `scribe` (writes the reason for a span of work). Copy one and edit the copy; the copy wins by name.
+
+## Agent files
+
+One file holds one agent, named `<base>.<name>.toml`, where `<base>` is one of the six names above. It goes in `~/.teff/agents/` for all projects or `.teff/agents/` for one project. A project file overrides a global file, which overrides a built-in one, key by key. A name is 2 to 32 lower-case letters, digits or hyphens, and starts with a letter.
+
+```toml
+# .teff/agents/explore.finder.toml
+description = "Finds where something lives."
+effort = "low"
+max_turns = 4
+tools = ["read", "search"]
+slash = true
+prompt = "Answer the one question you are given with file and line ranges."
+```
+
+| Keys | Meaning |
+|---|---|
+| `description` | Shown in `/agents` |
+| `models`, `effort` | Models tried in order; `low`, `medium` or `high` |
+| `tools`, `read`, `write`, `exec`, `network`, `mcp` | Access; cut to what the base allows |
+| `skills` | Skills preloaded into the prompt; the agent can load only these |
+| `max_turns`, `budget_usd`, `budget_tokens` | Limits of one run |
+| `deviation` | What happens when the agent leaves its task contract |
+| `prompt`, `prompt_file` | Inline text or a file; not both |
+| `returns` | `ranges`, `verdict`, `record` or `text` |
+| `slash`, `spawnable` | Whether it has a command; whether the lead may start it |
+| `may_spawn`, `id_prefix` | Agents it may start; letter of its display id |
+
+An agent can never get more access than its base has. A key the file format does not know is an error that lists the accepted keys.
+
+## Skills per agent
+
+With `skills` set, the agent sees an index of only those skills and can load only those, from `.teff/skills/` or `~/.teff/skills/`. An empty list gives it no skill tool.
+
+## The deviation key
+
+`deviation` overrides the policy for one agent:
+
+```toml
+[deviation]
+require_reason = "block"   # off, warn or block
+on_unapproved = "stop"     # refuse, stop or kill
+stop_after = 2             # unapproved deviations before it stops
+main_contract = true       # run under its plan task's contract
+```
+
+The `strict` preset sets this on the orchestrator: a reason is required and one unapproved deviation ends it.
+
+## Trust
+
+Project agent files come from the repository, so teff does not let them widen access on their own. Until you approve them, the keys `tools`, `exec`, `network`, `write`, `mcp`, `read`, `prompt` and `prompt_file`, and a change of base, are ignored with a warning. Approve after you have read them:
+
+```text
+teff agents trust --status
+teff agents trust
+```
+
+`trust` shows what the files would widen and asks once, at a terminal. A changed file asks again.
+
+Agent files are not covered by `policy.lock`: a locked key does not restrict what a file sets. The base ceiling and the trust step are what limit a file.
+
+## Using agents
+
+Every agent with `slash = true` gets a command: `/<name> <task>` starts it on that task and returns at once. The result reaches the lead on your next turn. An orchestrator agent cannot be a command. `/agents` lists running and queued agents.
+
+## Old agent tables
+
+Earlier versions wrote agents as `[agents.name]` tables in `workflow.toml`. That form is refused now. Move them into files:
+
+```text
+teff agents migrate --dry-run
+teff agents migrate
+```
+
+`migrate` writes one file per table, reads it back, compares it, and only then removes the table. A table it cannot move is kept and named.
+
+## Presets
+
+A preset is the starting set of workflow settings. Set it with `preset` in `workflow.toml`; the default is `classic`.
+
+| Preset | In short |
+|---|---|
+| `classic` | Review after each task, affected tests, commit per task, asks before a push |
+| `standard` | Plans run in waves, review per wave, CI checked per wave |
+| `solo` | One developer: commit per task, never push |
+| `strict` | Full tests, blocking checks, signed commits, decisions off |
+| `docs` | Documentation: review per plan, no tests |
+
+```toml
+version = 2
+preset = "solo"
+
+[roles]
+implementor = ["provider/model"]
+```
+
+Your own files and keys override the preset. See [workflows.md](workflows.md), [the examples](examples/workflows/) and [settings.md](settings.md).
