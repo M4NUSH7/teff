@@ -42,6 +42,9 @@ pub struct Workflow {
     /// Agent definitions by name, from agent files and built-in presets; a user's workflow file cannot write one.
     #[serde(skip)]
     pub agent_entries: BTreeMap<String, Value>,
+    /// The user's agent file behind a name, as the loader applied it.
+    #[serde(skip)]
+    pub agent_origins: BTreeMap<String, String>,
     /// `[waves]`: the wave engine (22/01, 22/02).
     pub waves: WavesCfg,
     /// `[repo]`: the repo client (22/04).
@@ -72,6 +75,7 @@ impl Default for Workflow {
             budget: Budget::default(),
             mcp: BTreeMap::new(),
             agent_entries: BTreeMap::new(),
+            agent_origins: BTreeMap::new(),
             waves: WavesCfg::default(),
             repo: RepoCfg::default(),
             ci: CiCfg::default(),

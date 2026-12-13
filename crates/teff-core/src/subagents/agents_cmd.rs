@@ -8,7 +8,6 @@ use teff_store::now_ms;
 
 use super::display::{display_id, initial_of, peer_sessions, resolve};
 use super::{AgentRow, Manager, RolePromptsSlot, builtin_prompt, label_of};
-use crate::agents::files::{self, AgentScope};
 use crate::agents::{self, EffectiveAgent, Network};
 use crate::config::Settings;
 use crate::commands::{Command, CommandSpec, close_menu, complain, menu_key, menu_row, open_menu, say, say_lines};
@@ -53,14 +52,6 @@ impl AgentsCommand {
         (source, prompt)
     }
 
-    /// The agent file that defines `name`: the project's, else the user's, else built in.
-    fn origin(&self, name: &str) -> String {
-        [(self.project.join(".teff").join("agents"), AgentScope::Project), (self.home.join("agents"), AgentScope::Global)]
-            .into_iter()
-            .find_map(|(dir, scope)| files::load_dir(&dir, scope).0.into_iter().find(|f| f.name == name))
-            .map_or_else(|| "built-in".to_string(), |f| f.path.display().to_string())
-    }
-
     /// The defined agents beyond the five fixed rows, each with its origin.
     fn defined_rows(&self, settings: &Settings) -> Vec<MenuRow> {
         agents::defined(settings)
@@ -68,7 +59,7 @@ impl AgentsCommand {
             .filter(|name| !ROLES.contains(&name.as_str()))
             .map(|name| {
                 let (base, model, origin) = match agents::resolve(&name, settings) {
-                    Ok(e) => (e.base.name().to_string(), e.models.first().map_or_else(|| "-".into(), ToString::to_string), self.origin(&name)),
+                    Ok(e) => (e.base.name().to_string(), e.models.first().map_or_else(|| "-".into(), ToString::to_string), origin(&name, settings)),
                     Err(e) => ("invalid".into(), "-".into(), e.to_string()),
                 };
                 let mut row = menu_row(&format!("role:{name}"), vec![name, base, "-".into(), origin, model, "-".into()]);
@@ -117,6 +108,11 @@ impl AgentsCommand {
             },
         );
     }
+}
+
+/// The agent file the loader read `name` from, else built in.
+fn origin(name: &str, settings: &Settings) -> String {
+    settings.workflow.agent_origins.get(name).cloned().unwrap_or_else(|| "built-in".to_string())
 }
 
 /// An entry as lines: what it is, what it may use and its caps.
@@ -241,7 +237,7 @@ impl Command for AgentsCommand {
                         lines.extend(prompt.lines().map(String::from));
                         lines
                     } else {
-                        let origin = self.origin(name);
+                        let origin = settings.as_deref().map_or_else(|| "built-in".to_string(), |s| origin(name, s));
                         vec![format!("{name} ({origin})")]
                     };
                     match entry {

@@ -297,13 +297,27 @@ fn upgrade_copy(db: &Path) -> Result<(), String> {
     let mut name = db.as_os_str().to_owned();
     name.push(".bak");
     let backup = PathBuf::from(name);
-    // A file that was there before the export is not ours to delete.
+    let mut name = backup.as_os_str().to_owned();
+    name.push(".keep");
+    let keep = PathBuf::from(name);
+    // Migrating replaces `.bak`, so one already there is renamed aside and put back.
     let had_backup = backup.exists();
-    drop(teff_store::Db::open(db).map_err(|e| e.to_string())?);
-    if !had_backup && backup.exists() {
-        std::fs::remove_file(&backup).map_err(|e| format!("remove {}: {e}", backup.display()))?;
+    if had_backup {
+        if keep.exists() {
+            std::fs::remove_file(&keep).map_err(|e| format!("remove {}: {e}", keep.display()))?;
+        }
+        std::fs::rename(&backup, &keep).map_err(|e| format!("rename {}: {e}", backup.display()))?;
     }
-    Ok(())
+    let opened = teff_store::Db::open(db).map(drop).map_err(|e| e.to_string());
+    let removed = if opened.is_ok() && backup.exists() {
+        std::fs::remove_file(&backup).map_err(|e| format!("remove {}: {e}", backup.display()))
+    } else {
+        Ok(())
+    };
+    if had_backup {
+        std::fs::rename(&keep, &backup).map_err(|e| format!("rename {}: {e}", keep.display()))?;
+    }
+    opened.and(removed)
 }
 
 fn format_timestamp(ms: i64) -> String {

@@ -3,8 +3,9 @@
 use std::path::PathBuf;
 
 use super::{ConfigFile, Registry};
+use crate::agents::AgentDef;
 use crate::config::rules;
-use crate::config::workflow::is_def_field;
+use crate::config::workflow::{agent_entries, is_def_field};
 use crate::config::workflow_file::{self, FileOrigin};
 
 /// The preset in effect when no layer names one.
@@ -98,8 +99,9 @@ impl Preset {
             }
             values.push(v);
         }
+        self.check_agent_entries(&mut problems);
         for v in values {
-            // `[agents.<name>]` entries are read by `agent_entries`, not by the registry.
+            // `[agents.<name>]` entries have no registry row; `check_agent_entries` covers them.
             if v.file == ConfigFile::Workflow && is_agent_entry(&v.path) {
                 continue;
             }
@@ -120,6 +122,20 @@ impl Preset {
             }
         }
         problems
+    }
+
+    /// Reads each agent entry the way `agents::resolve` does at run time.
+    fn check_agent_entries(&self, problems: &mut Vec<String>) {
+        match serde_json::to_value(&self.workflow) {
+            Ok(full) => {
+                for (name, entry) in agent_entries(&full) {
+                    if let Err(e) = serde_json::from_value::<AgentDef>(entry) {
+                        problems.push(format!("{}: agents.{name}: {e}", self.name));
+                    }
+                }
+            }
+            Err(e) => problems.push(format!("{}: agents: {e}", self.name)),
+        }
     }
 }
 
