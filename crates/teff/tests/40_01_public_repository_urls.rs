@@ -22,8 +22,9 @@ fn release_unit_test_expects_the_public_slug() {
 
 #[test]
 fn third_party_licences_name_the_public_repository() {
-    let want = format!("teff 0.2.0 - {PUBLIC}");
-    let own: Vec<&str> = LICENCES.lines().map(str::trim).filter(|l| l.starts_with("teff 0.2.0 - ")).collect();
+    let own_line = format!("teff {} - ", env!("CARGO_PKG_VERSION"));
+    let want = format!("{own_line}{PUBLIC}");
+    let own: Vec<&str> = LICENCES.lines().map(str::trim).filter(|l| l.starts_with(own_line.as_str())).collect();
     assert_eq!(own, vec![want.as_str()]);
 }
 
