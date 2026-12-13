@@ -7,7 +7,7 @@ use std::process::{Command, Output, Stdio};
 fn bench(args: &[&str], home: &Path, project: &Path) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_teff"));
     cmd.env_clear();
-    for keep in ["PATH", "SystemRoot"] {
+    for keep in ["PATH", "SystemRoot", "TMP", "TEMP"] {
         if let Some(v) = std::env::var_os(keep) {
             cmd.env(keep, v);
         }
