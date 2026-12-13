@@ -5,7 +5,7 @@ version = 2
 preset = "strict"
 
 [policy]
-lock = ["judge.mode", "judge.consent.google", "judge.consent.jev", "git.sign_commits"]
+lock = ["judge.mode", "git.sign_commits"]
 
 [git]
 sign_commits = true

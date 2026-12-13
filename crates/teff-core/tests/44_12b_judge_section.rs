@@ -7,18 +7,16 @@ use std::path::Path;
 use config_common::Env;
 use serde_json::json;
 use teff_core::config::schema::{Registry, presets};
-use teff_core::config::{Config, JudgeConfig, JudgeConsent, SourceBand, rules};
+use teff_core::config::{Config, JudgeConfig, SourceBand, rules};
 use teff_core::gate::view::judge::{StoredTier, overview_line, section};
 use teff_core::judge_transport::Source;
 use teff_gate::ask::{JudgeStatus, TierCount, Use};
 use teff_gate::judge::{JudgeMode, Tier};
 
-const JUDGE_KEYS: [&str; 18] = [
+const JUDGE_KEYS: [&str; 16] = [
     "judge.mode",
     "judge.source",
     "judge.jev_gateway",
-    "judge.consent.google",
-    "judge.consent.jev",
     "judge.redact",
     "judge.timeout_ms",
     "judge.batch_timeout_ms",
@@ -52,7 +50,6 @@ fn judge_defaults() {
     assert_eq!((judge.cooldown_s, judge.context_tokens), (60, 1500));
     assert_eq!((judge.unsure_low, judge.unsure_high), (0.30, 0.90));
     assert!(judge.cascade);
-    assert_eq!(judge.consent, JudgeConsent { google: false, jev: false });
     assert!(judge.redact.is_empty());
     assert_eq!((judge.google, judge.jev), (None, None));
     let config = serde_json::to_value(Config::default()).unwrap();
@@ -96,19 +93,6 @@ fn presets_use_the_judge_section() {
 #[test]
 fn accessors() {
     let none = JudgeConfig::default();
-    assert!(!none.any_consent());
-    assert!(!none.consent_for(Source::Google) && !none.consent_for(Source::Jev));
-
-    let mut google = JudgeConfig::default();
-    google.consent.google = true;
-    assert!(google.any_consent());
-    assert!(google.consent_for(Source::Google) && !google.consent_for(Source::Jev));
-
-    let mut jev = JudgeConfig::default();
-    jev.consent.jev = true;
-    assert!(jev.any_consent());
-    assert!(!jev.consent_for(Source::Google) && jev.consent_for(Source::Jev));
-
     let mut banded = JudgeConfig {
         google: Some(SourceBand { unsure_low: Some(0.2), unsure_high: Some(0.8) }),
         jev: Some(SourceBand { unsure_low: Some(0.1), unsure_high: None }),
@@ -129,38 +113,38 @@ fn status(mode: JudgeMode, tiers: Vec<Tier>, remote: bool) -> JudgeStatus {
 #[test]
 fn view_prints_no_laya() {
     let scripted_only = status(JudgeMode::Auto, vec![Tier::Scripted], false);
-    let consented = status(JudgeMode::Auto, vec![Tier::Remote, Tier::Scripted], true);
+    let both_tiers = status(JudgeMode::Auto, vec![Tier::Remote, Tier::Scripted], true);
     let remote_only = status(JudgeMode::Auto, vec![Tier::Remote], true);
     let off = status(JudgeMode::Off, vec![], false);
     let live = [(Use::NeedsPlan, TierCount { remote: 3, scripted: 2, fallback: 1, remote_unknown: 1, scripted_unknown: 1 })];
-    let cases = [(&scripted_only, false), (&consented, true), (&remote_only, true), (&off, false)];
-    for (state, consent) in cases {
-        let mut text = vec![overview_line(state, consent)];
-        text.extend(section(state, &live, &[], 0, consent));
+    let cases = [&scripted_only, &both_tiers, &remote_only, &off];
+    for state in cases {
+        let mut text = vec![overview_line(state)];
+        text.extend(section(state, &live, &[], 0));
         for line in text {
             assert!(!line.to_lowercase().contains("laya"), "{line}");
         }
     }
 
-    assert_eq!(overview_line(&scripted_only, false), "judge   scripted answers only   nothing leaves this machine");
-    assert_eq!(overview_line(&consented, true), "judge   auto: remote mock/judge-model   cards leave this machine");
-    assert_eq!(overview_line(&remote_only, true), "judge   auto: remote mock/judge-model   cards leave this machine");
-    assert_eq!(overview_line(&off, false), "judge   no judge: rules and fallbacks   nothing leaves this machine");
+    assert_eq!(overview_line(&scripted_only), "judge   scripted answers only   nothing leaves this machine");
+    assert_eq!(overview_line(&both_tiers), "judge   auto: remote mock/judge-model   cards leave this machine");
+    assert_eq!(overview_line(&remote_only), "judge   auto: remote mock/judge-model   cards leave this machine");
+    assert_eq!(overview_line(&off), "judge   no judge: rules and fallbacks   nothing leaves this machine");
 
-    let scripted = section(&scripted_only, &[], &[], 0, false);
+    let scripted = section(&scripted_only, &[], &[], 0);
     assert_eq!(scripted[1], "tiers  scripted (no model)  then use fallback; nothing leaves this machine");
     assert!(scripted.iter().any(|l| l.contains("scripted")));
-    let remote = section(&consented, &[], &[], 0, true);
+    let remote = section(&both_tiers, &[], &[], 0);
     assert_eq!(remote[1], "tiers  remote mock/judge-model (cards leave this machine)  then use fallback");
     let header = "use  questions  remote  scripted  fallback  remote unknown  scripted unknown";
     assert_eq!(remote[3], header);
-    assert_eq!(section(&off, &[], &[], 0, false)[1], "tiers  no judge: rules and fallbacks; nothing leaves this machine");
+    assert_eq!(section(&off, &[], &[], 0)[1], "tiers  no judge: rules and fallbacks; nothing leaves this machine");
 }
 
 #[test]
 fn stored_laya_rows_count_as_scripted() {
     let stored = [StoredTier { use_no: 1, judge: "scripted".into(), questions: 5, unknown: 2 }];
-    let lines = section(&status(JudgeMode::Auto, vec![Tier::Scripted], false), &[], &stored, 0, false);
+    let lines = section(&status(JudgeMode::Auto, vec![Tier::Scripted], false), &[], &stored, 0);
     let last = lines.last().unwrap();
     let cells: Vec<&str> = last.split_whitespace().collect();
     assert_eq!(cells, ["1", "5", "0", "5", "0", "-", "40%"], "{last}");

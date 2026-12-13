@@ -224,7 +224,7 @@ fn a_malformed_remote_reply_alone_leaves_the_answers_unknown() {
 }
 
 #[test]
-fn modes_off_remote_and_missing_consent_keep_cards_where_they_belong() {
+fn modes_off_and_remote_keep_cards_where_they_belong() {
     let (_serial, _restore) = setup();
     let sink = Arc::new(Sink::default());
     let (ask, scripted_calls) = local(&sink);
@@ -244,19 +244,6 @@ fn modes_off_remote_and_missing_consent_keep_cards_where_they_belong() {
     let rows = ask.ask(Use::Scope, &card("c"), &[q()]);
     assert_eq!(rows[0].decoded, Decoded::Unknown);
     assert_eq!((failing.calls(), scripted_calls.load(Ordering::SeqCst)), (1, 0));
-
-    // Without judge_remote_ok the mode that reaches the asker has no remote tier.
-    ask.set_remote(remote.clone());
-    assert_eq!(JudgeMode::Auto.with_remote_consent(false), JudgeMode::Off);
-    assert_eq!(JudgeMode::Remote.with_remote_consent(false), JudgeMode::Off);
-    assert_eq!(JudgeMode::Auto.with_remote_consent(true), JudgeMode::Auto);
-    ask.set_mode(JudgeMode::Auto.with_remote_consent(false));
-    ask.ask(Use::Scope, &card("c"), &[q()]);
-    assert_eq!((remote.calls(), scripted_calls.load(Ordering::SeqCst)), (0, 0));
-    ask.set_mode(JudgeMode::Remote.with_remote_consent(false));
-    ask.ask(Use::Scope, &card("c"), &[q()]);
-    assert_eq!((remote.calls(), scripted_calls.load(Ordering::SeqCst)), (0, 0));
-    assert!(!ask.available());
 }
 
 #[test]

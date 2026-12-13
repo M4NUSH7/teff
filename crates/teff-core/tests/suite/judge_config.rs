@@ -15,7 +15,7 @@ fn set(env: &Env, key: &str, value: &str) -> config::Result<std::path::PathBuf> 
 fn judge_keys_default_round_trip_and_reject_bad_values() {
     let judge = Config::default().judge;
     assert_eq!(judge.mode, JudgeMode::Auto);
-    assert!(!judge.any_consent() && judge.redact.is_empty());
+    assert!(judge.redact.is_empty());
     assert_eq!((judge.timeout_ms, judge.cooldown_s, judge.context_tokens), (2000, 60, 1500));
 
     let env = Env::new();
@@ -33,12 +33,9 @@ fn judge_keys_default_round_trip_and_reject_bad_values() {
     assert!(set(&env, "judge.mode", "bogus").is_err());
     assert_eq!(std::fs::read_to_string(env.home.config_toml()).unwrap(), before);
 
-    set(&env, "judge.consent.google", "true").unwrap();
-    set(&env, "judge.consent.jev", "true").unwrap();
     set(&env, "judge.timeout_ms", "9000").unwrap();
     let (s, _) = env.load();
     assert_eq!(s.config.judge.mode, JudgeMode::Off);
-    assert!(s.config.judge.consent.google && s.config.judge.consent.jev);
     assert_eq!(s.config.judge.timeout_ms, 9000);
     for (key, bad) in [
         ("judge.timeout_ms", 100),

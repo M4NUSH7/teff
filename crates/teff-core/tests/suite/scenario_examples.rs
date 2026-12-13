@@ -78,13 +78,9 @@ fn scenario_examples_load() {
                 ("judge.mode", text("off")),
                 ("workflow.git.sign_commits", Value::Boolean(true)),
                 ("hooks", guards.clone()),
-                ("judge.consent.google", Value::Boolean(false)),
-                ("judge.consent.jev", Value::Boolean(false)),
             ],
             forbidden: vec![
                 ("judge.mode", "remote"),
-                ("judge.consent.google", "true"),
-                ("judge.consent.jev", "true"),
                 ("workflow.git.sign_commits", "false"),
             ],
         },

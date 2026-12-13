@@ -1,4 +1,4 @@
-//! Judge modes without the local tier: `auto | remote | off`, the S1 rule, and consent (23/01).
+//! Judge modes without the local tier: `auto | remote | off`, and the S1 rule (23/01).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -76,20 +76,6 @@ fn card() -> Card {
 fn bare() -> (Asker, Arc<Sink>) {
     let sink = Arc::new(Sink::default());
     (Asker::new(Arc::new(|s| s.split_whitespace().count()), Some(sink.clone())), sink)
-}
-
-#[test]
-fn consent_decides_whether_auto_and_remote_can_ask_anyone() {
-    for (mode, consent, want) in [
-        (JudgeMode::Auto, false, JudgeMode::Off),
-        (JudgeMode::Remote, false, JudgeMode::Off),
-        (JudgeMode::Off, false, JudgeMode::Off),
-        (JudgeMode::Auto, true, JudgeMode::Auto),
-        (JudgeMode::Remote, true, JudgeMode::Remote),
-        (JudgeMode::Off, true, JudgeMode::Off),
-    ] {
-        assert_eq!(mode.with_remote_consent(consent), want, "{mode:?} consent {consent}");
-    }
 }
 
 #[test]

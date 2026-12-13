@@ -523,12 +523,12 @@ async fn gate_off_has_no_judge_no_warmup_and_no_depth_answer() {
 }
 
 #[tokio::test]
-async fn gate_consent_without_a_judge_model_installs_no_depth_oracle() {
+async fn gate_without_a_judge_model_or_source_installs_no_depth_oracle() {
     let env = Env::new();
     configure(&env, false);
     std::fs::write(
         env.home().join("config.toml"),
-        "[judge]\nconsent.google=true\nconsent.jev=true\n[plan]\njudge_wait_ms=2000\n",
+        "[plan]\njudge_wait_ms=2000\n",
     )
     .unwrap();
     let slot = Arc::new(Mutex::new(None));
@@ -538,7 +538,7 @@ async fn gate_consent_without_a_judge_model_installs_no_depth_oracle() {
         ScriptedProvider::new(vec![text_reply("hello")]),
         Approvals::Interactive,
         move |b| {
-            // Consent alone adds no tier: the depth question is never asked.
+            // Without a source key or a judge model there is no tier: the depth question is never asked.
             assert!(!b.get::<Asker>().unwrap().available());
             assert!(!b.get::<Asker>().unwrap().has_remote());
             *got.lock().unwrap() = b.get::<teff_core::plan_gate::PlanGate>();

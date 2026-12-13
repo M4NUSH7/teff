@@ -40,14 +40,6 @@ impl JudgeMode {
             Self::Off => "off",
         }
     }
-
-    /// The mode the asker runs under: without `judge.consent` no card can reach a remote tier.
-    pub fn with_remote_consent(self, remote_ok: bool) -> Self {
-        match (self, remote_ok) {
-            (Self::Auto | Self::Remote, false) => Self::Off,
-            (mode, _) => mode,
-        }
-    }
 }
 
 /// What one tier takes in a call: questions per item and tokens per card (card plus context).

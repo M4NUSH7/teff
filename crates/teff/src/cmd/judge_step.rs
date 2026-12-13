@@ -23,12 +23,6 @@ impl SetupStep for StepJudge {
 }
 
 fn run_with(ctx: &SetupContext, launch: &Path, ui: &dyn Ui) -> Result<()> {
-    let result = offer(ctx, launch, ui);
-    ui.say("Judge consent is unchanged; this step never enables judge.consent.google or judge.consent.jev.");
-    result
-}
-
-fn offer(ctx: &SetupContext, launch: &Path, ui: &dyn Ui) -> Result<()> {
     let project = teff_store::project::discover(launch)?;
     let library = teff_store::Library::open(&ctx.home)?;
     let (settings, _) = config::load_with_sources(&ctx.home, &project, &library, launch)?;
@@ -126,26 +120,6 @@ mod tests {
     }
 
     #[test]
-    fn judge_step_text_names_the_new_keys() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = config::TeffHome::at(tmp.path().join("home"));
-        let root = tmp.path().join("project");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::create_dir_all(home.root()).unwrap();
-        let ctx = SetupContext::new(home, None).unwrap();
-        let ui = Scripted {
-            interactive: false,
-            output: RefCell::new(vec![]),
-            answer: String::new(),
-        };
-        run_with(&ctx, &root, &ui).unwrap();
-        assert_eq!(
-            ui.output.borrow().last().unwrap(),
-            "Judge consent is unchanged; this step never enables judge.consent.google or judge.consent.jev."
-        );
-    }
-
-    #[test]
     fn scripted_choice_writes_the_role_and_noninteractive_changes_nothing() {
         let tmp = tempfile::tempdir().unwrap();
         let home = config::TeffHome::at(tmp.path().join("home"));
@@ -199,22 +173,6 @@ mod tests {
         assert_eq!(
             value["agents"]["judge"]["models"],
             serde_json::json!(["fixture/second"])
-        );
-        let project = teff_store::project::discover(&root).unwrap();
-        let library = teff_store::Library::open(&home).unwrap();
-        assert!(
-            !config::load(&home, &project, &library)
-                .unwrap()
-                .config
-                .judge
-                .any_consent()
-        );
-        assert!(
-            ui.output
-                .borrow()
-                .last()
-                .unwrap()
-                .contains("consent is unchanged")
         );
     }
 }

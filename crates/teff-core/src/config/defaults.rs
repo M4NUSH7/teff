@@ -30,11 +30,9 @@ max = 3
 # [providers.<id>]              # base_url, format, key_env, window, headers, models
 
 [judge]
-# mode = "auto"                 # decision layer: "auto" or "remote" (both need consent), "off"
+# mode = "auto"                 # decision layer: "auto" or "remote" (a configured source answers), "off"
 # source = "auto"               # "auto", "google" or "jev"
 # jev_gateway = "auto"          # "auto", "openrouter", "vercel" or "typesafe"
-# consent.google = false        # true lets cards leave this machine for Gemini Decision
-# consent.jev = false           # true lets cards leave this machine for Jev
 # redact = []                   # regular expressions removed from cards before they leave
 # timeout_ms = 2000             # 500-30000, one decision request
 # batch_timeout_ms = 10000      # 1000-120000, one batch request

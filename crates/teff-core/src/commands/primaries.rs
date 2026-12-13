@@ -77,7 +77,7 @@ const MODEL: [Child; 7] = [
     child("worker", "The model for small delegated tasks", &["task", "delegate", "subagent", "cheap"], Route::Pass),
     child("reviewer", "The model that reviews and judges the work", &["review", "judge", "critic", "grader"], Route::Pass),
     child("utility", "The model for titles, summaries and memory", &["title", "summary", "memory", "compile"], Route::Pass),
-    child("decision", "How decisions are judged: source, mode and consent", &["judge", "decision", "source", "consent", "cascade"], Route::Pass),
+    child("decision", "How decisions are judged: source and mode", &["judge", "decision", "source", "cascade"], Route::Pass),
 ];
 
 const SETTINGS: [Child; 6] = [
@@ -147,7 +147,7 @@ const PROVIDERS: [Child; 5] = [
     child("add", "Add a provider and its API key", &["add", "key", "login", "new"], Route::Pass),
     child("check", "Check that a provider answers", &["check", "test", "ping", "key"], Route::Pass),
     child("remove", "Remove a provider and its key", &["remove", "delete", "logout", "key"], Route::Pass),
-    child("decisions", "Choose the typed-decision source and its key", &["decisions", "judge", "source", "consent"], to("providers-decisions")),
+    child("decisions", "Choose the typed-decision source and its key", &["decisions", "judge", "source"], to("providers-decisions")),
     child("wipe-credentials", "Delete every stored key and custom provider", &["wipe", "erase", "credentials", "keys", "secret"], to("wipe-credentials")),
 ];
 

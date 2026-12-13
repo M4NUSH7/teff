@@ -172,7 +172,7 @@ pub fn cli_asker(p: &Prepared, db: Arc<teff_store::Db>) -> Option<Arc<Asker>> {
     let sink = Arc::new(crate::gate::DecisionSink::new(db));
     let ask = Arc::new(Asker::new(Arc::new(crate::tokens::count), Some(sink)));
     let judge = &p.settings.config.judge;
-    ask.set_mode(judge.mode.with_remote_consent(judge.any_consent()));
+    ask.set_mode(judge.mode);
     Some(ask)
 }
 

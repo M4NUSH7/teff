@@ -51,8 +51,6 @@ fn catalogue(bases: &[String]) -> Catalogue {
 fn settings(source: &str, judge: &[&str]) -> Settings {
     let mut config = Config::default();
     config.judge.timeout_ms = 2000;
-    config.judge.consent.google = true;
-    config.judge.consent.jev = true;
     config.judge.jev_gateway = source.into();
     let workflow: Workflow =
         serde_json::from_value(json!({"roles": {"judge": judge}})).unwrap();
@@ -402,7 +400,6 @@ impl Session {
             &self.ask,
             &self.sink,
             Arc::new(move || deps.clone()),
-            Arc::new(|_| true),
         );
     }
 
@@ -426,7 +423,7 @@ impl Session {
     }
 }
 
-const CONSENT: &str = "[judge]\nconsent.google=true\nconsent.jev=true\ntimeout_ms=400\n";
+const JUDGE_TOML: &str = "[judge]\ntimeout_ms=400\n";
 
 async fn until(what: &str, done: impl Fn() -> bool) {
     for _ in 0..250 {
@@ -467,7 +464,7 @@ async fn install_returns_at_once_and_makes_no_request_while_the_server_never_ans
     let mut deps = rig.deps.clone();
     deps.catalogue = catalogue(&[base, rig.servers[1].base.clone(), rig.servers[2].base.clone()]);
     deps.key = keys_for(&["openrouter"]);
-    let mut session = Session::new(CONSENT, None);
+    let mut session = Session::new(JUDGE_TOML, None);
     let started = Instant::now();
     session.install(deps);
     assert!(started.elapsed() < Duration::from_millis(250));
@@ -480,27 +477,23 @@ async fn install_returns_at_once_and_makes_no_request_while_the_server_never_ans
 }
 
 #[tokio::test]
-async fn without_consent_or_with_the_judge_off_no_request_is_ever_made() {
-    for config in [
-        "[judge]\nconsent.google=false\nconsent.jev=false\n",
-        "[judge]\nconsent.google=true\nconsent.jev=true\nmode='off'\n",
-    ] {
-        let rig = Rig::new([ok(), ok(), ok()]).await;
-        let mut session = Session::new(config, None);
-        session.install(rig.deps.clone());
-        session.prompt();
-        session.prompt();
-        quiet(300).await;
-        assert_eq!(rig.counts(), [0, 0, 0], "{config}");
-        assert!(!session.ask.has_remote());
-        assert!(session.warnings().is_empty());
-    }
+async fn with_the_judge_off_no_request_is_ever_made() {
+    let config = "[judge]\nmode='off'\n";
+    let rig = Rig::new([ok(), ok(), ok()]).await;
+    let mut session = Session::new(config, None);
+    session.install(rig.deps.clone());
+    session.prompt();
+    session.prompt();
+    quiet(300).await;
+    assert_eq!(rig.counts(), [0, 0, 0], "{config}");
+    assert!(!session.ask.has_remote());
+    assert!(session.warnings().is_empty());
 }
 
 #[tokio::test]
 async fn an_explicit_judge_list_starts_no_probe() {
     let rig = Rig::new([ok(), ok(), ok()]).await;
-    let mut session = Session::new(CONSENT, Some(r#"{"roles":{"judge":["openrouter/typesafe/jev-1.14"]}}"#));
+    let mut session = Session::new(JUDGE_TOML, Some(r#"{"roles":{"judge":["openrouter/typesafe/jev-1.14"]}}"#));
     session.install(rig.deps.clone());
     session.prompt();
     quiet(300).await;
@@ -509,15 +502,15 @@ async fn an_explicit_judge_list_starts_no_probe() {
 }
 
 #[tokio::test]
-async fn consent_given_mid_session_starts_exactly_one_resolution_and_sets_the_remote_tier() {
+async fn judge_turned_on_mid_session_starts_exactly_one_resolution_and_sets_the_remote_tier() {
     let rig = Rig::new([ok(), ok(), ok()]).await;
-    let mut session = Session::new("[judge]\nconsent.google=false\nconsent.jev=false\n", None);
+    let mut session = Session::new("[judge]\nmode='off'\n", None);
     session.install(rig.deps.clone());
     session.prompt();
     quiet(200).await;
     assert_eq!(rig.counts(), [0, 0, 0]);
 
-    session.set_config(CONSENT);
+    session.set_config(JUDGE_TOML);
     session.prompt();
     session.prompt();
     until("the remote tier", || session.ask.has_remote()).await;
@@ -536,12 +529,12 @@ async fn consent_given_mid_session_starts_exactly_one_resolution_and_sets_the_re
 #[tokio::test]
 async fn a_good_cached_answer_sets_the_remote_tier_inside_install() {
     let rig = Rig::new([ok(), ok(), ok()]).await;
-    let mut first = Session::new(CONSENT, None);
+    let mut first = Session::new(JUDGE_TOML, None);
     first.install(rig.deps.clone());
     until("the remote tier", || first.ask.has_remote()).await;
     assert_eq!(rig.counts(), [1, 0, 0]);
 
-    let mut second = Session::new(CONSENT, None);
+    let mut second = Session::new(JUDGE_TOML, None);
     std::fs::create_dir_all(second.home.cache()).unwrap();
     std::fs::copy(first.home.cache().join(CACHE_FILE), second.home.cache().join(CACHE_FILE)).unwrap();
     second.install(rig.deps.clone());
@@ -550,9 +543,9 @@ async fn a_good_cached_answer_sets_the_remote_tier_inside_install() {
 }
 
 #[tokio::test]
-async fn when_no_source_works_and_consent_is_given_one_warning_says_so() {
+async fn when_no_source_works_one_warning_says_so() {
     let rig = Rig::new([denied(), denied(), denied()]).await;
-    let mut session = Session::new(CONSENT, None);
+    let mut session = Session::new(JUDGE_TOML, None);
     session.install(rig.deps.clone());
     until("the warning", || !session.warnings().is_empty()).await;
     session.prompt();
@@ -575,7 +568,7 @@ async fn a_reversed_unsure_band_reaches_the_session_as_a_warning_through_install
     use teff_gate::ask::Use;
     use teff_gate::protocol::{Card, Kind, Question};
     let mut session = Session::new(
-        "[judge]\nconsent.google=true\nconsent.jev=true\ntimeout_ms=400\nunsure_low=0.95\nunsure_high=0.9\n",
+        "[judge]\ntimeout_ms=400\nunsure_low=0.95\nunsure_high=0.9\n",
         Some(r#"{"roles":{"judge":["lmstudio/m"]}}"#),
     );
     teff_core::judge_privacy::install(&mut session.builder, &session.prepared, &session.ask, &session.sink);
@@ -589,22 +582,14 @@ async fn a_reversed_unsure_band_reaches_the_session_as_a_warning_through_install
 }
 
 #[tokio::test]
-async fn the_consent_refresh_carries_judge_cascade_with_no_second_config_hook() {
-    let mut session = Session::new("[judge]
-consent.google=true\nconsent.jev=true
-", None);
+async fn the_prompt_refresh_carries_judge_cascade_with_no_second_config_hook() {
+    let mut session = Session::new("[judge]\n", None);
     teff_core::judge_privacy::install(&mut session.builder, &session.prepared, &session.ask, &session.sink);
     assert!(session.ask.cascade_on());
-    session.set_config("[judge]
-consent.google=true\nconsent.jev=true
-cascade=false
-");
-    session.builder.get::<teff_core::judge_privacy::ConsentGate>().expect("the consent gate").refresh();
-    assert!(!session.ask.cascade_on(), "cascade=false reaches the asker through the consent refresh");
-    session.set_config("[judge]
-consent.google=true\nconsent.jev=true
-cascade=true
-");
-    session.builder.get::<teff_core::judge_privacy::ConsentGate>().expect("the consent gate").refresh();
+    session.set_config("[judge]\ncascade=false\n");
+    session.builder.get::<teff_core::judge_privacy::JudgeRefresh>().expect("the judge refresh").refresh();
+    assert!(!session.ask.cascade_on(), "cascade=false reaches the asker through the prompt refresh");
+    session.set_config("[judge]\ncascade=true\n");
+    session.builder.get::<teff_core::judge_privacy::JudgeRefresh>().expect("the judge refresh").refresh();
     assert!(session.ask.cascade_on());
 }

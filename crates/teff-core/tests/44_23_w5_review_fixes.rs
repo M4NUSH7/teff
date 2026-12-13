@@ -40,11 +40,8 @@ fn catalogue(entries: &[(&str, &str, &str, bool)]) -> Catalogue {
 }
 
 fn settings() -> Settings {
-    let mut config = Config::default();
-    config.judge.consent.google = true;
-    config.judge.consent.jev = true;
     Settings {
-        config,
+        config: Config::default(),
         workflow: Workflow::default(),
         instructions: Instructions::default(),
         trust: TrustState::NotNeeded,
@@ -77,16 +74,15 @@ async fn recheck_without_a_lane_clears_the_asker() {
     let ask = Arc::new(Asker::new(Arc::new(|s: &str| s.split_whitespace().count()), Some(sink.clone())));
     let state = SourceState::default();
     let settings = settings();
-    let consent: judge_source::ConsentFn = Arc::new(|_| true);
     let google = catalogue(&[("google", "http://127.0.0.1:1", "gemini", false)]);
 
     let with_key = deps(&tmp, google.clone(), keys_for(&["google"]));
-    assert!(activate(&ask, &settings, None, &with_key, &sink, consent.clone(), Some(&state)));
+    assert!(activate(&ask, &settings, None, &with_key, &sink, Some(&state)));
     assert!(ask.has_remote(), "a router with a lane is on the asker");
     assert!(state.router().is_some());
 
     let without_key = deps(&tmp, google, keys_for(&[]));
-    assert!(!activate(&ask, &settings, None, &without_key, &sink, consent, Some(&state)));
+    assert!(!activate(&ask, &settings, None, &without_key, &sink, Some(&state)));
     assert!(!ask.has_remote(), "the old router is gone from the asker");
     assert!(state.router().is_none(), "and from the state");
     assert!(state.report().is_empty());
@@ -143,7 +139,6 @@ fn router_over(lane: Arc<Lane>) -> SourceRouter {
     SourceRouter::new(
         cfg,
         vec![info],
-        Arc::new(|_| true),
         None,
         Arc::new(NoLog),
         Arc::new(|_| {}),
@@ -162,7 +157,7 @@ async fn open_lane_reports_its_cooldown() {
     assert!((1..=60).contains(&left), "{left}");
     assert_eq!(router.retry_in_s(Source::Google), None, "a source with no lane has none");
 
-    let mut rows = source_rows(&router.report(), None, &|_| true, &none_yet);
+    let mut rows = source_rows(&router.report(), None, &none_yet);
     assert!(matches!(rows[1].state, LaneState::Open { retry_in_s: 0, .. }), "source_rows leaves the seconds to the caller");
     set_retry(&mut rows, &|source| router.retry_in_s(source));
     match &rows[1].state {
@@ -171,19 +166,6 @@ async fn open_lane_reports_its_cooldown() {
     }
     assert_eq!(rows[0].state, LaneState::NotConfigured);
     assert!(matches!(router.report()[0].state, LaneReportState::Open { .. }));
-}
-
-// ---- B4: an unconfigured source shows the consent the user set ----
-
-#[test]
-fn unconfigured_row_shows_the_set_consent() {
-    let rows = source_rows(&[], None, &|source| source == Source::Jev, &none_yet);
-    assert_eq!(rows[0].source, Source::Google);
-    assert!(!rows[0].consent);
-    assert_eq!(rows[1].source, Source::Jev);
-    assert!(rows[1].consent, "the set consent shows");
-    assert!(!rows[1].configured);
-    assert_eq!(rows[1].state, LaneState::NotConfigured);
 }
 
 // ---- B5: doctor and the session agree on which Jev providers are configured ----

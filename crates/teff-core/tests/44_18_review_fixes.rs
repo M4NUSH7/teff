@@ -2,7 +2,6 @@
 mod commands_common;
 mod support;
 
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,7 +9,6 @@ use commands_common::{Env, command, finish, menu_action, menu_event, menu_rows, 
 use futures_util::future::BoxFuture;
 use support::{FakeClock, FakeSleep};
 use teff_core::commands::settings_index;
-use teff_core::config::Target;
 use teff_core::judge_avail::{Availability, Lane};
 use teff_core::judge_dispatch::{DispatchCfg, LaneFailure, LaneRun, run_on_lane};
 use teff_core::judge_transport::{DecisionTransport, Source, TransportError, TransportLimits, TransportReply};
@@ -22,34 +20,6 @@ const TAG: &str = "aaaa";
 
 fn secs(n: u64) -> Duration {
     Duration::from_secs(n)
-}
-
-#[test]
-fn consent_keys_are_written_together_or_not_at_all() {
-    let env = Env::new();
-    let home = env.teff_home();
-    std::fs::create_dir_all(home.root()).unwrap();
-    let before = "# mine\n[judge.consent]\ngoogle = false\njev = false\n";
-    std::fs::write(home.config_toml(), before).unwrap();
-    let read = || std::fs::read_to_string(home.config_toml()).unwrap();
-
-    let pairs = [("judge.consent.google", "true"), ("judge.consent.jev", "maybe")];
-    let refused = Target::Global.set_all(&home, &env.project(), &pairs);
-    assert!(refused.is_err(), "{refused:?}");
-    assert_eq!(read(), before, "a failed write changes neither key");
-
-    let pairs = [("judge.consent.google", "true"), ("judge.consent.jev", "true")];
-    Target::Global.set_all(&home, &env.project(), &pairs).unwrap();
-    assert_eq!(read(), "# mine\n[judge.consent]\ngoogle = true\njev = true\n");
-}
-
-#[test]
-fn both_consent_writers_use_the_one_write() {
-    let core = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for file in ["src/commands/models_screen.rs", "../teff/src/cmd/judge_consent.rs"] {
-        let text = std::fs::read_to_string(core.join(file)).unwrap();
-        assert!(text.contains(".set_all("), "{file} writes the consent keys one at a time");
-    }
 }
 
 /// Answers nothing for every card; the card `bad` gets a malformed reply.
