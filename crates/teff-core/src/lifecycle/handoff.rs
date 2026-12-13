@@ -42,7 +42,7 @@ pub fn render(db: &Db, session: &SessionId, root: &Path) -> Result<String, Lifec
         let written = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, false);
         let session_row = rows::session(c, &session.0)?;
         let date = UNIX_EPOCH + Duration::from_millis(session_row.as_ref().map_or(0, |s| s.updated_at.max(0) as u64));
-        let last_turn: u32 = c.query_row("SELECT COALESCE(MAX(turn),0) FROM (SELECT turn FROM messages WHERE session_id=?1 UNION ALL SELECT turn FROM turn_facts WHERE session_id=?1 UNION ALL SELECT turn FROM turn_summaries WHERE session_id=?1 UNION ALL SELECT turn FROM tool_calls WHERE session_id=?1 UNION ALL SELECT turn FROM decisions WHERE session_id=?1)", [&session.0], |r| r.get(0))?;
+        let last_turn: u32 = c.query_row("SELECT COALESCE(MAX(turn),0) FROM (SELECT turn FROM messages WHERE session_id=?1 UNION ALL SELECT turn FROM turn_facts WHERE session_id=?1 UNION ALL SELECT turn FROM turn_summaries WHERE session_id=?1 UNION ALL SELECT turn FROM tool_calls WHERE session_id=?1 UNION ALL SELECT turn FROM prompts WHERE session_id=?1)", [&session.0], |r| r.get(0))?;
         let mut text = format!("# Handoff {}\nWritten: {written}\nSource session: {}; last turn: {last_turn}\n\n## Goal\n", date_utc(date), line(&session.0));
         let decisions = rows::decisions(c, &session.0)?;
         let start = decisions.len().saturating_sub(3);

@@ -117,9 +117,9 @@ pub(crate) fn run_checks_until(db: &Db, root: &Path, git_budget: Duration, cutof
             lines.push(CheckLine { name: "warning".into(), ids: vec!["git history timed out".into()], ..CheckLine::default() });
         }
         lines.push(sql_line(c, "decisions_without_understanding", &format!(
-            "SELECT id, NULL FROM decisions WHERE created_at <= {until} AND (understanding IS NULL OR trim(understanding) = '') ORDER BY id"))?);
+            "SELECT id, NULL FROM prompts WHERE created_at <= {until} AND (understanding IS NULL OR trim(understanding) = '') ORDER BY id"))?);
         lines.push(sql_line(c, "compile_decisions", &format!(
-            "SELECT id, created_at FROM decisions
+            "SELECT id, created_at FROM prompts
              WHERE created_at <= {until} AND id > coalesce((SELECT through_decision FROM compile_runs WHERE finished_at IS NOT NULL
                                   ORDER BY started_at DESC, id DESC LIMIT 1), '') ORDER BY id"))?);
         lines.push(sql_line(c, "compile_summaries", &format!(
@@ -137,13 +137,13 @@ pub(crate) fn run_checks_until(db: &Db, root: &Path, git_budget: Duration, cutof
         let indexed = c.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'recall_rows'", [], |_| Ok(()))
             .optional()?.is_some();
         // Lag is a source row with no recall row (by recall id), whoever indexed the others.
-        for (table, id, recall_id, live) in [
-            ("decisions", "s.id", "'dec:' || s.id", ""),
-            ("turn_summaries", "s.session_id || ':' || s.turn", "'turn:' || s.session_id || ':' || s.turn", ""),
-            ("memories", "s.id", "'mem:' || s.id", "s.deleted_at IS NULL AND "),
-            ("commits", "s.sha", "'commit:' || substr(s.sha, 1, 8)", ""),
+        for (label, table, id, recall_id, live) in [
+            ("decisions", "prompts", "s.id", "'dec:' || s.id", ""),
+            ("turn_summaries", "turn_summaries", "s.session_id || ':' || s.turn", "'turn:' || s.session_id || ':' || s.turn", ""),
+            ("memories", "memories", "s.id", "'mem:' || s.id", "s.deleted_at IS NULL AND "),
+            ("commits", "commits", "s.sha", "'commit:' || substr(s.sha, 1, 8)", ""),
         ] {
-            let name = format!("index_{table}");
+            let name = format!("index_{label}");
             // `commits` has no `created_at` column.
             let existed = if table == "commits" { String::new() } else { format!("s.created_at <= {until} AND ") };
             lines.push(if indexed {
@@ -156,7 +156,7 @@ pub(crate) fn run_checks_until(db: &Db, root: &Path, git_budget: Duration, cutof
         }
         let mut stmt = c.prepare(&format!(
             "SELECT m.id, CAST(j.value AS TEXT),
-               EXISTS(SELECT 1 FROM decisions d WHERE j.value = d.id OR j.value = 'dec:' || d.id)
+               EXISTS(SELECT 1 FROM prompts d WHERE j.value = d.id OR j.value = 'dec:' || d.id)
                OR EXISTS(SELECT 1 FROM turn_summaries s WHERE j.value = s.session_id || ':' || s.turn
                          OR j.value = 'turn:' || s.session_id || ':' || s.turn),
                m.trust = 'user'

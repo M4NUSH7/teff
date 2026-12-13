@@ -1,18 +1,14 @@
-# For a team sharing defaults, variables and limits that projects may only tighten.
-# Changes from standard: protect the default branch and lock agent write and command sets.
-# Install: copy to ~/.teff/workflow.toml before installing the project's workflow.toml.
+# For a team sharing defaults, variables and limits. Agent files are not covered by the lock.
+# Changes from standard: protect the default branch and lock that setting; give the implementor a write and command set.
+# Install: copy to ~/.teff/workflow.toml and agents/ to ~/.teff/agents/ before installing the project's workflow.toml.
 version = 2
 preset = "standard"
 
 [policy]
-lock = ["git.protect_default", "agents.*.write", "agents.*.exec"]
+lock = ["git.protect_default"]
 
 [vars]
 team = "platform"
 
 [git]
 protect_default = true
-
-[agents.implementor]
-write = ["src/**", "tests/**"]
-exec = ["cargo check*", "cargo clippy*"]

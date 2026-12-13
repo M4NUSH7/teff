@@ -349,7 +349,7 @@ fn an_unknown_answer_of_the_scripted_tier_is_not_cascaded() {
     let reviewer = Review::says(Decoded::Noul(true));
     let ask = Asker::scripted(Arc::new(|_, _, qs| {
         qs.iter()
-            .map(|_| Answer { probabilities: vec![0.5], decoded: Decoded::Unknown, checkpoint: "laya".into(), cached: false })
+            .map(|_| Answer { probabilities: vec![0.5], decoded: Decoded::Unknown, checkpoint: "scripted".into(), cached: false })
             .collect()
     }));
     ask.set_reviewer(reviewer.clone());

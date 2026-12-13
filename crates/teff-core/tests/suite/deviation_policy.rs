@@ -212,7 +212,7 @@ async fn warn_lets_a_reason_less_deviation_proceed_and_marks_its_row() {
 async fn the_orchestrator_policy_applies_when_the_contract_carries_none() {
     let mut k = kit(0);
     let mut settings = (*k.settings).clone();
-    settings.workflow.agent_defs.insert("orchestrator".into(), json!({"deviation": {"require_reason": "block"}}));
+    settings.workflow.agent_entries.insert("orchestrator".into(), json!({"deviation": {"require_reason": "block"}}));
     k.settings = Arc::new(settings);
     k.gate = Arc::new(DeviationGate::new(
         Arc::new(Asker::new(Arc::new(|s: &str| s.split_whitespace().count()), None)),
@@ -260,7 +260,7 @@ async fn the_main_agent_policy_is_the_orchestrator_entry_over_the_built_in_one()
     let k = kit(0);
     let mut s = (*k.settings).clone();
     assert_eq!(teff_core::contract::main_policy(&s), DeviationPolicy::default(), "no entry, the built-in policy");
-    s.workflow.agent_defs.insert("orchestrator".into(), json!({"deviation": {"on_unapproved": "stop", "stop_after": 1, "main_contract": true}}));
+    s.workflow.agent_entries.insert("orchestrator".into(), json!({"deviation": {"on_unapproved": "stop", "stop_after": 1, "main_contract": true}}));
     let got = teff_core::contract::main_policy(&s);
     assert_eq!(got, DeviationPolicy { require_reason: Enforce::Warn, on_unapproved: OnUnapproved::Stop, stop_after: 1, main_contract: true });
 }
@@ -661,12 +661,16 @@ fn the_strict_preset_requires_a_reason_and_kills_at_the_first_unapproved_deviati
 }
 
 #[test]
-fn the_deviation_table_reads_from_workflow_toml_and_per_agent_values_stay_separate() {
+fn the_deviation_table_reads_from_an_agent_file_and_a_workflow_table_is_refused() {
     let env = config_common::Env::new();
-    env.project_toml("[agents.orchestrator.deviation]\nrequire_reason = \"block\"\non_unapproved = \"stop\"\nstop_after = 5\nmain_contract = true\n");
+    let table = "require_reason = \"block\"\non_unapproved = \"stop\"\nstop_after = 5\nmain_contract = true\n";
+    env.write_home("agents/orchestrator.orchestrator.toml", &format!("[deviation]\n{table}"));
     let (settings, _) = env.try_load_session(&[]).unwrap();
     assert_eq!(
         teff_core::contract::main_policy(&settings),
         DeviationPolicy { require_reason: Enforce::Block, on_unapproved: OnUnapproved::Stop, stop_after: 5, main_contract: true }
     );
+    env.project_toml(&format!("[agents.orchestrator.deviation]\n{table}"));
+    let message = env.try_load_session(&[]).expect_err("the table was loaded").to_string();
+    assert!(message.contains("teff agents migrate"), "{message}");
 }
