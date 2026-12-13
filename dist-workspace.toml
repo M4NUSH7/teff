@@ -20,7 +20,9 @@ windows-archive = ".zip"
 checksum = "sha256"
 # Whether to install an updater program
 install-updater = false
-include = ["NOTICE", "THIRD-PARTY-LICENSES"]
+# license-file is inherited, so dist's auto-include resolves it as ../../LICENSE; list the files instead
+auto-includes = false
+include = ["LICENSE", "README.md", "NOTICE", "THIRD-PARTY-LICENSES"]
 # The dynamic CRT stays: changing it is a separate decision (23/04)
 msvc-crt-static = false
 # release.yml was edited by hand; keep allow-dirty
