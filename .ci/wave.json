@@ -1,0 +1,14 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff-core --all-targets",
+    "cargo clippy -p teff-core --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo accept -p teff-core --test 49_01f_old_config_names_refused --test 45_02a_agent_layers_trust_pin --test suite -- agents_table_is_refused a_table_beside_a_file_is_refused a_workflow_table_is_refused rewrite_drops_remote_ok_with_note"
+  ],
+  "shards": 4,
+  "windows": false
+}

@@ -24,7 +24,7 @@ pub struct Renamed {
 pub const TABLE: &[Renamed] = &[
     Renamed { key: "local.judge", value: Some("laya"), to: Some("judge.mode"), text: "use judge.mode; the old value is now auto" },
     Renamed { key: "local.judge", value: None, to: Some("judge.mode"), text: "use judge.mode" },
-    Renamed { key: "local.judge_remote_ok", value: None, to: None, text: "consent not carried over: answer the question again" },
+    Renamed { key: "local.judge_remote_ok", value: None, to: None, text: "no longer used: decision sources need no consent step" },
     Renamed { key: "local.judge_redact", value: None, to: Some("judge.redact"), text: "use judge.redact" },
     Renamed { key: "local.judge_timeout_ms", value: None, to: Some("judge.timeout_ms"), text: "use judge.timeout_ms" },
     Renamed { key: "local.judge_cooldown_s", value: None, to: Some("judge.cooldown_s"), text: "use judge.cooldown_s" },
@@ -33,7 +33,7 @@ pub const TABLE: &[Renamed] = &[
     Renamed { key: "local.judge_unsure_high", value: None, to: Some("judge.unsure_high"), text: "use judge.unsure_high" },
     Renamed { key: "local.judge_cascade", value: None, to: Some("judge.cascade"), text: "use judge.cascade" },
     Renamed { key: "local.judge_source", value: None, to: Some("judge.jev_gateway"), text: "use judge.jev_gateway" },
-    Renamed { key: "workflow.agents.*", value: None, to: None, text: "agents live in agent files; run teff agents migrate" },
+    Renamed { key: "workflow.agents.*", value: None, to: None, text: "agents live in agent files; see docs/agents.md, \"Old agent tables\", or /help" },
 ];
 
 /// The value the old judge value is rewritten to.
