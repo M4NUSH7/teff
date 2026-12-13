@@ -12,5 +12,6 @@
 | [`commands.md`](commands.md) | Every slash command and its children. Generated from the binary |
 | [`examples/workflows/`](examples/workflows/) | Complete workflow files for common setups. The test suite loads each one |
 | [`adr/`](adr/) | Architecture decision records that describe product behaviour |
+| [`history/README.md`](history/README.md) | How teff evolved, release by release |
 
 These documents describe the product. They never name an agent tool, and they name a provider or a model only as data. How teff itself is built is not documented here: see `CONTRIBUTING.md`.
