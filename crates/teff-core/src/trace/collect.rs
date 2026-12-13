@@ -416,11 +416,11 @@ pub fn collect_connection(c: &Connection, session: &SessionId, root: &Path) -> R
         let changed = changes.contains(&(s(&r, "session_id").into(), n(&r, "turn") as u32));
         entry(&mut t, &r, EntryKind::State, format!("mode={} model={} effort={} branch={} harness={}{}", s(&r, "mode"), s(&r, "model"), s(&r, "effort"), s(&r, "branch"), state(&r).harness, if changed { " prefix changed" } else { "" }), root);
     }
-    // Trace is read-only and never migrates, so a database from an earlier release is refused.
+    // Trace is read-only and never migrates, so a database from an earlier release is read with a note.
     let columns = c.prepare("PRAGMA table_info(usage_log)")?.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<Vec<_>, _>>()?;
     let judged = c.query_row("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1", ["judge_answers"], |_| Ok(())).optional()?.is_some();
     if !judged || !columns.iter().any(|name| name == "role") {
-        return Err(TraceError::Invalid("this project database predates this release: run any teff command in the project to upgrade it, then trace works".into()));
+        t.notes.push("this project database predates this release: roles show as unknown and judge use is missing until any teff command in the project upgrades it".into());
     }
     let mut tokens = BTreeMap::<String, PhaseTokens>::new();
     for r in rows(c, "usage_log", &session.0, &mut t.notes)? {
