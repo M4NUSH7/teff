@@ -1,4 +1,4 @@
-//! 44-13b: teff-core holds no `laya` identifier outside the three stored names.
+//! 44-13b: teff-core holds no `laya` identifier outside the old config value and the old-version seeds.
 
 #[path = "suite/loop_common/mod.rs"]
 mod loop_common;
@@ -22,8 +22,8 @@ use teff_core::testing::{ScriptedProvider, engine_with};
 use teff_gate::ask::Use;
 use workflow_kit::{Ask, choice, configure, done, noul, open, plan_call, score, task, unsure};
 
-// The three stored names and the quoted stored tier value; 49-01 removes them.
-const STORED: [&str; 4] = ["laya_answers", "laya_difficulty", "\"laya\"", "'laya'"];
+// The quoted old config value, and the seed of a database built at a version before the rename.
+const STORED: [&str; 2] = ["\"laya\"", "INSERT INTO laya_answers"];
 
 // engines started in parallel contend for the database and break the render timing bound
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -43,8 +43,8 @@ fn offences(root: &Path, paths: &[PathBuf]) -> (usize, Vec<String>) {
     let (mut scanned, mut hits) = (0, Vec::new());
     for path in paths {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        // Every frozen test file of phase 44 is exempt: some of them name the words they ban.
-        if name.starts_with("44_") && name.ends_with(".rs") {
+        // Every frozen test file of phases 44 and 49 is exempt: some of them name the words they ban.
+        if (name.starts_with("44_") || name.starts_with("49_")) && name.ends_with(".rs") {
             continue;
         }
         let shown = path.strip_prefix(root).unwrap().display().to_string().replace('\\', "/");
@@ -204,8 +204,8 @@ async fn workflow_row_keeps_the_stored_column() {
     finish(front, handle).await;
     assert!(asked.load(Ordering::SeqCst) > 0, "the judge was never asked for a difficulty");
     let columns = rows(&env, "SELECT name FROM pragma_table_info('routing_outcomes') WHERE name IN ('laya_difficulty', 'judge_difficulty')");
-    assert_eq!(columns, [["laya_difficulty".to_string()]], "the stored column keeps its name");
-    let stored = rows(&env, "SELECT laya_difficulty FROM routing_outcomes");
+    assert_eq!(columns, [["judge_difficulty".to_string()]], "the stored column has the new name");
+    let stored = rows(&env, "SELECT judge_difficulty FROM routing_outcomes");
     assert_eq!(stored.len(), 1, "{stored:?}");
     let value: f32 = stored[0][0].parse().unwrap_or_else(|_| panic!("no judge difficulty stored: {stored:?}"));
     assert!((value - 1.0).abs() < 1e-3, "{stored:?}");

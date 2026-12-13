@@ -500,7 +500,7 @@ async fn a_remote_batch_is_submitted_once_polled_and_reported_in_order() {
     let full = price_of(&u);
     let rows: Vec<(Option<f64>, Option<f64>, String, String)> = db
         .read(|c| {
-            let mut stmt = c.prepare("SELECT cost_usd, cost_uncached_usd, agent_type, session_id FROM usage_log WHERE agent_type = 'batch'")?;
+            let mut stmt = c.prepare("SELECT cost_usd, cost_uncached_usd, role, session_id FROM usage_log WHERE role = 'batch'")?;
             let rows = stmt.query_map([], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?, x.get(3)?)))?.collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
         })
@@ -606,7 +606,7 @@ async fn a_sequential_job_continues_past_an_item_error_and_reports_cache_reads()
     assert!(items[1].error.as_deref().unwrap().contains("boom"));
     let reads: Vec<i64> = db
         .read(|c| {
-            let mut stmt = c.prepare("SELECT cache_read FROM usage_log WHERE agent_type = 'batch' ORDER BY rowid")?;
+            let mut stmt = c.prepare("SELECT cache_read FROM usage_log WHERE role = 'batch' ORDER BY rowid")?;
             let rows = stmt.query_map([], |x| x.get(0))?.collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
         })
@@ -775,7 +775,7 @@ async fn two_command_objects_collecting_one_ended_job_store_each_result_and_its_
     assert_eq!((stored.state.as_str(), stored.done, stored.failed), ("ended", 2, 0));
     let items = store::items(&db, &job.id).unwrap();
     assert!(items.iter().all(|i| i.status == "ok"), "{items:?}");
-    let usages: i64 = db.read(|c| Ok(c.query_row("SELECT count(*) FROM usage_log WHERE agent_type = 'batch'", [], |r| r.get(0))?)).unwrap();
+    let usages: i64 = db.read(|c| Ok(c.query_row("SELECT count(*) FROM usage_log WHERE role = 'batch'", [], |r| r.get(0))?)).unwrap();
     assert_eq!(usages, 2, "one usage row per result");
     finish(one, handle_one).await;
     finish(two, handle_two).await;

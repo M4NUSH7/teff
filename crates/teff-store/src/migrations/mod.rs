@@ -35,6 +35,7 @@ const PROJECT: &[M<'static>] = &[
     M::up(include_str!("0027_kernel_state.sql")),
     M::up(include_str!("0028_judge_source.sql")),
     M::up(include_str!("0029_kernel_lease.sql")),
+    M::up(include_str!("0030_rename_batch.sql")),
 ];
 
 /// `library/index.db`.

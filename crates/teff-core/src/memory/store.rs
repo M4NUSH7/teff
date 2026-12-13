@@ -561,6 +561,7 @@ impl MemoryStore {
         })?)
     }
 
+    // [SOT:store:prompts-names] Prompt SQL reads `prompts` and `prompts_fts`; recall ids and kinds keep their `dec:` and `decision` names.
     /// FTS5 BM25 over memories and decisions. `sot:KEY` words filter by tag; the other words
     /// are the query. Only tags: the newest tagged items.
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>> {
@@ -595,9 +596,9 @@ impl MemoryStore {
                         tagged("m.sot_tags")
                     ),
                     format!(
-                        "SELECT d.id, d.input, d.sot_tags, bm25(decisions_fts) FROM decisions_fts f JOIN decisions d ON d.rowid = f.rowid
-                         WHERE decisions_fts MATCH ?1 AND {}
-                         ORDER BY bm25(decisions_fts) LIMIT ?4",
+                        "SELECT d.id, d.input, d.sot_tags, bm25(prompts_fts) FROM prompts_fts f JOIN prompts d ON d.rowid = f.rowid
+                         WHERE prompts_fts MATCH ?1 AND {}
+                         ORDER BY bm25(prompts_fts) LIMIT ?4",
                         tagged("d.sot_tags")
                     ),
                 ),
@@ -608,7 +609,7 @@ impl MemoryStore {
                         tagged("m.sot_tags")
                     ),
                     format!(
-                        "SELECT d.id, d.input, d.sot_tags, 0.0 FROM decisions d WHERE ?1 IS NOT NULL AND {}
+                        "SELECT d.id, d.input, d.sot_tags, 0.0 FROM prompts d WHERE ?1 IS NOT NULL AND {}
                          ORDER BY d.created_at DESC, d.id DESC LIMIT ?4",
                         tagged("d.sot_tags")
                     ),
@@ -996,7 +997,7 @@ impl MemoryStore {
     pub fn decision(&self, id: &str) -> Result<Option<(String, Option<String>)>> {
         self.db.flush()?;
         Ok(self.db.read(|c| {
-            Ok(c.query_row("SELECT input, understanding FROM decisions WHERE id = ?1", [id], |r| {
+            Ok(c.query_row("SELECT input, understanding FROM prompts WHERE id = ?1", [id], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .optional()?)

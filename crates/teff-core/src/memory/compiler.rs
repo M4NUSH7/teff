@@ -583,7 +583,7 @@ impl Inner {
         let json = serde_json::to_string(tags).unwrap_or_else(|_| "[]".into());
         let done = tokio::task::spawn_blocking(move || {
             db.write(move |tx| {
-                tx.execute("UPDATE decisions SET sot_tags = ?1 WHERE session_id = ?2 AND turn = ?3", (json, key, turn))?;
+                tx.execute("UPDATE prompts SET sot_tags = ?1 WHERE session_id = ?2 AND turn = ?3", (json, key, turn))?;
                 Ok(())
             })
         })
@@ -668,7 +668,7 @@ fn session_mark(db: &Db, session: &str) -> Option<String> {
     let _ = db.flush();
     db.read(|c| {
         Ok(c.query_row(
-            "SELECT d.id FROM compile_runs r JOIN decisions d ON d.id = r.through_decision
+            "SELECT d.id FROM compile_runs r JOIN prompts d ON d.id = r.through_decision
              WHERE d.session_id = ?1 AND r.finished_at IS NOT NULL ORDER BY d.created_at DESC, d.id DESC LIMIT 1",
             [session],
             |r| r.get::<_, String>(0),
@@ -686,12 +686,12 @@ fn unwritten_sessions(db: &Db, skip: Option<&str>) -> Vec<String> {
         .read(|c| {
             let mut stmt = c.prepare(
                 "SELECT s.session_id FROM
-                   (SELECT session_id, MIN(created_at) AS first, MAX(created_at) AS last FROM decisions
+                   (SELECT session_id, MIN(created_at) AS first, MAX(created_at) AS last FROM prompts
                     WHERE session_id IS NOT NULL GROUP BY session_id) s
                  WHERE s.last > COALESCE(
-                   (SELECT MAX(d.created_at) FROM compile_runs r JOIN decisions d ON d.id = r.through_decision
+                   (SELECT MAX(d.created_at) FROM compile_runs r JOIN prompts d ON d.id = r.through_decision
                     WHERE d.session_id = s.session_id),
-                   (SELECT MAX(d.created_at) FROM compile_runs r JOIN decisions d ON d.id = r.through_decision),
+                   (SELECT MAX(d.created_at) FROM compile_runs r JOIN prompts d ON d.id = r.through_decision),
                    -1)
                  ORDER BY s.first",
             )?;

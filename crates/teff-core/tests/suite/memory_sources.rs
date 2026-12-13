@@ -234,7 +234,7 @@ fn markdown_incremental_updates_removed_files_and_full_rebuilds_every_store() {
     commit(root.path(), &["docs"], "docs: add guide");
     db.write(|tx| {
         tx.execute_batch("INSERT INTO sessions (id, role, mode, output_style, created_at, updated_at) VALUES ('s', 'main', 'build', 'text', 1, 1);
-            INSERT INTO decisions (id, session_id, turn, input, understanding, created_at, updated_at) VALUES ('d', 's', 1, 'request', 'Saturn decision', 1, 1);
+            INSERT INTO prompts (id, session_id, turn, input, understanding, created_at, updated_at) VALUES ('d', 's', 1, 'request', 'Saturn decision', 1, 1);
             INSERT INTO memories (id, content, type, sources, created_at, updated_at) VALUES ('m', 'Jupiter memory', 'fact', '[\"dec:d\"]', 1, 1);
             INSERT INTO turn_summaries (session_id, turn, status, summary, model, created_at) VALUES ('s', 1, 'INFO', 'Neptune turn', 'utility', 1)")?;
         Ok(())
@@ -334,7 +334,7 @@ async fn session_index_returns_immediately_and_finishes_in_background() {
     .await
     .unwrap();
     db.write(|tx| {
-        tx.execute("DROP TABLE decisions", [])?;
+        tx.execute("DROP TABLE prompts", [])?;
         Ok(())
     })
     .unwrap();

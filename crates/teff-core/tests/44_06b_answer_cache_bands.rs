@@ -78,7 +78,7 @@ fn put(db: &Db, row: &Put<'_>) {
     let question_hash = question_sha(row.q);
     db.write(move |tx| {
         tx.execute(
-            "INSERT INTO laya_answers (id, session_id, use_no, card_sha, card, question, kind, options,
+            "INSERT INTO judge_answers (id, session_id, use_no, card_sha, card, question, kind, options,
             probabilities, decoded, checkpoint, cached, created_at, judge, judge_model, source, question_sha)
             VALUES (?1, NULL, 1, ?2, ?3, ?4, ?5, ?6, ?7, '\"unknown\"', 'm', ?8, 1, ?9, ?10, 'jev', ?11)",
             rusqlite::params![id, card_hash, card, question, kind, options, probabilities, cached, judge, MODEL, question_hash],
@@ -217,7 +217,7 @@ fn no_sql_error_escapes() {
     let key = jev("jev card", &q);
     assert!(cache.get(&key).is_some(), "the row is a hit before the table goes");
     db.write(|tx| {
-        tx.execute("DROP TABLE laya_answers", [])?;
+        tx.execute("DROP TABLE judge_answers", [])?;
         Ok(())
     })
     .unwrap();

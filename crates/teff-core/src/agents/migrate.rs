@@ -149,9 +149,6 @@ fn move_table(
     .ok_or_else(|| format!("agents.{name}: no base; table kept"))?;
 
     for (key, _) in table.iter() {
-        if matches!(key, "may_spawn" | "id_prefix") {
-            return Err(format!("agents.{name}.{key} has no agent-file key; table kept"));
-        }
         if !is_def_key(key) {
             return Err(format!("agents.{name}.{key} is not an agent key; table kept"));
         }

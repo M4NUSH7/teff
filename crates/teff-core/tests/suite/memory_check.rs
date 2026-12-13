@@ -35,7 +35,7 @@ fn check<'a>(report: &'a CheckReport, name: &str) -> &'a CheckLine {
 fn decision(db: &Db) {
     sql(
         db,
-        "INSERT INTO decisions (id, session_id, turn, input, understanding, created_at, updated_at)
+        "INSERT INTO prompts (id, session_id, turn, input, understanding, created_at, updated_at)
              VALUES ('d', 's', 1, 'request', 'understood', 1, 1)",
     );
 }
@@ -113,7 +113,7 @@ fn decision_without_understanding_is_reported_by_id() {
     for value in ["NULL", "'   '"] {
         sql(
             &db,
-            &format!("UPDATE decisions SET understanding = {value}"),
+            &format!("UPDATE prompts SET understanding = {value}"),
         );
         let report = run_checks(&db, root.path()).unwrap();
         assert_eq!(
@@ -571,7 +571,7 @@ async fn start_note_emits_one_warning_and_stays_quiet_on_clean_or_error() {
             .await
             .is_err()
     );
-    sql(&db, "DROP TABLE decisions");
+    sql(&db, "DROP TABLE prompts");
     assert!(run_checks(&db, root.path()).is_err());
     start_note(db, root.path().into(), send);
     assert!(

@@ -122,8 +122,8 @@ fn no_files_at_all_loads_the_defaults() {
     let (s, sources) = env.load();
     assert_eq!(s.config, Config::default());
     let mut w = s.workflow.clone();
-    assert_eq!(w.agent_defs.keys().collect::<Vec<_>>(), ["scout", "scribe", "verifier"]);
-    w.agent_defs.clear();
+    assert_eq!(w.agent_entries.keys().collect::<Vec<_>>(), ["scout", "scribe", "verifier"]);
+    w.agent_entries.clear();
     assert_eq!(w, Workflow::default());
     assert!(s.warnings.is_empty(), "{:?}", s.warnings);
     assert_eq!(s.trust, TrustState::NotNeeded);
@@ -162,8 +162,8 @@ fn written_defaults_load_without_warnings_and_equal_the_defaults() {
     assert!(s.warnings.is_empty(), "{:?}", s.warnings);
     assert_eq!(s.config, Config::default());
     let mut w = s.workflow.clone();
-    assert_eq!(w.agent_defs.keys().collect::<Vec<_>>(), ["scout", "scribe", "verifier"]);
-    w.agent_defs.clear();
+    assert_eq!(w.agent_entries.keys().collect::<Vec<_>>(), ["scout", "scribe", "verifier"]);
+    w.agent_entries.clear();
     assert_eq!(w, Workflow::default());
     // Set by the file, not by the built-in default.
     assert_eq!(
