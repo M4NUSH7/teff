@@ -278,7 +278,7 @@ example = 'judge.mode = "off"'
 path = "judge.source"
 tier = "advanced"
 help = "Which decision service answers"
-why = "Pin one when you have consented to only one or want consistent answers."
+why = "Pin one when you want consistent answers."
 example = 'judge.source = "google"'
 
 [[key]]
@@ -287,20 +287,6 @@ tier = "advanced"
 help = "Which gateway carries requests to the second decision source"
 why = "Pin one when you only hold a key for that gateway."
 example = 'judge.jev_gateway = "openrouter"'
-
-[[key]]
-path = "judge.consent.google"
-tier = "advanced"
-help = "Allow cards to be sent to the first decision source"
-why = "Turn it on once you accept that excerpts of your work go to the service named by this key."
-example = 'judge.consent.google = true'
-
-[[key]]
-path = "judge.consent.jev"
-tier = "advanced"
-help = "Allow cards to be sent to the second decision source"
-why = "Turn it on once you accept that excerpts of your work go to the service named by this key."
-example = 'judge.consent.jev = true'
 
 [[key]]
 path = "judge.redact"

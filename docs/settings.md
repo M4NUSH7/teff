@@ -197,11 +197,9 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | providers.*.models.*.price_cache_read | float |  | 0-10000 | config.toml | no | no | Price per million cached input tokens read |
 | providers.*.models.*.price_cache_write | float |  | 0-10000 | config.toml | no | no | Price per million input tokens written to the cache |
 | providers.*.models.*.context_window | int |  | 1-100000000 | config.toml | no | no | Context window in tokens |
-| judge.mode | enum | "auto" | auto\|remote\|off | config.toml | yes (remote<auto<off) | no | Decision layer: auto or remote (both need consent for a source), off |
+| judge.mode | enum | "auto" | auto\|remote\|off | config.toml | yes (remote<auto<off) | no | Decision layer: auto or remote (a configured source answers), off |
 | judge.source | enum | "auto" | auto\|google\|jev | config.toml | no | no | Which source answers: auto picks per use, or google, or jev |
 | judge.jev_gateway | enum | "auto" | auto\|openrouter\|vercel\|typesafe | config.toml | no | no | Which gateway serves Jev; auto probes in that order |
-| judge.consent.google | bool | false | true\|false | config.toml | yes (false) | no | True lets cards leave this machine for Gemini Decision |
-| judge.consent.jev | bool | false | true\|false | config.toml | yes (false) | no | True lets cards leave this machine for Jev |
 | judge.redact | string[] | [] |  | config.toml | no | no | Regular expressions removed from cards before they leave |
 | judge.timeout_ms | int | 2000 | 500-30000 | config.toml | no | no | Milliseconds one decision request may take |
 | judge.batch_timeout_ms | int | 10000 | 1000-120000 | config.toml | no | no | Milliseconds one batch request may take |

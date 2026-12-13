@@ -20,9 +20,9 @@ fn overview_and_section_goldens_cover_remote_scripted_and_off() {
     let stored = [StoredTier { use_no: 1, judge: "remote".into(), questions: 4, unknown: 1 }];
     let remote = status(JudgeMode::Auto);
     assert_eq!(destination(&remote).as_deref(), Some("mock/judge-model"));
-    assert_eq!(overview_line(&remote, true), "judge   auto: remote mock/judge-model   cards leave this machine");
-    assert_eq!(section_with_patterns(&remote, &live, &stored, 14, true, 2), [
-        "judge  mode auto   consent yes   redact: 2 user patterns, 14 redactions this session",
+    assert_eq!(overview_line(&remote), "judge   auto: remote mock/judge-model   cards leave this machine");
+    assert_eq!(section_with_patterns(&remote, &live, &stored, 14, 2), [
+        "judge  mode auto   redact: 2 user patterns, 14 redactions this session",
         "tiers  remote mock/judge-model (cards leave this machine)  then use fallback",
         "this session", "use  questions  remote  scripted  fallback  remote unknown  scripted unknown",
         "1    12         10      2         0         20%             50%",
@@ -33,9 +33,9 @@ fn overview_and_section_goldens_cover_remote_scripted_and_off() {
         let (mode, overview, tiers) = (JudgeMode::Off, "judge   no judge: rules and fallbacks   nothing leaves this machine", "tiers  no judge: rules and fallbacks; nothing leaves this machine");
         let state = status(mode);
         assert_eq!(destination(&state), None);
-        assert_eq!(overview_line(&state, false), overview);
-        assert_eq!(section(&state, &[], &[], 0, false), vec![
-            format!("judge  mode {}   consent no   redact: 0 user patterns, 0 redactions this session", mode.as_str()),
+        assert_eq!(overview_line(&state), overview);
+        assert_eq!(section(&state, &[], &[], 0), vec![
+            format!("judge  mode {}   redact: 0 user patterns, 0 redactions this session", mode.as_str()),
             tiers.into(), "this session".into(),
             "use  questions  remote  scripted  fallback  remote unknown  scripted unknown".into(),
             "  no questions".into(), "last 7 days".into(),
@@ -43,9 +43,8 @@ fn overview_and_section_goldens_cover_remote_scripted_and_off() {
             "  no questions".into(),
         ]);
     }
-    let rows = section(&remote, &[(Use::Scope, TierCount { fallback: 1, ..Default::default() })], &[], 0, true);
+    let rows = section(&remote, &[(Use::Scope, TierCount { fallback: 1, ..Default::default() })], &[], 0);
     assert_eq!(rows[4], "3    1          0       0         1         -               -");
-    assert!(!overview_line(&remote, false).contains("cards leave"));
 }
 
 fn seed(db: &Db) {
@@ -107,7 +106,7 @@ fn the_cascade_line_sums_the_uses() {
     ];
     assert_eq!(cascade_line(&counts), "cascade  7 unsure, 3 resolved by the reviewer, 4 left unknown");
     // The tier table has no cascade column.
-    let table = section(&status(JudgeMode::Auto), &[(Use::NeedsPlan, TierCount { remote: 1, ..Default::default() })], &[], 0, true);
+    let table = section(&status(JudgeMode::Auto), &[(Use::NeedsPlan, TierCount { remote: 1, ..Default::default() })], &[], 0);
     assert!(table.iter().all(|line| !line.starts_with("cascade")));
 }
 

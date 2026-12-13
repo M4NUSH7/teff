@@ -393,7 +393,7 @@ fn decision(events: &[Event]) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn the_decision_row_reads_the_source_the_mode_the_consent_and_the_cascade() {
+async fn the_decision_row_reads_the_source_the_mode_and_the_cascade() {
     let env = Env::new();
     let (mut front, handle, state) = decision_session(&env);
     start(&mut front).await;
@@ -401,41 +401,27 @@ async fn the_decision_row_reads_the_source_the_mode_the_consent_and_the_cascade(
     // nothing configured: the empty state
     assert_eq!(decision(&open(&mut front).await), ["Decision", "off", "no source: press Enter to choose"]);
 
-    // consent given but no source yet
-    set_file(&env, "judge.consent.google", "true", Target::Global);
     set_file(&env, "workflow.roles.default", r#"["scripted/scripted-1"]"#, Target::Global);
-    assert_eq!(
-        decision(&open(&mut front).await),
-        ["Decision", "off: no source", "consent: yes; reviewer: scripted/scripted-1"]
-    );
 
     // a source in use
     state.set_in_use(Some(Chosen { provider: "openrouter".into(), model: "jev-latest".into(), path: None }));
     assert_eq!(
         decision(&open(&mut front).await),
-        ["Decision", "remote via openrouter/jev-latest", "consent: yes; reviewer: scripted/scripted-1"]
-    );
-
-    // consent not given, with the source still known
-    set_file(&env, "judge.consent.google", "false", Target::Global);
-    assert_eq!(
-        decision(&open(&mut front).await),
-        ["Decision", "off: no consent", "consent: not given; reviewer: scripted/scripted-1"]
+        ["Decision", "remote via openrouter/jev-latest", "reviewer: scripted/scripted-1"]
     );
 
     // an explicit list shows its first model
     state.set_in_use(None);
-    set_file(&env, "judge.consent.google", "true", Target::Global);
     set_file(&env, "workflow.roles.judge", r#"["vercel/judge-1","vercel/judge-2"]"#, Target::Global);
     set_file(&env, "workflow.roles.reviewer", r#"["a/reviewer"]"#, Target::Global);
     assert_eq!(
         decision(&open(&mut front).await),
-        ["Decision", "remote via vercel/judge-1", "consent: yes; reviewer: a/reviewer"]
+        ["Decision", "remote via vercel/judge-1", "reviewer: a/reviewer"]
     );
 
     // the cascade off
     set_file(&env, "judge.cascade", "false", Target::Global);
-    assert_eq!(decision(&open(&mut front).await)[2], "consent: yes; reviewer: off");
+    assert_eq!(decision(&open(&mut front).await)[2], "reviewer: off");
 
     // the mode off wins over everything else
     set_file(&env, "judge.mode", "off", Target::Global);
@@ -457,14 +443,12 @@ async fn enter_on_the_decision_row_opens_the_submenu() {
     assert_eq!(columns, &["setting", "now"]);
     let table: Vec<(&str, &[String])> = rows.iter().map(|r| (r.key.as_str(), r.cells.as_slice())).collect();
     assert_eq!(table[0], ("mode", &["Mode".to_string(), "auto".to_string()][..]));
-    assert_eq!(table[1], ("consent", &["Consent".to_string(), "no".to_string()][..]));
-    assert_eq!(table[2], ("cascade", &["Reviewer cascade".to_string(), "on".to_string()][..]));
-    assert_eq!(table[3], ("source", &["Gateway".to_string(), "auto (none in use)".to_string()][..]));
+    assert_eq!(table[1], ("cascade", &["Reviewer cascade".to_string(), "on".to_string()][..]));
+    assert_eq!(table[2], ("source", &["Gateway".to_string(), "auto (none in use)".to_string()][..]));
     let choices = |i: usize| rows[i].prompt.as_ref().map(|p| p.choices.clone());
     assert_eq!(choices(0), Some(vec!["auto".into(), "remote".into(), "off".into()]));
-    assert_eq!(choices(1), Some(vec!["yes".into(), "no".into()]));
-    assert_eq!(choices(2), Some(vec!["on".into(), "off".into()]));
-    assert_eq!(choices(3), None, "the source row opens its own command");
+    assert_eq!(choices(1), Some(vec!["on".into(), "off".into()]));
+    assert_eq!(choices(2), None, "the source row opens its own command");
     assert_eq!(rows[0].prompt.as_ref().unwrap().initial, "auto");
     finish(front, handle).await;
 }
@@ -487,17 +471,6 @@ async fn each_editable_decision_row_writes_the_user_file() {
     assert_eq!(value("judge.mode").as_deref(), Some("\"remote\""));
     assert!(user_dir(&env).join("config.toml").exists());
     assert_eq!(rows_of(&done, "models.decision")[0].1, ["Mode", "remote"]);
-
-    let done = menu_action(&mut front, "models.decision", Some("consent"), "enter", Some("yes")).await;
-    assert_eq!(findings(&done)[0], "Decision questions may now leave this machine (saved to user)");
-    assert_eq!(value("judge.consent.google").as_deref(), Some("true"));
-    assert_eq!(value("judge.consent.jev").as_deref(), Some("true"));
-    assert_eq!(rows_of(&done, "models.decision")[1].1, ["Consent", "yes"]);
-
-    let done = menu_action(&mut front, "models.decision", Some("consent"), "enter", Some("no")).await;
-    assert_eq!(findings(&done)[0], "Decision questions no longer leave this machine (saved to user)");
-    assert_eq!(value("judge.consent.google").as_deref(), Some("false"));
-    assert_eq!(value("judge.consent.jev").as_deref(), Some("false"));
 
     let done = menu_action(&mut front, "models.decision", Some("cascade"), "enter", Some("off")).await;
     assert_eq!(findings(&done)[0], "Turned the reviewer cascade off (saved to user)");

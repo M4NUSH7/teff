@@ -580,32 +580,28 @@ impl JudgeCheck {
                 source,
                 provider: source.as_str().to_string(),
                 model: String::new(),
-                consent: judge.consent_for(source),
                 state: LaneReportState::Closed,
                 calibrated: CALIBRATED.iter().filter(|(calibrated, _)| *calibrated == source).map(|(_, use_)| *use_).collect(),
             })
             .collect();
-        let rows = source_rows(&report, None, &|source| judge.consent_for(source), &shares);
+        let rows = source_rows(&report, None, &shares);
         for row in &rows {
             let detail = row_text(row);
-            let result = if !row.configured {
-                CheckResult::ok(self.name(), detail)
-            } else if !row.consent {
-                CheckResult::warn(self.name(), format!("{detail}; run teff setup or teff config judge.consent.{} true", row.source.as_str()))
-            } else if row.requests >= 20 && u128::from(row.rate_limited) * 100 >= u128::from(row.requests) * 50 {
+            let limited = row.requests >= 20 && u128::from(row.rate_limited) * 100 >= u128::from(row.requests) * 50;
+            let result = if row.configured && limited {
                 CheckResult::warn(self.name(), detail)
             } else {
                 CheckResult::ok(self.name(), detail)
             };
             results.push(result);
         }
-        let consented: Vec<Source> = rows.iter().filter(|row| row.configured && row.consent).map(|row| row.source).collect();
+        let sources: Vec<Source> = rows.iter().filter(|row| row.configured).map(|row| row.source).collect();
         if judge.mode.as_str() == "off" {
             results.push(CheckResult::ok(self.name(), "judge off: rules and fallbacks answer"));
-        } else if !valid || consented.is_empty() {
+        } else if !valid || sources.is_empty() {
             results.push(CheckResult::ok(self.name(), "no source in use: rules and fallbacks answer"));
         } else {
-            let detail = match consented.as_slice() {
+            let detail = match sources.as_slice() {
                 [Source::Google] => "cards leave this machine for Gemini Decision on Google",
                 [Source::Jev] => "cards leave this machine for Jev",
                 _ => "cards leave this machine for both",
@@ -647,14 +643,14 @@ mod judge_tests {
 
     const KEY: &str = "fake-key-must-never-appear";
 
-    fn fixture(redact: &str, mode: &str, consent: bool) -> (tempfile::TempDir, DoctorContext) {
+    fn fixture(redact: &str, mode: &str) -> (tempfile::TempDir, DoctorContext) {
         let temp = tempfile::tempdir().unwrap();
         let home = TeffHome::at(temp.path().join("home"));
         std::fs::create_dir_all(home.root()).unwrap();
         let launch = temp.path().join("project");
         std::fs::create_dir_all(&launch).unwrap();
         let mode = if mode.is_empty() { String::new() } else { format!("mode='{mode}'\n") };
-        std::fs::write(home.config_toml(), format!("[judge]\nredact={redact}\n{mode}[judge.consent]\ngoogle={consent}\njev={consent}\n")).unwrap();
+        std::fs::write(home.config_toml(), format!("[judge]\nredact={redact}\n{mode}")).unwrap();
         (temp, DoctorContext { home, launch, deep: false })
     }
 
@@ -665,25 +661,16 @@ mod judge_tests {
 
     #[test]
     fn judge_reports_each_source_and_the_leaving_line() {
-        let (_temp, ctx) = fixture("[]", "", true);
+        let (_temp, ctx) = fixture("[]", "");
         let results = JudgeCheck.check_with(&ctx, &|entry| entry.id == "google");
-        assert_result(&results, CheckStatus::Ok, "google: configured, consent yes");
+        assert_result(&results, CheckStatus::Ok, "google: configured, calibrated for");
         assert_result(&results, CheckStatus::Ok, "jev: not configured");
         assert_result(&results, CheckStatus::Ok, "cards leave this machine for Gemini Decision on Google");
     }
 
     #[test]
-    fn judge_warns_when_a_configured_source_has_no_consent() {
-        let (_temp, ctx) = fixture("[]", "", false);
-        let results = JudgeCheck.check_with(&ctx, &|entry| entry.id == "google");
-        assert_result(&results, CheckStatus::Warn, "google: configured, consent no");
-        assert_result(&results, CheckStatus::Warn, "teff config judge.consent.google true");
-        assert_result(&results, CheckStatus::Ok, "no source in use: rules and fallbacks answer");
-    }
-
-    #[test]
     fn judge_off_says_rules_and_fallbacks_answer() {
-        let (_temp, ctx) = fixture("[]", "off", true);
+        let (_temp, ctx) = fixture("[]", "off");
         let results = JudgeCheck.check_with(&ctx, &|_| true);
         assert_result(&results, CheckStatus::Ok, "judge off: rules and fallbacks answer");
         assert_result(&results, CheckStatus::Ok, "google: configured");
@@ -693,7 +680,7 @@ mod judge_tests {
 
     #[test]
     fn judge_reports_an_invalid_redact_pattern() {
-        let (_temp, ctx) = fixture("['(']", "", true);
+        let (_temp, ctx) = fixture("['(']", "");
         let results = JudgeCheck.check_with(&ctx, &|_| true);
         assert_result(&results, CheckStatus::Fail, "invalid judge.redact pattern 1");
     }
@@ -719,7 +706,7 @@ mod judge_tests {
             (20, 9, 7, true, true), (20, 8, 0, false, false),
             (19, 19, 0, false, false), (21, 0, 7, false, false),
         ] {
-            let (_temp, ctx) = fixture("[]", "", true);
+            let (_temp, ctx) = fixture("[]", "");
             seed(&ctx, remote, unknown, fallback);
             let results = JudgeCheck.check_with(&ctx, &|_| true);
             assert_result(&results, if warns_remote { CheckStatus::Warn } else { CheckStatus::Ok }, &format!("({remote} questions, 7 days)"));

@@ -13,7 +13,7 @@ use teff_core::gate::DecisionSink;
 use teff_core::gate::store::rate_limited_share;
 use teff_core::judge_router::SourceRouter;
 use teff_core::judge_source::{
-    self, Chosen, Deps, NO_SOURCE_WARNING, SourceState, build_router, eligible, pin_from,
+    self, Chosen, Deps, SourceState, build_router, eligible, pin_from,
 };
 use teff_core::judge_transport::Source;
 use teff_core::protocol::{Event, TextKind};
@@ -28,21 +28,12 @@ use teff_store::{Db, TeffHome};
 use tokio::sync::mpsc::Receiver;
 
 const PROBE: &str = include_str!("../../teff-provider/tests/fixtures/decisions/probe.json");
-const CONSENT: &str = "[judge]\nconsent.google=true\nconsent.jev=true\ntimeout_ms=400\n";
+const JUDGE_TOML: &str = "[judge]\ntimeout_ms=400\n";
 
-type Consent = Arc<dyn Fn(Source) -> bool + Send + Sync>;
 type Keys = Arc<dyn Fn(&ProviderEntry) -> Option<Secret> + Send + Sync>;
 
 fn words(text: &str) -> usize {
     text.split_whitespace().count()
-}
-
-fn both() -> Consent {
-    Arc::new(|_| true)
-}
-
-fn only(source: Source) -> Consent {
-    Arc::new(move |asked| asked == source)
 }
 
 fn keys_for(ids: &'static [&'static str]) -> Keys {
@@ -84,11 +75,9 @@ fn catalogue(entries: &[(&str, &str, &str)]) -> Catalogue {
     serde_json::from_value(json!({"source": "fixture", "providers": providers})).unwrap()
 }
 
-fn settings(source: &str, consent: (bool, bool)) -> Settings {
+fn settings(source: &str) -> Settings {
     let mut config = Config::default();
     config.judge.source = source.into();
-    config.judge.consent.google = consent.0;
-    config.judge.consent.jev = consent.1;
     Settings {
         config,
         workflow: Workflow::default(),
@@ -148,10 +137,10 @@ impl World {
             key: keys_for(keys),
             now: Arc::new(|| 1_000_000),
         };
-        World { _tmp: tmp, db, sink, ask, google, jev, deps, settings: settings(source, (true, true)) }
+        World { _tmp: tmp, db, sink, ask, google, jev, deps, settings: settings(source) }
     }
 
-    fn router(&self, chosen: Option<&Chosen>, consent: Consent) -> Option<Arc<SourceRouter>> {
+    fn router(&self, chosen: Option<&Chosen>) -> Option<Arc<SourceRouter>> {
         build_router(
             &self.settings,
             &self.deps,
@@ -159,7 +148,6 @@ impl World {
             tokio::runtime::Handle::current(),
             &self.ask,
             &self.sink,
-            consent,
         )
         .map(Arc::new)
     }
@@ -168,7 +156,7 @@ impl World {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn google_key_alone_makes_a_google_only_router() {
     let world = World::new("auto", &["ok"], &["ok"], &["google"]).await;
-    let router = world.router(None, both()).expect("a google lane without a Jev source");
+    let router = world.router(None).expect("a google lane without a Jev source");
     assert_eq!(sources(&router), [Source::Google]);
     let reply = ask(&router, Use::Coverage, "card one").await.unwrap();
     assert_eq!(reply.provider, "google");
@@ -180,7 +168,7 @@ async fn google_key_alone_makes_a_google_only_router() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn jev_key_alone_makes_a_jev_only_router() {
     let world = World::new("auto", &["ok"], &["ok"], &["openrouter"]).await;
-    let router = world.router(Some(&jev_choice()), both()).expect("a jev lane");
+    let router = world.router(Some(&jev_choice())).expect("a jev lane");
     assert_eq!(sources(&router), [Source::Jev]);
     let reply = ask(&router, Use::Scope, "card one").await.unwrap();
     assert_eq!(reply.provider, "openrouter");
@@ -197,13 +185,13 @@ async fn both_keys_make_two_lanes_in_the_pref_order() {
         ("jev", [Source::Jev, Source::Google], Use::Coverage, "openrouter"),
     ] {
         let world = World::new(pref, &["ok"], &["ok"], keys).await;
-        let router = world.router(Some(&jev_choice()), both()).expect("two lanes");
+        let router = world.router(Some(&jev_choice())).expect("two lanes");
         assert_eq!(sources(&router), order, "judge.source {pref}");
         let reply = ask(&router, use_, "card one").await.unwrap();
         assert_eq!(reply.provider, answered_by, "judge.source {pref} sends every use to its source first");
     }
     let world = World::new("auto", &["ok"], &["ok"], keys).await;
-    let router = world.router(Some(&jev_choice()), both()).expect("two lanes");
+    let router = world.router(Some(&jev_choice())).expect("two lanes");
     assert_eq!(sources(&router).len(), 2);
     let gating = ask(&router, Use::Scope, "card one").await.unwrap();
     assert_eq!(gating.provider, "openrouter", "a gating use goes to Jev under auto");
@@ -219,7 +207,7 @@ async fn resolved(keys: &'static [&'static str]) -> (Option<String>, Vec<usize>,
         servers.push(Server::start(vec![Reply::status(200, PROBE)]).await);
     }
     let tmp = tempfile::tempdir().unwrap();
-    let mut settings = settings("auto", (true, true));
+    let mut settings = settings("auto");
     let custom = json!({"base_url": servers[3].base, "format": "decisions"});
     settings.config.providers.insert("custom".into(), serde_json::from_value(custom).unwrap());
     let deps = Deps {
@@ -302,7 +290,6 @@ impl Session {
             &self.ask,
             &self.sink,
             Arc::new(move || deps.clone()),
-            both(),
         );
     }
 
@@ -325,32 +312,20 @@ async fn quiet(ms: u64) {
     tokio::time::sleep(Duration::from_millis(ms)).await;
 }
 
-async fn until(what: &str, done: impl Fn() -> bool) {
-    for _ in 0..250 {
-        if done() {
-            return;
-        }
-        quiet(20).await;
-    }
-    panic!("timed out waiting for {what}");
-}
-
 async fn deps_with_keys(keys: &'static [&'static str]) -> (Deps, Server, Server) {
     let world = World::new("auto", &["ok"], &["ok"], keys).await;
     (world.deps.clone(), world.google, world.jev)
 }
 
 #[tokio::test]
-async fn no_key_means_no_router_and_the_warning() {
+async fn no_key_means_no_router_and_no_warning() {
     let (deps, google, jev) = deps_with_keys(&[]).await;
-    let mut session = Session::new(CONSENT, None);
+    let mut session = Session::new(JUDGE_TOML, None);
     session.install(deps);
     assert!(!session.ask.has_remote());
-    until("the no-source warning", || !session.warnings().is_empty()).await;
     quiet(300).await;
     let warnings = session.warnings();
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(warnings[0].contains(NO_SOURCE_WARNING), "{warnings:?}");
+    assert!(warnings.is_empty(), "{warnings:?}");
     assert!(!session.ask.has_remote());
     assert!(!session.router_is_set());
     assert!(google.requests().is_empty() && jev.requests().is_empty());
@@ -359,22 +334,12 @@ async fn no_key_means_no_router_and_the_warning() {
 #[tokio::test]
 async fn explicit_roles_judge_keeps_the_plain_remote_judge() {
     let (deps, google, jev) = deps_with_keys(&["google", "openrouter"]).await;
-    let mut session = Session::new(CONSENT, Some(r#"{"roles":{"judge":["openrouter/typesafe/jev-1.14"]}}"#));
+    let mut session = Session::new(JUDGE_TOML, Some(r#"{"roles":{"judge":["openrouter/typesafe/jev-1.14"]}}"#));
     session.install(deps);
     quiet(400).await;
     assert!(!session.router_is_set(), "an explicit list builds no router");
     assert!(google.requests().is_empty() && jev.requests().is_empty());
     assert!(session.warnings().is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn no_consent_builds_no_lane_traffic() {
-    let world = World::new("auto", &["ok"], &["err_503"], &["google", "openrouter"]).await;
-    let router = world.router(Some(&jev_choice()), only(Source::Jev)).expect("a router");
-    let reply = ask(&router, Use::Scope, "card one").await;
-    assert!(reply.is_err(), "the failing Jev call has no consenting source to fall back to");
-    assert!(!world.jev.requests().is_empty(), "the Jev server was asked");
-    assert!(world.google.requests().is_empty(), "no card reached the source without consent");
 }
 
 async fn notices(events: &mut Receiver<Event>) -> Vec<String> {
@@ -393,7 +358,7 @@ async fn notice_reaches_the_transcript_once() {
     let world = World::new("google", &["err_503"], &["ok"], &["google", "openrouter"]).await;
     let (events, mut seen) = tokio::sync::mpsc::channel(16);
     world.sink.set_events(events);
-    let router = world.router(Some(&jev_choice()), both()).expect("two lanes");
+    let router = world.router(Some(&jev_choice())).expect("two lanes");
     let first = ask(&router, Use::Scope, "card one").await.unwrap();
     assert_eq!(first.provider, "openrouter", "Jev answered after the 503");
     assert_eq!(notices(&mut seen).await, ["decisions: jev (google unavailable: 503)\n"]);
@@ -405,7 +370,7 @@ async fn notice_reaches_the_transcript_once() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn request_rows_are_written() {
     let world = World::new("auto", &["ok"], &["ok"], &["google"]).await;
-    let router = world.router(None, both()).expect("a google lane");
+    let router = world.router(None).expect("a google lane");
     ask(&router, Use::Coverage, "card one").await.unwrap();
     ask(&router, Use::Coverage, "card two").await.unwrap();
     assert_eq!(rate_limited_share(&world.db, Source::Google, 0), Ok((0, 2)));
@@ -413,11 +378,9 @@ async fn request_rows_are_written() {
 }
 
 #[test]
-fn eligible_needs_consent_and_a_mode() {
-    let mut off = settings("auto", (true, true));
+fn eligible_needs_a_mode_other_than_off() {
+    let mut off = settings("auto");
     off.config.judge.mode = JudgeMode::Off;
     assert!(!eligible(&off), "mode off");
-    assert!(!eligible(&settings("auto", (false, false))), "no consent");
-    assert!(eligible(&settings("auto", (true, false))), "consent for Google");
-    assert!(eligible(&settings("auto", (false, true))), "consent for Jev");
+    assert!(eligible(&settings("auto")), "mode auto");
 }

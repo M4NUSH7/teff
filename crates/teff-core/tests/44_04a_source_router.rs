@@ -297,15 +297,13 @@ struct Setup {
     pref: SourcePref,
     /// Only this source is configured as a lane.
     only: Option<Source>,
-    /// Only this source has consent.
-    consent_only: Option<Source>,
     cache: Option<Arc<dyn AnswerCache>>,
     bands: Arc<dyn Fn(Source) -> (f32, f32) + Send + Sync>,
 }
 
 impl Setup {
     fn new(pref: SourcePref) -> Setup {
-        Setup { pref, only: None, consent_only: None, cache: None, bands: Arc::new(|_| (0.30, 0.90)) }
+        Setup { pref, only: None, cache: None, bands: Arc::new(|_| (0.30, 0.90)) }
     }
 }
 
@@ -385,9 +383,6 @@ fn build_router(
             key_tag: tag.to_string(),
         })
         .collect();
-    let consent_only = setup.consent_only;
-    let consent: Arc<dyn Fn(Source) -> bool + Send + Sync> =
-        Arc::new(move |source| consent_only.is_none_or(|only| only == source));
     let cfg = RouterCfg {
         pref: setup.pref,
         dispatch: DispatchCfg {
@@ -405,7 +400,6 @@ fn build_router(
     Arc::new(SourceRouter::new(
         cfg,
         infos,
-        consent,
         setup.cache.clone(),
         log.clone(),
         Arc::new(move |text| notices.lock().unwrap().push(text.to_string())),
@@ -613,29 +607,22 @@ async fn row_400_blocked_tries_the_other_once_then_rules() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn row_other_not_configured_or_no_consent_means_rules() {
+async fn row_other_not_configured_means_rules() {
     for primary in SOURCES {
-        for (name, only, consent_only) in [("one lane", Some(primary), None), ("no consent", None, Some(primary))] {
-            let mut setup = Setup::new(pref_of(primary));
-            setup.only = only;
-            setup.consent_only = consent_only;
-            let (first, second) = (served(primary, &["err_503"]).await, served(other(primary), &["ok"]).await);
-            let rig = place(setup, primary, first, second);
-            let answers = rig.ask(Items::new(3)).await;
-            assert_eq!(answers.len(), 3);
-            for answer in &answers {
-                assert_eq!(*answer, Err(JudgeError::Server), "{primary:?} {name}");
-            }
-            assert_eq!(rig.side(other(primary)).requests(), 0, "{primary:?} {name}: nothing crossed to the other vendor");
-            assert!(rig.side(primary).requests() >= 1, "{primary:?} {name}");
-            let report = rig.router.report();
-            let crossed = report.iter().find(|lane| lane.source == other(primary));
-            match only {
-                Some(_) => assert!(crossed.is_none(), "{report:?}"),
-                None => assert_eq!(crossed.map(|lane| lane.consent), Some(false), "{report:?}"),
-            }
-            assert_eq!(rig.router.serving(), None);
+        let mut setup = Setup::new(pref_of(primary));
+        setup.only = Some(primary);
+        let (first, second) = (served(primary, &["err_503"]).await, served(other(primary), &["ok"]).await);
+        let rig = place(setup, primary, first, second);
+        let answers = rig.ask(Items::new(3)).await;
+        assert_eq!(answers.len(), 3);
+        for answer in &answers {
+            assert_eq!(*answer, Err(JudgeError::Server), "{primary:?}");
         }
+        assert_eq!(rig.side(other(primary)).requests(), 0, "{primary:?}: nothing crossed to the other vendor");
+        assert!(rig.side(primary).requests() >= 1, "{primary:?}");
+        let report = rig.router.report();
+        assert!(report.iter().all(|lane| lane.source != other(primary)), "{report:?}");
+        assert_eq!(rig.router.serving(), None);
     }
 }
 
@@ -870,11 +857,11 @@ async fn report_lists_lanes_and_calibrated_uses() {
     let report = rig.router.report();
     assert_eq!(report.len(), 2, "{report:?}");
     let google = report.iter().find(|l| l.source == Source::Google).unwrap();
-    assert_eq!((google.provider.as_str(), google.model.as_str(), google.consent), ("google", "fake-google", true));
+    assert_eq!((google.provider.as_str(), google.model.as_str()), ("google", "fake-google"));
     assert_eq!(google.state, LaneReportState::Open { reason: "503".into() });
     assert!(google.calibrated.is_empty(), "{google:?}");
     let jev = report.iter().find(|l| l.source == Source::Jev).unwrap();
-    assert_eq!((jev.provider.as_str(), jev.model.as_str(), jev.consent), ("openrouter", "fake-jev", true));
+    assert_eq!((jev.provider.as_str(), jev.model.as_str()), ("openrouter", "fake-jev"));
     assert_eq!(jev.state, LaneReportState::Closed);
     assert_eq!(jev.calibrated, GATING.to_vec());
     rig.clock.advance(secs(61));

@@ -73,8 +73,6 @@ fn settings(cooldown_s: u64) -> Settings {
     let mut config = Config::default();
     config.judge.timeout_ms = 5000;
     config.judge.cooldown_s = cooldown_s;
-    config.judge.consent.google = true;
-    config.judge.consent.jev = true;
     Settings {
         config,
         workflow: Workflow::default(),

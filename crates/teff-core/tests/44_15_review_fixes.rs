@@ -69,8 +69,6 @@ async fn second_model_gets_the_rest_of_the_ask_budget() {
     let second = Fake::new("second", 0, Ok(answer));
     let mut config = Config::default();
     config.judge.timeout_ms = 1000;
-    config.judge.consent.google = true;
-    config.judge.consent.jev = true;
     let settings = Settings {
         config,
         workflow: Workflow::default(),

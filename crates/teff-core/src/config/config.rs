@@ -275,7 +275,6 @@ pub struct JudgeConfig {
     pub source: String,
     /// Which gateway serves Jev: `auto`, `openrouter`, `vercel` or `typesafe`.
     pub jev_gateway: String,
-    pub consent: JudgeConsent,
     /// Regular expressions removed from cards before they leave the machine.
     pub redact: Vec<String>,
     pub timeout_ms: u64,
@@ -298,7 +297,6 @@ impl Default for JudgeConfig {
             mode: JudgeMode::Auto,
             source: "auto".to_string(),
             jev_gateway: "auto".to_string(),
-            consent: JudgeConsent::default(),
             redact: Vec::new(),
             timeout_ms: 2000,
             batch_timeout_ms: 10_000,
@@ -315,20 +313,6 @@ impl Default for JudgeConfig {
 }
 
 impl JudgeConfig {
-    /// True when any source may receive cards.
-    pub fn any_consent(&self) -> bool {
-        self.consent.google || self.consent.jev
-    }
-
-    /// Consent for one source.
-    pub fn consent_for(&self, source: crate::judge_transport::Source) -> bool {
-        use crate::judge_transport::Source;
-        match source {
-            Source::Google => self.consent.google,
-            Source::Jev => self.consent.jev,
-        }
-    }
-
     /// `(unsure_low, unsure_high)` of one source, else the starting band.
     pub fn band_for(&self, source: crate::judge_transport::Source) -> (f64, f64) {
         use crate::judge_transport::Source;
@@ -341,14 +325,6 @@ impl JudgeConfig {
             _ => (self.unsure_low, self.unsure_high),
         }
     }
-}
-
-/// Consent to send cards to each source; false until the user says yes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct JudgeConsent {
-    pub google: bool,
-    pub jev: bool,
 }
 
 /// The unsure band of one source; an unset bound falls back to the shared one.

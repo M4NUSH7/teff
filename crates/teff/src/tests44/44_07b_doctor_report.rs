@@ -1,4 +1,4 @@
-//! `teff doctor` reports each decision source (configured, consent, calibrated uses, one-day rate-limited share); the panel names the active source.
+//! `teff doctor` reports each decision source (configured, calibrated uses, one-day rate-limited share); the panel names the active source.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -27,10 +27,7 @@ type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + 
 
 const KEY: &str = "fixture-key-07b-must-never-appear";
 const NO_SOURCE: &str = "no source in use: rules and fallbacks answer";
-const CONSENT_BOTH: &str = "[judge.consent]\ngoogle=true\njev=true\n";
-const CONSENT_JEV: &str = "[judge.consent]\njev=true\n";
-const CONSENT_GOOGLE: &str = "[judge.consent]\ngoogle=true\n";
-const MODE_OFF: &str = "[judge]\nmode='off'\n[judge.consent]\ngoogle=true\njev=true\n";
+const MODE_OFF: &str = "[judge]\nmode='off'\n";
 const NO_KEYS: &[&str] = &[];
 const GOOGLE_KEY: &[&str] = &["google"];
 const JEV_KEY: &[&str] = &["openrouter"];
@@ -98,25 +95,22 @@ fn t44_07b_no_keys_reports_both_sources_not_configured() {
 }
 
 #[test]
-fn t44_07b_google_key_without_consent_warns() {
+fn t44_07b_google_key_alone_is_a_source_in_use() {
     let f = fixture("");
     let results = run(&f, GOOGLE_KEY);
     let google = line(&results, "google: configured");
-    assert_eq!(google.status, CheckStatus::Warn, "{:?}", details(&results));
-    assert!(google.detail.contains("consent no"), "{}", google.detail);
-    assert!(google.detail.contains("teff config judge.consent.google true"), "{}", google.detail);
+    assert_eq!(google.status, CheckStatus::Ok, "{:?}", details(&results));
     assert_eq!(line(&results, "jev: not configured").status, CheckStatus::Ok);
-    assert!(has_line(&results, CheckStatus::Ok, NO_SOURCE), "{:?}", details(&results));
+    assert!(has_line(&results, CheckStatus::Ok, "cards leave this machine for Gemini Decision on Google"), "{:?}", details(&results));
 }
 
 #[test]
-fn t44_07b_consented_jev_with_requests_reports_the_share() {
-    let f = fixture(CONSENT_JEV);
+fn t44_07b_jev_with_requests_reports_the_share() {
+    let f = fixture("");
     seed_requests(&f, Source::Jev, 3, 40);
     let results = run(&f, JEV_KEY);
     let jev = line(&results, "jev: configured");
     assert_eq!(jev.status, CheckStatus::Ok, "{:?}", details(&results));
-    assert!(jev.detail.contains("consent yes"), "{}", jev.detail);
     assert!(jev.detail.contains("rate-limited 8% of 40 requests in the last day"), "{}", jev.detail);
     assert!(
         jev.detail.contains("calibrated for ShellRisk, OverrideIntent, Scope, Contradiction, Requirement"),
@@ -130,7 +124,7 @@ fn t44_07b_consented_jev_with_requests_reports_the_share() {
 #[test]
 fn t44_07b_high_share_warns() {
     for (limited, total, expected) in [(12, 20, CheckStatus::Warn), (12, 19, CheckStatus::Ok)] {
-        let f = fixture(CONSENT_JEV);
+        let f = fixture("");
         seed_requests(&f, Source::Jev, limited, total);
         let results = run(&f, JEV_KEY);
         assert_eq!(line(&results, "jev: configured").status, expected, "{limited} of {total}: {:?}", details(&results));
@@ -153,11 +147,11 @@ fn t44_07b_mode_off_says_so() {
 
 #[test]
 fn t44_07b_no_local_only_text_and_no_tier_words() {
-    let busy = fixture(CONSENT_JEV);
+    let busy = fixture("");
     seed_requests(&busy, Source::Jev, 12, 20);
     let cases: [(Fixture, &'static [&'static str]); 4] = [
         (fixture(""), NO_KEYS),
-        (fixture(CONSENT_GOOGLE), GOOGLE_KEY),
+        (fixture(""), GOOGLE_KEY),
         (busy, JEV_KEY),
         (fixture(MODE_OFF), BOTH_KEYS),
     ];
@@ -172,8 +166,8 @@ fn t44_07b_no_local_only_text_and_no_tier_words() {
 #[test]
 fn t44_07b_no_key_text_in_output() {
     let tag = teff_provider::keys::tag(&Secret::new(KEY));
-    for (config, keys) in [(CONSENT_BOTH, BOTH_KEYS), ("", NO_KEYS)] {
-        let f = fixture(config);
+    for keys in [BOTH_KEYS, NO_KEYS] {
+        let f = fixture("");
         let text = details(&run(&f, keys)).join("\n");
         assert!(!text.contains(KEY) && !text.contains(&tag), "{text}");
         assert!(text.contains("google:") && text.contains("jev:"), "the rows are listed: {text}");
@@ -255,7 +249,6 @@ async fn jev_serving_google_open() -> Arc<SourceRouter> {
     let router = Arc::new(SourceRouter::new(
         cfg,
         lanes,
-        Arc::new(|_| true),
         None,
         Arc::new(NoLog),
         Arc::new(|_| {}),
@@ -312,7 +305,6 @@ async fn panel_text(router: Option<Arc<SourceRouter>>) -> String {
     std::fs::create_dir_all(&root).unwrap();
     let home = TeffHome::at(test_home(&root));
     std::fs::create_dir_all(home.root()).unwrap();
-    std::fs::write(home.config_toml(), CONSENT_BOTH).unwrap();
     // An explicit judge list keeps the session from starting a probe of its own.
     std::fs::write(home.workflow_json(), EXPLICIT_JUDGE).unwrap();
     let state = Arc::new(SourceState::default());

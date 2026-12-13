@@ -381,10 +381,7 @@ impl DecisionSource {
                 menu_row(id, vec![label(id, entry), key_cell, state_cell])
             })
             .collect();
-        let footer = if !settings.config.judge.any_consent() {
-            "no source has your consent; to allow one run: teff config judge.consent.google true (or judge.consent.jev true)"
-                .to_string()
-        } else if explicit {
+        let footer = if explicit {
             "in use: set in roles.judge".to_string()
         } else if let Some(chosen) = &in_use {
             format!("in use: {}", chosen.label())
@@ -395,7 +392,6 @@ impl DecisionSource {
             let panel_rows = source_rows(
                 &state.report(),
                 state.serving(),
-                &|source| settings.config.judge.consent_for(source),
                 &|_| (0, 0),
             );
             let chosen = panel_rows
@@ -410,7 +406,6 @@ impl DecisionSource {
                     LaneState::Open { reason, .. } => format!("{} unavailable: {reason}", row.source.as_str()),
                     LaneState::Probe => format!("{} probing", row.source.as_str()),
                     LaneState::NotConfigured => format!("{} not configured", row.source.as_str()),
-                    LaneState::NoConsent => format!("{} no consent", row.source.as_str()),
                     LaneState::Ok => format!("{} ok", row.source.as_str()),
                 },
                 None => "rules and fallbacks answer".to_string(),
@@ -836,7 +831,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_menu_has_a_row_per_source_with_key_and_state_and_the_consent_footer() {
+    async fn the_menu_has_a_row_per_source_with_key_and_state_and_the_footer() {
         let mut s = Session::new(&[("OPENROUTER_API_KEY", LONG_KEY)], 200).await;
         let opened = s.command("").await;
         let menu = menu_of(&opened);
@@ -861,11 +856,7 @@ mod tests {
         assert_eq!(rows[1].1, ["Vercel AI Gateway", "none", "no key"]);
         assert_eq!(rows[2].1, ["TypeSafe", "none", "no key"]);
         let footer = footer_of(menu);
-        assert!(footer.contains("no source has your consent"), "{footer}");
-        assert!(
-            footer.contains("teff config judge.consent.google true"),
-            "{footer}"
-        );
+        assert_eq!(footer, "no source in use yet; k sets a key, p probes");
         assert!(
             !format!("{opened:?}").contains(LONG_KEY),
             "the key never reaches the front end"
@@ -880,22 +871,10 @@ mod tests {
         );
         assert_eq!(rows_of(menu_of(&probed))[0].1[2], "in use");
         assert_eq!(s.in_use().as_deref(), Some("openrouter/typesafe/jev-1.14"));
-        std::fs::write(s.config_file(), "[judge.consent]\ngoogle=true\n").unwrap();
         let again = s.command("").await;
         assert_eq!(
             footer_of(menu_of(&again)),
             "in use: openrouter/typesafe/jev-1.14"
-        );
-        s.finish().await;
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn decisions_footer_names_the_new_keys() {
-        let mut s = Session::new(&[], 200).await;
-        let opened = s.command("").await;
-        assert_eq!(
-            footer_of(menu_of(&opened)),
-            "no source has your consent; to allow one run: teff config judge.consent.google true (or judge.consent.jev true)"
         );
         s.finish().await;
     }

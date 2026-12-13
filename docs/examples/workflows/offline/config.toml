@@ -1,9 +1,5 @@
 # For an air-gapped project that must avoid remote judge requests.
-# Changes from solo: turn judging off and deny permission to send judge cards remotely.
+# Changes from solo: turn judging off so that no judge cards are sent.
 # Install: copy to .teff/config.toml together with this folder's workflow.toml.
 [judge]
 mode = "off"
-
-[judge.consent]
-google = false
-jev = false
