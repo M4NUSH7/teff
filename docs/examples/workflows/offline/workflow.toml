@@ -13,9 +13,3 @@ when = "off"
 
 [git]
 push = "never"
-
-[agents.judge]
-network = "off"
-
-[agents.default]
-network = "off"

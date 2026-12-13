@@ -10,8 +10,8 @@ use std::time::{Duration, SystemTime};
 use config_common::Env;
 use serde_json::{Value, json};
 use teff_core::agents::{self, Access, AgentError, Base, EffectiveAgent, Network};
-use teff_core::config::schema::{ConfigFile, Registry};
-use teff_core::config::{self, Settings, is_trusted_surface};
+use teff_core::config::schema::Registry;
+use teff_core::config::{Settings, is_trusted_surface};
 use teff_core::models::{AgentModels, Models, RoleModels};
 use teff_core::protocol::Role;
 use teff_core::subagents::display::{initial_of, register_prefix};
@@ -386,7 +386,7 @@ fn an_agent_file_loads_without_warnings_and_reaches_the_settings() {
 // Schema rows
 
 #[test]
-fn the_agent_rows_exist_and_the_four_widening_keys_are_trusted() {
+fn agent_fields_have_no_rows_and_the_widening_keys_stay_trusted() {
     let registry = Registry::shared();
     let fields = [
         "base", "description", "models", "effort", "prompt", "skills", "tools", "read", "write", "exec", "network", "mcp", "max_turns",
@@ -395,17 +395,9 @@ fn the_agent_rows_exist_and_the_four_widening_keys_are_trusted() {
     ];
     for field in fields {
         let path = format!("workflow.agents.docs-writer.{field}");
-        let row = registry.get(&path).unwrap_or_else(|| panic!("no row for {path}"));
-        assert_eq!(row.file, ConfigFile::Workflow, "{path}");
-        assert_eq!(row.trust, is_trusted_surface(&path), "{path}");
-        assert_eq!(row.trust, ["prompt", "tools", "write", "exec", "network", "mcp"].contains(&field), "{path}");
+        assert!(registry.get(&path).is_none(), "{path} still has a row");
+        assert_eq!(is_trusted_surface(&path), ["prompt", "tools", "write", "exec", "network", "mcp"].contains(&field), "{path}");
     }
-    let on_unapproved = registry.get("workflow.agents.x.deviation.on_unapproved").unwrap();
-    assert!(on_unapproved.lockable, "deviation.on_unapproved is locked refuse<stop<kill, as its removed predecessor was");
-    assert!(config::rules::check("workflow.agents.x.max_turns", &json!(0)).is_err());
-    assert!(config::rules::check("workflow.agents.x.effort", &json!("extreme")).is_err());
-    assert!(config::rules::check("workflow.agents.x.base", &json!("mage")).is_err());
-    assert!(config::rules::check("workflow.agents.x.models", &json!(["p/m"])).is_ok());
 }
 
 // ---------------------------------------------------------------------------------------
