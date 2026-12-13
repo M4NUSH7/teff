@@ -7,8 +7,8 @@
   ],
   "tests": [
     "cargo build -p teff-core --examples",
-    "cargo accept -p teff-core --test 49_11_agents_registry_keys --test 45_09b_presets_as_files --test 46_11_w3_review_fixes --test 45_22_w2_review_fixes",
-    "cargo accept -p teff-core --test suite -- agents_toml:: config_layers:: config_migrate:: config_trust:: scenario_examples:: docs_schema_tables::"
+    "cargo accept -p teff-core --test 49_11_agents_registry_keys --test 45_09b_presets_as_files --test 46_11_w3_review_fixes --test 45_22_w2_review_fixes --test 45_13_reload_trust_blocking --test 45_23_w3_review_fixes --test 49_01f_old_config_names_refused",
+    "cargo accept -p teff-core --test suite -- agents_toml:: config_layers:: config_migrate:: config_trust:: scenario_examples:: docs_schema_tables:: config_edit::"
   ],
   "shards": 4,
   "windows": false

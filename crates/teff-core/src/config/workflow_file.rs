@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use super::rules;
 use super::schema::presets::{self, Preset};
 use super::schema::{ConfigFile, Registry, path_matches};
-use super::workflow::{collect_spans, span_at};
+use super::workflow::{collect_spans, span_at, typed_key};
 
 /// The longest `extends` chain, leaf included.
 const MAX_DEPTH: usize = 8;
@@ -60,7 +60,7 @@ pub fn parse(name: &str, origin: FileOrigin, path: &Path, text: &str) -> Result<
     let mut root: toml::Table = toml::from_str(text).map_err(|e| vec![syntax(path, text, e.span(), e.message())])?;
     let mut spans = collect_spans(&doc, text);
     array_spans(doc.as_table(), text, "", &mut spans);
-    let mut cx = Cx { path, spans, registry: Registry::shared(), problems: Vec::new() };
+    let mut cx = Cx { path, origin, spans, registry: Registry::shared(), problems: Vec::new() };
 
     let extends = match root.remove("extends") {
         None => None,
@@ -347,6 +347,7 @@ fn merge_table(base: &mut toml::Table, over: &toml::Table) {
 /// Collects the problems of one file while its tables are walked.
 struct Cx<'a> {
     path: &'a Path,
+    origin: FileOrigin,
     spans: BTreeMap<String, super::layers::Span>,
     registry: &'static Registry,
     problems: Vec<FileProblem>,
@@ -395,8 +396,15 @@ impl Cx<'_> {
     }
 
     fn leaf(&mut self, file: ConfigFile, reg: &str, span: &str, value: &toml::Value) {
+        // A shipped preset's agent entries are read by `agent_entries`, not by the registry.
+        if self.origin == FileOrigin::Shipped && presets::is_agent_entry(reg) {
+            return;
+        }
+        // `agents.<role>.models` and `.mcp` are spellings of the role lists, checked under those rows.
+        let typed = reg.strip_prefix("workflow.").and_then(typed_key).map(|rel| format!("workflow.{rel}"));
+        let checked = typed.as_deref().unwrap_or(reg);
         let found = value.to_string();
-        let Some(key) = self.registry.get(reg) else {
+        let Some(key) = self.registry.get(checked) else {
             let accepted = self.elsewhere(file, reg).unwrap_or_else(|| neighbours(self.registry, file, reg));
             self.add(span, reg, found, accepted);
             return;
@@ -408,7 +416,7 @@ impl Cx<'_> {
         }
         match serde_json::to_value(value) {
             Ok(json) => {
-                if let Err(message) = rules::check(reg, &json) {
+                if let Err(message) = rules::check(checked, &json) {
                     self.add(span, reg, found, message);
                 }
             }

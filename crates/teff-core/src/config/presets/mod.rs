@@ -124,7 +124,7 @@ impl Preset {
 }
 
 /// Whether `path` is a field of an agent the preset defines.
-fn is_agent_entry(path: &str) -> bool {
+pub(crate) fn is_agent_entry(path: &str) -> bool {
     let entry = path.strip_prefix("workflow.agents.").and_then(|rest| rest.split_once('.'));
     entry.is_some_and(|(name, rest)| is_def_field(name, rest.split_once('.').map_or(rest, |(field, _)| field)))
 }
