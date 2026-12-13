@@ -1,0 +1,13 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff --all-targets",
+    "cargo clippy -p teff --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo accept -p teff --test 40_02_embedded_question_set --test 41_04_harness_flag --test 41_09b_tier_command --test 41_14_review_fixes --test 46_07c_config_upgrade_command --test 47_06b_memory_cli --test 47_31_memory_cli_fixes --test 49_01h_cli_renames_and_upgrade"
+  ],
+  "shards": 4,
+  "windows": false
+}
