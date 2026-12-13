@@ -136,7 +136,6 @@ impl Drop for RunGuard {
 
 struct JudgeArmHook {
     ask: Arc<teff_gate::ask::Asker>,
-    consent: Arc<crate::judge_privacy::ConsentGate>,
     mode: JudgeMode,
     valid: bool,
 }
@@ -148,8 +147,7 @@ impl crate::hooks::Hook for JudgeArmHook {
     }
     fn run<'a>(&'a self, _: &'a crate::hooks::HookEvent) -> futures_util::future::BoxFuture<'a, crate::hooks::HookReply> {
         Box::pin(async move {
-            self.ask.set_mode(if self.valid { self.mode.with_remote_consent(self.consent.consent()) }
-                else { JudgeMode::Off });
+            self.ask.set_mode(if self.valid { self.mode } else { JudgeMode::Off });
             crate::hooks::HookReply::default()
         })
     }
@@ -514,8 +512,8 @@ fn start_prices(p: &Prepared, arms: &[Arm], allow_unpriced: bool) -> Result<(f64
     if wf.models_for(Role::Worker).is_err() && wf.models_for(Role::Implementor).is_err() {
         return Err(BenchError::Invalid("live benchmark needs a configured worker or implementor model".into()));
     }
-    if arms.contains(&Arm::JudgeRemote) && (wf.judge_models().is_empty() || !p.settings.config.judge.any_consent()) {
-        return Err(BenchError::Invalid("judge-remote requires a configured roles.judge model and judge.consent.google or judge.consent.jev".into()));
+    if arms.contains(&Arm::JudgeRemote) && wf.judge_models().is_empty() {
+        return Err(BenchError::Invalid("judge-remote requires a configured roles.judge model".into()));
     }
     let registry = Registry::load(&p.home.cache(), &crate::providers::provider_settings(&p.settings.config))
         .map_err(|e| BenchError::Invalid(e.to_string()))?;
@@ -525,7 +523,7 @@ fn start_prices(p: &Prepared, arms: &[Arm], allow_unpriced: bool) -> Result<(f64
         .into_iter().filter_map(|role| wf.models_for(role).ok()).flatten().collect();
     let judge = &p.settings.config.judge;
     if arms.iter().any(|arm| *arm == Arm::JudgeRemote || (*arm != Arm::JudgeOff
-        && judge.any_consent() && matches!(judge.mode, JudgeMode::Auto | JudgeMode::Remote))) {
+        && matches!(judge.mode, JudgeMode::Auto | JudgeMode::Remote))) {
         models.extend(wf.judge_models());
     }
     for model in models {
@@ -576,9 +574,9 @@ async fn run_one(task: &LiveTask, arm: Arm, run: u32, root: &Path, mut p: Prepar
         let mode = p.settings.config.judge.mode;
         Some(Box::new(move |b: &mut crate::engine::EngineBuilder| {
             if let Some(builder) = builder { builder(b); }
-            if let (Some(ask), Some(consent)) = (b.get::<teff_gate::ask::Asker>(), b.get::<crate::judge_privacy::ConsentGate>()) {
+            if let (Some(ask), Some(_)) = (b.get::<teff_gate::ask::Asker>(), b.get::<crate::judge_privacy::JudgeRefresh>()) {
                 let valid = b.get::<crate::judge_privacy::RegexRedactor>().is_some();
-                b.hook(Arc::new(JudgeArmHook { ask, consent, mode, valid }));
+                b.hook(Arc::new(JudgeArmHook { ask, mode, valid }));
             }
         }) as BuilderFn)
     } else { builder };

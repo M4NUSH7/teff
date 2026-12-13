@@ -25,8 +25,6 @@ fn settings(models: &[&str], timeout: u64) -> Settings {
     let mut config = Config::default();
     config.judge.timeout_ms = timeout;
     config.judge.cooldown_s = 60;
-    config.judge.consent.google = true;
-    config.judge.consent.jev = true;
     // The yes/no band the golden answers were written for; the default band is tested below.
     config.judge.unsure_low = 0.40;
     config.judge.unsure_high = 0.60;

@@ -10,7 +10,6 @@ pub mod index;
 pub mod init;
 pub mod init_teff;
 pub mod judge_step;
-pub mod judge_consent;
 pub mod memory;
 pub mod memory_archive;
 pub mod memory_dig;

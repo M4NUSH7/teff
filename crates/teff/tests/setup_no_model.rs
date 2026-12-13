@@ -42,14 +42,15 @@ fn setup_loads_an_old_config_with_a_local_table() {
 }
 
 #[test]
-fn the_judge_step_offers_the_remote_judge_or_none_and_never_enables_consent() {
+fn the_judge_step_offers_the_remote_judge_or_none() {
     let sb = Sandbox::new(&[]);
     let out = sb.setup_offline();
     assert!(out.status.success(), "{}", stderr(&out));
     let text = stdout(&out);
-    assert!(text.contains("Judge consent is unchanged"), "{text}");
+    assert!(text.contains("Judge-capable models:"), "{text}");
+    assert!(!text.contains("consent"), "{text}");
     assert!(!text.to_lowercase().contains("laya"), "{text}");
     let config = fs::read_to_string(sb.home.path().join("config.toml")).unwrap();
-    assert!(!config.contains("google = true") && !config.contains("jev = true"), "{config}");
+    assert!(!config.contains("consent"), "{config}");
     assert!(!config.contains("laya"), "the written defaults must not name the old keys: {config}");
 }

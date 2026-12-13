@@ -1,4 +1,4 @@
-//! The old config names (`[local]`, the old judge value and `[agents.name]` tables): how a load refuses them and how a file is rewritten.
+//! The old config names (`[local]`, the old judge value, `[judge.consent]` and `[agents.name]` tables): how a load refuses them and how a file is rewritten.
 
 use std::path::Path;
 
@@ -24,7 +24,7 @@ pub struct Renamed {
 pub const TABLE: &[Renamed] = &[
     Renamed { key: "local.judge", value: Some("laya"), to: Some("judge.mode"), text: "use judge.mode; the old value is now auto" },
     Renamed { key: "local.judge", value: None, to: Some("judge.mode"), text: "use judge.mode" },
-    Renamed { key: "local.judge_remote_ok", value: None, to: None, text: "consent not carried over: answer the question again" },
+    Renamed { key: "local.judge_remote_ok", value: None, to: None, text: "no longer used: decision sources need no consent step" },
     Renamed { key: "local.judge_redact", value: None, to: Some("judge.redact"), text: "use judge.redact" },
     Renamed { key: "local.judge_timeout_ms", value: None, to: Some("judge.timeout_ms"), text: "use judge.timeout_ms" },
     Renamed { key: "local.judge_cooldown_s", value: None, to: Some("judge.cooldown_s"), text: "use judge.cooldown_s" },
@@ -33,7 +33,8 @@ pub const TABLE: &[Renamed] = &[
     Renamed { key: "local.judge_unsure_high", value: None, to: Some("judge.unsure_high"), text: "use judge.unsure_high" },
     Renamed { key: "local.judge_cascade", value: None, to: Some("judge.cascade"), text: "use judge.cascade" },
     Renamed { key: "local.judge_source", value: None, to: Some("judge.jev_gateway"), text: "use judge.jev_gateway" },
-    Renamed { key: "workflow.agents.*", value: None, to: None, text: "agents live in agent files; run teff agents migrate" },
+    Renamed { key: "judge.consent.*", value: None, to: None, text: "no longer used: decision sources need no consent step" },
+    Renamed { key: "workflow.agents.*", value: None, to: None, text: "agents live in agent files; see docs/agents.md, \"Old agent tables\", or /help" },
 ];
 
 /// The value the old judge value is rewritten to.
@@ -70,15 +71,20 @@ pub fn check(file: &Path, text: &str) -> Result<(), ConfigError> {
     let root = doc.as_table();
     let is = |name: &str| file.file_name().is_some_and(|n| n == name);
     let mut hits: Vec<(usize, String, &'static Renamed)> = Vec::new();
-    if !is("workflow.toml")
-        && let Some(old) = root.get("local").and_then(Item::as_table_like)
-    {
-        for (k, item) in old.iter() {
-            let key = format!("local.{k}");
-            if let Some(entry) = find(&key, item.as_str())
-                && let Some(span) = old.get_key_value(k).and_then(|(key, _)| key.span())
-            {
-                hits.push((span.start, key, entry));
+    if !is("workflow.toml") {
+        let local = root.get("local").and_then(Item::as_table_like);
+        let consent = root.get("judge").and_then(Item::as_table_like).and_then(|judge| judge.get("consent")).and_then(Item::as_table_like);
+        for (table, old) in [("local", local), ("judge.consent", consent)] {
+            let Some(old) = old else {
+                continue;
+            };
+            for (k, item) in old.iter() {
+                let key = format!("{table}.{k}");
+                if let Some(entry) = find(&key, item.as_str())
+                    && let Some(span) = old.get_key_value(k).and_then(|(key, _)| key.span())
+                {
+                    hits.push((span.start, key, entry));
+                }
             }
         }
     }
@@ -117,6 +123,7 @@ pub fn rewrite(workflow: &str, config: &str) -> Result<Rewrite, String> {
         kept: Vec::new(),
     };
     move_judge(&mut target, &mut out)?;
+    drop_consent(&mut target, &mut out);
     if !(out.moved.is_empty() && out.dropped.is_empty() && out.kept.is_empty()) {
         out.config = target.to_string();
     }
@@ -189,6 +196,44 @@ fn move_judge(doc: &mut DocumentMut, out: &mut Rewrite) -> Result<(), String> {
         doc.set_trailing(carry);
     }
     Ok(())
+}
+
+/// Takes the `[judge.consent]` table out of `doc`, reports each of its keys and keeps their comments.
+fn drop_consent(doc: &mut DocumentMut, out: &mut Rewrite) {
+    let Some(judge) = doc.get_mut("judge").and_then(Item::as_table_like_mut) else {
+        return;
+    };
+    let Some(old) = judge.get("consent").and_then(Item::as_table_like) else {
+        return;
+    };
+    let mut carry = String::new();
+    let mut gone = Vec::new();
+    if let Some(Item::Table(table)) = judge.get("consent") {
+        carry.push_str(&comments(table.decor().prefix()));
+        carry.push_str(&comments(table.decor().suffix()));
+    }
+    for (k, item) in old.iter() {
+        let from = format!("judge.consent.{k}");
+        let Some(entry) = find(&from, item.as_str()) else {
+            continue;
+        };
+        if let Some((key, _)) = old.get_key_value(k) {
+            carry.push_str(&comments(key.leaf_decor().prefix()));
+        }
+        if let Some(value) = item.as_value() {
+            carry.push_str(&comments(value.decor().suffix()));
+        }
+        gone.push(Dropped { key: from, note: entry.text.to_string() });
+    }
+    if gone.is_empty() {
+        return;
+    }
+    judge.remove("consent");
+    out.dropped.append(&mut gone);
+    if !carry.is_empty() {
+        carry.push_str(doc.trailing().as_str().unwrap_or_default());
+        doc.set_trailing(carry);
+    }
 }
 
 /// Makes `judge` exist and drops an emptied old table; the old table becomes `judge` where it stands when it can.

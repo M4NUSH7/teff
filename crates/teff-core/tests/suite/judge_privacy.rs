@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use teff_core::engine::EngineBuilder;
 use teff_core::gate::DecisionSink;
-use teff_core::judge_privacy::{self, ConsentGate, RegexRedactor};
+use teff_core::judge_privacy::{self, JudgeRefresh, RegexRedactor};
 use teff_gate::ask::{Asker, Use};
 use teff_gate::judge::{
     ContextSource, Judge, JudgeContext, JudgeError, JudgeMode, JudgeReply, JudgeRequest, Limits,
@@ -77,7 +77,7 @@ async fn bad_pattern_install_warns_once_skips_remote_and_asks_no_judge() {
     let home = temp.path().join("home");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(home.join("config.toml"), "[judge]\nmode='remote'\nconsent.google=true\nconsent.jev=true\nredact=['(']\n[providers.mock]\nbase_url='https://mock.invalid/v1'\nformat='chat_completions'\n").unwrap();
+    std::fs::write(home.join("config.toml"), "[judge]\nmode='remote'\nredact=['(']\n[providers.mock]\nbase_url='https://mock.invalid/v1'\nformat='chat_completions'\n").unwrap();
     std::fs::write(
         home.join("workflow.json"),
         r#"{"roles":{"judge":["mock/judge-model"]}}"#,
@@ -254,7 +254,7 @@ fn remote_receives_redacted_card_and_context_and_store_keeps_the_sent_card() {
 }
 
 #[tokio::test]
-async fn consent_revocation_changes_new_calls_and_preserves_history() {
+async fn turning_the_judge_off_changes_new_calls_and_preserves_history() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("project");
     let home = TeffHome::at(temp.path().join("home"));
@@ -262,7 +262,7 @@ async fn consent_revocation_changes_new_calls_and_preserves_history() {
     std::fs::create_dir_all(home.root()).unwrap();
     // An explicit judge list keeps `judge_source::install` from starting a probe of its own.
     let mock = "[providers.mock]\nbase_url='https://mock.invalid/v1'\nformat='chat_completions'\n";
-    std::fs::write(home.config_toml(), format!("[judge]\nconsent.google=true\nconsent.jev=true\n{mock}")).unwrap();
+    std::fs::write(home.config_toml(), format!("[judge]\n{mock}")).unwrap();
     std::fs::write(
         home.root().join("workflow.json"),
         r#"{"roles":{"judge":["mock/judge-model"]}}"#,
@@ -277,7 +277,7 @@ async fn consent_revocation_changes_new_calls_and_preserves_history() {
     );
     let mut builder = EngineBuilder::new();
     judge_privacy::install(&mut builder, &prepared, &ask, &sink);
-    let gate = builder.get::<ConsentGate>().unwrap();
+    let refresh = builder.get::<JudgeRefresh>().unwrap();
     let remote = Arc::new(StubRemote::default());
     ask.set_remote(remote.clone());
     ask.set_context_source(Arc::new(Context));
@@ -288,26 +288,20 @@ async fn consent_revocation_changes_new_calls_and_preserves_history() {
         },
         &[question()],
     );
-    for setting in [
-        "consent.google=false\nconsent.jev=false",
-        "consent.google=false\nconsent.jev=false\nmode='remote'",
-        "consent.google=true\nconsent.jev=true\nmode='off'",
-    ] {
-        std::fs::write(home.config_toml(), format!("[judge]\n{setting}\n{mock}")).unwrap();
-        gate.refresh();
-        assert!(!ask.judge_status().leaves_machine);
-        ask.ask(
-            Use::Scope,
-            &Card {
-                text: "safe".into(),
-            },
-            &[question()],
-        );
-    }
+    std::fs::write(home.config_toml(), format!("[judge]\nmode='off'\n{mock}")).unwrap();
+    refresh.refresh();
+    assert!(!ask.judge_status().leaves_machine);
+    ask.ask(
+        Use::Scope,
+        &Card {
+            text: "safe".into(),
+        },
+        &[question()],
+    );
     assert_eq!(remote.0.lock().unwrap().len(), 1);
     db.flush().unwrap();
     let count: i64 = db
         .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM judge_answers", [], |r| r.get(0))?))
         .unwrap();
-    assert_eq!(count, 4);
+    assert_eq!(count, 2);
 }

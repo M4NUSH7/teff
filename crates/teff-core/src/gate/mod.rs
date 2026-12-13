@@ -28,7 +28,7 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared) {
         Some(sink.clone()),
     ));
     let judge = &p.settings.config.judge;
-    ask.set_mode(judge.mode.with_remote_consent(judge.any_consent()));
+    ask.set_mode(judge.mode);
     crate::judge_privacy::install(b, p, &ask, &sink);
     ask.set_context_source(Arc::new(crate::judge_context::JudgeContextSource::new(b, p, db.clone())));
     let bridge = Arc::new(GateBridge::new(

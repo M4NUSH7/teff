@@ -196,7 +196,6 @@ impl Rig {
         let router = Arc::new(SourceRouter::new(
             cfg,
             infos,
-            Arc::new(|_| true),
             self.cache.clone(),
             Arc::new(NoLog),
             Arc::new(move |text| sink.lock().unwrap().push(text.to_string())),

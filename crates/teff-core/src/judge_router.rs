@@ -13,7 +13,6 @@ use crate::gate::store::RequestStatus;
 use crate::judge_avail::{Availability, Lane, Verdict};
 use crate::judge_cache::{AnswerCache, lookup};
 use crate::judge_dispatch::{DispatchCfg, ItemOutcome, LaneFailure, WireLog, WireStatus, run_on_lane};
-use crate::judge_privacy::consenting;
 use crate::judge_transport::Source;
 
 /// Which source a call goes to first.
@@ -113,7 +112,6 @@ pub struct LaneReport {
     pub source: Source,
     pub provider: String,
     pub model: String,
-    pub consent: bool,
     pub state: LaneReportState,
     pub calibrated: Vec<Use>,
 }
@@ -127,7 +125,6 @@ struct RouterState {
 pub struct SourceRouter {
     cfg: RouterCfg,
     lanes: Vec<LaneInfo>,
-    consent: Arc<dyn Fn(Source) -> bool + Send + Sync>,
     cache: Option<Arc<dyn AnswerCache>>,
     log: Arc<dyn RequestLog>,
     notice: Arc<dyn Fn(&str) + Send + Sync>,
@@ -182,7 +179,6 @@ impl SourceRouter {
     pub fn new(
         cfg: RouterCfg,
         lanes: Vec<LaneInfo>,
-        consent: Arc<dyn Fn(Source) -> bool + Send + Sync>,
         cache: Option<Arc<dyn AnswerCache>>,
         log: Arc<dyn RequestLog>,
         notice: Arc<dyn Fn(&str) + Send + Sync>,
@@ -191,7 +187,6 @@ impl SourceRouter {
         Self {
             cfg,
             lanes,
-            consent,
             cache,
             log,
             notice,
@@ -208,15 +203,14 @@ impl SourceRouter {
         self.lanes.iter().find(|info| source_of_lane(info) == source)
     }
 
-    /// The consenting lanes' sources, in configuration order.
-    fn consenting_sources(&self) -> Vec<Source> {
-        let configured: Vec<Source> = self.lanes.iter().map(source_of_lane).collect();
-        consenting(&*self.consent, &configured)
+    /// The lanes' sources, in configuration order.
+    fn sources(&self) -> Vec<Source> {
+        self.lanes.iter().map(source_of_lane).collect()
     }
 
-    /// The lanes to try, primary first; a source without consent is never in it.
+    /// The lanes to try, primary first.
     fn order(&self, use_: Use) -> Vec<&LaneInfo> {
-        let sources = self.consenting_sources();
+        let sources = self.sources();
         let Some(primary) = primary_for(use_, self.cfg.pref, &sources) else {
             return Vec::new();
         };
@@ -243,7 +237,6 @@ impl SourceRouter {
                     source,
                     provider: info.provider.clone(),
                     model: info.lane.transport().model().to_string(),
-                    consent: (self.consent)(source),
                     state,
                     calibrated: CALIBRATED
                         .iter()
@@ -495,16 +488,14 @@ impl Judge for SourceRouter {
 
     fn usable(&self) -> bool {
         let now = (self.cfg.now)();
-        let allowed = self.consenting_sources();
-        self.lanes.iter().any(|info| {
-            allowed.contains(&source_of_lane(info))
-                && !matches!(info.lane.availability(now, &info.key_tag), Availability::Open { .. })
-        })
+        self.lanes
+            .iter()
+            .any(|info| !matches!(info.lane.availability(now, &info.key_tag), Availability::Open { .. }))
     }
 
     fn describe(&self) -> Option<(String, String)> {
         let served = self.lock().last.and_then(|source| self.lane_of(source));
-        let info = served.or_else(|| self.consenting_sources().first().and_then(|source| self.lane_of(*source)))?;
+        let info = served.or_else(|| self.lanes.first())?;
         Some((info.provider.clone(), info.lane.transport().model().to_string()))
     }
 }
