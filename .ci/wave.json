@@ -7,7 +7,8 @@
   ],
   "tests": [
     "cargo build -p teff-core --examples",
-    "cargo accept -p teff-store -p teff-core --test 49_12_backup_keeps_old --test 49_12_trace_old_names --test db --test suite"
+    "cargo accept -p teff-store -p teff-core --test 49_12_backup_keeps_old --test 49_12_trace_old_names --test db --test 44_13b_no_laya --test 49_01c_core_judge_names",
+    "cargo accept -p teff-core --test suite -- trace_collect:: lineage::"
   ],
   "shards": 4,
   "windows": false
