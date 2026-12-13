@@ -1,4 +1,4 @@
-//! Trace refuses a project database that still has the names from before migration 0030.
+//! Trace reads a project database from before migration 0030 and notes that it needs the upgrade.
 
 use std::path::Path;
 
@@ -63,14 +63,14 @@ fn build_old(path: &Path) {
 }
 
 #[test]
-fn trace_refuses_an_unmigrated_database() {
+fn trace_notes_an_unmigrated_database() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("teff.db");
     build_old(&path);
     let before = std::fs::read(&path).unwrap();
     let c = open_readonly(&path).unwrap();
-    let error = collect_connection(&c, &SessionId("s1".into()), dir.path()).unwrap_err().to_string();
-    assert!(error.contains("upgrade"), "{error}");
+    let trace = collect_connection(&c, &SessionId("s1".into()), dir.path()).unwrap();
+    assert!(trace.notes.iter().any(|note| note.contains("predates this release")), "{:?}", trace.notes);
     drop(c);
     assert!(std::fs::read(&path).unwrap() == before, "trace changed the database");
 }
