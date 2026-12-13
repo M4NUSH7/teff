@@ -368,10 +368,19 @@ fn check_table(
         } else {
             format!("{prefix}.{name}")
         };
-        let known = Registry::shared().all().iter().any(|row| {
+        // `[agents.<role>] models` and `mcp` are spellings of the role lists, checked under those keys.
+        let spelled = key.strip_prefix("workflow.agents.").and_then(|rest| rest.split_once('.'));
+        let role_key = match spelled {
+            Some((role, "models")) => Some(format!("workflow.roles.{role}")),
+            Some((role, "mcp")) => Some(format!("workflow.mcp.{role}")),
+            _ => None,
+        };
+        let is_agent_table = prefix == "workflow.agents" && item.is_table_like();
+        let checked = role_key.as_deref().unwrap_or(&key);
+        let known = is_agent_table || Registry::shared().all().iter().any(|row| {
             row.file == file && {
                 let mut pattern = row.path.split('.');
-                key.split('.').all(|part| {
+                checked.split('.').all(|part| {
                     pattern
                         .next()
                         .is_some_and(|segment| segment == "*" || segment == part)

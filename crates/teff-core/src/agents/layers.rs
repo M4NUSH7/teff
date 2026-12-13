@@ -1,7 +1,7 @@
 //! Agent files in three layers (bundled, global, project) with the trust pin applied to a project file's widening keys.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
@@ -16,6 +16,8 @@ pub struct LoadedAgents {
     pub warnings: Vec<String>,
     /// Names that only unapproved project files define.
     pub unapproved: BTreeSet<String>,
+    /// The user's file behind each name; a locked file counts only when no lower layer defines the name.
+    pub origins: BTreeMap<String, PathBuf>,
 }
 
 /// Whether an agent file key can widen what the agent does: the table surface, `prompt_file` and `read`.
@@ -92,8 +94,12 @@ pub fn load_all(home_root: &Path, project_root: &Path, trust: &TrustState) -> Lo
             };
             let Value::Object(mut values) = to_json(&file.def) else { continue };
             let locked = file.scope == AgentScope::Project && !pinned;
-            if locked && !merged.contains_key(&file.name) {
+            let only_locked = locked && !merged.contains_key(&file.name);
+            if only_locked {
                 out.unapproved.insert(file.name.clone());
+            }
+            if only_locked || (!locked && file.scope != AgentScope::Bundled) {
+                out.origins.insert(file.name.clone(), file.path.clone());
             }
             let entry = merged.entry(file.name.clone()).or_default();
             let mut ignored = Vec::new();

@@ -287,6 +287,7 @@ pub fn load_with_session(
 /// Adds each agent file's def; it replaces a preset's entry of its name, an unapproved one only adds to it.
 fn apply_agent_files(settings: &mut Settings, loaded: crate::agents::layers::LoadedAgents) {
     settings.warnings.extend(loaded.warnings);
+    let mut origins = loaded.origins;
     let entries = &mut settings.workflow.agent_entries;
     for (name, def) in loaded.defs {
         let Value::Object(mut fields) = to_json(&def) else { continue };
@@ -298,10 +299,13 @@ fn apply_agent_files(settings: &mut Settings, loaded: crate::agents::layers::Loa
                 fields.insert("base".into(), base);
             }
             lower.extend(fields);
+            // The preset's entry stays the definition, so the unapproved file is not its origin.
+            origins.remove(&name);
         } else {
             entries.insert(name, Value::Object(fields));
         }
     }
+    settings.workflow.agent_origins = origins.into_iter().map(|(name, path)| (name, path.display().to_string())).collect();
 }
 
 /// The message when the merged `context.compact_hard` is below `context.compact_at`; an unset key counts as its default.
