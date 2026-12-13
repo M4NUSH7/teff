@@ -33,7 +33,7 @@ fn no_local_section_left_in_the_crate() {
     for file in files {
         if file
             .file_name()
-            .is_some_and(|n| n == "44_12c_judge_section_cli.rs" || n == "44_13c_no_laya.rs")
+            .is_some_and(|n| n == "44_12c_judge_section_cli.rs" || n == "44_13c_no_laya.rs" || n == "49_01h_cli_renames_and_upgrade.rs")
         {
             continue;
         }

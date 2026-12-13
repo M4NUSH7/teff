@@ -95,27 +95,6 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | workflow.agents.digest_max | int | 5 | 1-20 | workflow.toml | no | no | Open messages listed in the orchestrator digest |
 | workflow.budget.session_usd | float | 5.0 | 0-10000 | workflow.toml | yes (lower) | no | Spend at which a session stops |
 | workflow.budget.unpriced | enum | "warn" | warn\|block | workflow.toml | yes (off<warn<block) | no | A model call with no catalogue price and no reported cost |
-| workflow.agents.*.base | enum |  | orchestrator\|implementor\|worker\|explore\|reviewer\|utility | workflow.toml | no | no | Built-in role the agent derives from; sets its ceiling; required for a new name |
-| workflow.agents.*.description | string |  |  | workflow.toml | no | no | Shown in /agents and in the spawn tool's list |
-| workflow.agents.*.models | model[] |  | provider/model | workflow.toml | no | no | Models of the agent, first to last; the base role's list when unset |
-| workflow.agents.*.effort | enum |  | low\|medium\|high\|none | workflow.toml | no | no | Reasoning effort of the agent; the base role's when unset |
-| workflow.agents.*.prompt | string |  |  | workflow.toml | no | no | Markdown file with the agent's prompt, inside the project or the teff home; wins over the role file |
-| workflow.agents.*.skills | string[] |  |  | workflow.toml | yes (subset) | no | Skills whose bodies are preloaded into the agent |
-| workflow.agents.*.tools | string[] |  |  | workflow.toml | yes (subset) | no | Built-in tools the agent has; narrowing only beyond its base ceiling |
-| workflow.agents.*.read | string[] |  |  | workflow.toml | yes (subset) | no | Globs the agent may read |
-| workflow.agents.*.write | string[] |  |  | workflow.toml | yes (subset) | no | Globs the agent may write; a brief's write set is intersected |
-| workflow.agents.*.exec | string[] |  |  | workflow.toml | yes (subset) | no | Shell command patterns the agent may run |
-| workflow.agents.*.network | off\|ask\|string[] |  |  | workflow.toml | no | no | off, ask, or a list of hosts, for MCP tools |
-| workflow.agents.*.mcp | string[] |  |  | workflow.toml | yes (subset) | no | MCP servers the agent may see |
-| workflow.agents.*.max_turns | int |  | 1-500 | workflow.toml | yes (lower) | no | Most model calls in one run of the agent |
-| workflow.agents.*.budget_usd | float |  | 0-100000 | workflow.toml | yes (lower) | no | Dollar cap of one run; a partial result is returned at the cap |
-| workflow.agents.*.budget_tokens | int |  | 1-1000000000 | workflow.toml | yes (lower) | no | Token cap of one run; a partial result is returned at the cap |
-| workflow.agents.*.deviation.require_reason | enum |  | off\|warn\|block | workflow.toml | yes (off<warn<block) | no | Per-agent override: whether a deviation must say why |
-| workflow.agents.*.deviation.on_unapproved | enum |  | refuse\|stop\|kill | workflow.toml | yes (refuse<stop<kill) | no | Per-agent override: what an unapproved deviation leads to |
-| workflow.agents.*.deviation.stop_after | int |  | 1-50 | workflow.toml | yes (lower) | no | Per-agent override: unapproved deviations before the agent stops |
-| workflow.agents.*.deviation.main_contract | bool |  | true\|false | workflow.toml | yes (true) | no | Per-agent override: the agent runs under its plan task's contract |
-| workflow.agents.*.may_spawn | string[] |  |  | workflow.toml | yes (subset) | no | Agents this one may start; only a depth-0 agent spawns |
-| workflow.agents.*.id_prefix | one letter |  |  | workflow.toml | no | no | One letter that starts the agent's display id; the base's initial when unset |
 | workflow.waves.enabled | bool | false | true\|false | workflow.toml | no | no | Run a plan with enough tasks as ordered waves |
 | workflow.waves.min_tasks | int | 4 | 1-1000 | workflow.toml | no | no | Fewest plan tasks that run in waves; a smaller plan runs task by task |
 | workflow.waves.min_units | int | 3 | 1-1000 | workflow.toml | no | no | Fewest tasks a wave should hold |

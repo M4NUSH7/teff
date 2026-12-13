@@ -313,6 +313,10 @@ fn no_preset_sets_a_locked_enforcement_key_below_the_classic_preset_except_where
     let none = presets::load("classic").unwrap().values();
     for p in presets::all().unwrap() {
         for v in p.values() {
+            // Agent entries are not registry keys; the mailbox keys under this prefix have one dot and are.
+            if v.path.strip_prefix("workflow.agents.").is_some_and(|rest| rest.matches('.').count() >= 2) {
+                continue;
+            }
             let key = registry().get(&v.path).unwrap();
             if key.strict != Strict::Enforce || p.name == "docs" {
                 continue;

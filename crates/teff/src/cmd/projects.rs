@@ -181,6 +181,22 @@ fn run_export(library: &Library, name_or_id: &str, out: Option<&Path>) -> ExitCo
     }
 
     let src_dir = library.folder(&row);
+    // Exporting onto the source would delete its database; a path that cannot be resolved is refused.
+    if src_dir.exists() {
+        match (std::fs::canonicalize(&target_dir), std::fs::canonicalize(&src_dir)) {
+            (Ok(target), Ok(src)) if target != src => {}
+            (Ok(_), Ok(_)) => {
+                eprintln!(
+                    "teff projects export: the output folder is the project's own folder; choose another --out"
+                );
+                return ExitCode::FAILURE;
+            }
+            (Err(e), _) | (_, Err(e)) => {
+                eprintln!("teff projects export: failed to resolve the output folder: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
 
     // 1. Export teff.db using VACUUM INTO
     let src_db = src_dir.join("teff.db");
@@ -203,6 +219,11 @@ fn run_export(library: &Library, name_or_id: &str, out: Option<&Path>) -> ExitCo
             return ExitCode::FAILURE;
         }
         drop(conn);
+
+        if let Err(e) = upgrade_copy(&dest_db) {
+            eprintln!("teff projects export: failed to upgrade {}: {e}", dest_db.display());
+            return ExitCode::FAILURE;
+        }
 
         // Check FTS tables integrity and rebuild if necessary
         if let Ok(exported_conn) = rusqlite::Connection::open(&dest_db) {
@@ -269,6 +290,20 @@ fn run_export(library: &Library, name_or_id: &str, out: Option<&Path>) -> ExitCo
         target_dir.display()
     );
     ExitCode::SUCCESS
+}
+
+/// Migrates an exported copy to the current table names and removes the old-named backup that migrating it makes.
+fn upgrade_copy(db: &Path) -> Result<(), String> {
+    let mut name = db.as_os_str().to_owned();
+    name.push(".bak");
+    let backup = PathBuf::from(name);
+    // A file that was there before the export is not ours to delete.
+    let had_backup = backup.exists();
+    drop(teff_store::Db::open(db).map_err(|e| e.to_string())?);
+    if !had_backup && backup.exists() {
+        std::fs::remove_file(&backup).map_err(|e| format!("remove {}: {e}", backup.display()))?;
+    }
+    Ok(())
 }
 
 fn format_timestamp(ms: i64) -> String {

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use super::{ConfigFile, Registry};
 use crate::config::rules;
+use crate::config::workflow::is_def_field;
 use crate::config::workflow_file::{self, FileOrigin};
 
 /// The preset in effect when no layer names one.
@@ -98,6 +99,10 @@ impl Preset {
             values.push(v);
         }
         for v in values {
+            // `[agents.<name>]` entries are read by `agent_entries`, not by the registry.
+            if v.file == ConfigFile::Workflow && is_agent_entry(&v.path) {
+                continue;
+            }
             let Some(key) = registry.get(&v.path) else {
                 problems.push(format!("{}: unknown key {}", self.name, v.path));
                 continue;
@@ -116,6 +121,12 @@ impl Preset {
         }
         problems
     }
+}
+
+/// Whether `path` is a field of an agent the preset defines.
+pub(crate) fn is_agent_entry(path: &str) -> bool {
+    let entry = path.strip_prefix("workflow.agents.").and_then(|rest| rest.split_once('.'));
+    entry.is_some_and(|(name, rest)| is_def_field(name, rest.split_once('.').map_or(rest, |(field, _)| field)))
 }
 
 fn flatten(file: ConfigFile, prefix: &str, table: &toml::Table, out: &mut Vec<PresetValue>) {
