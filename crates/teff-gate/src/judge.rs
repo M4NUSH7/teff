@@ -5,10 +5,9 @@ use crate::protocol::{Answer, Card, Decoded, Question};
 /// Which tier answered a question.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+// [SOT:gate:tier-scripted] The serde name and `as_str` of a tier are its stored value.
 pub enum Tier {
     Remote,
-    // The scripted slot; its stored value stays 'laya' (migration 0015 CHECK) until the table is renamed.
-    #[serde(rename = "laya")] // stored value of the scripted tier
     Scripted,
     Fallback,
 }
@@ -17,7 +16,7 @@ impl Tier {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Remote => "remote",
-            Self::Scripted => "laya", // stored value of the scripted tier
+            Self::Scripted => "scripted",
             Self::Fallback => "fallback",
         }
     }

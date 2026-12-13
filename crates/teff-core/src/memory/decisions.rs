@@ -58,7 +58,7 @@ impl DecisionLog {
         let text = text.to_string();
         Ok(self.db.write(move |tx| {
             let changed = tx.execute(
-                "UPDATE decisions SET understanding = ?1, updated_at = ?2 WHERE id = ?3",
+                "UPDATE prompts SET understanding = ?1, updated_at = ?2 WHERE id = ?3",
                 (text, now_ms(), &id),
             )?;
             if changed == 0 {
@@ -78,7 +78,7 @@ impl DecisionLog {
         let (session, input, now) = (session.0.clone(), prompt.to_string(), now_ms());
         self.db.submit(move |tx| {
             tx.execute(
-                "INSERT INTO decisions (id, session_id, turn, input, understanding, created_at, updated_at)
+                "INSERT INTO prompts (id, session_id, turn, input, understanding, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?5)",
                 (id, session, turn, input, now),
             )?;

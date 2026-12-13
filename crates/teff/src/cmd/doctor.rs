@@ -667,7 +667,7 @@ mod judge_tests {
         let db = teff_store::Db::open(&folder.join("teff.db")).unwrap();
         db.write(move |tx| {
             for i in 0..remote + fallback {
-                tx.execute("INSERT INTO laya_answers (id,use_no,card_sha,card,question,kind,options,probabilities,decoded,checkpoint,cached,created_at,judge)
+                tx.execute("INSERT INTO judge_answers (id,use_no,card_sha,card,question,kind,options,probabilities,decoded,checkpoint,cached,created_at,judge)
                     VALUES (?1,1,'sha','card','q','noul','[]','[]',?2,'none',0,?3,?4)",
                     rusqlite::params![format!("q{i}"), if i < unknown { "\"unknown\"" } else { "true" }, teff_store::now_ms(), if i < remote { "remote" } else { "fallback" }])?;
             }

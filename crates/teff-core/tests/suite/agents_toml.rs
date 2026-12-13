@@ -1,4 +1,4 @@
-//! Agents defined in `workflow.toml` (21/02): built-ins equal v0.1, the ceiling clamp per base,
+//! Agent definitions (21/02): built-ins equal v0.1, the ceiling clamp per base,
 //! trust for project widening, `may_spawn`, the schema rows, per-agent models and the id prefix.
 
 use crate::config_common;
@@ -10,8 +10,8 @@ use std::time::{Duration, SystemTime};
 use config_common::Env;
 use serde_json::{Value, json};
 use teff_core::agents::{self, Access, AgentError, Base, EffectiveAgent, Network};
-use teff_core::config::schema::{ConfigFile, Registry};
-use teff_core::config::{self, Settings, is_trusted_surface};
+use teff_core::config::schema::Registry;
+use teff_core::config::{Settings, is_trusted_surface};
 use teff_core::models::{AgentModels, Models, RoleModels};
 use teff_core::protocol::Role;
 use teff_core::subagents::display::{initial_of, register_prefix};
@@ -26,10 +26,10 @@ fn plain() -> Settings {
     Env::new().load().0
 }
 
-/// Default settings with one `[agents.<name>]` table set directly.
+/// Default settings with one definition set directly.
 fn with_def(name: &str, table: Value) -> Settings {
     let mut s = plain();
-    s.workflow.agent_defs.insert(name.to_string(), table);
+    s.workflow.agent_entries.insert(name.to_string(), table);
     s
 }
 
@@ -299,7 +299,7 @@ fn rejected_values_name_the_entry_and_the_rule() {
 #[test]
 fn judge_and_default_are_model_lists_not_agents() {
     let mut s = plain();
-    s.workflow.agent_defs.insert("judge".into(), json!({"base": "worker"}));
+    s.workflow.agent_entries.insert("judge".into(), json!({"base": "worker"}));
     assert!(matches!(agents::resolve("judge", &s), Err(AgentError::Unknown(_))));
     assert!(!agents::defined(&s).contains(&"judge".to_string()));
 }
@@ -335,16 +335,16 @@ fn may_spawn_is_honoured_on_the_orchestrator_only() {
 #[test]
 fn a_project_file_cannot_widen_an_agent_until_the_user_approves_it() {
     let env = Env::new();
-    env.global_toml("version = 2\n[agents.docs-writer]\nbase = \"worker\"\ndescription = \"Writes docs\"\n");
-    env.project_toml("[agents.docs-writer]\nexec = [\"cargo test\"]\nwrite = [\"docs/**\"]\nmax_turns = 12\n");
+    env.write_home("agents/worker.docs-writer.toml", "description = \"Writes docs\"\n");
+    env.write_project(".teff/agents/worker.docs-writer.toml", "exec = [\"cargo test\"]\nwrite = [\"docs/**\"]\nmax_turns = 12\n");
     let (before, _) = env.load();
     let a = agents::resolve("docs-writer", &before).unwrap();
     assert!(a.access.exec.is_empty(), "the project's exec is dropped until approval: {:?}", a.access);
     assert_eq!(a.access.write, ["**"], "so is its write list; the default stays");
     assert_eq!(a.max_turns, 12, "what is not on the trusted surface applies at once");
-    assert!(before.warnings.iter().any(|w| w.contains("not approved")), "{:?}", before.warnings);
+    assert!(before.warnings.iter().any(|w| w.contains("until approved")), "{:?}", before.warnings);
 
-    env.approve();
+    agents::trust::approve(&env.library, &env.project).unwrap();
     let (after, _) = env.load();
     let a = agents::resolve("docs-writer", &after).unwrap();
     assert_eq!(a.access.exec, ["cargo test"]);
@@ -354,9 +354,9 @@ fn a_project_file_cannot_widen_an_agent_until_the_user_approves_it() {
 #[test]
 fn an_approved_project_still_cannot_pass_the_ceiling() {
     let env = Env::new();
-    env.global_toml("version = 2\n[agents.looker]\nbase = \"explore\"\n");
-    env.project_toml("[agents.looker]\nexec = [\"cargo test\"]\nwrite = [\"src/**\"]\ntools = [\"read\", \"edit\"]\n");
-    env.approve();
+    env.write_home("agents/explore.looker.toml", "description = \"Looks\"\n");
+    env.write_project(".teff/agents/explore.looker.toml", "exec = [\"cargo test\"]\nwrite = [\"src/**\"]\ntools = [\"read\", \"edit\"]\n");
+    agents::trust::approve(&env.library, &env.project).unwrap();
     let (s, _) = env.load();
     let (a, notes) = agents::resolve_checked("looker", &s).unwrap();
     assert_within_ceiling(&a);
@@ -365,29 +365,28 @@ fn an_approved_project_still_cannot_pass_the_ceiling() {
 }
 
 #[test]
-fn agent_tables_load_without_unknown_key_warnings_and_reach_the_settings() {
+fn an_agent_file_loads_without_warnings_and_reaches_the_settings() {
     let env = Env::new();
-    env.global_toml(
-        "version = 2\n[agents.docs-writer]\nbase = \"worker\"\ndescription = \"Writes docs\"\nmodels = [\"p/docs\"]\neffort = \"high\"\n\
-         prompt = \"agents/docs.md\"\nskills = [\"style\"]\ntools = [\"read\"]\nread = [\"**\"]\nwrite = [\"docs/**\"]\nexec = [\"make docs\"]\n\
-         network = \"ask\"\nmcp = [\"docs\"]\nmax_turns = 30\nbudget_usd = 2.5\nbudget_tokens = 50000\nmay_spawn = []\nid_prefix = \"d\"\n\
-         [agents.docs-writer.deviation]\nrequire_reason = \"block\"\nstop_after = 2\n",
+    env.write_home(
+        "agents/worker.docs-writer.toml",
+        "description = \"Writes docs\"\nmodels = [\"p/docs\"]\neffort = \"high\"\n\
+         prompt_file = \"agents/docs.md\"\nskills = [\"style\"]\ntools = [\"read\"]\nread = [\"**\"]\nwrite = [\"docs/**\"]\nexec = [\"make docs\"]\n\
+         network = \"ask\"\nmcp = [\"docs\"]\nmax_turns = 30\nbudget_usd = 2.5\nbudget_tokens = 50000\n\
+         [deviation]\nrequire_reason = \"block\"\nstop_after = 2\n",
     );
-    let (s, sources) = env.load();
+    let (s, _) = env.load();
     assert!(s.warnings.is_empty(), "{:?}", s.warnings);
     let a = agents::resolve("docs-writer", &s).unwrap();
     assert_eq!((a.base, a.max_turns, a.access.network.clone()), (Base::Worker, 30, Network::Ask));
     assert_eq!((a.access.mcp.clone(), a.access.exec.clone()), (names(&["docs"]), names(&["make docs"])));
     assert_eq!(a.deviation.and_then(|d| d.stop_after), Some(2));
-    let origin = sources.origin("workflow.agents.docs-writer.base").expect("the file that defines it").describe();
-    assert!(origin.contains("workflow.toml"), "{origin}");
 }
 
 // ---------------------------------------------------------------------------------------
 // Schema rows
 
 #[test]
-fn the_agent_rows_exist_and_the_four_widening_keys_are_trusted() {
+fn agent_fields_have_no_rows_and_the_widening_keys_stay_trusted() {
     let registry = Registry::shared();
     let fields = [
         "base", "description", "models", "effort", "prompt", "skills", "tools", "read", "write", "exec", "network", "mcp", "max_turns",
@@ -396,17 +395,9 @@ fn the_agent_rows_exist_and_the_four_widening_keys_are_trusted() {
     ];
     for field in fields {
         let path = format!("workflow.agents.docs-writer.{field}");
-        let row = registry.get(&path).unwrap_or_else(|| panic!("no row for {path}"));
-        assert_eq!(row.file, ConfigFile::Workflow, "{path}");
-        assert_eq!(row.trust, is_trusted_surface(&path), "{path}");
-        assert_eq!(row.trust, ["prompt", "tools", "write", "exec", "network", "mcp"].contains(&field), "{path}");
+        assert!(registry.get(&path).is_none(), "{path} still has a row");
+        assert_eq!(is_trusted_surface(&path), ["prompt", "tools", "write", "exec", "network", "mcp"].contains(&field), "{path}");
     }
-    let on_unapproved = registry.get("workflow.agents.x.deviation.on_unapproved").unwrap();
-    assert!(on_unapproved.lockable, "deviation.on_unapproved is locked refuse<stop<kill, as its removed predecessor was");
-    assert!(config::rules::check("workflow.agents.x.max_turns", &json!(0)).is_err());
-    assert!(config::rules::check("workflow.agents.x.effort", &json!("extreme")).is_err());
-    assert!(config::rules::check("workflow.agents.x.base", &json!("mage")).is_err());
-    assert!(config::rules::check("workflow.agents.x.models", &json!(["p/m"])).is_ok());
 }
 
 // ---------------------------------------------------------------------------------------

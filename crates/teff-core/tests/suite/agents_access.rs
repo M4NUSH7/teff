@@ -107,8 +107,8 @@ fn access_keeps_a_brief_folder_that_a_pattern_glob_allows_files_inside() {
 #[test]
 fn access_is_enforced_only_for_the_keys_a_table_sets() {
     let mut wf = teff_core::config::Workflow::default();
-    wf.agent_defs.insert("worker".into(), json!({"models": ["p/m"], "mcp": ["docs"], "max_turns": 9}));
-    wf.agent_defs.insert("docs-writer".into(), json!({"base": "worker", "write": ["docs/**"]}));
+    wf.agent_entries.insert("worker".into(), json!({"models": ["p/m"], "mcp": ["docs"], "max_turns": 9}));
+    wf.agent_entries.insert("docs-writer".into(), json!({"base": "worker", "write": ["docs/**"]}));
     let s = settings(wf);
     let worker = agents::resolve("worker", &s).unwrap();
     let def = agents::def_of("worker", &s).unwrap();

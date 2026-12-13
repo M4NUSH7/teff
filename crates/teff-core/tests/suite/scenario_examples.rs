@@ -1,9 +1,10 @@
 use std::fs;
 use std::path::Path;
 
+use teff_core::agents;
 use teff_core::config::layers::{load_layers_trusted, LayerKind, Layered};
 use teff_core::config::schema::{ConfigFile, Registry};
-use teff_core::config::TeffHome;
+use teff_core::config::{self, Library, Settings, TeffHome};
 use toml::Value;
 
 fn text(value: &str) -> Value {
@@ -109,8 +110,8 @@ fn scenario_examples_load() {
                 ("workflow.repo.provider", text("none")),
                 ("workflow.ci.provider", text("none")),
                 ("workflow.git.push", text("never")),
-                ("workflow.agents.orchestrator.network", text("off")),
-                ("workflow.agents.worker.network", text("off")),
+                ("agent.orchestrator.network", text("off")),
+                ("agent.worker.network", text("off")),
             ],
             forbidden: vec![],
         },
@@ -166,14 +167,10 @@ fn scenario_examples_load() {
                 ("workflow.review.when", text("per_wave")),
                 ("workflow.vars.team", text("platform")),
                 ("workflow.vars.project", text("service")),
-                ("workflow.agents.implementor.write", list(&["src/**"])),
-                ("workflow.agents.implementor.exec", list(&["cargo check*"])),
+                ("agent.implementor.write", list(&["src/**"])),
+                ("agent.implementor.exec", list(&["cargo check*"])),
             ],
-            forbidden: vec![
-                ("workflow.git.protect_default", "false"),
-                ("workflow.agents.implementor.write", "['**']"),
-                ("workflow.agents.implementor.exec", "['*']"),
-            ],
+            forbidden: vec![("workflow.git.protect_default", "false")],
         },
     ];
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/workflows");
@@ -228,8 +225,14 @@ fn scenario_examples_load() {
             "{}: global layer presence",
             source.display(),
         );
+        let mut settings = None;
         for (key, expected) in scenario.expected {
-            assert_effective(&source, &layered, key, &expected);
+            let Some(path) = key.strip_prefix("agent.") else {
+                assert_effective(&source, &layered, key, &expected);
+                continue;
+            };
+            let settings = settings.get_or_insert_with(|| approved_settings(&home, &project));
+            assert_eq!(agent_value(settings, path), expected, "{}: {key}", source.display());
         }
         for (key, value) in scenario.forbidden {
             let overrides = [(key.into(), value.into())];
@@ -247,6 +250,14 @@ fn scenario_examples_load() {
                 "{}: {message}",
                 source.display()
             );
+        }
+        if scenario.name == "team-shared-global-locks" {
+            // The lock does not cover agent files: an approved looser project file applies.
+            let file = project.join(".teff/agents/implementor.implementor.toml");
+            fs::write(file, "write = ['**']\nexec = ['*']\n").unwrap();
+            let settings = approved_settings(&home, &project);
+            assert_eq!(agent_value(&settings, "implementor.write"), list(&["**"]));
+            assert_eq!(agent_value(&settings, "implementor.exec"), list(&["*"]));
         }
         if scenario.name == "regulated" {
             // Config hooks concatenate: a session hook cannot remove the global guards.
@@ -282,6 +293,29 @@ fn assert_effective(source: &Path, layered: &Layered, key: &str, expected: &Valu
     );
 }
 
+/// The loaded settings of a project whose agent files are approved.
+fn approved_settings(home: &TeffHome, project: &Path) -> Settings {
+    let project = teff_store::project::discover(project).unwrap();
+    let library = Library::open(home).unwrap();
+    agents::trust::approve(&library, &project).unwrap();
+    config::load_with_session(home, &project, &library, &project.root, &[])
+        .unwrap()
+        .0
+}
+
+/// One access value of a resolved agent, named `<agent>.<key>`.
+fn agent_value(settings: &Settings, path: &str) -> Value {
+    let (name, key) = path.split_once('.').unwrap();
+    let access = agents::resolve(name, settings).unwrap().access;
+    match key {
+        "network" => Value::try_from(access.network),
+        "write" => Value::try_from(access.write),
+        "exec" => Value::try_from(access.exec),
+        other => panic!("no agent value {other}"),
+    }
+    .unwrap()
+}
+
 fn install(source: &Path, destination: &Path) {
     fs::create_dir_all(destination).unwrap();
     for name in ["workflow.toml", "config.toml"] {
@@ -289,6 +323,15 @@ fn install(source: &Path, destination: &Path) {
         if path.is_file() {
             validate_keys(&path);
             fs::copy(&path, destination.join(name)).unwrap();
+        }
+    }
+    let files = source.join("agents");
+    if files.is_dir() {
+        let target = destination.join("agents");
+        fs::create_dir_all(&target).unwrap();
+        for entry in fs::read_dir(files).unwrap() {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), target.join(entry.file_name())).unwrap();
         }
     }
 }
@@ -325,10 +368,19 @@ fn check_table(
         } else {
             format!("{prefix}.{name}")
         };
-        let known = Registry::shared().all().iter().any(|row| {
+        // `[agents.<role>] models` and `mcp` are spellings of the role lists, checked under those keys.
+        let spelled = key.strip_prefix("workflow.agents.").and_then(|rest| rest.split_once('.'));
+        let role_key = match spelled {
+            Some((role, "models")) => Some(format!("workflow.roles.{role}")),
+            Some((role, "mcp")) => Some(format!("workflow.mcp.{role}")),
+            _ => None,
+        };
+        let is_agent_table = prefix == "workflow.agents" && item.is_table_like();
+        let checked = role_key.as_deref().unwrap_or(&key);
+        let known = is_agent_table || Registry::shared().all().iter().any(|row| {
             row.file == file && {
                 let mut pattern = row.path.split('.');
-                key.split('.').all(|part| {
+                checked.split('.').all(|part| {
                     pattern
                         .next()
                         .is_some_and(|segment| segment == "*" || segment == part)

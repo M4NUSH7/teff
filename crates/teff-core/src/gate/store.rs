@@ -280,9 +280,10 @@ fn insert_answer(
     gate: Option<&str>,
     row: &AnswerRow,
 ) -> teff_store::Result<()> {
+    // [SOT:store:judge-names] Answers are written to `judge_answers`.
     // [SOT:judge:answer-source] Each answer row stores its source and question hash.
     c.execute(
-        "INSERT INTO laya_answers (id, session_id, use_no, card_sha, card, question, kind, options,
+        "INSERT INTO judge_answers (id, session_id, use_no, card_sha, card, question, kind, options,
         probabilities, decoded, checkpoint, cached, gate_decision_id, created_at, judge, judge_model,
         context_sha, latency_ms, first_probabilities, cascade, reviewer_model, source, question_sha)
         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)",

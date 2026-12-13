@@ -8,8 +8,9 @@ use teff_store::now_ms;
 
 use super::display::{display_id, initial_of, peer_sessions, resolve};
 use super::{AgentRow, Manager, RolePromptsSlot, builtin_prompt, label_of};
+use crate::agents::files::{self, AgentScope};
 use crate::agents::{self, EffectiveAgent, Network};
-use crate::config::{self, Settings, Sources, TeffHome};
+use crate::config::Settings;
 use crate::commands::{Command, CommandSpec, close_menu, complain, menu_key, menu_row, open_menu, say, say_lines};
 use crate::engine::CommandCx;
 use crate::protocol::{AgentId, Event, Menu, MenuAct, MenuRow, Role, SessionId};
@@ -52,26 +53,22 @@ impl AgentsCommand {
         (source, prompt)
     }
 
-    /// Where the settings put an agent's table: the layer, file and line, or built in.
-    fn origin(sources: Option<&Sources>, name: &str) -> String {
-        let at = |key: String| sources.and_then(|s| s.origin(&key));
-        at(format!("workflow.agents.{name}.base"))
-            .or_else(|| at(format!("workflow.agents.{name}")))
-            .map_or_else(|| "built-in".to_string(), config::layers::Origin::describe)
+    /// The agent file that defines `name`: the project's, else the user's, else built in.
+    fn origin(&self, name: &str) -> String {
+        [(self.project.join(".teff").join("agents"), AgentScope::Project), (self.home.join("agents"), AgentScope::Global)]
+            .into_iter()
+            .find_map(|(dir, scope)| files::load_dir(&dir, scope).0.into_iter().find(|f| f.name == name))
+            .map_or_else(|| "built-in".to_string(), |f| f.path.display().to_string())
     }
 
-    fn sources(&self, cx: &CommandCx<'_>) -> Option<Sources> {
-        config::load_with_sources(&TeffHome::at(&self.home), cx.project(), cx.library(), &self.project).ok().map(|(_, s)| s)
-    }
-
-    /// The table-defined agents beyond the five fixed rows, each with its origin.
-    fn defined_rows(&self, settings: &Settings, sources: Option<&Sources>) -> Vec<MenuRow> {
+    /// The defined agents beyond the five fixed rows, each with its origin.
+    fn defined_rows(&self, settings: &Settings) -> Vec<MenuRow> {
         agents::defined(settings)
             .into_iter()
             .filter(|name| !ROLES.contains(&name.as_str()))
             .map(|name| {
                 let (base, model, origin) = match agents::resolve(&name, settings) {
-                    Ok(e) => (e.base.name().to_string(), e.models.first().map_or_else(|| "-".into(), ToString::to_string), Self::origin(sources, &name)),
+                    Ok(e) => (e.base.name().to_string(), e.models.first().map_or_else(|| "-".into(), ToString::to_string), self.origin(&name)),
                     Err(e) => ("invalid".into(), "-".into(), e.to_string()),
                 };
                 let mut row = menu_row(&format!("role:{name}"), vec![name, base, "-".into(), origin, model, "-".into()]);
@@ -101,7 +98,7 @@ impl AgentsCommand {
         }
         let settings = self.manager.shared().map(|s| s.settings.clone());
         if let Some(settings) = &settings {
-            rows.extend(self.defined_rows(settings, self.sources(cx).as_ref()));
+            rows.extend(self.defined_rows(settings));
         }
         let notes = settings.as_deref().map(agents::check).unwrap_or_default();
         let footer = "k stops the selected running agent; enter talks to it or prints a role's prompt; i prints its resolved entry";
@@ -244,7 +241,7 @@ impl Command for AgentsCommand {
                         lines.extend(prompt.lines().map(String::from));
                         lines
                     } else {
-                        let origin = Self::origin(self.sources(cx).as_ref(), name);
+                        let origin = self.origin(name);
                         vec![format!("{name} ({origin})")]
                     };
                     match entry {

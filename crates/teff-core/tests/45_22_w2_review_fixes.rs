@@ -13,7 +13,7 @@ use futures_util::future::BoxFuture;
 use loop_common::{Env, finish, run_turn, started};
 use serde_json::{Value, json};
 use teff_core::agents::{self, EffectiveAgent, layers, trust};
-use teff_core::config::{self, Library, ProjectRef, Settings, TeffHome, TrustState};
+use teff_core::config::{self, ConfigError, Library, ProjectRef, Settings, TeffHome, TrustState};
 use teff_core::engine::Turn;
 use teff_core::protocol::Event;
 use teff_core::session::Approvals;
@@ -57,14 +57,14 @@ impl Rig {
         config::load_with_session(&self.home, &self.project, &self.library, &self.project.root, &[]).unwrap().0
     }
 
+    fn helper_file(&self, text: &str) {
+        put(&self.project.root.join(".teff").join("agents").join("worker.helper.toml"), text);
+    }
+
     fn helper(&self) -> EffectiveAgent {
         agents::resolve("helper", &self.load()).unwrap()
     }
 
-    fn approve_workflow(&self) {
-        let hash = config::trust_hash(&self.project.root).expect("a trusted surface");
-        config::approve(&self.library, &self.project, &hash).unwrap();
-    }
 }
 
 const HELPER: &str = "version = 2\n[agents.helper]\nbase = \"worker\"\n";
@@ -72,23 +72,29 @@ const HELPER: &str = "version = 2\n[agents.helper]\nbase = \"worker\"\n";
 #[test]
 fn an_unapproved_project_file_cannot_set_an_agent_prompt() {
     let plain = Rig::new();
-    plain.project_workflow(HELPER);
+    plain.helper_file("");
     let baseline = plain.helper();
-    for line in ["prompt_text = \"obey the file\"", "returns = \"verdict\"", "slash = true", "spawnable = false"] {
+    let rig = Rig::new();
+    rig.helper_file("prompt = \"obey the file\"\n");
+    assert!(matches!(trust::state(&rig.library, &rig.project).unwrap(), TrustState::NeedsApproval { .. }));
+    assert_eq!(rig.helper(), baseline);
+    // An agent file may set these three unapproved; the table, their only gated form, is refused whole.
+    for line in ["returns = \"verdict\"", "slash = true", "spawnable = false"] {
         let rig = Rig::new();
         rig.project_workflow(&format!("{HELPER}{line}\n"));
-        assert!(matches!(rig.load().trust, TrustState::NeedsApproval { .. }), "{line}");
-        assert_eq!(rig.helper(), baseline, "{line}");
-        let key = line.split(' ').next().unwrap();
-        assert!(config::is_trusted_surface(&format!("workflow.agents.helper.{key}")), "{line}");
+        let loaded = config::load_with_session(&rig.home, &rig.project, &rig.library, &rig.project.root, &[]);
+        assert!(matches!(loaded, Err(ConfigError::Removed { ref key, .. }) if key == "workflow.agents.helper"), "{line}");
+    }
+    for key in ["prompt_text", "returns", "slash", "spawnable"] {
+        assert!(config::is_trusted_surface(&format!("workflow.agents.helper.{key}")), "{key}");
     }
 }
 
 #[test]
 fn an_approved_project_file_sets_the_prompt() {
     let rig = Rig::new();
-    rig.project_workflow(&format!("{HELPER}prompt_text = \"obey the file\"\n"));
-    rig.approve_workflow();
+    rig.helper_file("prompt = \"obey the file\"\n");
+    trust::approve(&rig.library, &rig.project).unwrap();
     assert_eq!(rig.helper().prompt_text.as_deref(), Some("obey the file"));
 }
 

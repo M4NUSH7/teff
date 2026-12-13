@@ -15,7 +15,6 @@ pub mod hooks;
 pub mod cache;
 pub mod memory;
 pub mod workflow;
-pub mod agents;
 pub mod deviation;
 pub mod harness;
 pub mod waves;
@@ -41,7 +40,6 @@ pub fn all_rows() -> Vec<Key> {
     rows.extend(cache::rows());
     rows.extend(memory::rows());
     rows.extend(workflow::rows());
-    rows.extend(agents::rows());
     rows.extend(deviation::rows());
     rows.extend(harness::rows());
     rows.extend(waves::rows());

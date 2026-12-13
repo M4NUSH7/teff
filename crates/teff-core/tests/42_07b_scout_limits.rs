@@ -13,14 +13,15 @@ use teff_store::{Library, TeffHome};
 
 const OTHERS: [&str; 5] = ["orchestrator", "implementor", "worker", "reviewer", "utility"];
 
-/// Settings from an empty project and a global `workflow.toml` with `workflow_toml`.
-fn settings(workflow_toml: &str) -> Settings {
+/// Settings from an empty project and one global agent file named `file` with `text`.
+fn settings(file: &str, text: &str) -> Settings {
     let tmp = tempfile::tempdir().unwrap();
     let home_dir = tmp.path().join("home");
     let project_dir = tmp.path().join("project");
     std::fs::create_dir_all(&home_dir).unwrap();
     std::fs::create_dir_all(&project_dir).unwrap();
-    std::fs::write(home_dir.join("workflow.toml"), workflow_toml).unwrap();
+    std::fs::create_dir_all(home_dir.join("agents")).unwrap();
+    std::fs::write(home_dir.join("agents").join(file), text).unwrap();
     let home = TeffHome::at(&home_dir);
     let project = teff_store::project::discover(&project_dir).unwrap();
     let library = Library::open(&home).unwrap();
@@ -47,7 +48,7 @@ fn other_bases_keep_model_call_limit() {
 
 #[test]
 fn user_override_wins() {
-    let s = settings("version = 2\n[agents.explore]\nmax_turns = 9\n");
+    let s = settings("explore.explore.toml", "max_turns = 9\n");
     assert_eq!(agents::resolve("explore", &s).unwrap().max_turns, 9);
 }
 
