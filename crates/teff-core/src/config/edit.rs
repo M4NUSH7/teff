@@ -60,6 +60,11 @@ pub(crate) fn unknown_key(key: &str) -> ConfigError {
     unknown(key, known.iter().map(String::as_str))
 }
 
+/// Whether `key` names a field of an agent table; the mailbox keys under `workflow.agents` have no second dot.
+pub(crate) fn is_agent_table_key(key: &str) -> bool {
+    key.strip_prefix("workflow.agents.").is_some_and(|rest| rest.contains('.'))
+}
+
 /// Validates `value` for `key` (`rules::check` included) and writes it to the global or project
 /// file; `workflow.<path>` keys go to the folder's `workflow.toml`, or its `workflow.json` when only that exists. `value` is read as a TOML (or JSON) value
 /// when it parses as one the key accepts, else as a string; a role key takes a bare
@@ -72,6 +77,9 @@ pub fn set(
     value: &str,
     target: Target,
 ) -> Result<PathBuf> {
+    if is_agent_table_key(key) {
+        return Err(unknown_key(key));
+    }
     let dir = match target {
         Target::Global => home.root().to_path_buf(),
         Target::Project => project.root.join(".teff"),

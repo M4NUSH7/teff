@@ -1,4 +1,4 @@
-//! `deviation` has no workflow-wide keys: each agent's `deviation` table is listed with the `agents` keys (ADR 0031).
+//! `deviation` has no workflow-wide keys: per-agent `deviation` tables live in agent files and preset agent entries, not in the registry.
 
 use super::super::Key;
 

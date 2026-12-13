@@ -10,8 +10,6 @@ use serde_json::Value;
 use tempfile::TempDir;
 use teff_core::agents::{migrate, trust, trust_cmd};
 use teff_core::commands::{Command, CommandSpec, Registry, complain};
-use teff_core::config::schema::Enforce;
-use teff_core::contract::main_policy;
 use teff_core::config::{self, Library, ProjectRef, Settings, TeffHome, TrustState};
 use teff_core::engine::{CommandCx, DirectPipeline, EngineError, Pipeline, Shared, Turn};
 use teff_core::protocol::{AgentId, Event, FrontEnd, Op, Role};
@@ -170,14 +168,14 @@ async fn boundary_reload_reports_ignored_keys() {
     let mut s = Session::open();
     s.turn().await;
     put(&s.project.join(".teff").join("workflow.toml"), "preset = \"mine\"\n");
-    put(&s.project.join(".teff").join("workflows").join("mine.toml"), "[agents.orchestrator.deviation]\nrequire_reason = \"off\"\n");
+    put(&s.project.join(".teff").join("workflows").join("mine.toml"), "[review]\ndiff_check = \"off\"\n");
     let events = s.turn().await;
 
     assert_eq!(status_verbs(&events), ["reloaded"], "{events:?}");
     let status = events.iter().position(|e| matches!(e, Event::Status { verb, .. } if verb == "reloaded")).unwrap();
     let warning = events
         .iter()
-        .position(|e| matches!(e, Event::Error { message } if message.ends_with(WEAKEN_TAIL) && message.contains("deviation.require_reason")))
+        .position(|e| matches!(e, Event::Error { message } if message.ends_with(WEAKEN_TAIL) && message.contains("review.diff_check")))
         .unwrap_or_else(|| panic!("the ignored key is not reported: {events:?}"));
     let started = events.iter().position(|e| matches!(e, Event::TurnStarted { .. })).unwrap();
     assert!(status < warning && warning < started, "{events:?}");
@@ -220,12 +218,12 @@ async fn slash_reload_refreshes_the_fingerprint() {
 fn incomparable_weakening_is_dropped() {
     let rig = Rig::new();
     rig.project(".teff/workflow.toml", "preset = \"mine\"\n");
-    rig.project(".teff/workflows/mine.toml", "[agents.orchestrator.deviation]\nrequire_reason = [\"off\"]\n");
+    rig.project(".teff/workflows/mine.toml", "[review]\ndiff_check = [\"off\"]\n");
     let settings = rig.load();
-    assert_eq!(main_policy(&settings).require_reason, Enforce::Warn);
+    assert_eq!(settings.workflow.review.diff_check, "warn");
     let dropped: Vec<&String> = settings.warnings.iter().filter(|w| w.ends_with(WEAKEN_TAIL)).collect();
     assert_eq!(dropped.len(), 1, "{:?}", settings.warnings);
-    assert!(dropped[0].contains("deviation.require_reason"), "{}", dropped[0]);
+    assert!(dropped[0].contains("review.diff_check"), "{}", dropped[0]);
 }
 
 /// Answers yes after rewriting `file`, as an edit made while the question is open.
