@@ -179,7 +179,7 @@ async fn a_malformed_entry_for_the_session_agent_fails_closed_and_names_the_key(
     let env = Env::new();
     configure(&env.home(), false, "", None);
     // `read` alone is a valid restriction; the bad `effort` makes the whole entry malformed.
-    std::fs::write(env.home().join("workflow.toml"), "[agents.orchestrator]\nread = [\"src/**\"]\neffort = \"max\"\n").unwrap();
+    kit::write_agent(&env.home(), "orchestrator.orchestrator.toml", "read = [\"src/**\"]\neffort = \"max\"\n");
     let (events, provider, _) = planned(&env, vec![done("this must never be asked for")], standard(0, 0.9)).await;
     let said = errors(&events);
     assert!(said.iter().any(|m| m.contains("agents.orchestrator") && m.contains("effort")), "the user is told which entry and key: {said:?} {events:?}");
@@ -825,7 +825,7 @@ async fn judge_difficulty_can_raise_a_task_and_unsure_uses_the_static_signal() {
         let script = vec![plan_call("p", "change a", vec![task("T1", &["a.txt"])]), done("planned"), done("task done")];
         let (events, _, _) = planned(&env, script, ask).await;
         assert_eq!(labelled(&events), [("T1".into(), want_role.into())], "{judge:?}");
-        let stored = rows(&env, "SELECT difficulty, static_difficulty, laya_difficulty FROM routing_outcomes");
+        let stored = rows(&env, "SELECT difficulty, static_difficulty, judge_difficulty FROM routing_outcomes");
         let difficulty: f32 = stored[0][0].parse().unwrap();
         assert!((difficulty - want_judge.unwrap_or(0.035)).abs() < 1e-3, "{stored:?}");
         assert_eq!(stored[0][2] == "NULL", want_judge.is_none(), "{stored:?}");
@@ -918,7 +918,7 @@ async fn the_default_runner_briefs_the_task_confines_its_writes_and_reviews() {
 async fn a_default_runner_task_agent_is_not_bound_to_the_first_task_contract_of_the_main_agent() {
     let env = Env::new();
     configure(&env.home(), true, "", None);
-    std::fs::write(env.home().join("workflow.toml"), "version = 2\n[agents.orchestrator.deviation]\nmain_contract = true\n").unwrap();
+    kit::write_agent(&env.home(), "orchestrator.orchestrator.toml", "[deviation]\nmain_contract = true\n");
     let script = vec![
         plan_call("p", "two changes", vec![task("T1", &["a.txt"]), task("T2", &["b.txt"])]),
         done("planned"),
@@ -939,7 +939,7 @@ async fn a_default_runner_task_agent_is_not_bound_to_the_first_task_contract_of_
 async fn a_default_runner_task_agent_gets_the_role_entry_access() {
     let env = Env::new();
     configure(&env.home(), false, "", None);
-    std::fs::write(env.home().join("workflow.toml"), "version = 2\n[agents.worker]\nwrite = [\"docs/**\"]\n").unwrap();
+    kit::write_agent(&env.home(), "worker.worker.toml", "write = [\"docs/**\"]\n");
     let script = vec![
         plan_call("p", "change a", vec![task("T1", &["a.txt"])]),
         done("planned"),
@@ -1481,7 +1481,7 @@ async fn the_understanding_goes_to_a_put_slot_and_else_to_the_memory_decision_lo
         let (session, _) = started(&mut front).await;
         run_turn(&mut front, "add the feature").await;
         finish(front, handle).await;
-        let stored = rows(&env, "SELECT understanding FROM decisions");
+        let stored = rows(&env, "SELECT understanding FROM prompts");
         if with_slot {
             assert_eq!(*slot.0.lock().unwrap(), [(session.0.clone(), "change a".to_string())]);
             assert_eq!(stored, [strings(&["NULL"])]);

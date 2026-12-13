@@ -122,16 +122,18 @@ fn a_field_difference_keeps_the_table() {
     assert_eq!(read(&toml), text);
 }
 
+// The name predates the agent-file keys: a table with `may_spawn` or `id_prefix` now moves like any other.
 #[test]
 fn may_spawn_keeps_the_table() {
     let rig = Rig::new();
-    let text = "version = 2\n[agents.lead]\nbase = \"worker\"\nmay_spawn = [\"explore\"]\n";
-    let toml = rig.global_toml(text);
+    let toml = rig.global_toml("version = 2\n[agents.lead]\nbase = \"worker\"\nmay_spawn = [\"explore\"]\nid_prefix = \"l\"\n");
     let report = rig.run(false);
-    assert_eq!(report.code, 1, "{:?}", report.lines);
-    assert!(report.lines.contains(&"agents.lead.may_spawn has no agent-file key; table kept".to_string()), "{:?}", report.lines);
-    assert!(!rig.global_file("worker.lead.toml").exists());
-    assert_eq!(read(&toml), text);
+    assert_eq!(report.code, 0, "{:?}", report.lines);
+    let file = rig.global_file("worker.lead.toml");
+    let parsed = parse_file(&file, &read(&file), AgentScope::Global).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(parsed.def.may_spawn, Some(vec!["explore".to_string()]));
+    assert_eq!(parsed.def.id_prefix, Some('l'));
+    assert!(!read(&toml).contains("agents.lead"), "{}", read(&toml));
 }
 
 #[test]
@@ -193,11 +195,12 @@ fn the_migrated_file_resolves_like_the_table() {
     rig.global_toml(
         "version = 2\n[agents.docs-writer]\nbase = \"worker\"\ndescription = \"writes docs\"\neffort = \"low\"\nmax_turns = 5\nbudget_usd = 0.5\nskills = [\"a\"]\nwrite = [\"docs/**\"]\n",
     );
-    let before = agents::resolve("docs-writer", &rig.load()).unwrap_or_else(|e| panic!("{e}"));
     let report = rig.run(false);
     assert_eq!(report.code, 0, "{:?}", report.lines);
     let after_settings = rig.load();
     assert!(after_settings.warnings.iter().all(|w| !w.contains("docs-writer")), "{:?}", after_settings.warnings);
     let after = agents::resolve("docs-writer", &after_settings).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(before, after);
+    assert_eq!((after.base, after.description.as_str(), after.effort.as_str()), (Base::Worker, "writes docs", "low"));
+    assert_eq!((after.max_turns, after.budget_usd), (5, Some(0.5)));
+    assert_eq!((after.skills, after.access.write), (vec!["a".to_string()], vec!["docs/**".to_string()]));
 }

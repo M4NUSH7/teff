@@ -31,7 +31,7 @@ pub enum StatsError {
     Invalid(String),
 }
 
-/// The role as `usage_log.agent_type` and the report name it.
+/// The role as `usage_log.role` and the report name it.
 pub fn role_name(role: Role) -> &'static str {
     match role {
         Role::Orchestrator => "orchestrator",
@@ -355,7 +355,8 @@ const AGENT_ORDER: [&str; 5] = ["orchestrator", "implementor", "worker", "review
 // ---------------------------------------------------------------------------------------------
 // Reading
 
-const CALL_COLUMNS: &str = "u.created_at, u.session_id, u.agent_type, u.provider, u.model_requested,
+// [SOT:store:role-column] Stats reads a call's role from `usage_log.role`.
+const CALL_COLUMNS: &str = "u.created_at, u.session_id, u.role, u.provider, u.model_requested,
     u.input, u.output, u.cache_read, u.cache_write, u.reasoning, u.cost_usd, u.cost_uncached_usd,
     u.ttft_ms, u.latency_ms, u.outcome, u.error_kind, u.retries, u.fallback, u.cache_miss,
     u.cache_write_known";

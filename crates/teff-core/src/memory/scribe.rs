@@ -117,7 +117,7 @@ pub fn load_span(db: &Db, session: &SessionId, mark: &RunMark) -> Result<ScribeS
     db.flush()?;
     let decisions = db.read(|c| {
         let mut stmt = c.prepare(
-            "SELECT id, turn, input, created_at FROM decisions WHERE session_id = ?1 ORDER BY created_at, id",
+            "SELECT id, turn, input, created_at FROM prompts WHERE session_id = ?1 ORDER BY created_at, id",
         )?;
         let rows = stmt
             .query_map([session.0.as_str()], |r| {

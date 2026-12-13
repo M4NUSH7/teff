@@ -26,7 +26,7 @@ fn fixture() -> Fixture {
     db.write(|tx| {
         tx.execute("INSERT INTO sessions (id,role,mode,output_style,created_at,updated_at) VALUES ('root-session','worker','manual','efficient',1000,1000)", [])?;
         tx.execute("INSERT INTO messages (id,session_id,turn,seq,role,content,created_at) VALUES ('m','root-session',1,0,'user','Inspect sources',1000)", [])?;
-        tx.execute("INSERT INTO usage_log (id,session_id,turn,provider,model_requested,input,output,cost_usd,agent_type,created_at) VALUES ('u','root-session',1,'p','m',100,20,0.25,'worker',1100)", [])?;
+        tx.execute("INSERT INTO usage_log (id,session_id,turn,provider,model_requested,input,output,cost_usd,role,created_at) VALUES ('u','root-session',1,'p','m',100,20,0.25,'worker',1100)", [])?;
         Ok(())
     }).unwrap();
     drop(db);

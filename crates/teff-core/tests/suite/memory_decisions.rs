@@ -21,7 +21,7 @@ fn prompt(session: &str, turn: u32, text: &str) -> HookEvent {
 fn inputs(db: &teff_store::Db) -> Vec<(u32, String, Option<String>)> {
     db.flush().unwrap();
     db.read(|c| {
-        let mut q = c.prepare("SELECT turn, input, understanding FROM decisions ORDER BY turn, created_at")?;
+        let mut q = c.prepare("SELECT turn, input, understanding FROM prompts ORDER BY turn, created_at")?;
         let rows = q
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
