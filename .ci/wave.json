@@ -7,7 +7,7 @@
   ],
   "tests": [
     "cargo build -p teff-core --examples",
-    "cargo accept -p teff-core --test 49_19_judge_consent_removed --test 49_01f_old_config_names_refused --test 44_12b_judge_section --test 44_07a_status_rows --test 44_04a_source_router --test 44_04b_source_wiring --test 44_23_w5_review_fixes --test 44_18_review_fixes --test 46_11_w3_review_fixes --test 49_03a_commands_table_md --test 49_11_agents_registry_keys",
+    "cargo accept -p teff-core --test 49_19_judge_consent_removed --test 49_01f_old_config_names_refused --test 44_12b_judge_section --test 44_07a_status_rows --test 44_04a_source_router --test 44_04b_source_wiring --test 44_23_w5_review_fixes --test 44_18_review_fixes --test 46_11_w3_review_fixes --test 49_03a_commands_table_md --test 49_11_agents_registry_keys --test 44_21_w4_review_fixes",
     "cargo accept -p teff-core --test suite -- judge_source:: judge_privacy:: models_screen:: judge_view:: judge_config:: judge_remote:: gate_bridge:: scenario_examples:: docs_schema_tables::",
     "cargo accept -p teff-gate --test judge_chain --test judge_modes",
     "cargo accept -p teff --test setup_no_model --test 49_01h_cli_renames_and_upgrade --test 49_04_user_docs"
