@@ -14,7 +14,6 @@ pub enum LaneState {
     Open { reason: String, retry_in_s: u64 },
     Probe,
     NotConfigured,
-    NoConsent,
 }
 
 // [SOT:judge:source-rows] One row per source: what it is, whether it may answer, and how it has done.
@@ -22,7 +21,6 @@ pub enum LaneState {
 pub struct SourceRow {
     pub source: Source,
     pub configured: bool,
-    pub consent: bool,
     pub state: LaneState,
     pub serving: bool,
     pub calibrated: Vec<Use>,
@@ -33,7 +31,6 @@ pub struct SourceRow {
 pub fn source_rows(
     report: &[LaneReport],
     serving: Option<Source>,
-    consent: &dyn Fn(Source) -> bool,
     shares: &dyn Fn(Source) -> (u64, u64),
 ) -> Vec<SourceRow> {
     [Source::Google, Source::Jev]
@@ -44,7 +41,6 @@ pub fn source_rows(
                 return SourceRow {
                     source,
                     configured: false,
-                    consent: consent(source),
                     state: LaneState::NotConfigured,
                     serving: serving == Some(source),
                     calibrated: Vec::new(),
@@ -52,23 +48,17 @@ pub fn source_rows(
                     requests,
                 };
             };
-            let allowed = consent(source);
-            let state = if allowed {
-                match &lane.state {
-                    LaneReportState::Closed => LaneState::Ok,
-                    LaneReportState::Open { reason } => LaneState::Open {
-                        reason: reason.clone(),
-                        retry_in_s: 0,
-                    },
-                    LaneReportState::Probe => LaneState::Probe,
-                }
-            } else {
-                LaneState::NoConsent
+            let state = match &lane.state {
+                LaneReportState::Closed => LaneState::Ok,
+                LaneReportState::Open { reason } => LaneState::Open {
+                    reason: reason.clone(),
+                    retry_in_s: 0,
+                },
+                LaneReportState::Probe => LaneState::Probe,
             };
             SourceRow {
                 source,
                 configured: true,
-                consent: allowed,
                 state,
                 serving: serving == Some(source),
                 calibrated: lane.calibrated.clone(),
@@ -97,7 +87,6 @@ fn state_text(state: &LaneState) -> String {
         } => format!("unavailable ({reason}), probe in {} s", (*retry_in_s).max(1)),
         LaneState::Probe => "probing".into(),
         LaneState::NotConfigured => "no key".into(),
-        LaneState::NoConsent => "no consent".into(),
     }
 }
 
@@ -139,14 +128,13 @@ pub fn row_text(row: &SourceRow) -> String {
         )
     };
     format!(
-        "{}: {}, consent {}, calibrated for {}, {share}, {}",
+        "{}: {}, calibrated for {}, {share}, {}",
         row.source.as_str(),
         if row.configured {
             "configured"
         } else {
             "not configured"
         },
-        if row.consent { "yes" } else { "no" },
         uses,
         state_text(&row.state)
     )
@@ -172,11 +160,11 @@ pub struct StoredTier {
     pub unknown: i64,
 }
 
-pub fn overview_line(status: &JudgeStatus, consent: bool) -> String {
+pub fn overview_line(status: &JudgeStatus) -> String {
     if status.mode == JudgeMode::Off {
         return "judge   no judge: rules and fallbacks   nothing leaves this machine".into();
     }
-    if consent && let Some(remote) = destination(status) {
+    if let Some(remote) = destination(status) {
         return format!(
             "judge   {}: remote {remote}   cards leave this machine",
             status.mode.as_str()
@@ -237,9 +225,8 @@ pub fn section(
     live: &[(Use, TierCount)],
     stored: &[StoredTier],
     redactions: u64,
-    consent: bool,
 ) -> Vec<String> {
-    section_with_patterns(status, live, stored, redactions, consent, 0)
+    section_with_patterns(status, live, stored, redactions, 0)
 }
 
 pub fn section_with_patterns(
@@ -247,12 +234,11 @@ pub fn section_with_patterns(
     live: &[(Use, TierCount)],
     stored: &[StoredTier],
     redactions: u64,
-    consent: bool,
     patterns: usize,
 ) -> Vec<String> {
     let tiers = if status.mode == JudgeMode::Off {
         "no judge: rules and fallbacks; nothing leaves this machine".into()
-    } else if consent && let Some(remote) = destination(status) {
+    } else if let Some(remote) = destination(status) {
         format!("remote {remote} (cards leave this machine)  then use fallback")
     } else if status.tiers.contains(&Tier::Scripted) {
         "scripted (no model)  then use fallback; nothing leaves this machine".into()
@@ -261,9 +247,8 @@ pub fn section_with_patterns(
     };
     let mut lines = vec![
         format!(
-            "judge  mode {}   consent {}   redact: {patterns} user patterns, {redactions} redactions this session",
-            status.mode.as_str(),
-            if consent { "yes" } else { "no" }
+            "judge  mode {}   redact: {patterns} user patterns, {redactions} redactions this session",
+            status.mode.as_str()
         ),
         format!("tiers  {tiers}"),
         "this session".into(),
@@ -306,22 +291,14 @@ pub fn stored_tiers(db: &Db, since_ms: i64) -> Result<Vec<StoredTier>, String> {
     }).map_err(|e| e.to_string())
 }
 
-pub(super) fn snapshot(cx: &crate::engine::CommandCx<'_>) -> (JudgeStatus, bool, u64, usize) {
-    use crate::judge_privacy::{ConsentGate, RegexRedactor};
-    let consent =
-        cx.get::<ConsentGate>()
-            .map_or(cx.settings().config.judge.any_consent(), |gate| {
-                gate.refresh();
-                gate.consent()
-            });
+pub(super) fn snapshot(cx: &crate::engine::CommandCx<'_>) -> (JudgeStatus, u64, usize) {
+    use crate::judge_privacy::{JudgeRefresh, RegexRedactor};
+    if let Some(refresh) = cx.get::<JudgeRefresh>() {
+        refresh.refresh();
+    }
     let status = cx.get::<teff_gate::ask::Asker>().map_or_else(
         || JudgeStatus {
-            mode: cx
-                .settings()
-                .config
-                .judge
-                .mode
-                .with_remote_consent(consent),
+            mode: cx.settings().config.judge.mode,
             tiers: vec![],
             remote: None,
             leaves_machine: false,
@@ -331,7 +308,7 @@ pub(super) fn snapshot(cx: &crate::engine::CommandCx<'_>) -> (JudgeStatus, bool,
     let (redactions, patterns) = cx
         .get::<RegexRedactor>()
         .map_or((0, 0), |r| (r.redactions(), r.pattern_count()));
-    (status, consent, redactions, patterns)
+    (status, redactions, patterns)
 }
 
 pub(super) fn lanes(cx: &crate::engine::CommandCx<'_>) -> (Vec<LaneReport>, Option<Source>) {

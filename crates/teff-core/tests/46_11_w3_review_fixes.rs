@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use commands_common::{command, finish, menu_event, start};
 use config_common::Env;
 use teff_core::config::schema::Registry;
-use teff_core::config::{ConfigError, TrustState, migrate};
+use teff_core::config::{ConfigError, migrate};
 use teff_core::protocol::Event;
 use teff_core::session::Approvals;
 use teff_core::testing::{ScriptedProvider, engine_with};
@@ -111,29 +111,4 @@ async fn cache_clear_key_is_labelled_clear() {
     let label = keys.iter().find(|k| k.key == "d").map(|k| k.label.as_str());
     assert_eq!(label, Some("clear"));
     finish(front, handle).await;
-}
-
-#[test]
-fn project_file_cannot_grant_consent() {
-    let env = Env::new();
-    env.write_project(".teff/config.toml", "[judge.consent]\ngoogle = true\njev = true\n");
-
-    let (settings, _) = env.load();
-    assert!(!settings.config.judge.consent.google && !settings.config.judge.consent.jev);
-    assert!(matches!(settings.trust, TrustState::NeedsApproval { .. }), "{:?}", settings.trust);
-
-    env.approve();
-    let (settings, _) = env.load();
-    assert!(settings.config.judge.consent.google && settings.config.judge.consent.jev, "an approval is the user's own decision");
-}
-
-#[test]
-fn project_file_may_still_lower_consent_without_approval() {
-    let env = Env::new();
-    env.write_home("config.toml", "[judge.consent]\ngoogle = true\njev = true\n");
-    env.write_project(".teff/config.toml", "[judge.consent]\ngoogle = false\n");
-
-    let (settings, _) = env.load();
-    assert!(!settings.config.judge.consent.google && settings.config.judge.consent.jev);
-    assert_eq!(settings.trust, TrustState::NotNeeded);
 }

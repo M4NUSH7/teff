@@ -547,10 +547,9 @@ pub fn activate(
     chosen: Option<&Chosen>,
     deps: &Deps,
     sink: &Arc<DecisionSink>,
-    consent: ConsentFn,
     state: Option<&SourceState>,
 ) -> bool {
-    let router = build_router(settings, deps, chosen, Handle::current(), ask, sink, consent).map(Arc::new);
+    let router = build_router(settings, deps, chosen, Handle::current(), ask, sink).map(Arc::new);
     let built = router.is_some();
     match &router {
         Some(router) => ask.set_remote(router.clone()),
@@ -561,8 +560,6 @@ pub fn activate(
     }
     built
 }
-
-pub type ConsentFn = Arc<dyn Fn(Source) -> bool + Send + Sync>;
 
 fn pref_of(text: &str) -> SourcePref {
     match text.trim().to_ascii_lowercase().as_str() {
@@ -617,7 +614,7 @@ fn jev_lane(
     })
 }
 
-// [SOT:judge:build-router] One router over a Google lane and a Jev lane, built from the keys and the consent closure.
+// [SOT:judge:build-router] One router over a Google lane and a Jev lane, built from the keys.
 pub fn build_router(
     settings: &Settings,
     deps: &Deps,
@@ -625,7 +622,6 @@ pub fn build_router(
     handle: Handle,
     ask: &Arc<Asker>,
     sink: &Arc<DecisionSink>,
-    consent: ConsentFn,
 ) -> Option<SourceRouter> {
     let judge = &settings.config.judge;
     let registry = Registry::from_catalogue(
@@ -662,7 +658,6 @@ pub fn build_router(
     Some(SourceRouter::new(
         cfg,
         lanes,
-        consent,
         cache,
         sink.request_log(),
         Arc::new(move |text: &str| notices.notice(text)),
@@ -688,15 +683,14 @@ pub fn use_resolution(
         return;
     }
     let chosen = resolution.chosen.as_ref();
-    let consent = start.0.consent.clone();
-    if activate(&ask, settings, chosen, deps, &start.0.sink, consent, state.as_deref())
+    if activate(&ask, settings, chosen, deps, &start.0.sink, state.as_deref())
         && let (Some(chosen), Some(state)) = (chosen, &state)
     {
         state.set_in_use(Some(chosen.clone()));
     }
 }
 
-/// `judge.mode`, `judge.consent` and the judge role of the files on disk now.
+/// `judge.mode` and the judge role of the files on disk now.
 pub fn load_settings(home: &TeffHome, project: &ProjectRef, launch: &Path) -> Option<Settings> {
     let library = config::Library::open(home).ok()?;
     config::load_with_sources(home, project, &library, launch)
@@ -704,12 +698,18 @@ pub fn load_settings(home: &TeffHome, project: &ProjectRef, launch: &Path) -> Op
         .map(|(settings, _)| settings)
 }
 
-/// A background resolution may run: no explicit judge list, the judge not off, and consent given.
+/// The settings allow a background resolution: no explicit judge list and the judge not off.
 pub fn eligible(settings: &Settings) -> bool {
-    let judge = &settings.config.judge;
-    settings.workflow.judge_models().is_empty()
-        && judge.mode != JudgeMode::Off
-        && judge.any_consent()
+    settings.workflow.judge_models().is_empty() && settings.config.judge.mode != JudgeMode::Off
+}
+
+/// A source is configured: Google has a key, or a Jev source in `scoped` can be called.
+fn configured(i: &Inputs<'_>, scoped: &[Scoped]) -> bool {
+    scoped.iter().any(Scoped::usable)
+        || Registry::from_catalogue(i.catalogue, &crate::providers::provider_settings(&i.settings.config))
+            .ok()
+            .and_then(|r| r.provider("google").cloned())
+            .is_some_and(|e| (i.key)(&e).is_some())
 }
 
 /// What the session knows about the decision source; the command reads it.
@@ -778,7 +778,7 @@ impl SourceState {
 
 pub type DepsFn = Arc<dyn Fn() -> Deps + Send + Sync>;
 
-/// Starts the resolution once and re-reads consent at each prompt; shared by `install` and its hook.
+/// Starts the resolution once and re-reads the settings at each prompt; shared by `install` and its hook.
 struct Starter {
     home: TeffHome,
     project: ProjectRef,
@@ -788,21 +788,25 @@ struct Starter {
     state: Arc<SourceState>,
     handle: Handle,
     deps: DepsFn,
-    consent: ConsentFn,
 }
 
 impl Starter {
     /// With a good cached answer the judge is set here, with no wait; else one detached task resolves.
     fn start(self: &Arc<Self>, settings: Settings) {
-        if !eligible(&settings) || !self.state.claim() {
+        if !eligible(&settings) || self.state.started() {
             return;
         }
         let deps = (self.deps)();
         let pin = pin_from(&settings, &deps.data);
-        let hit = {
+        let (found, hit) = {
             let inputs = deps.inputs(&settings, pin.clone(), false);
-            cached(&inputs, &scope(&inputs))
+            let scoped = scope(&inputs);
+            (configured(&inputs, &scoped), cached(&inputs, &scoped))
         };
+        // no key, no claim: a key added later starts the resolution at the next prompt
+        if !found || !self.state.claim() {
+            return;
+        }
         if let Some(hit) = hit {
             self.finish(&settings, &deps, hit);
             return;
@@ -817,8 +821,7 @@ impl Starter {
     fn finish(&self, settings: &Settings, deps: &Deps, resolution: Resolution) {
         self.state.record(&resolution);
         let chosen = resolution.chosen.as_ref();
-        let consent = self.consent.clone();
-        if !activate(&self.ask, settings, chosen, deps, &self.sink, consent, Some(&self.state)) {
+        if !activate(&self.ask, settings, chosen, deps, &self.sink, Some(&self.state)) {
             self.sink.warning(NO_SOURCE_WARNING);
         } else if let Some(chosen) = chosen {
             self.state.set_in_use(Some(chosen.clone()));
@@ -826,7 +829,7 @@ impl Starter {
     }
 }
 
-/// Re-reads consent at each prompt, the way `ConsentGate::refresh` does, until the resolution has started.
+/// Re-reads the settings at each prompt, the way `JudgeRefresh` does, until the resolution has started.
 pub struct PromptStart(Arc<Starter>);
 
 impl PromptStart {
@@ -858,10 +861,9 @@ pub fn install(
     p: &Prepared,
     ask: &Arc<Asker>,
     sink: &Arc<DecisionSink>,
-    consent: ConsentFn,
 ) {
     let home = p.home.clone();
-    install_with(b, p, ask, sink, Arc::new(move || Deps::real(&home)), consent);
+    install_with(b, p, ask, sink, Arc::new(move || Deps::real(&home)));
 }
 
 /// [`install`] with the catalogue, keys and clock supplied by the caller (tests). It makes no network call and returns at once.
@@ -871,7 +873,6 @@ pub fn install_with(
     ask: &Arc<Asker>,
     sink: &Arc<DecisionSink>,
     deps: DepsFn,
-    consent: ConsentFn,
 ) {
     let state = Arc::new(SourceState::default());
     b.put(state.clone());
@@ -887,7 +888,6 @@ pub fn install_with(
         state,
         handle,
         deps,
-        consent,
     });
     starter.start(p.settings.clone());
     let prompt = Arc::new(PromptStart(starter));

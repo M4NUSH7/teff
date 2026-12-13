@@ -16,7 +16,7 @@ Choose the main and role models
 | `worker` | The model for small delegated tasks | the primary |
 | `reviewer` | The model that reviews and judges the work | the primary |
 | `utility` | The model for titles, summaries and memory | the primary |
-| `decision` | How decisions are judged: source, mode and consent | the primary |
+| `decision` | How decisions are judged: source and mode | the primary |
 
 ## /settings
 

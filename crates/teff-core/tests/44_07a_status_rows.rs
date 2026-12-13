@@ -33,7 +33,6 @@ fn row(source: Source, state: LaneState, serving: bool) -> SourceRow {
     SourceRow {
         source,
         configured: state != LaneState::NotConfigured,
-        consent: !matches!(state, LaneState::NotConfigured | LaneState::NoConsent),
         state,
         serving,
         calibrated: Vec::new(),
@@ -51,7 +50,6 @@ fn lane(source: Source, state: LaneReportState, calibrated: Vec<Use>) -> LaneRep
         source,
         provider: source.as_str().into(),
         model: "model".into(),
-        consent: true,
         state,
         calibrated,
     }
@@ -66,12 +64,12 @@ fn rows_are_always_google_then_jev() {
     let jev = || lane(Source::Jev, LaneReportState::Closed, vec![Use::ShellRisk, Use::Scope]);
     let google = || lane(Source::Google, LaneReportState::Closed, Vec::new());
     for report in [vec![], vec![jev()], vec![google()], vec![jev(), google()], vec![google(), jev()]] {
-        let rows = source_rows(&report, None, &|_| true, &none_yet);
+        let rows = source_rows(&report, None, &none_yet);
         let order: Vec<Source> = rows.iter().map(|r| r.source).collect();
         assert_eq!(order, [Source::Google, Source::Jev], "{} lanes in the report", report.len());
     }
     let shares = |source: Source| if source == Source::Jev { (3, 40) } else { (0, 0) };
-    let rows = source_rows(&[google(), jev()], Some(Source::Jev), &|_| true, &shares);
+    let rows = source_rows(&[google(), jev()], Some(Source::Jev), &shares);
     assert_eq!((rows[0].serving, rows[1].serving), (false, true));
     assert_eq!((rows[1].rate_limited, rows[1].requests), (3, 40));
     assert_eq!((rows[0].rate_limited, rows[0].requests), (0, 0));
@@ -80,20 +78,19 @@ fn rows_are_always_google_then_jev() {
 }
 
 #[test]
-fn not_configured_and_no_consent_states() {
+fn not_configured_ok_probe_and_open_states() {
     let jev = lane(Source::Jev, LaneReportState::Closed, Vec::new());
-    let only_google = |source: Source| source == Source::Google;
-    let rows = source_rows(std::slice::from_ref(&jev), None, &only_google, &none_yet);
+    let rows = source_rows(std::slice::from_ref(&jev), None, &none_yet);
     assert_eq!(rows[0].state, LaneState::NotConfigured);
     assert!(!rows[0].configured);
-    assert_eq!(rows[1].state, LaneState::NoConsent);
-    assert!(rows[1].configured && !rows[1].consent);
+    assert_eq!(rows[1].state, LaneState::Ok);
+    assert!(rows[1].configured);
 
     let probing = lane(Source::Jev, LaneReportState::Probe, Vec::new());
-    let rows = source_rows(&[probing], None, &|_| true, &none_yet);
+    let rows = source_rows(&[probing], None, &none_yet);
     assert_eq!(rows[1].state, LaneState::Probe);
     let down = lane(Source::Jev, LaneReportState::Open { reason: "503".into() }, Vec::new());
-    let rows = source_rows(&[down], None, &|_| true, &none_yet);
+    let rows = source_rows(&[down], None, &none_yet);
     assert!(matches!(&rows[1].state, LaneState::Open { reason, .. } if reason == "503"), "{:?}", rows[1].state);
 }
 
@@ -122,10 +119,10 @@ fn decisions_line_exact_texts() {
     let line = decisions_line(&[row(Source::Google, LaneState::Probe, false), row(Source::Jev, LaneState::Ok, true)]);
     assert_eq!(line.as_deref(), Some("decisions   active: jev   google: probing   jev: ok"));
 
-    let line = decisions_line(&[row(Source::Google, open("rate limited", 12), false), row(Source::Jev, LaneState::NoConsent, false)]);
+    let line = decisions_line(&[row(Source::Google, open("rate limited", 12), false), row(Source::Jev, LaneState::Probe, false)]);
     assert_eq!(
         line.as_deref(),
-        Some("decisions   active: none   google: unavailable (rate limited), probe in 12 s   jev: no consent")
+        Some("decisions   active: none   google: unavailable (rate limited), probe in 12 s   jev: probing")
     );
 
     assert_eq!(decisions_line(&[none, row(Source::Jev, LaneState::NotConfigured, false)]), None);
@@ -141,13 +138,13 @@ fn row_text_exact_texts() {
     };
     assert_eq!(
         row_text(&jev),
-        "jev: configured, consent yes, calibrated for ShellRisk, OverrideIntent, Scope, Contradiction, Requirement, rate-limited 8% of 40 requests in the last day, ok"
+        "jev: configured, calibrated for ShellRisk, OverrideIntent, Scope, Contradiction, Requirement, rate-limited 8% of 40 requests in the last day, ok"
     );
     assert_eq!(
         row_text(&row(Source::Google, LaneState::Ok, false)),
-        "google: configured, consent yes, calibrated for none, no requests in the last day, ok"
+        "google: configured, calibrated for none, no requests in the last day, ok"
     );
-    assert!(row_text(&row(Source::Google, LaneState::NotConfigured, false)).starts_with("google: not configured, consent no"));
+    assert!(row_text(&row(Source::Google, LaneState::NotConfigured, false)).starts_with("google: not configured, calibrated for none"));
 }
 
 #[test]
@@ -159,7 +156,6 @@ fn row_text_has_no_key_tier_or_laya() {
         open("rate limited", 30),
         LaneState::Probe,
         LaneState::NotConfigured,
-        LaneState::NoConsent,
     ];
     for source in [Source::Google, Source::Jev] {
         for state in &states {
@@ -248,7 +244,6 @@ async fn serving_router() -> Arc<SourceRouter> {
     let router = Arc::new(SourceRouter::new(
         cfg,
         vec![info],
-        Arc::new(|_| true),
         None,
         Arc::new(NoLog),
         Arc::new(|_| {}),
@@ -273,7 +268,6 @@ async fn gate_command_inserts_the_line() {
     let env = Env::new();
     let home = env.teff_home();
     std::fs::create_dir_all(env.home()).unwrap();
-    std::fs::write(home.config_toml(), "[judge]\nconsent.jev=true\n").unwrap();
     // An explicit judge list keeps the session from starting a probe of its own.
     std::fs::write(home.workflow_json(), r#"{"roles":{"judge":["openrouter/typesafe/jev-1.14"]}}"#).unwrap();
     let state = Arc::new(SourceState::default());

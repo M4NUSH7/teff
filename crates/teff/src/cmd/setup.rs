@@ -276,7 +276,6 @@ pub fn default_steps() -> Vec<Box<dyn SetupStep>> {
         Box::new(StepRtk),
         Box::new(crate::provider_cmd::StepProvider),
         Box::new(crate::cmd::judge_step::StepJudge),
-        Box::new(crate::cmd::judge_consent::StepJudgeConsent),
         Box::new(StepDefaultModel),
     ]
 }

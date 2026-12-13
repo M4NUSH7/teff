@@ -61,7 +61,7 @@ fn open_session(when: &str) -> Open {
     four_files(&root);
     let home = TeffHome::at(temp.path().join("home"));
     home.ensure().unwrap();
-    std::fs::write(home.config_toml(), "[judge]\nmode = 'auto'\nconsent.google = false\nconsent.jev = false\n").unwrap();
+    std::fs::write(home.config_toml(), "[judge]\nmode = 'off'\n").unwrap();
     let mut prepared = prepare_in(home, &root).unwrap();
     prepared.settings.config.index.when = when.to_string();
     let script = Arc::new(ScriptedProvider::new(vec![text_reply("PASS")]));

@@ -49,7 +49,6 @@ pub fn is_trusted_surface(key: &str) -> bool {
             Some(k) => WORKFLOW_SURFACE_V2.contains(&k),
             None => false,
         },
-        Some("judge") => parts.next() == Some("consent"),
         Some(first) => CONFIG_SURFACE.contains(&first),
         None => false,
     }
@@ -230,10 +229,7 @@ impl Surface {
                 .and_then(|t| toml::from_str::<toml::Table>(t).ok())
                 .and_then(|t| serde_json::to_value(t).ok());
             match parsed {
-                Some(v) => {
-                    s.keys(name, &v, &CONFIG_SURFACE);
-                    s.consent_grants(name, &v);
-                }
+                Some(v) => s.keys(name, &v, &CONFIG_SURFACE),
                 None => s.raw(name, bytes),
             }
         }
@@ -304,17 +300,6 @@ impl Surface {
             self.entries
                 .insert(format!("{name}#{key}"), canonical(item).into_bytes());
             self.describe(key, item);
-        }
-    }
-
-    /// The sources `[judge.consent]` agrees to; a `false` only lowers, so it needs no approval.
-    fn consent_grants(&mut self, name: &str, v: &Value) {
-        for (source, agreed) in v.get("judge").and_then(|j| j.get("consent")).and_then(Value::as_object).into_iter().flatten() {
-            if agreed.as_bool() != Some(true) {
-                continue;
-            }
-            self.entries.insert(format!("{name}#judge.consent.{source}"), b"true".to_vec());
-            self.summary.push(format!("judge consent {source}: cards may leave this machine"));
         }
     }
 

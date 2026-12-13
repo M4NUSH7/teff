@@ -81,7 +81,9 @@ fn agents_table_is_refused() {
     let env = Env::new();
     env.global_toml("version = 2\n[agents.scout]\nbase = \"explore\"\ndescription = \"a scout\"\n");
     let message = env.try_load().expect_err("the agents table was loaded").to_string();
-    assert!(message.contains("teff agents migrate"), "{message}");
+    assert!(message.contains("docs/agents.md"), "{message}");
+    assert!(message.contains("/help"), "{message}");
+    assert!(!message.contains("agents migrate"), "{message}");
 }
 
 #[test]
@@ -103,7 +105,7 @@ fn rewrite_drops_remote_ok_with_note() {
     assert!(!rw.config.contains("judge_remote_ok") && !rw.config.contains("consent"), "{}", rw.config);
     assert!(rw.moved.iter().all(|m| !m.to.starts_with("judge.consent")), "{:?}", rw.moved);
     let dropped = rw.dropped.iter().find(|d| d.key == "local.judge_remote_ok").unwrap_or_else(|| panic!("not reported: {:?}", rw.dropped));
-    assert!(dropped.note.contains("answer the question again"), "{dropped:?}");
+    assert!(dropped.note.contains("no consent step"), "{dropped:?}");
     let entry = TABLE.iter().find(|e| e.key == "local.judge_remote_ok").expect("the table entry");
     assert_eq!(dropped.note, entry.text);
 }
@@ -141,7 +143,9 @@ fn agent_files_still_resolve() {
     // A table beside the file is an error now, never a quiet override.
     env.global_toml("version = 2\n[agents.fresh]\ndescription = \"from the table\"\n");
     let message = env.try_load().expect_err("the table was loaded beside the file").to_string();
-    assert!(message.contains("teff agents migrate"), "{message}");
+    assert!(message.contains("docs/agents.md"), "{message}");
+    assert!(message.contains("/help"), "{message}");
+    assert!(!message.contains("agents migrate"), "{message}");
 }
 
 #[test]

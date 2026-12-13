@@ -43,7 +43,7 @@ Tasks, arms and repetitions come from the record. A changed task set, configured
 | `output-off` | Guardrails | Combine keep-narration, no-narration-budget and no-output-caps (the behaviour before output enforcement) |
 | `effort-low` | Prompt | Set orchestrator, implementor, worker, reviewer and utility effort to `low` |
 | `judge-off` | Guardrails | Disable every judge tier |
-| `judge-remote` | Guardrails | Require the remote judge model and consent |
+| `judge-remote` | Guardrails | Require the remote judge model |
 
 The `output` group is `baseline,keep-narration,no-narration-budget,no-output-caps,tight-caps,output-off,effort-low`. Baseline uses the shipped reasoning defaults; there is no high-effort counterpart. The `judge-off` arm does not disable the plan gate, hard checks or permissions.
 

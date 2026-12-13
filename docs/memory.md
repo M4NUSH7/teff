@@ -78,6 +78,6 @@ teff memory archive
 
 `export` writes JSON lines unless `--md` is given. `archive` moves raw memory files past `memory.archive.after_days` into a zip.
 
-Memory text can be sent to a decision source you have consented to. It is also part of what your chat model reads when teff adds it to a prompt. `teff uninstall` asks before deleting the teff home, which holds every project's memory.
+Memory text can be sent to a decision source you have configured. It is also part of what your chat model reads when teff adds it to a prompt. `teff uninstall` asks before deleting the teff home, which holds every project's memory.
 
 The settings are listed in [settings.md](settings.md).

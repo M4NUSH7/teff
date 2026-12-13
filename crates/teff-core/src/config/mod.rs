@@ -34,7 +34,7 @@ use serde_json::Value;
 pub use agents::AgentsCfg;
 pub use checks::{Checks, propose_checks};
 pub use config::{
-    ArchiveConfig, CacheSettings, CompileConfig, Config, Context, Difficulty, General, Harness, HarnessCell, Hook, HookEvent, JudgeConfig, JudgeConsent, McpServer, McpServers,
+    ArchiveConfig, CacheSettings, CompileConfig, Config, Context, Difficulty, General, Harness, HarnessCell, Hook, HookEvent, JudgeConfig, McpServer, McpServers,
     MemoryMode, ModelOverride, OutputStyle, PermissionMode, Permissions, PromptBlocks, Provider, RecallWeights, Routing, ScreenKind, SieveConfig, SourceBand, SourcesConfig, Subagents,
     ToolDecision, WireFormat,
 };

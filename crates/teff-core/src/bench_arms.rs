@@ -108,7 +108,7 @@ impl Arm {
             }
             Self::EffortLow => "Set all five role reasoning levels to low.",
             Self::JudgeOff => "Disable every judge tier.",
-            Self::JudgeRemote => "Require the remote judge model and consent.",
+            Self::JudgeRemote => "Require the remote judge model.",
             Self::SaversOff => {
                 "Overlay: all seven harness savers off (rtk, cut, read_trim, search_shape, stubs, compaction, memory_inject)."
             }

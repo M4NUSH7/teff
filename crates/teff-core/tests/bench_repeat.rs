@@ -40,21 +40,15 @@ fn fixture(temp: &Path) -> (PathBuf, PathBuf, TeffHome) {
     home.ensure().unwrap();
     fs::write(
         home.config_toml(),
-        "[judge]\nmode = 'auto'\nconsent.google = false\nconsent.jev = false\n",
+        "[judge]\nmode = 'off'\n",
     )
     .unwrap();
     (tasks, temp.join("results/report.md"), home)
 }
 
-// The prompt-time decision-source probe runs only when the disk settings give consent and name no judge
-// model. It would call real providers with keys from the environment and replace the fixture judge, so
-// fixture() withholds consent and a test that needs it also names a judge model on disk through here.
-fn grant_judge_consent(home: &TeffHome) {
-    fs::write(
-        home.config_toml(),
-        "[judge]\nmode = 'auto'\nconsent.google = true\nconsent.jev = true\n",
-    )
-    .unwrap();
+// A named judge model on disk stops the prompt-time source probe, which could call real providers with keys from the environment.
+fn enable_judge(home: &TeffHome) {
+    fs::write(home.config_toml(), "[judge]\nmode = 'auto'\n").unwrap();
     fs::write(
         home.workflow_json(),
         r#"{"roles":{"judge":["scripted/scripted-1"]}}"#,
@@ -492,7 +486,7 @@ async fn judge_arms_survive_prompt_reload_and_record_remote_and_fallback_tiers()
     let _serial = SERIAL.lock().await;
     let temp = tempfile::tempdir().unwrap();
     let (tasks, out, home) = fixture(temp.path());
-    grant_judge_consent(&home);
+    enable_judge(&home);
     let mut opts = options(&out);
     opts.runs = Some(1);
     opts.arms = vec![Arm::JudgeOff, Arm::JudgeRemote, Arm::Baseline];
@@ -533,17 +527,15 @@ async fn judge_arms_survive_prompt_reload_and_record_remote_and_fallback_tiers()
 }
 
 #[tokio::test]
-async fn remote_arm_requires_both_model_and_consent_and_checks_judge_price() {
+async fn remote_arm_requires_a_judge_model_and_checks_judge_price() {
     let _serial = SERIAL.lock().await;
     let temp = tempfile::tempdir().unwrap();
     let (tasks, out, home) = fixture(temp.path());
     let mut opts = options(&out);
     opts.arms = vec![Arm::JudgeRemote];
-    for (model, consent) in [(false, false), (false, true), (true, false), (true, true)] {
+    for model in [false, true] {
         let error = run(&tasks, &opts, |root| {
             let mut p = prepared(&home, root, true);
-            p.settings.config.judge.consent.google = consent;
-            p.settings.config.judge.consent.jev = consent;
             if model {
                 p.settings.workflow.roles.judge = vec!["fixture/judge".parse().unwrap()];
             }
@@ -558,7 +550,7 @@ async fn remote_arm_requires_both_model_and_consent_and_checks_judge_price() {
         .unwrap_err()
         .to_string();
         assert!(
-            error.contains(if model && consent {
+            error.contains(if model {
                 "unpriced bench models: fixture/judge"
             } else {
                 "judge-remote requires"

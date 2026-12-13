@@ -154,7 +154,9 @@ fn a_table_beside_a_file_is_refused() {
     rig.global("worker.docs-writer.toml", "description = \"from the file\"\n");
     let loaded = config::load_with_session(&rig.home, &rig.project, &rig.library, &rig.project.root, &[]);
     let message = loaded.expect_err("the table was loaded").to_string();
-    assert!(message.contains("teff agents migrate"), "{message}");
+    assert!(message.contains("docs/agents.md"), "{message}");
+    assert!(message.contains("/help"), "{message}");
+    assert!(!message.contains("agents migrate"), "{message}");
 }
 
 #[test]

@@ -467,7 +467,7 @@ impl Screen {
         applied(cx);
     }
 
-    // [SOT:models:decision] The Decision submenu: mode, consent, cascade and the source.
+    // [SOT:models:decision] The Decision submenu: mode, cascade and the source.
     fn open_decision(&self, cx: &CommandCx<'_>, selected: Option<&str>) {
         let settings = match self.settings(cx) {
             Ok(s) => s,
@@ -488,13 +488,6 @@ impl Screen {
         let in_use = source_label(cx, &settings).unwrap_or_else(|| "none in use".into());
         let rows = vec![
             choice_row("mode", "Mode", judge.mode.as_str(), "Decision mode", &["auto", "remote", "off"]),
-            choice_row(
-                "consent",
-                "Consent",
-                yes(judge.any_consent(), "yes", "no"),
-                "Decision questions may leave this machine",
-                &["yes", "no"],
-            ),
             choice_row(
                 "cascade",
                 "Reviewer cascade",
@@ -534,33 +527,22 @@ impl Screen {
                     None => say(cx, "Choose the source with: teff config judge.jev_gateway <id>"),
                 }
             }
-            ("enter", Some(row @ ("mode" | "consent" | "cascade"))) => {
+            ("enter", Some(row @ ("mode" | "cascade"))) => {
                 let Some(input) = act.input.as_deref().map(str::trim) else { return };
-                let (keys, value, sentence): (&[&str], &str, String) = match (row, input) {
+                let (key, value, sentence): (&str, &str, String) = match (row, input) {
                     ("mode", v @ ("auto" | "remote" | "off")) => (
-                        &["judge.mode"],
+                        "judge.mode",
                         v,
                         confirm::set("Decision mode", v, Scope::User),
                     ),
-                    ("consent", "yes") => (
-                        &["judge.consent.google", "judge.consent.jev"],
-                        "true",
-                        format!("Decision questions may now leave this machine ({})", confirm::scope_phrase(Scope::User)),
-                    ),
-                    ("consent", "no") => (
-                        &["judge.consent.google", "judge.consent.jev"],
-                        "false",
-                        format!("Decision questions no longer leave this machine ({})", confirm::scope_phrase(Scope::User)),
-                    ),
                     ("cascade", v @ ("on" | "off")) => (
-                        &["judge.cascade"],
+                        "judge.cascade",
                         if v == "on" { "true" } else { "false" },
                         format!("Turned the reviewer cascade {v} ({})", confirm::scope_phrase(Scope::User)),
                     ),
                     _ => return complain(cx, &format!("`{input}` is not one of the choices for {row}")),
                 };
-                let pairs: Vec<(&str, &str)> = keys.iter().map(|key| (*key, value)).collect();
-                let written = Target::Global.set_all(&self.home, cx.project(), &pairs);
+                let written = Target::Global.set_all(&self.home, cx.project(), &[(key, value)]);
                 match written {
                     Ok(_) => {
                         say(cx, &sentence);
@@ -612,28 +594,21 @@ fn source_label(cx: &CommandCx<'_>, settings: &Settings) -> Option<String> {
         .or_else(|| state.last().and_then(|r| r.chosen).map(|c| c.label()))
 }
 
-/// The Decision row: `Decision`, the mode and where it comes from, consent and the cascade.
+/// The Decision row: `Decision`, the mode and where it comes from, and the cascade.
 fn decision_cells(cx: &CommandCx<'_>, settings: &Settings, reviewer: Option<&str>) -> Vec<String> {
     let judge = &settings.config.judge;
     let source = source_label(cx, settings);
-    let consent = judge.any_consent();
     let cascade = if judge.cascade {
         format!("reviewer: {}", reviewer.unwrap_or("none"))
     } else {
         "reviewer: off".to_string()
     };
-    let detail = format!("consent: {}; {cascade}", if consent { "yes" } else { "not given" });
     let name = || "Decision".to_string();
     if judge.mode.as_str() == "off" {
-        return vec![name(), "off".into(), detail];
+        return vec![name(), "off".into(), cascade];
     }
-    if source.is_none() && !consent {
+    let Some(source) = source else {
         return vec![name(), "off".into(), "no source: press Enter to choose".into()];
-    }
-    let mode = match (consent, source) {
-        (false, _) => "off: no consent".to_string(),
-        (true, Some(source)) => format!("remote via {source}"),
-        (true, None) => "off: no source".to_string(),
     };
-    vec![name(), mode, detail]
+    vec![name(), format!("remote via {source}"), cascade]
 }

@@ -85,7 +85,7 @@ fn every_primary_has_a_heading() {
 fn children_are_listed_with_summary() {
     let text = render();
     let samples = [
-        ("model", "decision", "How decisions are judged: source, mode and consent"),
+        ("model", "decision", "How decisions are judged: source and mode"),
         ("session", "new", "Start a fresh session"),
         ("session", "quit", "End the session"),
         ("memory", "sot", "Edit the project's source-of-truth keywords"),
