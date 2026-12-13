@@ -1,0 +1,9 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings"
+  ],
+  "tests": [],
+  "shards": 4,
+  "windows": false
+}
