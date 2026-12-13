@@ -136,7 +136,7 @@ pub(super) fn per_use(db: &Db, settled: &[Settled]) -> teff_store::Result<Vec<Us
     let mut stats = db.read(|c| {
         let mut stmt = c.prepare(
             "SELECT use_no, COUNT(*), SUM(CASE WHEN decoded = '\"unknown\"' THEN 1 ELSE 0 END)
-             FROM laya_answers GROUP BY use_no ORDER BY use_no",
+             FROM judge_answers GROUP BY use_no ORDER BY use_no",
         )?;
         let rows = stmt
             .query_map([], |r| {
@@ -169,7 +169,7 @@ pub fn answers(db: &Db, use_no: Option<i64>) -> teff_store::Result<Answers> {
         let mut stmt = c.prepare(
             "SELECT a.use_no, a.question, a.card, a.probabilities, a.decoded, d.outcome,
                     CASE WHEN a.judge = 'remote' THEN a.first_probabilities END
-             FROM laya_answers a LEFT JOIN gate_decisions d ON d.id = a.gate_decision_id
+             FROM judge_answers a LEFT JOIN gate_decisions d ON d.id = a.gate_decision_id
              WHERE a.use_no IN (2, 3, 9) AND a.kind = 'noul' AND (?1 IS NULL OR a.use_no = ?1)
              ORDER BY a.created_at, a.id",
         )?;
@@ -342,14 +342,14 @@ mod tests {
             // (judge, stored probabilities, first_probabilities): a local row, a local row with a stray
             // first value, a remote row from before the migration, and a remote row after it.
             let rows = [
-                ("laya", "[0.55]", None),
-                ("laya", "[0.55]", Some("[0.70]")),
+                ("scripted", "[0.55]", None),
+                ("scripted", "[0.55]", Some("[0.70]")),
                 ("remote", "[0.60]", None),
                 ("remote", "[0.50]", Some("[0.40]")),
             ];
             for (n, (judge, p, first)) in rows.iter().enumerate() {
                 tx.execute(
-                    "INSERT INTO laya_answers (id,session_id,use_no,card_sha,card,question,kind,options,probabilities,decoded,checkpoint,cached,gate_decision_id,created_at,judge,first_probabilities)
+                    "INSERT INTO judge_answers (id,session_id,use_no,card_sha,card,question,kind,options,probabilities,decoded,checkpoint,cached,gate_decision_id,created_at,judge,first_probabilities)
                      VALUES (?1,'s',2,'sha','card','q','noul','[]',?2,'\"unknown\"','ck',0,'d',?3,?4,?5)",
                     rusqlite::params![format!("a{n}"), p, n as i64, judge, first],
                 )?;

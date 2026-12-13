@@ -3,6 +3,7 @@
 use crate::config_common;
 
 use config_common::Env;
+use teff_core::agents;
 use teff_core::config::{TRUST_PIN, TrustState, approve, trust_hash};
 
 fn summary(env: &Env) -> Vec<String> {
@@ -363,10 +364,10 @@ fn a_project_workflow_toml_needs_approval_for_its_surface_and_not_for_the_rest()
     assert_eq!(trust_hash(env.root()), None);
     assert_eq!(env.load().0.workflow.git.base, "dev");
 
-    env.project_toml("[git]\nbase = \"dev\"\n\n[checks]\ntest = \"make test\"\n\n[agents.worker]\nexec = [\"make\"]\n");
+    env.project_toml("[git]\nbase = \"dev\"\n\n[checks]\ntest = \"make test\"\n\n[agents.worker]\nmcp = [\"docs\"]\n");
     let lines = summary(&env);
     assert!(lines.iter().any(|l| l == "check test: make test"), "{lines:?}");
-    assert!(lines.iter().any(|l| l == "agent worker exec: make"), "{lines:?}");
+    assert!(lines.iter().any(|l| l.starts_with("agent worker mcp:") && l.contains("docs")), "{lines:?}");
     let (s, _) = env.load();
     assert_eq!(s.workflow.git.base, "dev");
     assert_eq!(s.workflow.checks.test, None, "filtered until approved");
@@ -380,23 +381,22 @@ fn a_project_workflow_toml_needs_approval_for_its_surface_and_not_for_the_rest()
 #[test]
 fn an_unapproved_project_agent_prompt_path_is_removed_and_listed() {
     let env = Env::new();
-    env.project_toml("[agents.worker]\nprompt = \"../../.ssh/id_rsa\"\n");
-    let lines = summary(&env);
-    assert!(lines.iter().any(|l| l.starts_with("agent worker prompt:")), "{lines:?}");
-    let (s, _) = env.load();
-    assert!(s.workflow.agent_defs.get("worker").is_none_or(|d| d.get("prompt").is_none()), "{:?}", s.workflow.agent_defs);
-    env.approve();
-    let (s, _) = env.load();
-    assert!(s.workflow.agent_defs.get("worker").is_some_and(|d| d.get("prompt").is_some()));
+    env.write_project(".teff/agents/worker.worker.toml", "prompt_file = \"../../.ssh/id_rsa\"\n");
+    let state = agents::trust::state(&env.library, &env.project).unwrap();
+    assert!(matches!(state, TrustState::NeedsApproval { ref summary } if !summary.is_empty()), "{state:?}");
+    let prompt = || agents::def_of("worker", &env.load().0).unwrap().and_then(|d| d.prompt);
+    assert_eq!(prompt(), None);
+    agents::trust::approve(&env.library, &env.project).unwrap();
+    assert!(prompt().is_some());
 }
 
 #[test]
 fn changing_a_toml_agent_field_asks_again() {
     let env = Env::new();
-    env.project_toml("[agents.worker]\nexec = [\"make\"]\n");
+    env.project_toml("[agents.worker]\nmcp = [\"docs\"]\n");
     env.approve();
     assert_eq!(env.load().0.trust, TrustState::Trusted);
-    env.project_toml("[agents.worker]\nexec = [\"make\", \"curl\"]\n");
+    env.project_toml("[agents.worker]\nmcp = [\"docs\", \"web\"]\n");
     assert!(matches!(env.load().0.trust, TrustState::NeedsApproval { .. }));
 }
 

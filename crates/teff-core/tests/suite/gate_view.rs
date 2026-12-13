@@ -57,7 +57,7 @@ fn answer(
         None => ("[0.5]".into(), "\"unknown\"".into()),
     };
     tx.execute(
-        "INSERT INTO laya_answers (id,session_id,use_no,card_sha,card,question,kind,options,
+        "INSERT INTO judge_answers (id,session_id,use_no,card_sha,card,question,kind,options,
         probabilities,decoded,checkpoint,cached,gate_decision_id,created_at)
         VALUES (?1,'seed',?2,'sha',?3,?4,'noul','[]',?5,?6,'ck',0,?7,?8)",
         rusqlite::params![
@@ -222,8 +222,8 @@ async fn gate_per_use_table_counts_all_answers_without_inventing_outcomes() {
             answer(tx, 100 + use_no as usize, use_no, "outside gate", Some(0.9), None)?;
             answer(tx, 200 + use_no as usize, use_no, "unknown outside gate", None, None)?;
         }
-        tx.execute("UPDATE laya_answers SET kind='choice', probabilities='[0.1,0.9]', decoded='{\"choice\":1}' WHERE id='a101'", [])?;
-        tx.execute("UPDATE laya_answers SET kind='score', probabilities='[0.2,0.8]', decoded='{\"score\":1}' WHERE id='a105'", [])?;
+        tx.execute("UPDATE judge_answers SET kind='choice', probabilities='[0.1,0.9]', decoded='{\"choice\":1}' WHERE id='a101'", [])?;
+        tx.execute("UPDATE judge_answers SET kind='score', probabilities='[0.2,0.8]', decoded='{\"score\":1}' WHERE id='a105'", [])?;
         Ok(())
     }).unwrap();
     for args in ["", "stats"] {
@@ -406,7 +406,7 @@ async fn a_per_use_failure_shows_one_line_and_keeps_the_other_blocks() {
     let (env, mut front, handle) = open().await;
     env.db().write(|tx| {
         tx.execute(
-            "INSERT INTO laya_answers (id,session_id,use_no,card_sha,card,question,kind,options,
+            "INSERT INTO judge_answers (id,session_id,use_no,card_sha,card,question,kind,options,
             probabilities,decoded,checkpoint,cached,gate_decision_id,created_at)
             VALUES ('bad','seed','not a number','sha','card','q','noul','[]','[0.5]','\"unknown\"','ck',0,NULL,99)",
             [],
@@ -523,7 +523,7 @@ fn answers_carry_first_p_from_first_probabilities_and_p_keeps_its_meaning() {
             ("fallback", "[]", "\"unknown\"", None),
         ] {
             tx.execute(
-                "INSERT INTO laya_answers (id,session_id,use_no,card_sha,card,question,kind,options,
+                "INSERT INTO judge_answers (id,session_id,use_no,card_sha,card,question,kind,options,
                 probabilities,decoded,checkpoint,cached,gate_decision_id,created_at,first_probabilities,judge)
                 VALUES (?1,'s',2,'sha',?1,'q','noul','[]',?2,?3,'ck',0,'d',1,?4,'remote')",
                 rusqlite::params![id, probabilities, decoded, first],

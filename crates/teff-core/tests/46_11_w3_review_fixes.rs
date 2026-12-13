@@ -9,7 +9,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use commands_common::{command, finish, menu_event, start};
-use config_common::{Env, got};
+use config_common::Env;
 use teff_core::config::schema::Registry;
 use teff_core::config::{ConfigError, TrustState, migrate};
 use teff_core::protocol::Event;
@@ -92,17 +92,13 @@ fn user_lock_holds_agent_on_unapproved() {
         "version = 2\n\n[policy]\nlock = [\"workflow.agents.*.deviation.on_unapproved\"]\n\n[agents.orchestrator.deviation]\non_unapproved = \"kill\"\n",
     );
     let project = |value: &str| env.project_toml(&format!("[agents.orchestrator.deviation]\non_unapproved = \"{value}\"\n"));
-    let key = "workflow.agents.orchestrator.deviation.on_unapproved";
 
-    project("refuse");
-    let error = env.layers(&[], &Registry::builtin()).expect_err("a looser value must be refused");
-    let ConfigError::At { msg, .. } = error else { panic!("expected an error with a position, got {error:?}") };
-    assert!(msg.contains("locked in") && msg.contains(key) && msg.contains("is looser than"), "{msg}");
-
-    project("kill");
-    let layered = env.layers(&[], &Registry::builtin()).unwrap();
-    assert!(layered.warnings.is_empty(), "{:?}", layered.warnings);
-    assert_eq!(got(&layered, key).0, toml::Value::String("kill".into()));
+    for value in ["refuse", "kill"] {
+        project(value);
+        let error = env.layers(&[], &Registry::builtin()).expect_err("an agent table must be refused");
+        let ConfigError::Removed { key, .. } = error else { panic!("expected a refused table, got {error:?}") };
+        assert_eq!(key, "workflow.agents.orchestrator");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

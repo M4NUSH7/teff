@@ -107,7 +107,7 @@ pub fn report(
     ];
     let (output, narration, cache, misses) = db.read(|c| {
         let mut stmt = c.prepare(
-            "SELECT COALESCE(agent_type, (SELECT role FROM sessions WHERE id=?1), 'orchestrator'),
+            "SELECT COALESCE(role, (SELECT role FROM sessions WHERE id=?1), 'orchestrator'),
                     COUNT(*), COALESCE(SUM(output),0), COALESCE(SUM(reasoning),0)
              FROM usage_log WHERE session_id=?1 GROUP BY 1 ORDER BY 1",
         )?;

@@ -86,7 +86,11 @@ fn build_v010_database(path: &Path) {
 fn counts(conn: &Connection) -> Vec<(String, i64)> {
     COUNTED
         .iter()
-        .map(|t| (t.to_string(), conn.query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get(0)).expect("count")))
+        .map(|t| {
+            // The upgrade renames `decisions` to `prompts`; the label stays so before and after compare.
+            let table = if *t == "decisions" && has_table(conn, "prompts") { "prompts" } else { t };
+            (t.to_string(), conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).expect("count"))
+        })
         .collect()
 }
 

@@ -1,8 +1,9 @@
-//! `teff config upgrade`: moves the removed workflow keys of one file pair to their replacements.
+//! `teff config upgrade`: moves the removed and renamed keys of one file pair to their replacements.
 
 use std::path::{Path, PathBuf};
 
-use teff_core::config::{self, ConfigError, removed};
+use teff_core::config::removed::{self, Rewrite};
+use teff_core::config::{self, ConfigError, renamed};
 
 /// One file of the pair: where it is and what it held, `None` when it does not exist.
 struct File {
@@ -54,7 +55,17 @@ fn replace(file: &File, new: &str) -> Result<(), ConfigError> {
     std::fs::write(&file.path, new).map_err(io("write", &file.path))
 }
 
-// [SOT:cli:config-upgrade] `run` rewrites the removed keys of one workflow.toml and config.toml pair and reports each one.
+// [SOT:cli:rename-batch] `rewrite` runs the removed-key and then the renamed-name rewrite and joins both lists.
+fn rewrite(workflow: &str, config: &str) -> Result<Rewrite, String> {
+    let first = removed::rewrite(workflow, config)?;
+    let mut out = renamed::rewrite(&first.workflow, &first.config)?;
+    out.moved.splice(0..0, first.moved);
+    out.dropped.splice(0..0, first.dropped);
+    out.kept.splice(0..0, first.kept);
+    Ok(out)
+}
+
+// [SOT:cli:config-upgrade] `run` rewrites the old keys of one workflow.toml and config.toml pair and reports each one.
 pub fn run(global: bool, dry_run: bool) -> Result<(), ConfigError> {
     let (home, proj, _library) = config::locate(&super::config::launch_dir()?)?;
     let dir = if global {
@@ -64,7 +75,7 @@ pub fn run(global: bool, dry_run: bool) -> Result<(), ConfigError> {
     };
     let workflow = read(dir.join("workflow.toml"))?;
     let settings = read(dir.join("config.toml"))?;
-    let out = removed::rewrite(workflow.text(), settings.text()).map_err(|message| {
+    let out = rewrite(workflow.text(), settings.text()).map_err(|message| {
         ConfigError::Invalid {
             path: dir.clone(),
             message,

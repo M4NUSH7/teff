@@ -12,7 +12,6 @@ use crate::commands::confirm::{self, TRUSTED_NOTE};
 use crate::commands::{
     Command, CommandSpec, applied, complain, menu_key, menu_key_prompt, menu_row, open_menu, say,
 };
-use crate::agents;
 use crate::config::rules;
 use crate::config::{self, Leaf, Target, TeffHome};
 use crate::engine::CommandCx;
@@ -59,31 +58,10 @@ impl WorkflowCommand {
     }
 
     fn leaves(&self, cx: &CommandCx<'_>) -> Result<(config::Settings, Vec<Leaf>), String> {
-        let (settings, leaves, _) = self.loaded(cx)?;
-        Ok((settings, leaves))
-    }
-
-    fn loaded(&self, cx: &CommandCx<'_>) -> Result<(config::Settings, Vec<Leaf>, config::Sources), String> {
         let (settings, sources) = config::load_with_sources(&self.home, cx.project(), cx.library(), &self.launch)
             .map_err(|e| e.to_string())?;
         let leaves = config::leaves(&settings, &sources);
-        Ok((settings, leaves, sources))
-    }
-
-    /// One row per key of each `[agents.<name>]` table, keyed as the file writes it.
-    fn agent_rows(settings: &config::Settings, sources: &config::Sources) -> Vec<MenuRow> {
-        let mut rows = Vec::new();
-        for name in agents::defined(settings) {
-            let Some(Value::Object(table)) = settings.workflow.agent_defs.get(&name) else { continue };
-            for (field, value) in table {
-                let key = format!("workflow.agents.{name}.{field}");
-                let origin = sources
-                    .origin(&key)
-                    .map_or_else(|| sources.of(&format!("workflow.agent_defs.{name}.{field}")).to_string(), config::layers::Origin::describe);
-                rows.push(menu_row(&key, vec![format!("agents.{name}.{field}"), cell(value), bound(&key), origin]));
-            }
-        }
-        rows
+        Ok((settings, leaves))
     }
 
     fn file(&self, cx: &CommandCx<'_>) -> PathBuf {
@@ -95,11 +73,11 @@ impl WorkflowCommand {
     }
 
     fn open_main(&self, cx: &CommandCx<'_>, selected: Option<String>, note: Option<String>) {
-        let (settings, leaves, sources) = match self.loaded(cx) {
+        let (_, leaves) = match self.leaves(cx) {
             Ok(loaded) => loaded,
             Err(e) => return complain(cx, &format!("cannot read the settings: {e}")),
         };
-        let mut rows: Vec<MenuRow> = leaves
+        let rows: Vec<MenuRow> = leaves
             .iter()
             .filter_map(|l| {
                 let rest = l.key.strip_prefix("workflow.")?;
@@ -111,7 +89,6 @@ impl WorkflowCommand {
                 row
             })
             .collect();
-        rows.extend(Self::agent_rows(&settings, &sources));
         let footer = note.unwrap_or_else(|| format!("edits go to {}", self.file(cx).display()));
         let prompt = MenuPrompt { label: "{cell:0} {cell:2}".into(), initial: "{cell:1}".into(), secret: false, ..MenuPrompt::default() };
         open_menu(

@@ -171,7 +171,7 @@ fn projects_list_relink_export_and_rm() {
         };
         assert_eq!(count("SELECT count(*) FROM sessions"), 1);
         assert_eq!(count("SELECT count(*) FROM messages"), 2);
-        assert_eq!(count("SELECT count(*) FROM decisions"), 1);
+        assert_eq!(count("SELECT count(*) FROM prompts"), 1);
 
         // Both full-text tables answer on the exported copy ...
         assert_eq!(
@@ -179,11 +179,11 @@ fn projects_list_relink_export_and_rm() {
             1
         );
         assert_eq!(
-            count("SELECT count(*) FROM decisions_fts WHERE decisions_fts MATCH 'quarterly'"),
+            count("SELECT count(*) FROM prompts_fts WHERE prompts_fts MATCH 'quarterly'"),
             1
         );
         // ... and pass the integrity check the export relies on.
-        for table in ["messages_fts", "decisions_fts"] {
+        for table in ["messages_fts", "prompts_fts"] {
             exp_conn
                 .execute(&format!("INSERT INTO {table}({table}) VALUES('integrity-check')"), [])
                 .unwrap_or_else(|e| panic!("{table} integrity-check: {e}"));

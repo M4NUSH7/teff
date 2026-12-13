@@ -233,7 +233,7 @@ fn spawn_refusal(env: &tools_common::Env, input: Value) -> String {
 
 fn spawn_cases() -> Vec<Case> {
     let restricted = config_common::Env::new();
-    restricted.global_toml("version = 2\n[agents.orchestrator]\nmay_spawn = [\"worker\"]\n");
+    restricted.write_home("agents/orchestrator.orchestrator.toml", "may_spawn = [\"worker\"]\n");
     restricted.write_home("agents/worker.docs-writer.toml", "description = \"Writes docs\"\n");
     let restricted = tools_common::Env::with_settings(restricted.load().0);
     let open = config_common::Env::new();

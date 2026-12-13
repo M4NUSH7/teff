@@ -368,6 +368,42 @@ impl DoctorCheck for SecurityToolsCheck {
     }
 }
 
+/// Names the copy of this project's database that an upgrade left, with its size; only a user deletes it.
+pub struct BackupCheck;
+impl DoctorCheck for BackupCheck {
+    fn name(&self) -> &'static str {
+        "backup"
+    }
+
+    fn check(&self, ctx: &DoctorContext) -> Vec<CheckResult> {
+        let Some(path) = database_backup(ctx) else {
+            return Vec::new();
+        };
+        let Ok(meta) = std::fs::metadata(&path) else {
+            return Vec::new();
+        };
+        vec![CheckResult::warn(
+            self.name(),
+            format!(
+                "{} ({} bytes) was copied before a database upgrade; delete it when you no longer need it",
+                path.display(),
+                meta.len()
+            ),
+        )]
+    }
+}
+
+/// Where the copy of the launch project's database would be; `None` for a project the library does not know.
+fn database_backup(ctx: &DoctorContext) -> Option<PathBuf> {
+    if !ctx.home.library().join("index.db").is_file() {
+        return None;
+    }
+    let project = teff_store::project::discover(&ctx.launch).ok()?;
+    let library = teff_store::Library::open(&ctx.home).ok()?;
+    let row = library.get(&project.id).ok()??;
+    Some(library.folder(&row).join("teff.db.bak"))
+}
+
 pub fn default_checks() -> Vec<Box<dyn DoctorCheck>> {
     vec![
         Box::new(BinaryAndPathCheck),
@@ -379,6 +415,8 @@ pub fn default_checks() -> Vec<Box<dyn DoctorCheck>> {
         Box::new(GitCheck),
         Box::new(crate::provider_cmd::ProviderCheck),
         Box::new(JudgeCheck),
+        // After the judge check, which opens the database and so may be what makes the copy.
+        Box::new(BackupCheck),
         Box::new(SecurityToolsCheck),
     ]
 }
@@ -667,7 +705,7 @@ mod judge_tests {
         let db = teff_store::Db::open(&folder.join("teff.db")).unwrap();
         db.write(move |tx| {
             for i in 0..remote + fallback {
-                tx.execute("INSERT INTO laya_answers (id,use_no,card_sha,card,question,kind,options,probabilities,decoded,checkpoint,cached,created_at,judge)
+                tx.execute("INSERT INTO judge_answers (id,use_no,card_sha,card,question,kind,options,probabilities,decoded,checkpoint,cached,created_at,judge)
                     VALUES (?1,1,'sha','card','q','noul','[]','[]',?2,'none',0,?3,?4)",
                     rusqlite::params![format!("q{i}"), if i < unknown { "\"unknown\"" } else { "true" }, teff_store::now_ms(), if i < remote { "remote" } else { "fallback" }])?;
             }

@@ -128,8 +128,8 @@ fn exactly_the_core_tables_exist() {
         "tool_calls",
         "usage_log",
         "errors",
-        "decisions",
-        "decisions_fts",
+        "prompts",
+        "prompts_fts",
         "blobs",
         "index_files",
         "symbols",
@@ -139,7 +139,7 @@ fn exactly_the_core_tables_exist() {
         "sot_untagged",
         "mcp_pins",
         "gate_decisions",
-        "laya_answers",
+        "judge_answers",
         "memories",
         "memory_links",
         "agent_memory",
@@ -267,14 +267,14 @@ fn rows_round_trip_and_fts_finds_messages_and_decisions() {
         )?;
         assert_eq!(hit, msg.id);
         let hit: String = c.query_row(
-            "SELECT d.id FROM decisions_fts f JOIN decisions d ON d.rowid = f.rowid
-             WHERE decisions_fts MATCH 'quokka'",
+            "SELECT d.id FROM prompts_fts f JOIN prompts d ON d.rowid = f.rowid
+             WHERE prompts_fts MATCH 'quokka'",
             [],
             |r| r.get(0),
         )?;
         assert_eq!(hit, dec.id);
         let by_understanding: i64 = c.query_row(
-            "SELECT count(*) FROM decisions_fts WHERE decisions_fts MATCH 'boolean'",
+            "SELECT count(*) FROM prompts_fts WHERE prompts_fts MATCH 'boolean'",
             [],
             |r| r.get(0),
         )?;
@@ -336,7 +336,7 @@ fn understanding_over_200_characters_is_rejected() {
         .write(move |tx| rows::insert_decision(tx, &long))
         .unwrap_err();
     assert!(err.to_string().contains("CHECK"), "{err}");
-    assert_eq!(count(&db, "decisions"), 1);
+    assert_eq!(count(&db, "prompts"), 1);
 }
 
 #[test]

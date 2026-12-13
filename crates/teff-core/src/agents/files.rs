@@ -51,7 +51,7 @@ impl fmt::Display for AgentFileError {
 impl std::error::Error for AgentFileError {}
 
 /// The keys an agent file accepts, each with a one-line doc.
-pub const AGENT_FILE_KEYS: [(&str, &str); 19] = [
+pub const AGENT_FILE_KEYS: [(&str, &str); 21] = [
     ("description", "One line that says what the agent is for"),
     ("models", "Model references tried in order, each provider/model"),
     ("effort", "Reasoning effort: low, medium or high"),
@@ -71,6 +71,8 @@ pub const AGENT_FILE_KEYS: [(&str, &str); 19] = [
     ("returns", "Shape of the return: ranges, verdict, record or text"),
     ("slash", "Whether the agent has a /name command"),
     ("spawnable", "Whether the lead may start the agent with the spawn tool"),
+    ("may_spawn", "Agents this one may start; only a depth-0 agent spawns"),
+    ("id_prefix", "One letter that starts the agent's display id"),
 ];
 
 const PREFIX_LIST: &str = "orchestrator, implementor, worker, explore, reviewer, utility";
@@ -98,6 +100,8 @@ struct RawAgent {
     returns: Option<ReturnShape>,
     slash: Option<bool>,
     spawnable: Option<bool>,
+    may_spawn: Option<Vec<String>>,
+    id_prefix: Option<char>,
 }
 
 fn fail(path: &Path, line: Option<usize>, message: impl Into<String>) -> AgentFileError {
@@ -168,6 +172,8 @@ pub fn parse_file(path: &Path, text: &str, scope: AgentScope) -> Result<AgentFil
         budget_usd: raw.budget_usd,
         budget_tokens: raw.budget_tokens,
         deviation: raw.deviation,
+        may_spawn: raw.may_spawn,
+        id_prefix: raw.id_prefix,
         returns: Some(raw.returns.unwrap_or_else(|| default_returns(base))),
         slash: Some(raw.slash.unwrap_or(false)),
         spawnable: Some(raw.spawnable.unwrap_or(true)),

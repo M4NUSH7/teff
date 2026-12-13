@@ -325,7 +325,7 @@ async fn compiler_deadline_and_missing_summary_fallbacks() {
     history(&mut f);
     f.shared.db.write(|tx| {
         tx.execute("DELETE FROM turn_summaries WHERE turn <= 2", [])?;
-        tx.execute("INSERT INTO decisions (id,session_id,turn,input,understanding,created_at,updated_at) VALUES ('d','parent',1,'input','understood',0,0)", [])?;
+        tx.execute("INSERT INTO prompts (id,session_id,turn,input,understanding,created_at,updated_at) VALUES ('d','parent',1,'input','understood',0,0)", [])?;
         Ok(())
     }).unwrap();
     let (io, _events, _cancel) = io(4);
@@ -408,7 +408,7 @@ async fn reproducible_handoff_note_and_rotation() {
     let mut f = fixture(None, None);
     history(&mut f);
     f.shared.db.write(|tx| {
-        tx.execute("INSERT INTO decisions (id,session_id,turn,input,understanding,created_at,updated_at) VALUES ('goal','parent',4,'finish the work\nextra','keep the thread',1,1)", [])?;
+        tx.execute("INSERT INTO prompts (id,session_id,turn,input,understanding,created_at,updated_at) VALUES ('goal','parent',4,'finish the work\nextra','keep the thread',1,1)", [])?;
         tx.execute("UPDATE turn_summaries SET status='FAILURE' WHERE turn=2", [])?;
         Ok(())
     }).unwrap();

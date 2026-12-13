@@ -55,7 +55,7 @@ fn version_14(path: &Path) {
 
 fn judge_of(db: &Db, id: &str) -> String {
     let id = id.to_string();
-    db.read(move |c| Ok(c.query_row("SELECT judge FROM laya_answers WHERE id=?1", [id], |r| r.get(0))?)).unwrap()
+    db.read(move |c| Ok(c.query_row("SELECT judge FROM judge_answers WHERE id=?1", [id], |r| r.get(0))?)).unwrap()
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn migration_15_tags_old_rows_and_stores_new_tier_fields() {
     let path = dir.path().join("teff.db");
     version_14(&path);
     let db = Arc::new(Db::open(&path).unwrap());
-    assert_eq!(judge_of(&db, "old-scripted"), "laya");
+    assert_eq!(judge_of(&db, "old-scripted"), "scripted");
     assert_eq!(judge_of(&db, "old-none"), "fallback");
 
     let sink = DecisionSink::new(db.clone());
@@ -82,7 +82,7 @@ fn migration_15_tags_old_rows_and_stores_new_tier_fields() {
     let rows: Vec<JudgedRow> = db
         .read(|c| {
             let mut s = c.prepare(
-                "SELECT card, judge, judge_model, context_sha, latency_ms FROM laya_answers
+                "SELECT card, judge, judge_model, context_sha, latency_ms FROM judge_answers
                 WHERE id NOT LIKE 'old-%' ORDER BY card",
             )?;
             Ok(s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
@@ -93,7 +93,7 @@ fn migration_15_tags_old_rows_and_stores_new_tier_fields() {
         rows,
         vec![
             ("card".into(), "remote".into(), Some("remote-model".into()), Some("abc".into()), Some(42)),
-            ("plain".into(), "laya".into(), None, None, None),
+            ("plain".into(), "scripted".into(), None, None, None),
         ]
     );
 
@@ -120,7 +120,7 @@ type UsageRow = (String, String, String, i64, i64, Option<f64>, Option<i64>, Str
 fn usage_rows(db: &Db) -> Vec<UsageRow> {
     db.read(|c| {
         let mut s = c.prepare(
-            "SELECT agent_type, provider, model_requested, input, output, cost_usd, latency_ms, outcome
+            "SELECT role, provider, model_requested, input, output, cost_usd, latency_ms, outcome
             FROM usage_log",
         )?;
         Ok(s.query_map([], |r| {
