@@ -167,7 +167,7 @@ fn settings_survive_a_relink() {
 // ---- /stats ----
 
 #[tokio::test]
-async fn stats_opens_the_session_view_and_s_moves_to_the_project() {
+async fn stats_opens_the_session_view_and_the_project_word_opens_the_project() {
     let env = Env::new();
     let (mut front, handle) = session(&env, one_turn());
     start(&mut front).await;
@@ -196,7 +196,7 @@ async fn stats_opens_the_session_view_and_s_moves_to_the_project() {
     assert!(this.lines.iter().any(|l| l.key == "savings.session_saving"));
     assert!(this.lines.iter().all(|l| l.key != "spend.sessions"), "no sessions line in session scope");
 
-    let project = view(&menu_action(&mut front, "stats", None, "s", None).await);
+    let project = view(&command(&mut front, "stats", "project").await);
     assert!(project.title.starts_with("project "), "{}", project.title);
     assert_eq!(text(&project, "spend.sessions"), "1");
     assert_eq!(text(&project, "calls.model_calls"), "2");

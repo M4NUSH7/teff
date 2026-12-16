@@ -4,29 +4,31 @@
 
 use std::cell::RefCell;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{Event as CtEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{Event as CtEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
 use crossterm::terminal::enable_raw_mode;
 use ratatui::backend::{Backend, CrosstermBackend};
 use ratatui::layout::{Position, Rect, Size};
 use ratatui::{Terminal, TerminalOptions, Viewport};
-use teff_core::protocol::{Event, FrontEnd, Op, PermissionMode};
+use teff_core::protocol::{Decision, Event, FrontEnd, Op, PermissionMode};
 use tokio::sync::mpsc;
 
+use super::activity::{ActivityKey, ActivityState, Tab};
 use super::app::App;
-use super::block::{Action, Block, FooterState, Keyed, SidebarMode};
+use super::block::{Action, Block, FooterState, Keyed};
 use super::blocks::{self, Store};
 use super::dialog::{self, Dialog, DialogStack};
 use super::find::{self, Find};
-use super::frame::{self, FrameParts, Geometry};
-use super::scroll::ScrollState;
-use super::sidebar::{self, SidebarState};
+use super::frame::{self, FrameParts, Geometry, Rows};
+use super::handover::{self, Keys};
+use super::prompt::{self, AskKey};
+use super::scroll::{self, ScrollState};
 use super::term::{self, SizeState};
 use super::welcome::Welcome;
-use super::{Guard, Output, Shared, ShellInfo, SizeSource, alt, cmdpalette, complete, copy, io_err, theme, view};
+use super::{Guard, Output, Shared, ShellInfo, SizeSource, alt, cmdpalette, complete, copy, home, io_err, select, stats_view, theme};
 use crate::transcript::Line;
 
 /// What `run` returns on a terminal that cannot switch to the alternate screen.
@@ -47,20 +49,51 @@ pub struct FullState {
     pub find: Find,
     pub copy: super::copy::Copy,
     pub dialogs: DialogStack,
-    pub sidebar: SidebarState,
+    pub activity: ActivityState,
+    /// A terminal hand-over was asked for; the loop runs it.
+    terminal: bool,
 }
 
-/// The rows of the transcript rect that the stream shows above the prompt chrome.
-fn stream_rows(app: &App, rect: Rect, now: Instant) -> u16 {
-    let chrome = view::Plan::new_full(app, rect.width, rect.height, now).chrome_height();
-    rect.height.saturating_sub(chrome)
+/// What a key came to at the screen.
+enum Routed {
+    /// Nothing took it: the app does.
+    Pass,
+    /// Taken, no op.
+    Taken,
+    /// Taken, with these ops.
+    Ops(Vec<Op>),
+    /// The screen runs this action.
+    Do(Action),
 }
 
-/// The width and rows of the stream on a terminal of `size`, which a key or a paste moves through.
-fn stream_size(app: &App, mode: SidebarMode, size: Size, now: Instant) -> (u16, u16) {
-    let area = Rect::new(0, 0, size.width, size.height);
-    frame::geometry(area, mode)
-        .map_or((size.width, size.height), |g| (g.transcript.width, stream_rows(app, g.transcript, now)))
+impl From<Keyed> for Routed {
+    fn from(keyed: Keyed) -> Routed {
+        match keyed {
+            Keyed::Pass => Routed::Pass,
+            Keyed::Taken => Routed::Taken,
+            Keyed::Do(action) => Routed::Do(action),
+        }
+    }
+}
+
+/// The layout of one frame at one terminal size.
+struct Laid {
+    geometry: Geometry,
+    rows: Rows,
+    first: usize,
+    following: bool,
+    scrolled: bool,
+}
+
+/// Whether `op` is `/agents` with no argument, which the full screen shows as the activity panel.
+fn opens_panel(app: &App, op: &Op) -> bool {
+    match op {
+        Op::SlashCommand { name, args } => {
+            args.trim().is_empty()
+                && (name.as_str() == "agents" || complete::target(&app.commands, name, "").as_deref() == Some("agents"))
+        }
+        _ => false,
+    }
 }
 
 impl FullState {
@@ -79,31 +112,97 @@ impl FullState {
         }
     }
 
-    /// Routes one key (dialog, find, copy, palette keys, scroll, app) and returns the ops it asks for.
+    /// The layout for a terminal of `size`: the rects, the window of the conversation, and whether the
+    /// window is scrolled away from the end (which keeps a status row for the rows below).
+    fn lay_out(&mut self, app: &App, size: Size, now: Instant) -> Option<Laid> {
+        let geometry = frame::geometry(Rect::new(0, 0, size.width, size.height))?;
+        let body = geometry.body;
+        let bottom = frame::bottom_height(app, &self.activity, body.width, size.height);
+        let (_, rows) = frame::arrange(app, body, bottom, false, now);
+        let (first, following) = self.scroll.window(&mut self.store, body.width, rows.transcript.height);
+        if following {
+            return Some(Laid { geometry, rows, first, following, scrolled: false });
+        }
+        let (_, rows) = frame::arrange(app, body, bottom, true, now);
+        let (first, following) = self.scroll.window(&mut self.store, body.width, rows.transcript.height);
+        Some(Laid { geometry, rows, first, following, scrolled: true })
+    }
+
+    /// The width and rows of the conversation on a terminal of `size`, which a key or a paste moves through.
+    fn stream_size(&mut self, app: &App, size: Size, now: Instant) -> (u16, u16) {
+        self.lay_out(app, size, now)
+            .map_or((size.width, size.height), |laid| (laid.geometry.body.width, laid.rows.transcript.height))
+    }
+
+    /// Routes one key (ctrl+c, dialog, find, copy, question, menu, stats, panel, chords, scroll, app) and
+    /// returns the ops it asks for.
     pub fn key(&mut self, app: &mut App, key: KeyEvent, size: Size, now: Instant) -> Vec<Op> {
         // a release must not type a second time into a dialog or the find bar
         if key.kind == KeyEventKind::Release {
             return Vec::new();
         }
-        let (width, height) = stream_size(app, self.sidebar.mode(size.width), size, now);
-        let keyed = match self.dialogs.on_key(key) {
-            Keyed::Pass => self.screen_key(app, key, width, height),
-            keyed => keyed,
+        let (width, height) = self.stream_size(app, size, now);
+        let quit = key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c');
+        let routed = if quit {
+            Routed::Pass
+        } else {
+            match self.dialogs.on_key(key) {
+                Keyed::Pass => self.screen_key(app, key, width, height),
+                keyed => keyed.into(),
+            }
         };
-        match keyed {
-            Keyed::Taken => Vec::new(),
-            Keyed::Do(action) => self.act(app, action, size.width, width, height),
-            Keyed::Pass => {
+        let ops = match routed {
+            Routed::Taken => Vec::new(),
+            Routed::Ops(ops) => ops,
+            Routed::Do(action) => self.act(app, action, width, height),
+            Routed::Pass => {
                 let out = app.on_key(key, now);
                 self.take_lines(app, out.lines);
                 out.ops
             }
+        };
+        self.route_ops(app, ops)
+    }
+
+    /// One notch of the mouse wheel: an open list or output moves by 3 rows, else the conversation scrolls 3 rows.
+    pub fn wheel(&mut self, app: &mut App, up: bool, size: Size, now: Instant) -> Vec<Op> {
+        if !self.dialogs.is_empty() {
+            return Vec::new();
         }
+        let (width, height) = self.stream_size(app, size, now);
+        let step = KeyEvent::new(if up { KeyCode::Up } else { KeyCode::Down }, KeyModifiers::NONE);
+        let mut ops = Vec::new();
+        if app.menu.is_some() {
+            for _ in 0..scroll::WHEEL_ROWS {
+                if let Some(menu) = app.menu.as_mut() {
+                    let reaction = select::on_key(&mut app.select, menu, step);
+                    ops.extend(app.menu_reaction(reaction));
+                }
+            }
+        } else if app.stats.is_some() {
+            for _ in 0..scroll::WHEEL_ROWS {
+                if let Some(stats) = app.stats.as_mut() {
+                    ops.extend(stats_view::on_key(stats, step));
+                }
+            }
+        } else if self.activity.open {
+            // Up on the first row of the list would close the panel
+            if !(up && self.activity.cursor == 0 && self.activity.output.is_none()) {
+                for _ in 0..scroll::WHEEL_ROWS {
+                    if let ActivityKey::Ops(more) = self.activity.on_key(app, step) {
+                        ops.extend(more);
+                    }
+                }
+            }
+        } else {
+            self.scroll.wheel(up, &mut self.store, width, height);
+        }
+        ops
     }
 
     /// Routes a paste: into the open palette or find query, else into the app; a notice and copy mode drop it.
     pub fn paste(&mut self, app: &mut App, text: &str, size: Size, now: Instant) {
-        let (width, height) = stream_size(app, self.sidebar.mode(size.width), size, now);
+        let (width, height) = self.stream_size(app, size, now);
         let typed = text
             .chars()
             .filter(|c| !c.is_control())
@@ -136,40 +235,84 @@ impl FullState {
         blocks::ingest(&mut self.store, &sink, lines);
     }
 
-    /// What the screen does with a key no dialog took; `Pass` sends it to the app.
-    fn screen_key(&mut self, app: &App, key: KeyEvent, width: u16, height: u16) -> Keyed {
+    /// What the screen does with a key no dialog took, in order: find, copy, a question, the menu, the
+    /// stats screen, the activity panel, the chords, the scroll keys. `Pass` sends it to the app.
+    fn screen_key(&mut self, app: &mut App, key: KeyEvent, width: u16, height: u16) -> Routed {
         if self.find.is_open() {
-            return self.find.on_key(key, &mut self.store, width, height, &mut self.scroll);
+            return self.find.on_key(key, &mut self.store, width, height, &mut self.scroll).into();
         }
         if self.copy.is_open() {
-            return self.copy.on_key(key, &mut self.store, width, height, &mut self.scroll, &mut copy::system_clip);
+            return self.copy.on_key(key, &mut self.store, width, height, &mut self.scroll, &mut copy::system_clip).into();
+        }
+        if let Some(front) = app.approvals.front() {
+            let mut ops = Vec::new();
+            match prompt::ask_key(app.ask_choice, key) {
+                AskKey::Decide(decision) => {
+                    ops.push(Op::Approval { request: front.request.clone(), decision });
+                    app.approvals.pop_front();
+                    app.ask_choice = None;
+                }
+                AskKey::Move(choice) => app.ask_choice = Some(choice),
+                AskKey::Ignored => {}
+            }
+            return Routed::Ops(ops);
+        }
+        if let Some(menu) = app.menu.as_mut() {
+            let reaction = select::on_key(&mut app.select, menu, key);
+            return Routed::Ops(app.menu_reaction(reaction));
+        }
+        if let Some(stats) = app.stats.as_mut() {
+            return Routed::Ops(stats_view::on_key(stats, key).into_iter().collect());
+        }
+        if self.activity.open {
+            match self.activity.on_key(app, key) {
+                ActivityKey::Pass => {}
+                ActivityKey::Taken => return Routed::Taken,
+                ActivityKey::Ops(ops) => return Routed::Ops(ops),
+                ActivityKey::Do(action) => return Routed::Do(action),
+                ActivityKey::Focus(agent) => {
+                    self.activity.open = false;
+                    let lines = app.focus_on(&agent);
+                    self.take_lines(app, lines);
+                    return Routed::Taken;
+                }
+                ActivityKey::Reply(agent) => {
+                    self.activity.open = false;
+                    if let Some(pending) = app.agents.get(&agent).and_then(|l| l.pending.clone()) {
+                        app.pending_key(&pending, 'r');
+                    }
+                    return Routed::Taken;
+                }
+                ActivityKey::Answer(agent, decision) => {
+                    let letter = if matches!(decision, Decision::Approve) { 'y' } else { 'n' };
+                    let pending = app.agents.get(&agent).and_then(|l| l.pending.clone());
+                    return Routed::Ops(pending.and_then(|p| app.pending_key(&p, letter)).into_iter().collect());
+                }
+            }
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         // ctrl with alt is AltGr, which types a character
         let chord = ctrl && !key.modifiers.contains(KeyModifiers::ALT);
-        let free = app.menu.is_none()
-            && app.stats.is_none()
-            && app.approvals.is_empty()
-            && !app.input.text().starts_with('!');
-        if chord && free {
+        if chord && !app.input.text().starts_with('!') {
             match key.code {
                 KeyCode::Char('p') => {
                     self.dialogs.push(cmdpalette::open(&app.commands));
-                    return Keyed::Taken;
+                    return Routed::Taken;
                 }
-                KeyCode::Char('f') => return Keyed::Do(Action::Find),
-                KeyCode::Char('y') => return Keyed::Do(Action::CopyMode),
+                KeyCode::Char('f') => return Routed::Do(Action::Find),
+                KeyCode::Char('y') => return Routed::Do(Action::CopyMode),
+                KeyCode::Char('t') => return Routed::Do(Action::Activity),
                 _ => {}
             }
         }
         if app.input.is_empty() || (ctrl && matches!(key.code, KeyCode::Home | KeyCode::End)) {
-            return self.scroll.on_key(key, &mut self.store, width, height);
+            return self.scroll.on_key(key, &mut self.store, width, height).into();
         }
-        Keyed::Pass
+        Routed::Pass
     }
 
     /// Runs what a key or a palette row asked for.
-    fn act(&mut self, app: &mut App, action: Action, columns: u16, width: u16, height: u16) -> Vec<Op> {
+    fn act(&mut self, app: &mut App, action: Action, width: u16, height: u16) -> Vec<Op> {
         match action {
             Action::Slash(name) => {
                 // `new` and `clear` go through the app, which then expects a fresh screen
@@ -193,43 +336,77 @@ impl FullState {
                 let end = (first + usize::from(height)).min(self.store.count(width));
                 self.copy.open(end.saturating_sub(1));
             }
-            Action::ToggleSidebar => self.sidebar.toggle(columns),
             Action::Top => {
                 let top = KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL);
                 self.scroll.on_key(top, &mut self.store, width, height);
             }
             Action::Bottom => self.scroll.top = None,
+            Action::Activity => self.open_activity(app),
+            Action::Terminal => self.terminal = true,
         }
         Vec::new()
     }
 
-    /// What one frame shows, laid out for `layout`; empty below the floor, where only the notice is drawn.
-    fn parts(&mut self, app: &App, layout: Option<Geometry>, mode: SidebarMode, now: Instant) -> FrameParts {
-        let Some(layout) = layout else {
-            return FrameParts { tail: Vec::new(), following: true, sidebar: None, footer: FooterState::Keys };
+    /// Opens the activity panel.
+    fn open_activity(&mut self, app: &App) {
+        self.activity.open(app);
+        self.activity.open = true;
+    }
+
+    /// Takes `/agents` with no argument out of `ops` and shows the activity panel on its first tab instead.
+    fn route_ops(&mut self, app: &App, ops: Vec<Op>) -> Vec<Op> {
+        let mut kept = Vec::with_capacity(ops.len());
+        for op in ops {
+            if opens_panel(app, &op) {
+                self.open_activity(app);
+                self.activity.tab = Tab::Subagents;
+                self.activity.cursor = 0;
+            } else {
+                kept.push(op);
+            }
+        }
+        kept
+    }
+
+    /// True once after a hand-over of the terminal was asked for.
+    fn take_terminal(&mut self) -> bool {
+        std::mem::take(&mut self.terminal)
+    }
+
+    /// What one frame shows, laid out for `size`; empty below the floor, where only the notice is drawn.
+    fn parts(&mut self, app: &App, size: Size, now: Instant) -> FrameParts {
+        let empty = FrameParts {
+            tail: Vec::new(),
+            following: true,
+            scrolled: false,
+            below: 0,
+            home: false,
+            activity: self.activity.clone(),
+            footer: FooterState::Keys,
         };
-        let width = layout.transcript.width;
-        let height = stream_rows(app, layout.transcript, now);
-        let (first, following) = self.scroll.window(&mut self.store, width, height);
+        let Some(laid) = self.lay_out(app, size, now) else {
+            return empty;
+        };
+        let width = laid.geometry.body.width;
+        let height = laid.rows.transcript.height;
         let mut tail = self.scroll.visible(&mut self.store, width, height);
         if self.find.is_open() {
             find::highlight(&mut tail, &self.find.query);
         }
         if self.copy.is_open() {
-            self.copy.mark(&mut tail, first);
+            self.copy.mark(&mut tail, laid.first);
         }
+        let below = self.store.count(width).saturating_sub(laid.first + usize::from(height));
         let footer = if self.find.is_open() {
             let count = self.matching_rows(width);
-            FooterState::Custom(self.find.bar(count, layout.footer.width))
+            FooterState::Custom(self.find.bar(count, laid.rows.foot.width))
         } else if self.copy.is_open() {
-            FooterState::Custom(self.copy.bar(layout.footer.width))
-        } else if following {
-            FooterState::Keys
+            FooterState::Custom(self.copy.bar(laid.rows.foot.width))
         } else {
-            FooterState::Scrolled
+            FooterState::Keys
         };
-        let sidebar = layout.sidebar.map(|rect| (mode, sidebar::rows(app, rect.width, rect.height, now)));
-        FrameParts { tail, following, sidebar, footer }
+        let home = home::shows(app, &self.store);
+        FrameParts { tail, following: laid.following, scrolled: laid.scrolled, below, home, activity: self.activity.clone(), footer }
     }
 
     /// The rows that contain the find query, ASCII case-insensitive.
@@ -268,17 +445,16 @@ impl<B: Backend> FullScreen<B> {
 
     /// `draw` for the size the caller already read: the backend answers it, so ratatui cannot resize mid-frame.
     fn draw_at(&mut self, size: Size, app: &App, state: &mut FullState, now: Instant) -> io::Result<()> {
-        let mode = state.sidebar.mode(size.width);
-        let layout = frame::geometry(Rect::new(0, 0, size.width, size.height), mode);
-        let parts = state.parts(app, layout, mode, now);
+        let body = frame::geometry(Rect::new(0, 0, size.width, size.height)).map(|g| g.body);
+        let parts = state.parts(app, size, now);
         let before = self.backend.2.replace(Some(size));
         let mut held = term::hold(false);
         let drawn = self
             .term
             .draw(|f| {
                 frame::draw(f, app, &parts, now);
-                if let Some(layout) = layout {
-                    dialog::draw(f, layout.transcript, &state.dialogs);
+                if let Some(body) = body {
+                    dialog::draw(f, body, &state.dialogs);
                 }
             })
             .map(|_| ())
@@ -290,6 +466,11 @@ impl<B: Backend> FullScreen<B> {
         drop(held);
         self.backend.2.set(before);
         drawn.and(homed).and(flushed)
+    }
+
+    /// Forgets what the terminal shows: the next draw writes every cell.
+    pub fn clear(&mut self) -> io::Result<()> {
+        self.term.clear().map_err(io_err)
     }
 
     /// Ends the screen: the cursor is left to the exit print.
@@ -308,7 +489,8 @@ pub async fn drive_full<B: Backend>(
     welcome: Option<Welcome>,
     replay: Vec<Block>,
 ) -> io::Result<()> {
-    drive_state(screen, &mut FullState::new(), front, info, keys, welcome, replay).await
+    let keys = Keys::from_channel(keys);
+    drive_state(screen, &mut FullState::new(), front, info, keys, welcome, replay, PathBuf::from(".")).await
 }
 
 /// `drive_full` over a state the caller keeps, so the transcript outlives the loop.
@@ -317,11 +499,13 @@ async fn drive_state<B: Backend>(
     state: &mut FullState,
     mut front: FrontEnd,
     info: ShellInfo,
-    mut keys: mpsc::UnboundedReceiver<CtEvent>,
+    mut keys: Keys,
     welcome: Option<Welcome>,
     mut replay: Vec<Block>,
+    root: PathBuf,
 ) -> io::Result<()> {
     let mut app = App::new(&info);
+    app.full = true;
     app.builder.enable_sink();
     app.set_welcome(welcome);
     let mut seen = screen.read_size();
@@ -343,10 +527,13 @@ async fn drive_state<B: Backend>(
         }
     }
     screen.draw_at(seen, &app, state, Instant::now())?;
+    // the text screens are asked for once, after the first session starts
+    let mut screens_asked = false;
     while !app.ended {
         let mut event = None;
         let mut pressed = None;
         let mut pasted = None;
+        let mut wheel = None;
         let mut redraw = true;
         tokio::select! {
             ev = front.events.recv() => {
@@ -360,6 +547,11 @@ async fn drive_state<B: Backend>(
                     CtEvent::Paste(text) => pasted = Some(text),
                     // the size is read below, so the event only has to wake the loop
                     CtEvent::Resize(w, h) => term::trace(|| format!("resize event {w}x{h}")),
+                    CtEvent::Mouse(mouse) => match mouse.kind {
+                        MouseEventKind::ScrollUp => wheel = Some(true),
+                        MouseEventKind::ScrollDown => wheel = Some(false),
+                        _ => redraw = false,
+                    },
                     _ => redraw = false,
                 }
             }
@@ -370,7 +562,12 @@ async fn drive_state<B: Backend>(
         let resized = size != seen;
         seen = size;
         app.set_width(size.width);
+        let mut ops = Vec::new();
         while let Some(ev) = event {
+            if !screens_asked && matches!(ev, Event::SessionStarted { .. }) {
+                screens_asked = true;
+                ops.push(Op::Screens { on: true });
+            }
             state.event(&mut app, &ev, &mut replay);
             event = front.events.try_recv().ok();
         }
@@ -378,11 +575,22 @@ async fn drive_state<B: Backend>(
             state.paste(&mut app, &text, size, Instant::now());
         }
         if let Some(key) = pressed {
-            for op in state.key(&mut app, key, size, Instant::now()) {
-                if front.ops.send(op).await.is_err() {
-                    app.ended = true;
-                }
+            ops.extend(state.key(&mut app, key, size, Instant::now()));
+        }
+        if let Some(up) = wheel {
+            ops.extend(state.wheel(&mut app, up, size, Instant::now()));
+        }
+        if state.activity.open {
+            ops.extend(state.activity.tick(&app, Instant::now()));
+        }
+        for op in ops {
+            if front.ops.send(op).await.is_err() {
+                app.ended = true;
             }
+        }
+        if state.take_terminal() {
+            hand_over(screen, state, &mut keys, &root)?;
+            redraw = true;
         }
         if !app.ended && (redraw || resized) {
             screen.draw_at(size, &app, state, Instant::now())?;
@@ -400,6 +608,19 @@ async fn drive_state<B: Backend>(
         screen.draw(&app, state, Instant::now())?;
     }
     Ok(())
+}
+
+/// Gives the terminal to a shell started in `root`, takes it back, and has the next frame drawn whole.
+fn hand_over<B: Backend>(screen: &mut FullScreen<B>, state: &mut FullState, keys: &mut Keys, root: &Path) -> io::Result<()> {
+    let mut out = io::stdout();
+    // the wheel reports must be off while a shell has the terminal
+    let _ = alt::mouse_off_to(&mut out);
+    let result = handover::run(keys, &mut out, root, |mut command| command.status().map(|_| ()));
+    let _ = alt::mouse_on(&mut out);
+    if let Err(why) = result {
+        state.dialogs.push(Dialog::Notice { title: "Terminal".to_owned(), rows: vec![why] });
+    }
+    screen.clear()
 }
 
 /// The launch erase, then the alternate-screen enter; returns what `alt::enter` returns.
@@ -424,14 +645,17 @@ pub async fn run(front: FrontEnd, info: ShellInfo, dir: &Path, clear_scrollback:
     if !launch_prelude(&mut io::stdout(), info.clear_on_start, clear_scrollback, term::ansi())? {
         return Err(io::Error::other(NEEDS_ANSI));
     }
+    alt::mouse_on(&mut io::stdout())?;
     enable_raw_mode()?;
     crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste)?;
     let mut screen = FullScreen::new_with(CrosstermBackend::new(Output::new(io::stdout())), SizeSource::Backend)?;
-    let (keys, _stop) = super::spawn_reader();
+    let keys = Keys::spawn();
     let mut state = FullState::new();
-    let result = drive_state(&mut screen, &mut state, front, info, keys, Some(welcome), replay).await;
+    let result = drive_state(&mut screen, &mut state, front, info, keys, Some(welcome), replay, dir.to_path_buf()).await;
     let _ = screen.finish();
     let color = !matches!(theme::depth(), theme::Depth::None);
+    // the wheel reports go off before the screen is left
+    let _ = alt::mouse_off_to(&mut io::stdout());
     if finish_to(&mut io::stdout(), &mut state.store, screen.read_size(), color).is_ok() {
         // already left: clear the mark so the guard does not leave twice and move the cursor back
         let _ = alt::leave_to(&mut io::sink());

@@ -2,6 +2,35 @@
 
 use std::io::{self, BufRead, Write};
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use teff_core::protocol::ApprovalDecision;
+
+/// What a key does to a permission question.
+#[allow(dead_code, reason = "the full screen answers questions through it")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskKey {
+    /// The choice moved to this one of the three.
+    Move(usize),
+    /// The question is answered.
+    Decide(ApprovalDecision),
+    /// The key means nothing to the question.
+    Ignored,
+}
+
+/// The answer a key gives to a permission question; `choice` is the one picked with the arrow keys.
+#[allow(dead_code, reason = "the full screen answers questions through it")]
+pub fn ask_key(_choice: Option<usize>, key: KeyEvent) -> AskKey {
+    if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+        return AskKey::Ignored;
+    }
+    match key.code {
+        KeyCode::Char('y' | 'Y') => AskKey::Decide(ApprovalDecision::AllowOnce),
+        KeyCode::Char('a' | 'A') => AskKey::Decide(ApprovalDecision::AllowAlways),
+        KeyCode::Char('n' | 'N') => AskKey::Decide(ApprovalDecision::Deny),
+        _ => AskKey::Ignored,
+    }
+}
+
 /// The approval question shown in the live area.
 pub fn ask_text(action: &str, reason: &str) -> String {
     format!("ask  {action} ({reason})")

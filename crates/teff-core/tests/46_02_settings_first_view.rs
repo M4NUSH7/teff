@@ -1,66 +1,74 @@
-//! 46-02: `/settings` opens twelve controls; `a` opens the advanced view; a file-only key shows the file and the command.
+//! 46-02: `/settings` opens the Essentials group with seven tabs; a group word opens that group; a file-only key shows the file and the command, and a file-tier number is edited like the others.
 
 #[path = "suite/commands_common/mod.rs"]
 mod commands_common;
 
-use std::sync::Arc;
-
-use commands_common::{Env, OverrideModels, command, errors, finish, menu_action, menu_event, open_advanced, start, workflow_file};
+use commands_common::{Env, command, errors, finish, menu_action, menu_event, start, workflow_file};
 use serde_json::json;
-use teff_core::commands::settings_first::{FIRST_MENU, controls};
-use teff_core::commands::settings_index::CHIPS;
 use teff_core::config::schema::Registry;
 use teff_core::config::{self, Target};
-use teff_core::judge_source::{Chosen, SourceState};
 use teff_core::protocol::{Event, FrontEnd, MenuRow};
-use teff_core::session::{Approvals, SessionHandle};
-use teff_core::testing::{ScriptedProvider, StaticModels, engine_with};
 
-/// The control ids in the order of Behaviour 1 of the spec.
-const CONTROLS: [&str; 12] =
-    ["profile", "lead", "worker", "effort", "budget", "decisions", "source", "memory", "process", "commit", "style", "screen"];
+/// The menu `/settings` opens.
+const FIRST_MENU: &str = "settings";
+
+/// The plain names of the Essentials rows, in the order of the spec.
+const ESSENTIALS: [&str; 10] =
+    ["Lead model", "Worker model", "Effort", "Model mix", "Process", "Commit", "Run budget", "Memory", "Decisions", "Output style"];
+
+/// The tabs of the screen, in order.
+const TABS: [&str; 7] = ["Essentials", "Models", "Work", "Git", "Context", "Screen", "Changed"];
 
 /// The five roles whose effort the effort row shows and writes.
 const ROLES: [&str; 5] = ["orchestrator", "implementor", "worker", "reviewer", "utility"];
-
-/// A session whose decision source state the test can fill.
-fn source_session(env: &Env) -> (FrontEnd, SessionHandle, Arc<SourceState>) {
-    let models = Arc::new(OverrideModels::new(StaticModels::new(Arc::new(ScriptedProvider::new(vec![])))));
-    let state = Arc::new(SourceState::default());
-    let put = state.clone();
-    let (front, handle) = engine_with(&env.root, ScriptedProvider::new(vec![]), Approvals::Interactive, move |b| {
-        b.models(models);
-        b.put(put);
-    });
-    (front, handle, state)
-}
 
 /// `/settings` with no argument.
 async fn first_view(front: &mut FrontEnd) -> Vec<Event> {
     command(front, "settings", "").await
 }
 
-/// The first view among `events`; a screen that is not it fails the test here.
+/// The settings menu among `events`; a screen that is not it fails the test here.
 fn the_first(events: &[Event]) -> &Event {
     menu_event(events, FIRST_MENU).unwrap_or_else(|| {
         let menus: Vec<&str> = events.iter().filter_map(|e| if let Event::Menu { menu, .. } = e { Some(menu.as_str()) } else { None }).collect();
-        panic!("`/settings` opens no first view; the menus it opened: {menus:?}")
+        panic!("`/settings` opens no settings screen; the menus it opened: {menus:?}")
     })
 }
 
-fn row<'a>(menu: &'a Event, id: &str) -> &'a MenuRow {
+/// The row whose plain name (the first cell) is `name`.
+fn row_named<'a>(menu: &'a Event, name: &str) -> &'a MenuRow {
     let Event::Menu { rows, .. } = menu else { panic!("not a menu: {menu:?}") };
-    rows.iter().find(|r| r.key == id).unwrap_or_else(|| panic!("no row {id}"))
+    rows.iter().find(|r| r.cells.first().is_some_and(|c| c == name)).unwrap_or_else(|| panic!("no row named {name}"))
 }
 
 fn shows(row: &MenuRow, text: &str) -> bool {
     row.cells.iter().any(|c| c == text)
 }
 
-/// The row `id` of the first view among `events` has a cell that reads `text`.
-fn assert_shows(events: &[Event], id: &str, text: &str) {
-    let r = row(the_first(events), id);
-    assert!(shows(r, text), "the {id} row should show {text}: {r:?}");
+/// The row `name` of the settings screen among `events` has a cell that reads `text`.
+fn assert_shows(events: &[Event], name: &str, text: &str) {
+    let r = row_named(the_first(events), name);
+    assert!(shows(r, text), "the {name} row should show {text}: {r:?}");
+}
+
+/// Saves `text` on the control of the row `name`: the key the control names, the value as typed.
+async fn save_text(front: &mut FrontEnd, events: &[Event], name: &str, text: &str) -> Vec<Event> {
+    let r = row_named(the_first(events), name);
+    let control = r.control.as_ref().unwrap_or_else(|| panic!("the {name} row has a control: {r:?}"));
+    menu_action(front, FIRST_MENU, Some(r.key.as_str()), control.key.as_str(), Some(text)).await
+}
+
+/// Saves the stop of the row `name` that reads `word`, as its value or its label.
+async fn save(front: &mut FrontEnd, events: &[Event], name: &str, word: &str) -> Vec<Event> {
+    let r = row_named(the_first(events), name);
+    let control = r.control.as_ref().unwrap_or_else(|| panic!("the {name} row has a control: {r:?}"));
+    let value = control
+        .stops
+        .iter()
+        .find(|s| s.value == word || s.label == word)
+        .map(|s| s.value.clone())
+        .unwrap_or_else(|| panic!("the {name} control has no stop {word}: {:?}", control.stops));
+    save_text(front, events, name, &value).await
 }
 
 fn set(env: &Env, key: &str, value: &str) {
@@ -94,51 +102,59 @@ fn no_permissions(menu: &Event) {
 }
 
 #[tokio::test]
-async fn first_view_has_twelve_controls() {
+async fn first_view_is_the_essentials_group_with_seven_tabs() {
     let env = Env::new();
     let (mut front, handle, _) = commands_common::override_session(&env);
     start(&mut front).await;
     let opened = first_view(&mut front).await;
-    let Event::Menu { rows, .. } = the_first(&opened) else { unreachable!() };
-    let ids: Vec<&str> = rows.iter().map(|r| r.key.as_str()).collect();
-    assert_eq!(ids, CONTROLS, "twelve rows, in the order of the spec");
-    let list = controls();
-    let listed: Vec<&str> = list.iter().map(|c| c.id).collect();
-    assert_eq!(listed, CONTROLS, "`controls()` lists the same ids");
+    let Event::Menu { rows, tabs, tab, .. } = the_first(&opened) else { unreachable!() };
+    let names: Vec<&str> = rows.iter().map(|r| r.cells[0].as_str()).collect();
+    assert_eq!(names, ESSENTIALS, "ten rows, in the order of the spec");
+    let labels: Vec<&str> = tabs.iter().map(|t| t.label.as_str()).collect();
+    assert_eq!(labels, TABS);
+    assert_eq!(*tab, 0, "the screen opens on Essentials");
+    let runs: Vec<String> = tabs.iter().map(|t| t.run.trim_start_matches('/').to_lowercase()).collect();
+    let want: Vec<String> = TABS.iter().map(|t| format!("settings {}", t.to_lowercase())).collect();
+    assert_eq!(runs, want, "each tab runs `/settings {{group}}`");
     finish(front, handle).await;
 }
 
 #[tokio::test]
-async fn a_key_is_named_and_opens_advanced() {
+async fn the_advanced_key_and_screen_are_gone() {
     let env = Env::new();
     let (mut front, handle, _) = commands_common::override_session(&env);
     start(&mut front).await;
     let opened = first_view(&mut front).await;
     let Event::Menu { keys, .. } = the_first(&opened) else { unreachable!() };
-    assert!(keys.iter().any(|k| k.key == "a"), "the keys name `a`: {keys:?}");
-    let advanced = menu_action(&mut front, FIRST_MENU, None, "a", None).await;
-    assert!(errors(&advanced).is_empty(), "{advanced:?}");
-    let menu = menu_event(&advanced, "config").expect("the advanced menu");
-    let Event::Menu { rows, search, .. } = menu else { unreachable!() };
-    assert_eq!(search.as_ref().map(|s| s.query.as_str()), Some(""), "an empty query");
-    assert!(rows.len() > 50, "the full row list, not twelve: {}", rows.len());
-    for key in ["workflow.profile", "judge.mode", "workflow.budget.session_usd"] {
-        assert!(rows.iter().any(|r| r.key == key), "no row {key}");
+    assert!(!keys.iter().any(|k| k.key == "a"), "no key `a`: {keys:?}");
+    let pressed = menu_action(&mut front, FIRST_MENU, None, "a", None).await;
+    assert!(menu_event(&pressed, "config").is_none(), "`a` opens no second screen: {pressed:?}");
+    finish(front, handle).await;
+}
+
+#[tokio::test]
+async fn a_group_word_opens_that_group() {
+    let env = Env::new();
+    let (mut front, handle, _) = commands_common::override_session(&env);
+    start(&mut front).await;
+    for (word, at) in [("essentials", 0), ("models", 1), ("work", 2), ("git", 3), ("context", 4), ("screen", 5), ("changed", 6)] {
+        let opened = command(&mut front, "settings", word).await;
+        let Event::Menu { tab, .. } = the_first(&opened) else { unreachable!() };
+        assert_eq!(*tab, at, "/settings {word}");
     }
     finish(front, handle).await;
 }
 
 #[tokio::test]
-async fn query_still_opens_advanced() {
+async fn query_still_opens_the_search() {
     let env = Env::new();
     let (mut front, handle, _) = commands_common::override_session(&env);
     start(&mut front).await;
     let opened = command(&mut front, "settings", "timeout").await;
-    assert!(menu_event(&opened, FIRST_MENU).is_none(), "a query skips the first view");
-    let menu = menu_event(&opened, "config").expect("the advanced menu");
+    let menu = the_first(&opened);
     let Event::Menu { rows, search, .. } = menu else { unreachable!() };
     assert_eq!(search.as_ref().map(|s| s.query.as_str()), Some("timeout"));
-    assert!(rows.iter().any(|r| r.key.contains("timeout")), "{rows:?}");
+    assert!(rows.iter().any(|r| r.key.contains("timeout") || r.hint.as_deref().is_some_and(|h| h.contains("timeout"))), "{rows:?}");
     finish(front, handle).await;
 }
 
@@ -148,15 +164,15 @@ async fn effort_row_agree_and_custom() {
     let (mut front, handle, _) = commands_common::override_session(&env);
     start(&mut front).await;
     let opened = first_view(&mut front).await;
-    assert_shows(&opened, "effort", "auto");
+    assert_shows(&opened, "Effort", "auto");
     for role in ROLES {
         set(&env, &format!("workflow.effort.{role}"), "high");
     }
     let opened = first_view(&mut front).await;
-    assert_shows(&opened, "effort", "high");
+    assert_shows(&opened, "Effort", "high");
     set(&env, "workflow.effort.worker", "low");
     let opened = first_view(&mut front).await;
-    assert_shows(&opened, "effort", "custom");
+    assert_shows(&opened, "Effort", "custom");
     finish(front, handle).await;
 }
 
@@ -166,17 +182,17 @@ async fn effort_pick_writes_five_keys() {
     let (mut front, handle, _) = commands_common::override_session(&env);
     start(&mut front).await;
     let opened = first_view(&mut front).await;
-    let prompt = row(the_first(&opened), "effort").prompt.clone().expect("a cycle");
-    assert!(["auto", "low", "medium", "high"].iter().all(|w| prompt.choices.iter().any(|c| c == w)), "{:?}", prompt.choices);
-    assert!(!prompt.choices.iter().any(|c| c == "none"), "`none` is not offered here");
-    let picked = menu_action(&mut front, FIRST_MENU, Some("effort"), "enter", Some("low")).await;
+    let control = row_named(the_first(&opened), "Effort").control.clone().expect("a slider");
+    let words: Vec<&str> = control.stops.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(words, ["auto", "low", "medium", "high"], "`none` is not offered here");
+    let picked = save(&mut front, &opened, "Effort", "low").await;
     assert!(errors(&picked).is_empty(), "{picked:?}");
     let file = workflow(&env);
     for role in ROLES {
         assert_eq!(file["effort"][role], json!("low"), "workflow.effort.{role}");
     }
-    assert_shows(&picked, "effort", "low");
-    let auto = menu_action(&mut front, FIRST_MENU, Some("effort"), "enter", Some("auto")).await;
+    assert_shows(&picked, "Effort", "low");
+    let auto = save(&mut front, &picked, "Effort", "auto").await;
     assert!(errors(&auto).is_empty(), "{auto:?}");
     let file = workflow(&env);
     for role in ROLES {
@@ -191,11 +207,14 @@ async fn budget_row_uses_money() {
     let (mut front, handle, _) = commands_common::override_session(&env);
     start(&mut front).await;
     let opened = first_view(&mut front).await;
-    assert_shows(&opened, "budget", "$5.00");
-    let typed = menu_action(&mut front, FIRST_MENU, Some("budget"), "enter", Some("$8")).await;
+    assert_shows(&opened, "Run budget", "$5.00");
+    let control = row_named(the_first(&opened), "Run budget").control.clone().expect("a slider");
+    assert!(control.typed, "a value can also be typed");
+    assert_eq!((control.current, control.recommended), (Some(1), Some(1)), "$5.00 is the second stop and the shipped default");
+    let typed = save_text(&mut front, &opened, "Run budget", "$8").await;
     assert!(errors(&typed).is_empty(), "{typed:?}");
     assert_eq!(workflow(&env)["budget"]["session_usd"].as_f64(), Some(8.0));
-    assert_shows(&typed, "budget", "$8.00");
+    assert_shows(&typed, "Run budget", "$8.00");
     finish(front, handle).await;
 }
 
@@ -206,28 +225,25 @@ async fn commit_row_words() {
     start(&mut front).await;
     set(&env, "workflow.git.commit", "per_plan");
     let opened = first_view(&mut front).await;
-    assert_shows(&opened, "commit", "each plan");
-    let picked = menu_action(&mut front, FIRST_MENU, Some("commit"), "enter", Some("never")).await;
+    assert_shows(&opened, "Commit", "each plan");
+    let picked = save(&mut front, &opened, "Commit", "never").await;
     assert!(errors(&picked).is_empty(), "{picked:?}");
     assert_eq!(workflow(&env)["git"]["commit"], json!("manual"), "the stored word is written");
-    assert_shows(&picked, "commit", "never");
+    assert_shows(&picked, "Commit", "never");
     finish(front, handle).await;
 }
 
 #[tokio::test]
-async fn decision_source_read_only_with_one_source() {
+async fn decision_source_is_not_in_the_groups() {
     let env = Env::new();
-    let (mut front, handle, state) = source_session(&env);
+    let (mut front, handle, _) = commands_common::override_session(&env);
     start(&mut front).await;
-    state.set_in_use(Some(Chosen { provider: "openrouter".into(), model: "jev-latest".into(), path: None }));
-    let opened = first_view(&mut front).await;
-    let source = row(the_first(&opened), "source");
-    assert!(source.prompt.is_none(), "one source: the row is not editable");
-    let text = source.cells.join(" | ");
-    assert!(text.contains("only one source is configured"), "{text}");
-    menu_action(&mut front, FIRST_MENU, Some("source"), "enter", Some("google")).await;
-    let written = std::fs::read_to_string(env.home().join("config.toml")).unwrap_or_default();
-    assert!(!written.contains("source"), "nothing was written: {written}");
+    for word in ["essentials", "models", "work", "git", "context", "screen", "changed"] {
+        let opened = command(&mut front, "settings", word).await;
+        let Event::Menu { rows, .. } = the_first(&opened) else { unreachable!() };
+        let names: Vec<&str> = rows.iter().map(|r| r.cells[0].as_str()).collect();
+        assert!(!names.iter().any(|n| n.to_lowercase().contains("source")), "/settings {word}: {names:?}");
+    }
     finish(front, handle).await;
 }
 
@@ -238,31 +254,28 @@ async fn no_permissions_key_anywhere() {
     start(&mut front).await;
     let opened = first_view(&mut front).await;
     no_permissions(the_first(&opened));
-    let mut screen = menu_action(&mut front, FIRST_MENU, None, "a", None).await;
-    for _ in 0..CHIPS.len() {
-        no_permissions(menu_event(&screen, "config").expect("the advanced menu"));
-        screen = menu_action(&mut front, "config", None, "right", None).await;
+    for word in ["workflow", "essentials", "models", "work", "git", "context", "screen", "changed"] {
+        let screen = command(&mut front, "settings", word).await;
+        no_permissions(the_first(&screen));
     }
-    let found = menu_action(&mut front, "config", None, "search", Some("permissions")).await;
-    no_permissions(menu_event(&found, "config").expect("the search result"));
-    assert!(!CHIPS.iter().any(|c| c.contains("permissions")), "{CHIPS:?}");
+    let found = menu_action(&mut front, FIRST_MENU, None, "search", Some("permissions")).await;
+    no_permissions(the_first(&found));
     finish(front, handle).await;
 }
 
 #[tokio::test]
 async fn file_only_key_shows_path_and_command() {
-    const KEY: &str = "workflow.kernel.plan_at";
+    const KEY: &str = "hooks.event";
     let env = Env::new();
     let (mut front, handle, _) = commands_common::override_session(&env);
     start(&mut front).await;
-    let opened = open_advanced(&mut front).await;
-    let menu = menu_event(&opened, "config").expect("the advanced menu");
-    let file_only = row(menu, KEY);
-    assert_eq!(file_only.cells[1], "file", "the value cell of a file-only key: {file_only:?}");
-    assert!(file_only.prompt.is_none(), "no editor behind a file-only key");
-    let found = menu_action(&mut front, "config", None, "search", Some("plan_at")).await;
-    row(menu_event(&found, "config").expect("the search result"), KEY);
-    let entered = menu_action(&mut front, "config", Some(KEY), "enter", None).await;
+    let found = command(&mut front, "settings", KEY).await;
+    let menu = the_first(&found);
+    let Event::Menu { rows, .. } = menu else { unreachable!() };
+    let file_only = rows.iter().find(|r| r.key == KEY || r.hint.as_deref() == Some(KEY)).unwrap_or_else(|| panic!("no row {KEY}"));
+    assert!(file_only.cells.join(" | ").contains("set in config.toml"), "the row says which file sets it: {file_only:?}");
+    assert!(file_only.prompt.is_none() && file_only.control.is_none(), "no editor behind a file-only key");
+    let entered = menu_action(&mut front, FIRST_MENU, Some(file_only.key.as_str()), "enter", None).await;
     assert!(errors(&entered).is_empty(), "{entered:?}");
     assert!(menu_event(&entered, "config.pick").is_none(), "no picker either: {entered:?}");
     let text = said(&entered);
@@ -273,17 +286,37 @@ async fn file_only_key_shows_path_and_command() {
 }
 
 #[tokio::test]
+async fn a_file_tier_number_is_edited_like_the_others() {
+    const KEY: &str = "workflow.kernel.plan_at";
+    let env = Env::new();
+    let (mut front, handle, _) = commands_common::override_session(&env);
+    start(&mut front).await;
+    let found = command(&mut front, "settings", KEY).await;
+    let menu = the_first(&found);
+    let Event::Menu { rows, .. } = menu else { unreachable!() };
+    let number = rows.iter().find(|r| r.key == KEY || r.hint.as_deref() == Some(KEY)).unwrap_or_else(|| panic!("no row {KEY}"));
+    assert!(number.prompt.is_some() || number.control.is_some(), "an editor behind a file-tier number: {number:?}");
+    assert!(!number.cells.join(" | ").contains("set in"), "{number:?}");
+    let action = number.control.as_ref().map_or_else(|| "enter".to_string(), |c| c.key.clone());
+    let set = menu_action(&mut front, FIRST_MENU, Some(number.key.as_str()), &action, Some("0.5")).await;
+    assert!(errors(&set).is_empty(), "{set:?}");
+    assert_eq!(workflow(&env)["kernel"]["plan_at"].as_f64(), Some(0.5));
+    finish(front, handle).await;
+}
+
+#[tokio::test]
 async fn model_rows_open_the_picker() {
     let env = Env::new();
     let (mut front, handle, _) = commands_common::override_session(&env);
     start(&mut front).await;
     let opened = first_view(&mut front).await;
     the_first(&opened);
-    for (id, key) in [("lead", "workflow.roles.default"), ("worker", "workflow.roles.worker")] {
-        let picked = menu_action(&mut front, FIRST_MENU, Some(id), "enter", None).await;
+    for (name, key) in [("Lead model", "workflow.roles.default"), ("Worker model", "workflow.roles.worker")] {
+        let id = row_named(the_first(&opened), name).key.clone();
+        let picked = menu_action(&mut front, FIRST_MENU, Some(id.as_str()), "enter", None).await;
         assert!(errors(&picked).is_empty(), "{picked:?}");
         let Event::Menu { title, rows, .. } = menu_event(&picked, "config.pick").expect("the model picker") else { unreachable!() };
-        assert_eq!(title, key, "the {id} row picks {key}");
+        assert_eq!(title, key, "the {name} row picks {key}");
         assert!(!rows.is_empty(), "the picker lists models");
         menu_action(&mut front, "config.pick", None, "esc", None).await;
         let again = first_view(&mut front).await;
