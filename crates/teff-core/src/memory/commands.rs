@@ -301,7 +301,8 @@ impl MemoryCommand {
                     Some(Known::Changed) => parts.push("changed outside teff"),
                     Some(Known::No) | None => parts.push("unsigned"),
                 }
-                if m.valid_to.is_some_and(|t| t <= now) {
+                // a stale memory has ended too, and says so already
+                if m.staleness != Staleness::Stale && m.valid_to.is_some_and(|t| t <= now) {
                     parts.push("ended");
                 }
                 parts.join(", ")

@@ -510,6 +510,14 @@ pub fn layout(block: &Block, width: u16) -> Vec<RLine<'static>> {
 
 // [SOT:tui:ingest] swaps each marker line for its block and groups the plain lines
 pub fn ingest(store: &mut Store, sink: &SinkRef, lines: Vec<Line>) {
+    for block in resolve(sink, lines) {
+        store.push(block);
+    }
+}
+
+/// The blocks of `lines`, in order: each marker line is its block, plain lines in a row are one block.
+pub fn resolve(sink: &SinkRef, lines: Vec<Line>) -> Vec<Block> {
+    let mut blocks = Vec::new();
     let mut plain = Vec::new();
     for line in lines {
         let Some(id) = line.slot else {
@@ -517,7 +525,7 @@ pub fn ingest(store: &mut Store, sink: &SinkRef, lines: Vec<Line>) {
             continue;
         };
         if !plain.is_empty() {
-            store.push(Block::Lines(std::mem::take(&mut plain)));
+            blocks.push(Block::Lines(std::mem::take(&mut plain)));
         }
         let Some(mut block) = sink.borrow_mut().take(id) else {
             continue;
@@ -527,11 +535,12 @@ pub fn ingest(store: &mut Store, sink: &SinkRef, lines: Vec<Line>) {
             Block::Markdown { gutter: g, .. } | Block::CodeHeader { gutter: g, .. } => *g = gutter,
             _ => {}
         }
-        store.push(block);
+        blocks.push(block);
     }
     if !plain.is_empty() {
-        store.push(Block::Lines(plain));
+        blocks.push(Block::Lines(plain));
     }
+    blocks
 }
 
 /// The gutter a marker line asks for: an orb when its text starts with a non-blank glyph.

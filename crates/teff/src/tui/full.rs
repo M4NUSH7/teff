@@ -520,7 +520,8 @@ async fn drive_state<B: Backend>(
         if replay.is_empty() {
             state.take_lines(&mut app, out.lines);
         } else {
-            replay.push(Block::Lines(out.lines));
+            let sink = app.builder.enable_sink();
+            replay.extend(blocks::resolve(&sink, out.lines));
         }
         for op in out.ops {
             if front.ops.send(op).await.is_err() {
