@@ -71,6 +71,8 @@ impl Default for IndexConfig {
 #[serde(default)]
 pub struct Harness {
     pub rtk: bool,
+    /// Keeps the RTK that teff installed current.
+    pub rtk_update: bool,
     pub cut: bool,
     pub read_trim: bool,
     pub search_shape: bool,
@@ -84,6 +86,7 @@ impl Default for Harness {
     fn default() -> Self {
         Harness {
             rtk: true,
+            rtk_update: true,
             cut: true,
             read_trim: true,
             search_shape: true,

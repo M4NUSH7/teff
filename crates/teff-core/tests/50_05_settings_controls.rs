@@ -229,6 +229,10 @@ fn stops_hold_the_default_and_are_three_to_five() {
             continue;
         }
         assert!(!key.path.contains('*') && !key.template, "{}: the rule leaves this key out", key.path);
+        if key.path == "cache.ttl" {
+            assert_eq!(key.stops, ["5m", "1h"], "a lifetime has no default: each agent type has its own");
+            continue;
+        }
         assert!((3..=5).contains(&key.stops.len()), "{}: {:?}", key.path, key.stops);
         let kind = key.kind.0;
         let numbers: Vec<f64> = key.stops.iter().map(|s| number(kind, s)).collect();
@@ -237,7 +241,7 @@ fn stops_hold_the_default_and_are_three_to_five() {
         assert!(numbers.iter().any(|n| close(*n, default)), "{}: the default {default} is a stop {:?}", key.path, key.stops);
         let control = for_key(key, None).unwrap_or_else(|| panic!("{} has stops and no control", key.path));
         assert_eq!(control.kind, ControlKind::Slider, "{}", key.path);
-        assert!(control.typed, "{}: a number can also be typed", key.path);
+        assert!(!control.typed, "{}: a number with stops is not typed on the screen", key.path);
         assert_eq!(control.recommended, numbers.iter().position(|n| close(*n, default)), "{}", key.path);
         for stop in &control.stops {
             let value = settings_units::parse(key.path, &stop.value).unwrap_or_else(|e| panic!("{}: {e}", key.path));
@@ -301,7 +305,7 @@ fn value_outside_the_stops_is_custom() {
     assert_eq!(custom.current, None, "4 is not a stop");
     let three = custom.stops.iter().position(|s| s.value == "3").expect("3 is a stop");
     assert_eq!(custom.recommended, Some(three), "the shipped default is recommended");
-    assert!(custom.typed);
+    assert!(!custom.typed, "a value outside the stops is read from the file, not typed");
     let five = for_key(key, Some(&toml::Value::Integer(5))).expect("a slider");
     assert_eq!(five.current, five.stops.iter().position(|s| s.value == "5"), "5 is a stop");
     assert!(five.current.is_some());
@@ -384,12 +388,12 @@ async fn model_rows_are_grouped_by_provider() {
     let marked: Vec<&MenuRow> = menu.rows.iter().filter(|r| r.mark == RowMark::On).collect();
     assert_eq!(marked.len(), 1, "one model is in use: {:?}", menu.rows);
     assert!(marked[0].key.contains("scripted-1") || marked[0].cells.iter().any(|c| c.contains("scripted-1")), "{:?}", marked[0]);
+    let words = |r: &MenuRow| format!("{} | {}", r.cells.join(" | "), r.hint.clone().unwrap_or_default());
     for row in &menu.rows {
-        assert!(row.hint.as_deref().is_some_and(|h| !h.trim().is_empty()), "the price is the hint: {row:?}");
+        assert!(row.cells.len() >= 2 || row.hint.as_deref().is_some_and(|h| !h.trim().is_empty()), "the window and the price class are shown: {row:?}");
     }
     let paid = menu.rows.iter().find(|r| r.group.as_deref() == Some("scripted")).expect("a scripted row");
-    let hint = paid.hint.clone().unwrap_or_default();
-    assert!(hint.contains('3') && hint.contains("15"), "{hint}");
+    assert!(words(paid).contains('$'), "the price class of a paid model: {paid:?}");
     finish(front, handle).await;
 }
 
@@ -513,7 +517,6 @@ const EXPECTED: [(&str, Rows); 6] = [
             ("Output style", "general.output_style"),
             ("Screen", "general.screen"),
             ("Clear on start", "general.clear_on_start"),
-            ("Check for updates", "general.update_check"),
         ],
     ),
 ];
@@ -521,9 +524,11 @@ const EXPECTED: [(&str, Rows); 6] = [
 #[test]
 fn every_group_key_is_in_the_registry() {
     assert_eq!(GROUPS.len(), 6, "six groups");
+    let updates = GROUPS.iter().flat_map(|g| g.rows).filter(|r| r.name == "Keep RTK current" && r.key == "harness.rtk_update").count();
+    assert_eq!(updates, 1, "`Keep RTK current` joins one group");
     for (group, (name, rows)) in GROUPS.iter().zip(EXPECTED) {
         assert_eq!(group.name, name);
-        let got: Vec<(&str, &str)> = group.rows.iter().map(|r| (r.name, r.key)).collect();
+        let got: Vec<(&str, &str)> = group.rows.iter().filter(|r| r.key != "harness.rtk_update").map(|r| (r.name, r.key)).collect();
         assert_eq!(got, rows, "{name}: the rows, in order");
         let mut seen: Vec<&str> = Vec::new();
         for row in group.rows {
@@ -540,9 +545,10 @@ fn every_group_key_is_in_the_registry() {
     }
 }
 
-/// The keys the config files hold alone: `workflow.version`, the stages, the hooks, the effort keys and the text keys of the file tier.
+/// The keys the config files hold alone: `workflow.version`, the update check that does nothing yet, the stages, the hooks, the effort keys and the text keys of the file tier.
 fn file_only(key: &Key) -> bool {
     key.path == "workflow.version"
+        || key.path == "general.update_check"
         || path_matches("workflow.stage.*", key.path)
         || key.path.starts_with("hooks.")
         || key.path.starts_with("workflow.effort.")

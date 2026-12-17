@@ -140,7 +140,7 @@ pub fn from_code_name(code: &str) -> Option<ProviderError> {
     }
 }
 
-/// The `error.message` of a JSON error body, or the body itself, cut to a readable length.
+/// The server's own sentence: one line, no control characters, a page gives its title, at most 200 characters.
 pub fn error_message(body: &str) -> String {
     let parsed = serde_json::from_str::<serde_json::Value>(body).ok();
     let message = parsed
@@ -149,7 +149,38 @@ pub fn error_message(body: &str) -> String {
         .and_then(|m| m.as_str())
         .unwrap_or(body)
         .trim();
-    message.chars().take(500).collect()
+    one_line(message)
+}
+
+/// `text` as one clean line of at most 200 characters; a page of HTML gives its title or nothing, any other text stays.
+fn one_line(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    let page = ["<!doctype", "<html", "<head", "<body"].iter().any(|p| lower.starts_with(p)) || (lower.starts_with('<') && lower.contains("<title"));
+    let text = if page {
+        match (lower.find("<title"), lower.find("</title>")) {
+            (Some(open), Some(close)) if open < close => lower[open..close].find('>').map(|at| &text[open + at + 1..close]).unwrap_or(""),
+            _ => "",
+        }
+    } else {
+        text
+    };
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.next_if_eq(&'[').is_some() {
+                while chars.next_if(|n| !('@'..='~').contains(n)).is_some() {}
+                chars.next();
+            }
+        } else if c.is_control() {
+            if !out.is_empty() && !out.ends_with(' ') {
+                out.push(' ');
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out.trim().chars().take(200).collect()
 }
 
 /// The latest reset time named by `retry-after`, any `x-ratelimit-reset*` header or any
@@ -438,6 +469,18 @@ mod tests {
             Some(ProviderError::QuotaExhausted { reset: None })
         );
         assert_eq!(from_code_name("something_else"), None);
+    }
+
+    #[test]
+    fn a_page_gives_its_title_or_nothing() {
+        assert_eq!(one_line("<html><head><title>Bad gateway</title></head><body>x</body></html>"), "Bad gateway");
+        assert_eq!(one_line("<!DOCTYPE html><html><body>down</body></html>"), "");
+        assert_eq!(one_line("<body>down</body>"), "");
+    }
+
+    #[test]
+    fn other_text_that_starts_with_an_angle_stays() {
+        assert_eq!(one_line("<tool_use> block is invalid"), "<tool_use> block is invalid");
     }
 
     #[test]

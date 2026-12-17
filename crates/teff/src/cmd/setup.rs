@@ -11,6 +11,7 @@ use teff_core::config::{self, TeffHome};
 
 use crate::fetch::{self, FetchError};
 use crate::release;
+use crate::rtk_update::{self, Owner};
 
 const RTK_TOML: &str = include_str!("../../assets/rtk.toml");
 
@@ -192,9 +193,18 @@ impl SetupStep for StepRtk {
         let bin_name = rtk_binary_name();
         let rtk_path = ctx.home.bin().join(bin_name);
 
-        if check_rtk_version(&rtk_path, &pins.version) {
-            return Ok(());
-        }
+        // `adopt`: a binary without teff's marker is taken over only when it is the pinned one.
+        let adopt = match rtk_update::owner(&ctx.home) {
+            Owner::Ours(marker) if rtk_update::at_least(&marker.version, &pins.version) => return Ok(()),
+            Owner::Ours(_) | Owner::Absent => false,
+            Owner::Yours => {
+                if !check_rtk_version(&rtk_path, &pins.version) {
+                    println!("rtk at {} is not teff's own; left as it is", native(&rtk_path).display());
+                    return Ok(());
+                }
+                true
+            }
+        };
 
         let triple = current_target_triple();
         let target_pin = pins.targets.get(triple).or_else(|| {
@@ -206,17 +216,24 @@ impl SetupStep for StepRtk {
                 None
             }
         }).ok_or_else(|| SetupError::Message(format!("no RTK pin for target triple {triple}")))?;
+        if !target_pin.asset.starts_with(rtk_update::OSS_PREFIX) {
+            return Err(SetupError::Message(format!(
+                "refusing RTK file '{}': only files starting with {} are installed",
+                target_pin.asset,
+                rtk_update::OSS_PREFIX
+            )));
+        }
 
         let temp_archive = ctx.home.bin().join(format!(".tmp-{}", target_pin.asset));
 
         if let Some(offline_dir) = &ctx.offline {
             let mut archive_path = offline_dir.join(&target_pin.asset);
             if !archive_path.exists() {
-                // Also search directly inside offline_dir for any matching rtk archive
+                // Also search directly inside offline_dir for any matching open-edition archive
                 if let Ok(entries) = std::fs::read_dir(offline_dir) {
                     for entry in entries.flatten() {
                         let name = entry.file_name().to_string_lossy().into_owned();
-                        if name.starts_with("rtk-") && (name.ends_with(".zip") || name.ends_with(".tar.gz")) {
+                        if name.starts_with(rtk_update::OSS_PREFIX) && (name.ends_with(".zip") || name.ends_with(".tar.gz")) {
                             archive_path = entry.path();
                             break;
                         }
@@ -248,13 +265,47 @@ impl SetupStep for StepRtk {
             ))?;
         }
 
-        let unpacked = fetch::unpack_binary(&temp_archive, &ctx.home.bin(), bin_name);
+        let stage = ctx.home.bin().join(".rtk-install");
+        let _ = std::fs::remove_dir_all(&stage);
+        let unpacked = fetch::unpack_binary(&temp_archive, &stage, bin_name);
         let _ = std::fs::remove_file(&temp_archive);
-        unpacked?;
-        let from = if ctx.offline.is_some() { " from offline archive" } else { "" };
-        println!("installed rtk {}{from} to {}", pins.version, native(&rtk_path).display());
-        Ok(())
+        let result = match unpacked {
+            Ok(path) => place_rtk(ctx, &pins, &target_pin.sha256, &path, &rtk_path, adopt),
+            Err(e) => Err(e.into()),
+        };
+        let _ = std::fs::remove_dir_all(&stage);
+        result
     }
+}
+
+/// Moves the unpacked binary into place (or only writes the marker when adopting) and records the install.
+fn place_rtk(
+    ctx: &SetupContext,
+    pins: &RtkPins,
+    archive_sha256: &str,
+    unpacked: &Path,
+    rtk_path: &Path,
+    adopt: bool,
+) -> Result<()> {
+    let unpacked_sha = fetch::sha256_file(unpacked).map_err(|e| SetupError::Message(e.to_string()))?;
+    if adopt {
+        let installed_sha = fetch::sha256_file(rtk_path).map_err(|e| SetupError::Message(e.to_string()))?;
+        if !installed_sha.eq_ignore_ascii_case(&unpacked_sha) {
+            println!("rtk at {} is not teff's own; left as it is", native(rtk_path).display());
+            return Ok(());
+        }
+    } else {
+        fetch::rename_retry(unpacked, rtk_path).map_err(|e| SetupError::Message(format!("{}: {e}", rtk_path.display())))?;
+    }
+    let marker = rtk_update::Marker::new(&pins.version, archive_sha256, &unpacked_sha, &pins.source);
+    rtk_update::write_marker(&ctx.home, &marker).map_err(|e| SetupError::Message(e.to_string()))?;
+    if adopt {
+        println!("rtk {} at {} is now kept current by teff", pins.version, native(rtk_path).display());
+    } else {
+        let from = if ctx.offline.is_some() { " from offline archive" } else { "" };
+        println!("installed rtk {}{from} to {}", pins.version, native(rtk_path).display());
+    }
+    Ok(())
 }
 
 fn check_rtk_version(rtk_path: &Path, expected_version: &str) -> bool {

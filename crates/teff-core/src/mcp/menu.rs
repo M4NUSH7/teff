@@ -319,7 +319,7 @@ impl McpCommand {
             Menu {
                 menu: id.into(),
                 title: title.into(),
-                columns: vec!["what".into(), "now".into()],
+                columns: vec!["setting".into(), "now".into()],
                 rows,
                 keys,
                 ..Menu::default()

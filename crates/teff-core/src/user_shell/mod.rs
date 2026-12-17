@@ -383,6 +383,10 @@ impl Command for ShellCommand {
             let job = jobs.as_ref().map(|jobs| {
                 jobs.start(NewJob { origin: JobOrigin::User, command: command.to_string(), masked, background: false })
             });
+            // The command is on the screen while it runs, listed after its job.
+            if !masked {
+                let _ = events.send(Event::Text { kind: TextKind::Shell, text: format!("! {command}"), done: false }).await;
+            }
             // [SOT:shell:mask] a masked run keeps no record, no blob and no command text anywhere the agent reads
             let done = if masked {
                 run::execute_masked(cx.root(), &session.0, &line, run::TIMEOUT, max, harness, job.as_ref()).await
