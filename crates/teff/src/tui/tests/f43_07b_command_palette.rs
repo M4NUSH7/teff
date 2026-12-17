@@ -10,19 +10,18 @@ use super::key;
 use crate::tui::block::Action;
 use crate::tui::cmdpalette::{Item, PaletteKey, PaletteState};
 
-/// The six screen actions, in the order the palette lists them.
-fn actions() -> [(&'static str, &'static str, Action); 6] {
+/// The five screen actions, in the order the palette lists them.
+fn actions() -> [(&'static str, &'static str, Action); 5] {
     [
         ("Find in transcript", "ctrl+f", Action::Find),
         ("Copy mode", "ctrl+y", Action::CopyMode),
-        ("Toggle sidebar", "", Action::ToggleSidebar),
         ("Scroll to top", "ctrl+home", Action::Top),
         ("Scroll to bottom", "ctrl+end", Action::Bottom),
         ("Cycle mode", "shift+tab", Action::Mode),
     ]
 }
 
-/// Twelve primary commands; only `model` has an `m`, so the query `mod` matches 3 of the 18 items.
+/// Twelve primary commands; only `model` has an `m`, so the query `mod` matches 3 of the 17 items.
 fn primaries() -> Vec<CommandInfo> {
     [
         ("model", "Choose the model"),
@@ -89,22 +88,22 @@ fn reversed(row: &RLine<'static>) -> bool {
     row.style.add_modifier.contains(Modifier::REVERSED) || row.spans.iter().any(|s| s.style.add_modifier.contains(Modifier::REVERSED))
 }
 
-/// 6 screen actions and 44 commands: 50 items.
+/// 5 screen actions and 45 commands: 50 items.
 fn fifty() -> Vec<CommandInfo> {
-    (0..44).map(|i| CommandInfo::new(&format!("cmd{i:02}"), &format!("Summary {i}"))).collect()
+    (0..45).map(|i| CommandInfo::new(&format!("cmd{i:02}"), &format!("Summary {i}"))).collect()
 }
 
 #[test]
 fn empty_query_lists_actions_then_primaries() {
     let p = PaletteState::new(&everything());
     let items = shown(&p);
-    assert_eq!(items.len(), 6 + 12, "6 actions and 12 primaries");
+    assert_eq!(items.len(), 5 + 12, "5 actions and 12 primaries");
     for (item, (label, hint, action)) in items.iter().zip(actions()) {
         assert_eq!(item.label, label);
         assert_eq!(item.hint, hint, "{label}");
         assert_eq!(item.action, action, "{label}");
     }
-    for (item, command) in items[6..].iter().zip(primaries()) {
+    for (item, command) in items[5..].iter().zip(primaries()) {
         assert_eq!(item.label, format!("/{}", command.name));
         assert_eq!(item.hint, command.summary, "{}", command.name);
         assert_eq!(item.action, slash(&command.name));
@@ -117,7 +116,7 @@ fn child_and_hidden_commands_are_not_items() {
     for name in ["set", "oldname"] {
         assert!(!p.rows.iter().any(|item| item.action == slash(name)), "{name} is not an item");
     }
-    assert_eq!(p.rows.len(), 6 + 12 + 2, "the actions, the primaries, one skill and one setting");
+    assert_eq!(p.rows.len(), 5 + 12 + 2, "the actions, the primaries, one skill and one setting");
 }
 
 #[test]
@@ -137,11 +136,11 @@ fn skills_and_settings_need_three_characters() {
 #[test]
 fn word_prefix_filtering() {
     let mut p = PaletteState::new(&primaries());
-    typed(&mut p, "tog si");
-    assert_eq!(labels(&p), ["Toggle sidebar"]);
+    typed(&mut p, "scr bo");
+    assert_eq!(labels(&p), ["Scroll to bottom"]);
     let mut upper = PaletteState::new(&primaries());
-    typed(&mut upper, "TOG SI");
-    assert_eq!(labels(&upper), ["Toggle sidebar"], "case does not matter");
+    typed(&mut upper, "SCR BO");
+    assert_eq!(labels(&upper), ["Scroll to bottom"], "case does not matter");
     let mut none = PaletteState::new(&primaries());
     typed(&mut none, "zzz");
     assert!(none.shown.is_empty(), "{:?}", labels(&none));
@@ -161,7 +160,7 @@ fn enter_runs_the_selected_action() {
     p.on_key(key(KeyCode::Down));
     p.on_key(key(KeyCode::Down));
     assert_eq!(p.selected, 2);
-    assert_eq!(p.on_key(key(KeyCode::Enter)), PaletteKey::Run(Action::ToggleSidebar));
+    assert_eq!(p.on_key(key(KeyCode::Enter)), PaletteKey::Run(Action::Top));
 }
 
 #[test]
@@ -245,5 +244,5 @@ fn footer_counts_matches() {
     assert_eq!(p.shown.len(), 3, "{:?}", labels(&p));
     let rows = p.rows(60, 24);
     let last = rows.last().map(text).unwrap_or_default();
-    assert_eq!(last.trim(), "3 of 18");
+    assert_eq!(last.trim(), "3 of 17");
 }

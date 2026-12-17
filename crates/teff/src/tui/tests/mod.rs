@@ -17,7 +17,6 @@ mod f43_03_alt_screen;
 mod f43_04_resize_one_redraw;
 mod f43_05a_scroll_follow;
 mod f43_05b_search_copy;
-mod f43_06_sidebar;
 mod f43_07a_dialog_stack;
 mod f43_07b_command_palette;
 mod f43_08_markdown_blocks;
@@ -31,6 +30,18 @@ mod f43_15_rebase_content_tests;
 mod f43_16_review_fixes;
 mod f43_17_review_fixes;
 mod f43_18_review_fixes;
+mod f50_01_home;
+mod f50_02_prompt;
+mod f50_03_select;
+mod f50_04_controls;
+mod f50_06_activity;
+mod f50_13_review_fixes;
+mod w50_tabs;
+mod w50_wheel;
+
+/// The alternate-screen and wheel flags are process-wide: every test that sets or clears them holds this lock.
+pub(super) static ALT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 mod full_content;
 mod full_frame;
 mod focus;
@@ -75,6 +86,11 @@ use teff_core::protocol::{MenuKey, MenuRow, Op};
 use crate::transcript::Line;
 use crate::tui::ShellInfo;
 use crate::tui::app::App;
+
+/// The clock of a layout that reads no time-driven text.
+pub fn frame_time() -> Instant {
+    Instant::now()
+}
 
 pub fn texts(lines: &[Line]) -> Vec<String> {
     lines.iter().map(Line::text).collect()

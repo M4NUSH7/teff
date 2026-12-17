@@ -158,6 +158,7 @@ impl Pipeline for DirectChecks {
                 cancel: t.io().cancel_rx(),
                 harness: teff_core::config::HarnessCell::default(),
                 access: None,
+                jobs: None,
             };
             let inactive = gate
                 .check(

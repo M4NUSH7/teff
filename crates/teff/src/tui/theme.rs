@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 use ratatui::style::Color;
 
 /// A named colour of the theme.
+#[allow(dead_code, reason = "the surface and logo tokens are drawn by the screens of the refresh")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Token {
     /// Prose and plain text: the terminal's own foreground, never set (listed for the table).
@@ -38,10 +39,29 @@ pub enum Token {
     CtxTools,
     /// The shell look: the input frame and marker of a `!` command and its output rule.
     Shell,
+    /// The whole screen.
+    Ground,
+    /// Overlays, shell blocks and the `/` list.
+    Panel,
+    /// The prompt, your messages and the activity panel.
+    Raised,
+    /// The selected row and the chosen button.
+    Select,
+    /// Thin separators.
+    Line,
+    /// The edge of the logo.
+    LogoShade,
+    /// The six rows of the logo, light to dark.
+    Logo1,
+    Logo2,
+    Logo3,
+    Logo4,
+    Logo5,
+    Logo6,
 }
 
 #[cfg(test)]
-pub const ALL: [Token; 25] = [
+pub const ALL: [Token; 37] = [
     Token::Text,
     Token::Dim,
     Token::Faint,
@@ -67,6 +87,18 @@ pub const ALL: [Token; 25] = [
     Token::MsgAgentBg,
     Token::CtxTools,
     Token::Shell,
+    Token::Ground,
+    Token::Panel,
+    Token::Raised,
+    Token::Select,
+    Token::Line,
+    Token::LogoShade,
+    Token::Logo1,
+    Token::Logo2,
+    Token::Logo3,
+    Token::Logo4,
+    Token::Logo5,
+    Token::Logo6,
 ];
 
 /// The token table: truecolor values.
@@ -97,6 +129,18 @@ pub fn rgb(token: Token) -> (u8, u8, u8) {
         Token::MsgAgentBg => (0x14, 0x15, 0x19),
         Token::CtxTools => (0x3d, 0x7c, 0xff),
         Token::Shell => (0xd0, 0x70, 0xe8),
+        Token::Ground => (0x00, 0x00, 0x00),
+        Token::Panel => (0x0f, 0x10, 0x13),
+        Token::Raised => (0x17, 0x18, 0x1c),
+        Token::Select => (0x0b, 0x2a, 0x31),
+        Token::Line => (0x2b, 0x2d, 0x33),
+        Token::LogoShade => (0x2a, 0x2c, 0x33),
+        Token::Logo1 => (0xff, 0xff, 0xff),
+        Token::Logo2 => (0xf0, 0xf0, 0xf0),
+        Token::Logo3 => (0xda, 0xda, 0xda),
+        Token::Logo4 => (0xc0, 0xc0, 0xc0),
+        Token::Logo5 => (0xa8, 0xa8, 0xa8),
+        Token::Logo6 => (0x94, 0x94, 0x94),
     }
 }
 
@@ -249,6 +293,9 @@ fn kept_at_16(token: Token) -> bool {
             | Token::SynProperty
     )
 }
+
+/// The ground of a terminal with sixteen colours.
+pub const BLACK: Color = Color::Black;
 
 /// A token as a foreground (`foreground`) or background colour at `depth`; `None` when the
 /// depth shows no colour for it.

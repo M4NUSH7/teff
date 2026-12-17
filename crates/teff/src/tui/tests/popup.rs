@@ -212,26 +212,31 @@ fn setting(key: &str, category: &str, keywords: &[&str]) -> CommandInfo {
     }
 }
 
-/// The twelve primaries in the owner's order, their children, the old names and nothing else.
+/// The sixteen commands in the owner's order, `session` and its children unlisted, the old names and nothing else.
 fn catalogue() -> Vec<CommandInfo> {
     let mut list: Vec<CommandInfo> = [
-        ("model", "Choose models and effort"),
-        ("settings", "Search and change settings"),
-        ("session", "Start, resume, compact or end a session"),
-        ("context", "Show what the context holds"),
-        ("agents", "Orchestrators and agents"),
-        ("workflow", "Plan, run and review work"),
-        ("memory", "Notes kept between sessions"),
-        ("skills", "List and toggle skills"),
+        ("new", "Start a fresh session"),
+        ("resume", "Open an earlier session"),
+        ("model", "Choose the models"),
+        ("settings", "Change how teff works"),
+        ("compact", "Shrink the context now"),
+        ("providers", "Connect model providers"),
+        ("agents", "Running agents and replies"),
+        ("context", "What fills the context, and the cost"),
+        ("permissions", "What teff may do without asking"),
+        ("memory", "What teff remembers here"),
+        ("skills", "Show and hide skills"),
         ("mcp", "MCP servers and their tools"),
-        ("providers", "Providers and their keys"),
-        ("permissions", "What the agent may do"),
-        ("help", "Commands and keys"),
+        ("workflow", "Waves, gate, git and branches"),
+        ("handoff", "Write notes for the next session"),
+        ("help", "Keys, commands and a health check"),
+        ("quit", "End teff"),
     ]
     .iter()
     .map(|(n, s)| primary(n, s))
     .collect();
     list.extend([
+        CommandInfo { hidden: true, ..primary("session", "Start, resume, compact or end a session") },
         child("session", "new", "Start a fresh session", &["clear", "restart"]),
         child("session", "resume", "Pick up an earlier session", &[]),
         child("session", "compact", "Compact the context now", &[]),
@@ -241,7 +246,6 @@ fn catalogue() -> Vec<CommandInfo> {
         child("model", "worker", "Model of the worker role", &[]),
         child("model", "reviewer", "Model of the reviewer role", &["judge"]),
         old("clear", "Start a fresh context", Some("session new")),
-        old("new", "Start a fresh session", Some("session new")),
         old("reply", "Reply to an agent", Some("agents reply")),
         old("agent-config-worker", "Worker model", Some("model worker")),
         old("agent-config-reviewer", "Reviewer model", Some("model reviewer")),
@@ -259,22 +263,23 @@ fn zeds(n: u8) -> Vec<CommandInfo> {
 }
 
 #[test]
-fn a_bare_slash_lists_only_the_visible_primaries_in_server_order() {
+fn a_bare_slash_lists_the_sixteen_commands_in_server_order() {
     let list = catalogue();
     let all = complete::matches(&list, "/");
     let names: Vec<&str> = all.iter().map(|h| h.label.as_str()).collect();
     assert_eq!(
         names,
         [
-            "/model", "/settings", "/session", "/context", "/agents", "/workflow", "/memory",
-            "/skills", "/mcp", "/providers", "/permissions", "/help"
+            "/new", "/resume", "/model", "/settings", "/compact", "/providers", "/agents", "/context",
+            "/permissions", "/memory", "/skills", "/mcp", "/workflow", "/handoff", "/help", "/quit"
         ]
     );
     assert!(all.iter().all(|h| h.group == complete::Group::Commands && h.insert == format!("{} ", h.label)));
     let mut more = catalogue();
     more.push(skill("review", "Review the diff"));
     more.push(setting("workflow.roles.judge", "models", &[]));
-    assert_eq!(labels(&more, "/").len(), 12, "no skill and no setting on a bare slash");
+    assert_eq!(labels(&more, "/").len(), 16, "no skill and no setting on a bare slash");
+    assert!(labels(&more, "/").iter().all(|l| !l.starts_with("/session")), "no child and no unlisted command");
 }
 
 #[test]
@@ -300,8 +305,8 @@ fn the_match_tiers_run_prefix_then_word_start_then_keyword_then_summary_then_fuz
 #[test]
 fn a_word_of_a_child_name_finds_the_child_and_an_old_name_shows_its_canonical_row() {
     let list = catalogue();
-    let found = complete::matches(&list, "/new");
-    assert_eq!(found[0].label, "/session new", "the old name `new` shows the row it maps to");
+    let found = complete::matches(&list, "/clear");
+    assert_eq!(found[0].label, "/session new", "the old name `clear` shows the row it maps to");
     assert_eq!(found.iter().filter(|h| h.label == "/session new").count(), 1);
     assert_eq!(found[0].insert, "/session new ");
     assert_eq!(found[0].run, "/session new");
@@ -325,7 +330,9 @@ fn an_ambiguous_prefix_lists_every_row_it_fits() {
 
 #[test]
 fn a_primary_and_a_separator_list_its_children() {
-    let list = catalogue();
+    let mut list = catalogue();
+    // the children of a listed command; `session` itself is hidden in the catalogue
+    list.iter_mut().filter(|c| c.name == "session").for_each(|c| c.hidden = false);
     let kids = ["/session new", "/session resume", "/session compact", "/session handoff", "/session quit"];
     for input in ["/session ", "/session-", "/session:"] {
         assert_eq!(labels(&list, input), kids, "{input}");
@@ -443,13 +450,13 @@ fn the_count_row_shows_for_an_ambiguous_prefix_and_enter_runs_the_highlighted_ro
 fn a_slash_new_runs_the_session_child_through_the_app() {
     let mut app = app();
     app.on_event(&Event::CommandList { commands: catalogue() });
-    type_text(&mut app, "/ne");
+    type_text(&mut app, "/cle");
     let out = app.on_key(key(KeyCode::Enter), Instant::now());
     assert_eq!(out.ops, [Op::SlashCommand { name: "session".into(), args: "new".into() }]);
     // the whole old name goes as typed, and the app still knows it starts a fresh screen
-    type_text(&mut app, "/new");
+    type_text(&mut app, "/clear");
     let out = app.on_key(key(KeyCode::Enter), Instant::now());
-    assert_eq!(out.ops, [Op::SlashCommand { name: "new".into(), args: String::new() }]);
+    assert_eq!(out.ops, [Op::SlashCommand { name: "clear".into(), args: String::new() }]);
 }
 
 #[test]
@@ -536,7 +543,8 @@ fn the_target_of_a_typed_command_reads_children_and_old_names() {
     for (name, args) in [("reply", "hi"), ("agents", "reply hi")] {
         assert_eq!(complete::target(&list, name, args).as_deref(), Some("reply"), "/{name} {args}");
     }
-    assert_eq!(complete::target(&list, "sess", "").as_deref(), Some("session"));
+    assert_eq!(complete::target(&list, "sett", "").as_deref(), Some("settings"));
+    assert_eq!(complete::target(&list, "session", "").as_deref(), Some("session"));
     assert_eq!(complete::target(&list, "zzz", ""), None);
     // a command typed as a plain row
     assert_eq!(complete::target(&with_commands().commands, "clear", "").as_deref(), Some("clear"));

@@ -42,7 +42,7 @@ pub(super) fn config_menu(selected: Option<&str>, value: &str) -> Event {
         ],
         footer: Some("edits go to the global file".into()),
         selected: selected.map(str::to_owned),
-        search: None, empty: None,
+        search: None, empty: None, tabs: vec![], tab: 0,
     }
 }
 
@@ -175,7 +175,7 @@ fn a_long_menu_scrolls_to_keep_the_selection_in_view() {
         keys: vec![plain_key("esc", "close")],
         footer: None,
         selected: None,
-        search: None, empty: None,
+        search: None, empty: None, tabs: vec![], tab: 0,
     });
     for _ in 0..30 {
         press(&mut app, KeyCode::Down);
@@ -198,7 +198,7 @@ fn long_menu(rows: usize) -> App {
         keys: vec![plain_key("esc", "close")],
         footer: Some("3 settings".into()),
         selected: None,
-        search: None, empty: None,
+        search: None, empty: None, tabs: vec![], tab: 0,
     });
     app
 }
@@ -435,7 +435,7 @@ fn widths_come_from_the_rows_on_screen_not_from_every_row() {
         keys: vec![plain_key("esc", "close")],
         footer: None,
         selected: None,
-        search: None, empty: None,
+        search: None, empty: None, tabs: vec![], tab: 0,
     });
     let shown = menu_text(&app, 80);
     let at = shown.iter().position(|r| r == "Long").unwrap();
@@ -456,7 +456,7 @@ fn clipping_never_splits_a_wide_character() {
 fn choosing_new_from_the_session_menu_starts_a_fresh_screen() {
     use teff_core::protocol::{CommandInfo, CommandKind};
     let commands = vec![
-        CommandInfo::new("session", "Start, resume or end a session"),
+        CommandInfo { hidden: true, ..CommandInfo::new("session", "Start, resume or end a session") },
         CommandInfo {
             kind: CommandKind::Child,
             parent: Some("session".into()),
@@ -480,7 +480,7 @@ fn choosing_new_from_the_session_menu_starts_a_fresh_screen() {
         keys: vec![plain_key("enter", "run"), plain_key("esc", "close")],
         footer: None,
         selected: Some("new".into()),
-        search: None, empty: None,
+        search: None, empty: None, tabs: vec![], tab: 0,
     });
     let ops = press(&mut app, KeyCode::Enter);
     assert!(matches!(&ops[..], [Op::MenuAction { menu, row, .. }] if menu == "session" && row.as_deref() == Some("new")));
@@ -497,7 +497,7 @@ fn choosing_new_from_the_session_menu_starts_a_fresh_screen() {
         keys: vec![plain_key("enter", "run"), plain_key("esc", "close")],
         footer: None,
         selected: Some("resume".into()),
-        search: None, empty: None,
+        search: None, empty: None, tabs: vec![], tab: 0,
     });
     press(&mut app, KeyCode::Enter);
     app.on_event(&started("p", None, PermissionMode::Manual));

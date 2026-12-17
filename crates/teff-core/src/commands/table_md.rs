@@ -3,10 +3,11 @@
 use super::primaries::{self, Primary, Route};
 
 // [SOT:docs:commands-md] the command table as Markdown; docs/commands.md holds exactly this text.
-/// Markdown for every primary and its children, in table order.
+/// Markdown for every listed primary and its listed children, in table order.
 pub fn render() -> String {
     primaries::table()
         .iter()
+        .filter(|p| p.listed)
         .map(section)
         .collect::<Vec<_>>()
         .join("\n")
@@ -18,9 +19,10 @@ fn section(p: &Primary) -> String {
         let aliases: Vec<String> = p.aliases.iter().map(|a| format!("`/{a}`")).collect();
         out.push_str(&format!("\nAliases: {}\n", aliases.join(", ")));
     }
-    if !p.children.is_empty() {
+    let children: Vec<_> = p.children.iter().filter(|c| c.listed).collect();
+    if !children.is_empty() {
         out.push_str("\n| Child | What it does | Runs |\n|---|---|---|\n");
-        for c in p.children {
+        for c in children {
             out.push_str(&format!(
                 "| `{}` | {} | {} |\n",
                 c.name,

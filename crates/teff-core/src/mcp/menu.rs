@@ -168,7 +168,11 @@ impl McpCommand {
         let rows = self
             .listed()
             .into_iter()
-            .map(|(name, kind, state)| menu_row(&name, vec![name.clone(), kind.label().into(), state]))
+            .map(|(name, kind, state)| {
+                let mut row = menu_row(&name, vec![name.clone(), kind.label().into(), state]);
+                row.control = self.hub.def(&name).map(|d| crate::commands::controls::toggle(d.enabled, "space"));
+                row
+            })
             .collect::<Vec<_>>();
         let add = menu_key_prompt("a", "add", prompt("command or URL", ""));
         // [SOT:mcp:add] No server: one status line, the add key, the real CLI line, nothing else.

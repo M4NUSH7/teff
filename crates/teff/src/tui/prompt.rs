@@ -2,6 +2,42 @@
 
 use std::io::{self, BufRead, Write};
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use teff_core::protocol::ApprovalDecision;
+
+/// What a key does to a permission question.
+#[allow(dead_code, reason = "the full screen answers questions through it")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskKey {
+    /// The choice moved to this one of the three.
+    Move(usize),
+    /// The question is answered.
+    Decide(ApprovalDecision),
+    /// The key means nothing to the question.
+    Ignored,
+}
+
+/// The three answers of a permission question, in the order the choices are drawn.
+const DECISIONS: [ApprovalDecision; 3] = [ApprovalDecision::AllowOnce, ApprovalDecision::AllowAlways, ApprovalDecision::Deny];
+
+/// The answer a key gives to a permission question; `choice` is the one picked with the arrow keys.
+#[allow(dead_code, reason = "the full screen answers questions through it")]
+pub fn ask_key(choice: Option<usize>, key: KeyEvent) -> AskKey {
+    if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+        return AskKey::Ignored;
+    }
+    let last = DECISIONS.len() - 1;
+    match key.code {
+        KeyCode::Char('y' | 'Y') => AskKey::Decide(ApprovalDecision::AllowOnce),
+        KeyCode::Char('a' | 'A') => AskKey::Decide(ApprovalDecision::AllowAlways),
+        KeyCode::Char('n' | 'N') => AskKey::Decide(ApprovalDecision::Deny),
+        KeyCode::Left => AskKey::Move(choice.map_or(last, |i| if i == 0 { last } else { i - 1 })),
+        KeyCode::Right => AskKey::Move(choice.map_or(0, |i| if i >= last { 0 } else { i + 1 })),
+        KeyCode::Enter => choice.and_then(|i| DECISIONS.get(i)).map_or(AskKey::Ignored, |d| AskKey::Decide(*d)),
+        _ => AskKey::Ignored,
+    }
+}
+
 /// The approval question shown in the live area.
 pub fn ask_text(action: &str, reason: &str) -> String {
     format!("ask  {action} ({reason})")

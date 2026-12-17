@@ -372,6 +372,7 @@ fn cx(env: &Env, role: Role) -> ToolCx {
         cancel: tokio::sync::watch::channel(false).1,
         harness: teff_core::config::HarnessCell::default(),
         access: None,
+        jobs: None,
     }
 }
 

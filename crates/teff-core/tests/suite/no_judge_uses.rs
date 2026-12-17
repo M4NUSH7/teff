@@ -421,6 +421,7 @@ impl Pipeline for DeviationFallback {
                 cancel: cancel_rx,
                 harness: teff_core::config::HarnessCell::default(),
                 access: None,
+                jobs: None,
             };
             let refusal = format!("outside write_set: {}", cx.root.join("docs/a.md").display());
             let input = json!({"path":"docs/a.md"});
