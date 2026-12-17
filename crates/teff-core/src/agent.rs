@@ -1573,6 +1573,13 @@ impl Agent {
         self.denied_shown(io, msg_id, id, name, target, input, started, reason, &shown, ctx).await
     }
 
+    /// The person's words for the rule the override gate refused one of `actions` by, if it holds one.
+    fn rule_words(&self, actions: &[crate::tool::Action]) -> Option<String> {
+        let gate = self.shared.get::<crate::overrides::OverrideGate>()?;
+        let held = gate.pending().into_iter().find(|p| actions.iter().any(|a| a.display == p.action))?;
+        rule_sentence(&held.rule)
+    }
+
     /// [`Self::denied`] with the person's words given: the model still reads `denied: {reason}`.
     #[allow(clippy::too_many_arguments)]
     async fn denied_shown(
@@ -1752,8 +1759,14 @@ impl Agent {
         };
         let verdict = self.shared.permissions.check_in(&self.spec.session.0, &req).await;
         if let Verdict::Deny { reason } = &verdict {
+            // The gate's text names no rule; the rule is found among its pending refusals.
+            let shown = reason
+                .starts_with("override unavailable (no user)")
+                .then(|| self.rule_words(&actions))
+                .flatten()
+                .unwrap_or_else(|| plain_reason(reason));
             return self
-                .denied(io, msg_id, &id, &name, &target, &input, started, reason.clone(), ctx)
+                .denied_shown(io, msg_id, &id, &name, &target, &input, started, reason.clone(), &shown, ctx)
                 .await;
         }
 
@@ -2006,12 +2019,28 @@ fn plain_reason(reason: &str) -> String {
     if reason == "denied by user" {
         "You said no.".into()
     } else if let Some(rule) = head.strip_prefix("deny rule ") {
-        format!("Your rule \"{rule}\" never allows this.")
+        deny_sentence(rule)
     } else if reason.starts_with("plan first:") {
         "teff asks for a plan before it changes a file.".into()
     } else {
         reason.to_string()
     }
+}
+
+fn deny_sentence(pattern: &str) -> String {
+    format!("Your rule \"{pattern}\" never allows this.")
+}
+
+/// The sentence for a refused rule by its `RuleId::as_str`; `None` for an id not known.
+fn rule_sentence(rule: &str) -> Option<String> {
+    use crate::overrides::RuleId;
+    let id = match rule {
+        "git.push.kind" => RuleId::GitPushKind,
+        "git.push.never" => RuleId::GitPushNever,
+        "git.protect_default" => RuleId::GitProtectDefault,
+        other => return other.strip_prefix("deny:").map(deny_sentence),
+    };
+    Some(format!("Not allowed: {}.", id.label()))
 }
 
 /// A span of milliseconds as `1 second`, `2 minutes` or `1m 30s`.
