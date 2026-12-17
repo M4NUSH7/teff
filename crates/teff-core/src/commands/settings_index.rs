@@ -53,6 +53,7 @@ pub const HAND: &[(&str, &str, &str)] = &[
     ("providers.*.window", "Provider plan window", "provider plan window quota reset subscription"),
     ("providers.*.headers.*", "Provider header", "provider header authorization extra request"),
     ("harness.rtk", "RTK shell rewrite", "rtk shell output reduce rewrite tokens"),
+    ("harness.rtk_update", "Keep RTK current", "rtk update upgrade version current download"),
     ("harness.cut", "Cut long output", "cut trim output shell tool tokens cap"),
     ("harness.read_trim", "Trim repeated file reads", "read trim file outline unchanged tokens"),
     ("harness.search_shape", "Shape search results", "search grep collapse results tokens"),

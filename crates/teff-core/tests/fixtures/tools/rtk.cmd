@@ -1,6 +1,7 @@
 @echo off
 rem Fake rtk for the shell tool tests: the argument after "rewrite" picks the behaviour.
 if "%~1" neq "rewrite" exit /b 9
+if "%~2"=="--" shift /1
 if "%~2"=="rtk-0" (echo echo REWRITTEN-0& exit /b 0)
 if "%~2"=="rtk-1" exit /b 1
 if "%~2"=="rtk-2" exit /b 2

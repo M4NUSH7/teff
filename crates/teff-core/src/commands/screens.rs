@@ -1,12 +1,16 @@
 //! Commands whose printed output is read, not acted on: the full screen shows it as a menu.
 
+use serde_json::Value;
+
 use crate::protocol::{
-    Control, ControlKind, ControlStop, Event, Menu, MenuAct, MenuRow, PermissionMode, RowMark, TextKind,
+    Control, ControlKind, ControlStop, Event, Menu, MenuAct, MenuRow, MenuSearch, PermissionMode, RowMark, TextKind,
 };
 
 use super::controls;
 use super::menu::{menu_key, menu_row};
 use super::primaries;
+use super::settings_first;
+use crate::trouble;
 
 // [SOT:cmd:screens] The commands whose output becomes a menu in the full screen.
 pub const SCREENS: &[&str] = &["waves", "git", "branches", "permissions", "help", "help commands", "help keys", "doctor"];
@@ -75,7 +79,7 @@ pub fn menu(name: &str, events: &[Event]) -> Option<Menu> {
         "doctor" => doctor(&items),
         "help" => help(&items),
         "waves" => plain("screen-waves", "Waves", &items),
-        "git" => plain("screen-git", "Git", &items),
+        "git" => git(&items),
         _ => return None,
     };
     menu.tabs = primaries::tabs(&menu.menu);
@@ -121,6 +125,54 @@ fn is_learned_id(text: &str) -> bool {
 /// A learned approval (`1a2b3c4d`) or an old rule (`legacy:2`): the id a line of the list starts with.
 fn is_entry_id(text: &str) -> bool {
     is_learned_id(text) || text.strip_prefix("legacy:").is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+}
+
+/// The words of a stored git setting: `per_task` reads `each task`.
+fn git_words(key: &str, text: &str) -> String {
+    let value = serde_json::from_str::<Value>(text).unwrap_or_else(|_| Value::String(text.to_string()));
+    settings_first::value_text(key, &value)
+}
+
+/// One row of a screen of labels and values.
+fn pair(rows: &mut Vec<MenuRow>, label: &str, value: String) {
+    rows.push(menu_row(&format!("l{}", rows.len()), vec![label.to_string(), value]));
+}
+
+/// `/git`: a label and a value on every row; the policy line is one row per setting.
+fn git(items: &[Item]) -> Menu {
+    let mut rows: Vec<MenuRow> = Vec::new();
+    for line in lines_of(items) {
+        let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+        match word {
+            "branch" => pair(&mut rows, "Branch", rest.to_string()),
+            "pending" => pair(&mut rows, "Not pushed", rest.to_string()),
+            "changes" => pair(&mut rows, "Changes", rest.to_string()),
+            "policy" => {
+                let (settings, base) = rest.split_once(" on base ").unwrap_or((rest, ""));
+                let words: Vec<&str> = settings.split_whitespace().collect();
+                for chunk in words.chunks(2) {
+                    let (label, key) = match chunk[0] {
+                        "commit" => ("Commit", "workflow.git.commit"),
+                        "push" => ("Push", "workflow.git.push"),
+                        "dirty" => ("Unsaved changes", "workflow.git.dirty_tree"),
+                        _ => continue,
+                    };
+                    if let Some(text) = chunk.get(1) {
+                        pair(&mut rows, label, git_words(key, text));
+                    }
+                }
+                if !base.is_empty() {
+                    pair(&mut rows, "Kept as they are", base.trim_matches(['[', ']']).to_string());
+                }
+            }
+            _ => {
+                let mut row = menu_row(&format!("l{}", rows.len()), vec![line.to_string()]);
+                row.dim = true;
+                rows.push(row);
+            }
+        }
+    }
+    screen("screen-git", "Git", rows)
 }
 
 fn permissions(items: &[Item]) -> Menu {
@@ -229,7 +281,7 @@ fn branches(items: &[Item]) -> Menu {
     menu
 }
 
-/// A check line `{status}  {name}  {detail}`; a warning or a failure is marked off.
+/// A check line `{status}  {name}  {detail}` as a row: a mark, the check, what is wrong and the step that fixes it.
 fn doctor(items: &[Item]) -> Menu {
     let mut group: Option<String> = None;
     let mut rows: Vec<MenuRow> = Vec::new();
@@ -245,10 +297,14 @@ fn doctor(items: &[Item]) -> Menu {
         let mut row = match line.split_once(char::is_whitespace).map(|(s, rest)| (s, rest.trim_start())) {
             Some((status, rest)) => {
                 let (name, detail) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(n, d)| (n, d.trim_start()));
-                let mut row = menu_row(&key, vec![status.to_string(), name.to_string(), detail.to_string()]);
+                let found = trouble::split(detail);
+                let mut row = menu_row(&key, vec![name.to_string(), found.what]);
+                row.hint = found.why;
+                row.help = found.next;
                 row.mark = match status.to_ascii_lowercase().as_str() {
                     "ok" | "pass" => RowMark::On,
-                    "warn" | "warning" | "fail" | "failed" | "error" | "err" => RowMark::Off,
+                    "warn" | "warning" => RowMark::Warn,
+                    "fail" | "failed" | "error" | "err" => RowMark::Fail,
                     _ => RowMark::None,
                 };
                 row
@@ -258,9 +314,7 @@ fn doctor(items: &[Item]) -> Menu {
         row.group = group.clone();
         rows.push(row);
     }
-    let mut menu = screen("screen-doctor", "Health", rows);
-    menu.columns = ["status", "check", "detail"].map(String::from).to_vec();
-    menu
+    screen("screen-doctor", "Health", rows)
 }
 
 /// The list of commands (lines that start with `/`) or the list of keys.
@@ -281,7 +335,9 @@ fn help(items: &[Item]) -> Menu {
         rows.push(row);
     }
     if commands {
-        screen("screen-help", "Commands", rows)
+        let mut menu = screen("screen-help", "Commands", rows);
+        menu.search = Some(MenuSearch { query: String::new(), hint: "Search commands".into() });
+        menu
     } else {
         screen("screen-help-keys", "Keys", rows)
     }

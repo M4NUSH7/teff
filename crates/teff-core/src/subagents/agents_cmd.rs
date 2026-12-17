@@ -98,7 +98,7 @@ impl AgentsCommand {
             MENU,
             Menu {
                 menu: MENU.into(),
-                title: "agents".into(),
+                title: "Agents".into(),
                 columns: ["agent", "role", "task", "state", "model", "elapsed"].map(String::from).to_vec(),
                 rows,
                 keys: vec![menu_key("k", "interrupt"), menu_key("enter", "talk"), menu_key("i", "entry"), menu_key("esc", "close")],
