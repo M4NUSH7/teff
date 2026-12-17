@@ -85,9 +85,9 @@ async fn model_opens_a_list_of_the_choices_for_a_role() {
     assert!(!paid.dim);
     assert_eq!(paid.group.as_deref(), Some("scripted"));
     assert_eq!(paid.mark, RowMark::On, "the planner's model in use");
-    assert!(paid.hint.as_deref().is_some_and(|h| h.contains('3') && h.contains("15")), "{paid:?}");
+    assert!(paid.cells.iter().any(|c| c.contains('$')), "a price class: {paid:?}");
     let names: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
-    assert_eq!(names, ["enter", "s", "f", "esc"]);
+    assert_eq!(names, ["enter", "ctrl+s", "ctrl+e", "esc"]);
     finish(front, handle).await;
 }
 

@@ -178,10 +178,42 @@ pub fn owner(home: &TeffHome) -> Owner {
     if !binary.is_file() {
         return Owner::Absent;
     }
+    let Ok(hash) = fetch::sha256_file(&binary) else {
+        return Owner::Yours;
+    };
     match read_marker(home) {
-        Some(m) if fetch::sha256_file(&binary).is_ok_and(|h| h.eq_ignore_ascii_case(&m.binary_sha256)) => Owner::Ours(m),
-        _ => Owner::Yours,
+        Some(m) if hash.eq_ignore_ascii_case(&m.binary_sha256) => return Owner::Ours(m),
+        Some(_) => return Owner::Yours,
+        None => {}
     }
+    // A binary of an earlier teff release has no marker: its hash is listed under `[[known]]`.
+    match known_version(&hash) {
+        Some(version) => {
+            let source = pin_source();
+            Owner::Ours(Marker::new(&version, "", &hash, &source))
+        }
+        None => Owner::Yours,
+    }
+}
+
+fn pin_source() -> String {
+    let table: Option<toml::Table> = PIN_TOML.parse().ok();
+    table
+        .and_then(|t| t.get("source").and_then(|v| v.as_str()).map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// The version of an RTK binary that an earlier teff release installed, by its hash.
+pub fn known_version(binary_sha256: &str) -> Option<String> {
+    let table: toml::Table = PIN_TOML.parse().ok()?;
+    table.get("known")?.as_array()?.iter().find_map(|entry| {
+        let hash = entry.get("binary_sha256")?.as_str()?;
+        if hash.eq_ignore_ascii_case(binary_sha256) {
+            entry.get("version")?.as_str().map(str::to_string)
+        } else {
+            None
+        }
+    })
 }
 
 /// What `~/.teff/bin/.rtk-check` records: when the last check ran, how it ended, the versions refused.
@@ -447,7 +479,7 @@ async fn run_check(
     if !is_newer(&version, &owned.version) {
         return Outcome::Current;
     }
-    if stamp.refused.iter().any(|v| *v == version) {
+    if stamp.refused.contains(&version) {
         stamp.reason = format!("{version} refused earlier");
         return Outcome::Current;
     }

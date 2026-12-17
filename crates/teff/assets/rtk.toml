@@ -20,3 +20,23 @@ sha256 = "73a40ba6c7a1c4d2dc92f59976dfb043203e52d714d20efc906297a254a7a838"
 [targets.aarch64-unknown-linux-gnu]
 asset = "rtk-oss-aarch64-unknown-linux-gnu.tar.gz"
 sha256 = "3ee81b89d0e10da1f5de4bf9041763bf97f013ebaf6b09e7b0fa68b20dcd31a3"
+
+[[known]]
+version = "0.51.0"
+binary_sha256 = "b45ff8d76fe5f16fead41b9151bb52d357e9f8621d5d1e53932ea90a396760c2"
+
+[[known]]
+version = "0.51.0"
+binary_sha256 = "a9b029bfc6a4c4d567f8403e8c02f802c613e005a809a986005415cd9f7a2f1a"
+
+[[known]]
+version = "0.51.0"
+binary_sha256 = "02866e65968c0359b19495a5dc2d3ec643a1553fdd1c83c0ad33a8ad33bac3c9"
+
+[[known]]
+version = "0.51.0"
+binary_sha256 = "b947215511bfd8f5f6eb12c6b6d4a9f70b72e9ce37442cfa4df2352b033cd0ea"
+
+[[known]]
+version = "0.51.0"
+binary_sha256 = "c9a048412139955ce48f85f82065067b524e98b86bf34f012a92a45d719816b5"

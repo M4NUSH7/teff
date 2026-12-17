@@ -302,6 +302,22 @@ fn known_binary_is_taken_over() {
 }
 
 #[test]
+fn the_rtk_of_the_last_release_is_known() {
+    let shipped = [
+        "b45ff8d76fe5f16fead41b9151bb52d357e9f8621d5d1e53932ea90a396760c2",
+        "a9b029bfc6a4c4d567f8403e8c02f802c613e005a809a986005415cd9f7a2f1a",
+        "02866e65968c0359b19495a5dc2d3ec643a1553fdd1c83c0ad33a8ad33bac3c9",
+        "b947215511bfd8f5f6eb12c6b6d4a9f70b72e9ce37442cfa4df2352b033cd0ea",
+        "c9a048412139955ce48f85f82065067b524e98b86bf34f012a92a45d719816b5",
+    ];
+    for hash in shipped {
+        assert_eq!(rtk_update::known_version(hash).as_deref(), Some("0.51.0"), "{hash}");
+        assert_eq!(rtk_update::known_version(&hash.to_ascii_uppercase()).as_deref(), Some("0.51.0"), "{hash}");
+    }
+    assert_eq!(rtk_update::known_version(&sha256_hex(b"the user's own rtk\n")), None);
+}
+
+#[test]
 fn a_foreign_rtk_is_never_changed() {
     let o = Oss::new();
     let theirs = b"the user's own rtk\n";

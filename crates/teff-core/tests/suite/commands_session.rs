@@ -105,7 +105,8 @@ async fn the_output_style_menu_lists_both_styles_and_enter_chooses() {
     let menu = menu_event(&opened, "output-style").expect("a menu");
     let rows = menu_rows(menu);
     assert_eq!(rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["efficient", "descriptive"]);
-    assert_eq!(rows[0].1[2], "*", "the current style is marked");
+    let Event::Menu { rows: listed, .. } = menu else { panic!("a menu") };
+    assert_eq!(listed[0].mark, teff_core::protocol::RowMark::On, "the current style is marked");
 
     let chosen = menu_action(&mut front, "output-style", Some("descriptive"), "enter", None).await;
     assert!(chosen.iter().any(|e| matches!(e, Event::MenuClosed { .. })));
