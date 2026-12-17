@@ -171,12 +171,24 @@ fn posix_plan(args: &[String]) -> Plan {
     let Some(i) = args.iter().position(|a| is_posix_c(a)) else {
         return Plan::Plain;
     };
-    posix_command(&args[i + 1..]).map_or(Plan::Unread, |t| text_plan(t.clone(), Kind::Posix))
+    posix_command(&args[i + 1..], valued(&args[i])).map_or(Plan::Unread, |t| text_plan(t.clone(), Kind::Posix))
 }
 
-/// The command text after `-c`: the first word that is not an option; `-o` and `+O` style flags take a value, `--` ends the options.
-fn posix_command(words: &[String]) -> Option<&String> {
+/// How many words a word of short flags takes: one for every `o` and `O` in it, wherever it stands.
+fn valued(word: &str) -> usize {
+    let flags = &word[1..];
+    if word.starts_with("--") || !flags.chars().all(|c| c.is_ascii_alphabetic()) {
+        return 0;
+    }
+    flags.chars().filter(|c| matches!(c, 'o' | 'O')).count()
+}
+
+/// The command text after `-c`: the first word that is not an option; `skip` words belong to the `-c` word, every `o` and `O` of a flag word takes one more, `--` ends the options.
+fn posix_command(words: &[String], skip: usize) -> Option<&String> {
     let mut it = words.iter();
+    for _ in 0..skip {
+        it.next();
+    }
     while let Some(w) = it.next() {
         if w == "--" {
             return it.next();
@@ -184,8 +196,7 @@ fn posix_command(words: &[String]) -> Option<&String> {
         if !w.starts_with(['-', '+']) {
             return Some(w);
         }
-        let flags = &w[1..];
-        if !w.starts_with("--") && flags.chars().all(|c| c.is_ascii_alphabetic()) && flags.ends_with(['o', 'O']) {
+        for _ in 0..valued(w) {
             it.next();
         }
     }

@@ -7,13 +7,12 @@ use ratatui::layout::Rect;
 use ratatui::style::Style as RStyle;
 use ratatui::text::{Line as RLine, Span as RSpan, Text};
 use ratatui::widgets::Paragraph;
-use teff_core::protocol::OrchestratorState;
 
 use super::app::App;
 use super::blocks::Store;
+use super::space::{self, Logo};
 use super::theme::{self, Depth, Token};
 use super::{complete, palette};
-use crate::transcript::Style;
 
 /// The wordmark, 19 columns by 6 rows; `#` is a lit module.
 pub const GLYPHS: [&str; 6] = [
@@ -159,46 +158,46 @@ pub fn shows(app: &App, store: &Store) -> bool {
         && store.only_welcome()
 }
 
+/// The logo that fits `area` above a prompt of `prompt_h` rows, by the table.
+fn logo_for(area: Rect, prompt_h: u16) -> Logo {
+    if area.width >= space::LOGO_BIG_W && area.height >= prompt_h.saturating_add(space::LOGO_BIG_PLUS) {
+        Logo::Big
+    } else if area.height >= prompt_h.saturating_add(space::LOGO_SMALL_PLUS) {
+        Logo::Small
+    } else {
+        Logo::Hidden
+    }
+}
+
 /// The rects of the first screen in `area` for a prompt of `prompt_h` rows; `None` when they do not fit.
 pub fn layout(area: Rect, prompt_h: u16) -> Option<HomeLayout> {
-    let base = prompt_h.saturating_add(2);
-    if base > area.height {
+    if prompt_h.saturating_add(2) > area.height {
         return None;
     }
-    let big = area.width >= 44 && area.height >= 20 && base.saturating_add(9) <= area.height;
-    let small = area.width >= 24 && area.height >= 14 && base.saturating_add(5) <= area.height;
-    let (logo_h, gap) = if big {
-        (7, 2)
-    } else if small {
-        (4, 1)
-    } else {
-        (0, 0)
-    };
-    let total = logo_h + gap + base;
-    let free = area.height - total;
-    let above = free / 2;
-    let top = area.y + above;
-    let pw = 76.min(area.width.saturating_sub(4));
+    let logo = logo_for(area, prompt_h);
+    let total = logo.rows() + logo.gap() + prompt_h + logo.below();
+    let top = area.y + area.height.saturating_sub(total) / 2;
+    let pw = space::HOME_W_MAX.min(area.width.saturating_sub(space::HOME_W_LESS));
     let px = area.x + (area.width - pw) / 2;
-    let prompt_y = top + logo_h + gap;
-    let foot_y = prompt_y + prompt_h;
-    let note_y = foot_y + 1;
+    let prompt_y = top + logo.rows() + logo.gap();
+    let foot_y = prompt_y + prompt_h + logo.below() - 1;
+    let foot = Rect::new(px, foot_y, pw, 1);
     Some(HomeLayout {
-        logo: Rect::new(px, top, pw, logo_h),
-        note: Rect::new(px, note_y, pw, 1),
+        logo: Rect::new(px, top, pw, logo.rows()),
+        note: foot,
         prompt: Rect::new(px, prompt_y, pw, prompt_h),
-        foot: Rect::new(px, foot_y, pw, 1),
+        foot,
     })
 }
 
-// [SOT:tui:home] draws the wordmark and the note; the prompt and the foot are the caller's
-/// Draws the wordmark and the note; the caller draws the prompt and the foot.
+// [SOT:tui:home] draws the wordmark; the prompt, the foot row and the notice are the caller's
+/// Draws the wordmark; the caller draws the prompt, the foot row and the notice.
 pub fn draw(frame: &mut Frame, app: &App, layout: &HomeLayout) {
     let overlay = app.menu.is_some() || app.stats.is_some();
     let list = app.menu.is_none()
         && app.stats.is_none()
-        && app.approvals.is_empty()
-        && complete::choices(&app.commands, &app.input.text()) > 0;
+        && app.question().is_none()
+        && complete::choices_full(&app.commands, &app.input.text()) > 0;
     if !overlay && !list && layout.logo.height > 0 {
         let depth = theme::depth();
         let rows = if layout.logo.height >= 7 {
@@ -215,17 +214,5 @@ pub fn draw(frame: &mut Frame, app: &App, layout: &HomeLayout) {
             let y = layout.logo.y + (layout.logo.height - h) / 2;
             frame.render_widget(Paragraph::new(Text::from(rows)), Rect::new(x, y, w, h));
         }
-    }
-    let running = app
-        .orchestrators
-        .iter()
-        .filter(|o| !matches!(o.state, OrchestratorState::Stopped | OrchestratorState::Expired))
-        .count();
-    if running > 1 && layout.note.height > 0 && layout.note.width > 0 {
-        let line = RLine::from(RSpan::styled(
-            format!("{running} sessions"),
-            palette::style(Style::Dim),
-        ));
-        frame.render_widget(Paragraph::new(line), layout.note);
     }
 }
