@@ -111,7 +111,7 @@ fn note(tone: NoteTone, what: &str, why: &str, next: &str) -> Block {
 fn tool_lines(name: &str, target: &str, status: ToolStatus, summary: Option<&str>, width: u16) -> Vec<Line> {
     let mut builder = Builder::new(OutputStyle::Efficient);
     builder.set_width(width);
-    builder.push(&tool("c1", Role::Worker, None, name, target));
+    builder.push(&tool("c1", Role::Orchestrator, None, name, target));
     builder.push(&finished("c1", status, summary))
 }
 
@@ -122,7 +122,7 @@ fn tool_block(name: &str, target: &str, status: ToolStatus, summary: Option<&str
 /// The row of a tool that still runs: its head from the builder and the time dim after it.
 fn running_block(name: &str, target: &str, time: &str) -> Block {
     let mut builder = Builder::new(OutputStyle::Efficient);
-    builder.push(&tool("c1", Role::Worker, None, name, target));
+    builder.push(&tool("c1", Role::Orchestrator, None, name, target));
     let (_, mut head) = builder.running().remove(0);
     head.push(Span::new(format!("  {time}"), Style::Dim));
     Block::Lines(vec![Line::new(LineKind::Status, head)])
@@ -368,7 +368,7 @@ fn shell_is_one_block() {
     assert!(running.iter().all(|r| !r.contains("exit")), "{running:?}");
 
     let (done, buf) = run_check("exit 0", "! ls\nexit 0\nfile_one\nfile_two\n");
-    assert_eq!(first_col(&done[pad]), Some(col(space::TEXT)), "{done:?}");
+    assert_eq!(col_of(&done[pad], "!"), Some(col(space::TEXT)), "{done:?}");
     assert!(from_col(&done[pad], col(space::TEXT)).starts_with("! ls"), "the command on the first row: {done:?}");
     assert!(done.iter().all(|r| r.trim_matches(|c| c == ' ' || c == '\u{2503}') != "exit 0"), "no row of its own for the code: {done:?}");
     let (one, two) = (done.iter().position(|r| r.contains("file_one")), done.iter().position(|r| r.contains("file_two")));
@@ -587,7 +587,7 @@ fn one_count_on_an_edit() {
     assert_eq!(DiffView::counts(&input), (5, 1), "the diff adds 5 rows and removes 1");
     let mut rig = Rig::new(width);
     rig.event(&turn_started());
-    rig.event(&tool("c1", Role::Worker, None, "edit", "src/a.rs"));
+    rig.event(&tool("c1", Role::Orchestrator, None, "edit", "src/a.rs"));
     rig.event(&Event::Diff { path: input.path.clone(), old: input.old.clone(), new: input.new.clone() });
     rig.event(&finished("c1", ToolStatus::Ok, None));
     let rows: Vec<String> = rig.rows(width).iter().map(|r| r.replace(MINUS, "-")).collect();

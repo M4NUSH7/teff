@@ -373,7 +373,7 @@ impl App {
             return None;
         }
         let name = |job: &JobInfo| if job.masked { "a hidden command".to_owned() } else { job.command.clone() };
-        let subject = running.iter().take(3).map(|j| name(*j)).collect::<Vec<_>>().join(", ");
+        let subject = running.iter().take(3).map(|j| name(j)).collect::<Vec<_>>().join(", ");
         let noun = if running.len() == 1 { "command" } else { "commands" };
         Some(Question {
             title: format!("Stop {} background {noun} and quit?", running.len()),
@@ -646,7 +646,6 @@ impl App {
         self.held.clear();
         self.command_open = false;
         self.answered = None;
-        self.notes.remove("session.name");
     }
 
     /// The active model's short name (after its provider): the latest `Usage.model`, else
@@ -780,6 +779,7 @@ impl App {
             } => {
                 self.in_message = false;
                 self.sessions += 1;
+                self.notes.remove("session.name");
                 if self.sessions > 1 && std::mem::take(&mut self.fresh_pending) {
                     self.fresh_session(*output_style);
                 }
