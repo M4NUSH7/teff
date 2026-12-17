@@ -31,6 +31,8 @@ fn search_menu(query: &str, count: usize) -> Event {
         selected: None,
         search: Some(MenuSearch { query: query.into(), hint: "type to search".into() }),
         empty: None,
+        tabs: vec![],
+        tab: 0,
     }
 }
 

@@ -245,8 +245,7 @@ fn below_the_floor_draws_the_notice() {
     h.resize(60, 15);
     h.draw();
     let rows = h.rows();
-    assert!(rows[0].contains("shop-api"), "the header is drawn: {rows:?}");
-    assert!(rows[14].contains("ctrl+p"), "the footer is drawn: {rows:?}");
+    assert!(rows[14].contains("/ commands"), "the foot row is drawn: {rows:?}");
     assert!(!rows.iter().any(|r| r.contains("Terminal too small")), "{rows:?}");
 }
 

@@ -7,10 +7,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use teff_core::commands::settings_first::FIRST_MENU;
 use teff_core::config::Settings;
 use teff_core::models::{ModelChoice, Models, PickError, Picked};
-use teff_core::protocol::{Event, FrontEnd, Op, Role, SessionId, TextKind};
+use teff_core::protocol::{Event, FrontEnd, MenuRow, Op, Role, RowMark, SessionId, TextKind};
 use teff_core::session::{Approvals, SessionHandle};
 use teff_core::testing::{ScriptedProvider, StaticModels, engine_with};
 use teff_provider::fallback::ModelKey;
@@ -140,13 +139,94 @@ pub async fn menu_action(
     fence(front).await
 }
 
-/// `/settings`, then its `a` key when the first view opens: the advanced view with an empty query.
+/// The menu `/settings` opens, for the groups and for a search.
+pub const SETTINGS_MENU: &str = "settings";
+
+/// `/settings {text}`: a group word opens that group, any other text the search for it.
+pub async fn open_setting(front: &mut FrontEnd, text: &str) -> Vec<Event> {
+    command(front, "settings", text).await
+}
+
+/// The settings screen with an empty search typed into it.
 pub async fn open_advanced(front: &mut FrontEnd) -> Vec<Event> {
-    let opened = command(front, "config", "").await;
-    if menu_event(&opened, FIRST_MENU).is_none() {
-        return opened;
+    command(front, "settings", "").await;
+    menu_action(front, SETTINGS_MENU, None, "search", Some("")).await
+}
+
+/// The row of a settings menu for a config key: its row key or its hint is the key.
+pub fn find_setting<'a>(menu: &'a Event, key: &str) -> Option<&'a MenuRow> {
+    let Event::Menu { rows, .. } = menu else { panic!("not a menu: {menu:?}") };
+    rows.iter().find(|r| r.key == key || r.hint.as_deref() == Some(key))
+}
+
+pub fn setting_row<'a>(menu: &'a Event, key: &str) -> &'a MenuRow {
+    find_setting(menu, key).unwrap_or_else(|| panic!("no row for {key}: {menu:?}"))
+}
+
+/// Where the row of a config key sits in a settings menu.
+pub fn setting_pos(menu: &Event, key: &str) -> Option<usize> {
+    let Event::Menu { rows, .. } = menu else { panic!("not a menu: {menu:?}") };
+    rows.iter().position(|r| r.key == key || r.hint.as_deref() == Some(key))
+}
+
+/// The row whose plain name (the first cell) is `name`.
+pub fn named_row<'a>(menu: &'a Event, name: &str) -> &'a MenuRow {
+    let Event::Menu { rows, .. } = menu else { panic!("not a menu: {menu:?}") };
+    rows.iter()
+        .find(|r| r.cells.first().is_some_and(|c| c.trim() == name))
+        .unwrap_or_else(|| panic!("no row named {name}: {rows:?}"))
+}
+
+/// What a row shows as text: its cells and the label of the stop in use.
+pub fn row_words(row: &MenuRow) -> Vec<String> {
+    let mut out: Vec<String> = row.cells.iter().map(|c| c.trim().to_string()).collect();
+    let stop = row.control.as_ref().and_then(|c| c.current.and_then(|i| c.stops.get(i)));
+    if let Some(stop) = stop {
+        out.push(stop.label.clone());
     }
-    menu_action(front, FIRST_MENU, None, "a", None).await
+    out
+}
+
+/// A cell or the label of the stop in use reads `text` (part of a word counts).
+pub fn row_shows(row: &MenuRow, text: &str) -> bool {
+    row_words(row).iter().any(|w| w.contains(text))
+}
+
+/// Sends `value` for `key` to the settings screen among `events`: on the row's control, else as the answer of its editor.
+pub async fn save_setting_in(front: &mut FrontEnd, events: &[Event], key: &str, value: &str) -> Vec<Event> {
+    let menu = menu_event(events, SETTINGS_MENU).unwrap_or_else(|| panic!("no settings screen in {events:?}"));
+    let row = setting_row(menu, key);
+    let action = row.control.as_ref().map_or_else(|| "enter".to_string(), |c| c.key.clone());
+    menu_action(front, SETTINGS_MENU, Some(row.key.as_str()), &action, Some(value)).await
+}
+
+/// Opens the search for `key` and saves `value` on its row; what the save printed.
+pub async fn save_setting(front: &mut FrontEnd, key: &str, value: &str) -> Vec<Event> {
+    let opened = open_setting(front, key).await;
+    save_setting_in(front, &opened, key, value).await
+}
+
+/// `/model {role}`, then Enter (`session` false: the scope follows) or `s` on the model's row.
+pub async fn pick_model(front: &mut FrontEnd, role: &str, model: &str, session: bool, scope: &str) -> Vec<Event> {
+    command(front, "model", role).await;
+    let key = if session { "s" } else { "enter" };
+    let picked = menu_action(front, "models", Some(model), key, None).await;
+    if session {
+        return picked;
+    }
+    menu_action(front, "models.scope", Some(scope), "enter", None).await
+}
+
+/// The key of the row marked `On` in the menu `id` among `events`.
+pub fn marked_row(events: &[Event], id: &str) -> Option<String> {
+    let Some(Event::Menu { rows, .. }) = menu_event(events, id) else { return None };
+    rows.iter().find(|r| r.mark == RowMark::On).map(|r| r.key.clone())
+}
+
+/// The selected row of the menu `id` among `events`.
+pub fn selected_row(events: &[Event], id: &str) -> Option<String> {
+    let Some(Event::Menu { selected, .. }) = menu_event(events, id) else { return None };
+    selected.clone()
 }
 
 /// The findings (`Text` blocks) among `events`.

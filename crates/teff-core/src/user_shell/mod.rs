@@ -13,9 +13,10 @@ use crate::commands::{Command, CommandSpec, Registry, complain};
 use crate::context::{DynamicSection, TurnInfo, TurnPart};
 use crate::engine::{CommandCx, EngineBuilder};
 use crate::facts::{Fact, FactKind};
+use crate::jobs::{Jobs, MAX_BACKGROUND, NewJob};
 use crate::permission::{PermissionRequest, Verdict};
 use crate::policy::Policy;
-use crate::protocol::{Event, Role, SessionId, TextKind};
+use crate::protocol::{Event, JobId, JobOrigin, JobState, Role, SessionId, TextKind};
 use crate::session::Prepared;
 use crate::tool::{Action, ActionKind};
 use crate::tools::cut::cut;
@@ -68,6 +69,41 @@ fn token_before<'a>(text: &'a str, token: &str) -> Option<&'a str> {
     (!head.is_empty()).then_some(head)
 }
 
+/// What the user sees when the ninth background command is asked for.
+const BACKGROUND_FULL: &str = "8 background commands are running; stop one with ctrl+t";
+
+/// The command without its trailing ` &`: one `&` at the end, after a space, outside quotes.
+fn split_background(command: &str) -> Option<&str> {
+    let head = command.trim_end().strip_suffix('&')?;
+    if !head.ends_with(char::is_whitespace) {
+        return None;
+    }
+    let head = head.trim_end();
+    if head.is_empty() {
+        return None;
+    }
+    let (mut single, mut double) = (false, false);
+    for c in head.chars() {
+        match c {
+            '\'' if !double => single = !single,
+            '"' if !single => double = !double,
+            _ => {}
+        }
+    }
+    (!single && !double).then_some(head)
+}
+
+/// The line the transcript and the next turn get when a background command ends.
+fn ended_line(id: JobId, state: &JobState) -> String {
+    match state {
+        JobState::Done { exit } => format!("job {} ended: exit {exit}", id.0),
+        JobState::Killed => format!("job {} ended: stopped", id.0),
+        JobState::TimedOut => format!("job {} ended: timed out", id.0),
+        JobState::Failed { reason } => format!("job {} ended: {reason}", id.0),
+        JobState::Running => format!("job {} is running", id.0),
+    }
+}
+
 /// `turn_facts.tool` of a `!` run.
 pub const FACT_TOOL: &str = "user_shell";
 /// Records one turn shows.
@@ -86,6 +122,8 @@ pub struct ShellRecord {
     pub output: String,
     pub ms: u64,
     pub at_ms: i64,
+    /// Said in place of the exit line: a stop, or the start or end of a background command.
+    pub note: Option<String>,
 }
 
 #[derive(Default)]
@@ -151,7 +189,8 @@ fn fit(output: &str, use_cut: bool) -> String {
 fn block(records: &[ShellRecord], use_cut: bool) -> String {
     let mut text = String::from("User ran in the shell (not by you):");
     for r in records {
-        text.push_str(&format!("\n$ {}\n{}", r.command, run::header(r.exit, run::TIMEOUT)));
+        let line = r.note.clone().unwrap_or_else(|| run::header(r.exit, run::TIMEOUT));
+        text.push_str(&format!("\n$ {}\n{line}", r.command));
         if !r.output.is_empty() {
             text.push('\n');
             text.push_str(&fit(&r.output, use_cut));
@@ -232,6 +271,11 @@ impl Command for ShellCommand {
                     return;
                 }
             };
+            // A trailing ` &` runs in the background where a registry lists it; elsewhere the shell keeps it.
+            let jobs = cx.shared().get::<Jobs>();
+            let stripped = if jobs.is_some() { split_background(&command).map(str::to_string) } else { None };
+            let background = stripped.is_some();
+            let command = stripped.unwrap_or(command);
             let command = command.as_str();
             let (session, turn, events) = (cx.session().clone(), cx.turn(), cx.events().clone());
             // A masked line is never rewritten: the wrapped command would land in the history of the rewrite tool.
@@ -279,14 +323,79 @@ impl Command for ShellCommand {
                 return;
             }
 
+            if background && let Some(jobs) = jobs.clone() {
+                if jobs.running_background() >= MAX_BACKGROUND {
+                    complain(cx, BACKGROUND_FULL);
+                    return;
+                }
+                let job = jobs.start(NewJob { origin: JobOrigin::User, command: command.to_string(), masked, background: true });
+                let id = job.id();
+                let child = match run::start(&session.0, cx.root(), &line) {
+                    Ok(child) => child,
+                    Err(e) => {
+                        job.finish(JobState::Failed { reason: e.to_string() });
+                        complain(cx, &format!("cannot start the shell: {e}"));
+                        if !masked {
+                            let mut f = fact(command, rewritten, 0, false);
+                            f.error = Some(e.to_string());
+                            cx.facts().record(&session, turn, f);
+                        }
+                        return;
+                    }
+                };
+                let started = format!("running in the background as job {}", id.0);
+                show(&events, if masked { TextKind::ShellMasked } else { TextKind::Shell }, format!("! {command}\n{started}")).await;
+                if !masked {
+                    self.log.push(&session, ShellRecord {
+                        command: command.to_string(),
+                        exit: None,
+                        output: String::new(),
+                        ms: 0,
+                        at_ms: now_ms(),
+                        note: Some(started),
+                    });
+                    cx.facts().record(&session, turn, fact(command, rewritten, 0, false));
+                }
+                let (log, text_command) = (self.log.clone(), command.to_string());
+                tokio::spawn(async move {
+                    let state = run::background(child, job).await;
+                    let ended = ended_line(id, &state);
+                    if !masked {
+                        log.push(&session, ShellRecord {
+                            command: text_command,
+                            exit: None,
+                            output: String::new(),
+                            ms: 0,
+                            at_ms: now_ms(),
+                            note: Some(ended.clone()),
+                        });
+                    }
+                    let kind = if masked { TextKind::ShellMasked } else { TextKind::Shell };
+                    // The session may be over and nobody reading; the line is dropped then.
+                    let text = Event::Text { kind, text: ended, done: true };
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), jobs.events().send(text)).await;
+                });
+                return;
+            }
+
             let max = cx.settings().config.context.shell_output_max as usize;
             let harness = cx.shared().harness.get();
+            let job = jobs.as_ref().map(|jobs| {
+                jobs.start(NewJob { origin: JobOrigin::User, command: command.to_string(), masked, background: false })
+            });
             // [SOT:shell:mask] a masked run keeps no record, no blob and no command text anywhere the agent reads
             let done = if masked {
-                run::execute_masked(cx.root(), &session.0, &line, run::TIMEOUT, max, harness).await
+                run::execute_masked(cx.root(), &session.0, &line, run::TIMEOUT, max, harness, job.as_ref()).await
             } else {
-                run::execute_with_harness(cx.db(), cx.folder(), cx.root(), &session.0, &line, run::TIMEOUT, max, harness).await
+                run::execute_with_harness(cx.db(), cx.folder(), cx.root(), &session.0, &line, run::TIMEOUT, max, harness, job.as_ref()).await
             };
+            if let Some(job) = &job {
+                job.finish(match &done {
+                    Ok(done) if done.killed => JobState::Killed,
+                    Ok(done) => done.exit.map_or(JobState::TimedOut, |exit| JobState::Done { exit }),
+                    Err(e) => JobState::Failed { reason: e.to_string() },
+                });
+            }
             let done = match done {
                 Ok(done) => done,
                 Err(e) => {
@@ -317,6 +426,7 @@ impl Command for ShellCommand {
                     output: done.shown,
                     ms: done.ms,
                     at_ms: now_ms(),
+                    note: done.killed.then(|| done.header.clone()),
                 },
             );
             let mut f = fact(command, rewritten, done.ms, false);

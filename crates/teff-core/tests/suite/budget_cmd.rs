@@ -480,6 +480,7 @@ async fn command_reopens_one_read_only_menu_and_changes_no_table_counts() {
             selected,
             search,
             empty,
+            ..
         } = &events[0]
         else {
             panic!("expected budget menu: {events:?}");

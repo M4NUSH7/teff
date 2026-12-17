@@ -167,6 +167,13 @@ pub enum Style {
     ModeManual,
     ModeAuto,
     ModeYolo,
+    /// The three rows of the wordmark: `Logo1`, `Logo4` and `Logo6`.
+    #[allow(dead_code, reason = "the welcome box draws the wordmark")]
+    LogoA,
+    #[allow(dead_code, reason = "the welcome box draws the wordmark")]
+    LogoB,
+    #[allow(dead_code, reason = "the welcome box draws the wordmark")]
+    LogoC,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -960,6 +967,8 @@ impl Builder {
                 | Event::Menu { .. }
                 | Event::MenuClosed { .. }
                 | Event::StatsView { .. }
+                | Event::Job { .. }
+                | Event::JobOutput { .. }
                 | Event::ApprovalRequested { .. } => self.pending_plan = Some(p),
                 _ => out.extend(self.plan_lines(&p, None)),
             }
@@ -1175,7 +1184,9 @@ impl Builder {
             }
             Event::Menu { .. }
             | Event::MenuClosed { .. }
-            | Event::StatsView { .. } => Vec::new(),
+            | Event::StatsView { .. }
+            | Event::Job { .. }
+            | Event::JobOutput { .. } => Vec::new(),
             _ => Vec::new(),
         }
     }

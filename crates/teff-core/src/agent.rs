@@ -1371,6 +1371,7 @@ impl Agent {
             cancel: io.cancel_rx(),
             harness: self.shared.harness.clone(),
             access: self.access.clone(),
+            jobs: self.shared.get::<crate::jobs::Jobs>(),
         }
         .rooted()
     }
