@@ -911,7 +911,7 @@ fn listing(menu: &MenuState, state: &SelectState, cols: &Cols, width: usize) -> 
                         label.first().map_or(0, |c| width_of(c))
                     };
                     // a name alone gives way to its hint; a label of several cells stays whole and the hint takes the rest
-                    let (right, hint_cut) = if cells.len() > 1 { fit_right(right, label_w, grid.tw()) } else { (right, false) };
+                    let (right, hint_cut) = if cells.len() > 1 || cols.flush { fit_right(right, label_w, grid.tw()) } else { (right, false) };
                     let control = row.control.as_ref().map(|c| (c, stop_at(state, row)));
                     let shown = parts::list_row(&cells, control, right.value(), mark, chosen, grid);
                     out.lines.push(shown.line);
@@ -1359,9 +1359,10 @@ pub fn draw_stats(frame: &mut Frame, area: Rect, view: &StatsView) {
     let gap = usize::from(size.menu_gap());
     let has_tabs = !view.tabs.is_empty();
     let period = view.period.as_ref();
-    let fixed = (if has_tabs { 1 + gap } else { 0 }) + gap + usize::from(period.is_some()) + 2;
-    let cap = usize::from(area.height.saturating_sub(6)).saturating_sub(fixed).max(1);
     let panel = size.panel_w(Panel::Settings);
+    let foot = parts::wrap_at(&view.footer, usize::from(panel.min(area.width)).saturating_sub(8).max(1));
+    let fixed = (if has_tabs { 1 + gap } else { 0 }) + gap + usize::from(period.is_some()) + 1 + foot.len();
+    let cap = usize::from(area.height.saturating_sub(6)).saturating_sub(fixed).max(1);
     let (body, picked) = stats_view::body(view, panel.saturating_sub(8), true);
     let list_h = body.len().clamp(1, MAX_LIST.max(cap)).min(cap);
     let rows = u16::try_from(fixed + list_h + 4).unwrap_or(u16::MAX);
@@ -1384,10 +1385,12 @@ pub fn draw_stats(frame: &mut Frame, area: Rect, view: &StatsView) {
         put(frame, inner, y, 0, line);
         y += 1;
     }
-    let footer = RLine::from(RSpan::styled(clip(&view.footer, width), dim()));
-    put(frame, inner, y, 0, footer);
+    for piece in &foot {
+        put(frame, inner, y, 0, RLine::from(RSpan::styled(piece.clone(), dim())));
+        y += 1;
+    }
     let list = stats_keys(view);
-    put(frame, inner, y + 1, 0, parts::keys_row(&pairs(&list), width));
+    put(frame, inner, y, 0, parts::keys_row(&pairs(&list), width));
 }
 
 #[cfg(test)]

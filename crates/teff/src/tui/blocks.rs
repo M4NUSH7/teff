@@ -2,17 +2,21 @@
 
 #![allow(dead_code, reason = "the cache counters are read by the frozen test only")]
 
+use std::path::Path;
+use std::time::Instant;
+
 use ratatui::style::{Modifier, Style as RStyle};
 use ratatui::text::{Line as RLine, Span as RSpan};
 use teff_core::protocol::{BarPart, ContextCategory as Cat, ContextReport, StatsTone};
 
+use super::app::App;
 use super::block::{Block, Gutter, NoteTone, SinkRef, UserState};
 use super::marks::{self, Mark};
 use super::parts::{self, Ctx};
 use super::space;
 use super::theme::{self, Depth, Token};
 use super::view;
-use super::{context_grid, orb, palette};
+use super::{context_grid, orb, palette, welcome};
 use crate::transcript::{Line, Span, Style, diff_blocks, intro_blocks, md_blocks, shell_blocks};
 
 /// The widths whose rows the store keeps before dropping the least recently used one.
@@ -200,10 +204,12 @@ fn user_block(text: &str, agent: Option<&str>, state: UserState, width: u16, ctx
 
 // ---- tool rows ----
 
+fn starts_tool(spans: &[Span]) -> bool {
+    spans.first().is_some_and(|s| s.text.starts_with(['\u{25cf}', '\u{25d0}']))
+}
+
 fn line_starts_tool(line: &Line) -> bool {
-    line.spans
-        .first()
-        .is_some_and(|s| s.text.starts_with(['\u{25cf}', '\u{25d0}']))
+    starts_tool(&line.spans)
 }
 
 /// The mark of a dot the builder drew: its glyph and its colour name the state.
@@ -219,8 +225,29 @@ fn dot_mark(dot: &Span) -> Mark {
     }
 }
 
+/// The words of a result without the target it repeats (`notes.txt (3 lines)` reads `3 lines`) and
+/// `1 lines` as `1 line`; `None` when nothing but the target is left.
+fn result_words(text: &str, target: &str) -> Option<String> {
+    let mut words = text.trim();
+    if !target.is_empty() {
+        if words == target {
+            return None;
+        }
+        if let Some(rest) = words.strip_prefix(target).filter(|r| r.starts_with([' ', '(']))
+            && !rest.trim().is_empty()
+        {
+            let rest = rest.trim();
+            words = rest.strip_prefix('(').and_then(|r| r.strip_suffix(')')).unwrap_or(rest);
+        }
+    }
+    Some(match words.strip_prefix("1 lines") {
+        Some(more) => format!("1 line{more}"),
+        None => words.to_owned(),
+    })
+}
+
 /// The cells right of the target: counts, the reason, the time, each after a gap of the table.
-fn tail_cells(tail: &[Span]) -> Vec<Span> {
+fn tail_cells(tail: &[Span], target: &str) -> Vec<Span> {
     let gap = " ".repeat(u(space::GAP_CELL));
     let mut out = Vec::new();
     let mut at = 0;
@@ -242,21 +269,46 @@ fn tail_cells(tail: &[Span]) -> Vec<Span> {
             continue;
         }
         let text = tail[at].text.trim_start();
-        if !text.is_empty() {
+        if !text.is_empty()
+            && let Some(words) = result_words(text, target)
+        {
             out.push(Span::plain(gap.clone()));
-            out.push(Span::new(text, tail[at].style));
+            out.push(Span::new(words, tail[at].style));
         }
         at += 1;
     }
     out
 }
 
+/// A tool head of the builder read into its parts.
+struct Head {
+    mark: Mark,
+    /// `Name  target  cells` as spans.
+    spans: Vec<Span>,
+    /// The words of the target as the builder wrote them.
+    target: String,
+}
+
+/// The target of a file tool has the path colour; the target of a shell command is plain.
+fn target_spans(name: &[Span], target: &[Span]) -> Vec<Span> {
+    let words: String = target.iter().map(|s| s.text.as_str()).collect();
+    match name.last().map(|n| n.text.to_lowercase()).as_deref() {
+        Some("read" | "edit" | "write") => vec![Span::new(words, Style::Path)],
+        Some("shell") => vec![Span::plain(words)],
+        _ => target.to_vec(),
+    }
+}
+
 // [SOT:tui:tool-row] the head of a tool as name, target and result in the columns of the table, whatever state it is in
 /// A tool head of the builder (`● Name(target) +a −r reason`) as its mark and the spans `Name  target  cells`.
-fn read_head(line: &Line) -> Option<(Mark, Vec<Span>)> {
-    let spans = &line.spans;
+fn read_head(line: &Line) -> Option<Head> {
+    read_spans(&line.spans)
+}
+
+/// [`read_head`] for the spans of a head: a running tool has no line of its own yet.
+fn read_spans(spans: &[Span]) -> Option<Head> {
     let dot = spans.first()?;
-    if !line_starts_tool(line) || dot.text.chars().count() != 1 || spans.get(1)?.text != " " {
+    if !starts_tool(spans) || dot.text.chars().count() != 1 || spans.get(1)?.text != " " {
         return None;
     }
     let name_at = spans
@@ -265,7 +317,8 @@ fn read_head(line: &Line) -> Option<(Mark, Vec<Span>)> {
         .skip(2)
         .find(|(_, s)| s.style == Style::Bold)
         .map(|(i, _)| i)?;
-    let mut out: Vec<Span> = spans[2..=name_at].to_vec();
+    let name = &spans[2..=name_at];
+    let mut out: Vec<Span> = name.to_vec();
     let rest = &spans[name_at + 1..];
     let (target, tail) = match rest.first() {
         Some(open) if open.text == "(" => {
@@ -274,12 +327,13 @@ fn read_head(line: &Line) -> Option<(Mark, Vec<Span>)> {
         }
         _ => (&rest[..0], rest),
     };
+    let words: String = target.iter().map(|s| s.text.as_str()).collect();
     if !target.is_empty() {
         out.push(Span::plain(" ".repeat(u(space::GAP_CELL))));
-        out.extend_from_slice(target);
+        out.extend(target_spans(name, target));
     }
-    out.extend(tail_cells(tail));
-    Some((dot_mark(dot), out))
+    out.extend(tail_cells(tail, &words));
+    Some(Head { mark: dot_mark(dot), spans: out, target: words })
 }
 
 /// The spans of `line` after `lead`, when it starts with it.
@@ -368,16 +422,21 @@ fn lines_rows(lines: &[Line], tw: usize, ctx: Ctx) -> Vec<RLine<'static>> {
     let mut failed = false;
     let mut at = 0;
     while at < lines.len() {
-        let Some((mark, mut head)) = read_head(&lines[at]) else {
+        let Some(Head { mark, spans: mut head, target }) = read_head(&lines[at]) else {
             out.extend(plain_rows(&lines[at], tw, ctx));
             at += 1;
             continue;
         };
         at += 1;
         let mut more: Vec<Vec<Span>> = Vec::new();
-        if let Some(result) = lines.get(at).and_then(|l| after(l, RESULT_LEAD)) {
-            head.push(Span::plain(" ".repeat(u(space::GAP_CELL))));
-            head.extend(result);
+        if let Some(mut result) = lines.get(at).and_then(|l| after(l, RESULT_LEAD)) {
+            if let Some(first) = result.first_mut() {
+                first.text = result_words(&first.text, &target).unwrap_or_default();
+            }
+            if result.first().is_some_and(|s| !s.text.is_empty()) {
+                head.push(Span::plain(" ".repeat(u(space::GAP_CELL))));
+                head.extend(result);
+            }
             at += 1;
             while let Some(rest) = lines.get(at).and_then(|l| after(l, RESULT_MORE)) {
                 more.push(rest);
@@ -399,6 +458,45 @@ fn lines_rows(lines: &[Line], tw: usize, ctx: Ctx) -> Vec<RLine<'static>> {
         }
     }
     out
+}
+
+// [SOT:tui:live-rows] the running tools and the growing text of the full screen, in the columns of the ended rows
+/// The live rows of the full screen at `width` columns: each running tool as its ended row stands (the mark,
+/// `Name  target  time`), then the newest rows of the text still being written from the text column; at most `limit` rows.
+pub fn live_rows(app: &App, width: u16, now: Instant, limit: usize) -> Vec<RLine<'static>> {
+    let ctx = Ctx::now();
+    let tw = text_cols(u(width));
+    let mut rows: Vec<RLine<'static>> = Vec::new();
+    for (call, mut head) in app.shown().running().into_iter().take(limit) {
+        if let Some(start) = app.call_started(&call) {
+            head.push(Span::new(format!("  {}", view::elapsed(now.saturating_duration_since(start))), Style::Dim));
+        }
+        let Some(read) = read_spans(&head) else {
+            continue;
+        };
+        let spans: Vec<RSpan<'static>> = read.spans.iter().map(|s| styled_span(s, ctx.depth)).collect();
+        rows.extend(gutter_rows(wrap_rat(&spans, tw), Some(read.mark), ctx));
+    }
+    rows.truncate(limit);
+    let shown = app.shown();
+    let written: Vec<Vec<Span>> = if let Some(line) = shown.open_line() {
+        vec![line.spans]
+    } else if let Some(live) = shown.live() {
+        live.split('\n').map(|l| vec![Span::plain(l)]).collect()
+    } else {
+        Vec::new()
+    };
+    let mut text: Vec<RLine<'static>> = Vec::new();
+    for spans in &written {
+        for row in view::wrap(spans, tw) {
+            let mut out = vec![RSpan::raw(" ".repeat(u(GUTTER)))];
+            out.extend(row.iter().map(|s| styled_span(s, ctx.depth)));
+            text.push(RLine::from(out));
+        }
+    }
+    let skip = text.len().saturating_sub(limit.saturating_sub(rows.len()));
+    rows.extend(text.into_iter().skip(skip));
+    rows
 }
 
 fn wrapped_block_rows(lines: &[Line], gutter: Gutter, content_width: usize, depth: Depth) -> Vec<RLine<'static>> {
@@ -490,19 +588,57 @@ fn shell_block(text: &str, hidden: bool, width: u16, ctx: Ctx) -> Vec<RLine<'sta
 
 // ---- notes ----
 
-/// `text` with the words between backticks as commands in cyan, the ticks gone.
+/// `text` with the commands in the colour of paths: the words between backticks (the ticks gone) and the words that start with `/`.
 fn inline(text: &str, ctx: Ctx) -> Vec<RSpan<'static>> {
-    text.split('`')
-        .enumerate()
-        .filter(|(_, piece)| !piece.is_empty())
-        .map(|(i, piece)| {
-            if i % 2 == 1 {
-                RSpan::styled(piece.to_owned(), parts::style_at(Token::Path, ctx.depth))
-            } else {
-                RSpan::raw(piece.to_owned())
+    let path = parts::style_at(Token::Path, ctx.depth);
+    let mut out = Vec::new();
+    for (i, piece) in text.split('`').enumerate().filter(|(_, piece)| !piece.is_empty()) {
+        if i % 2 == 1 {
+            out.push(RSpan::styled(piece.to_owned(), path));
+        } else {
+            out.extend(slash_words(piece, path));
+        }
+    }
+    out
+}
+
+/// `text` with each `/command` in `style`; a comma or a stop after it stays plain.
+fn slash_words(text: &str, style: RStyle) -> Vec<RSpan<'static>> {
+    let mut out = Vec::new();
+    let mut plain = String::new();
+    for word in text.split_inclusive(' ') {
+        let core = word.trim_end_matches(|c: char| !c.is_alphanumeric());
+        let command = core.strip_prefix('/').is_some_and(|name| {
+            name.chars().next().is_some_and(char::is_alphabetic) && name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+        });
+        if command {
+            if !plain.is_empty() {
+                out.push(RSpan::raw(std::mem::take(&mut plain)));
             }
-        })
-        .collect()
+            out.push(RSpan::styled(core.to_owned(), style));
+            plain.push_str(&word[core.len()..]);
+        } else {
+            plain.push_str(word);
+        }
+    }
+    if !plain.is_empty() {
+        out.push(RSpan::raw(plain));
+    }
+    out
+}
+
+/// True for a text that is one file path: no blank in it, and a separator or a `~` to start.
+fn names_a_file(text: &str) -> bool {
+    !text.contains(char::is_whitespace) && (text.contains(['/', '\\']) || text.starts_with('~'))
+}
+
+/// The reason of a note: a file path in the path colour with the home folder as `~`, else dim words.
+fn why_spans(why: &str, ctx: Ctx) -> Vec<RSpan<'static>> {
+    if names_a_file(why) {
+        let shown = welcome::tilde(Path::new(why), std::env::home_dir().as_deref());
+        return vec![RSpan::styled(shown, parts::style_at(Token::Path, ctx.depth))];
+    }
+    vec![RSpan::styled(why.to_owned(), parts::style_at(Token::Dim, ctx.depth))]
 }
 
 // [SOT:tui:note-block] what happened, why and the next step: a mark, the words in the text column, no bar
@@ -520,7 +656,7 @@ fn note_block(tone: NoteTone, what: &str, why: &str, next: &str, width: u16, ctx
     let bold = RStyle::default().add_modifier(Modifier::BOLD);
     let mut out = gutter_rows(wrap_rat(&[RSpan::styled(what.to_owned(), bold)], tw), Some(mark), ctx);
     if !why.is_empty() {
-        out.extend(gutter_rows(wrap_rat(&[RSpan::styled(why.to_owned(), dim)], tw), None, ctx));
+        out.extend(gutter_rows(wrap_rat(&why_spans(why, ctx), tw), None, ctx));
     }
     if !next.is_empty() {
         let mut step = vec![RSpan::styled("Next  ", dim)];
@@ -819,8 +955,8 @@ fn kind_of(block: &Block) -> Kind {
             let Some(first) = lines.iter().find(|l| !line_is_blank(l)) else {
                 return Kind::Other;
             };
-            if let Some((mark, _)) = read_head(first) {
-                return if mark == Mark::DoneFailed { Kind::ToolFailed } else { Kind::Tool };
+            if let Some(head) = read_head(first) {
+                return if head.mark == Mark::DoneFailed { Kind::ToolFailed } else { Kind::Tool };
             }
             if line_starts_tool(first) {
                 Kind::Tool
@@ -970,5 +1106,100 @@ fn marker_gutter(line: &Line) -> Gutter {
                 Gutter::Orb
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod live_rows {
+    use super::*;
+    use crate::tui::tests::{app, tool};
+    use crate::transcript::{LineKind, tool_head};
+    use teff_core::protocol::Role;
+
+    fn text(row: &RLine<'static>) -> String {
+        row.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    fn rows_of(lines: Vec<Line>) -> Vec<RLine<'static>> {
+        layout(&Block::Lines(lines), 100)
+    }
+
+    fn result(words: &str) -> Line {
+        Line::new(LineKind::Status, vec![Span::new(format!("{RESULT_LEAD}{words}"), Style::Dim)])
+    }
+
+    fn ended(name: &str, target: &str, dot: Style, why: Option<&str>, words: Option<&str>) -> Vec<Line> {
+        let mut head = tool_head("\u{25cf}", dot, "", name, target);
+        if let Some(why) = why {
+            head.push(Span::new(format!(" {why}"), Style::Err));
+        }
+        let mut lines = vec![Line::new(LineKind::Status, head)];
+        lines.extend(words.map(result));
+        lines
+    }
+
+    fn span_with<'a>(rows: &'a [RLine<'static>], needle: &str) -> &'a RSpan<'static> {
+        rows.iter()
+            .flat_map(|r| r.spans.iter())
+            .find(|s| s.content.contains(needle))
+            .unwrap_or_else(|| panic!("no span holds {needle:?}"))
+    }
+
+    #[test]
+    fn a_result_does_not_repeat_the_target() {
+        let rows = rows_of(ended("read", "notes.txt", Style::Ok, None, Some("notes.txt (3 lines)")));
+        assert!(text(&rows[0]).trim_end().ends_with("Read  notes.txt  3 lines"), "{:?}", text(&rows[0]));
+        let rows = rows_of(ended("read", "README.md", Style::Ok, None, Some("README.md (1 lines)")));
+        assert!(text(&rows[0]).trim_end().ends_with("Read  README.md  1 line"), "{:?}", text(&rows[0]));
+        let rows = rows_of(ended("shell", "cargo test retry", Style::Err, Some("cargo test retry (exit 3)"), None));
+        let row = text(&rows[0]);
+        assert!(row.trim_end().ends_with("Shell  cargo test retry  exit 3"), "{row:?}");
+        let red = palette::style_at(Style::Err, theme::depth());
+        assert_eq!(span_with(&rows, "exit 3").style, red, "the exit is red");
+    }
+
+    #[test]
+    fn the_target_of_a_file_tool_has_the_path_colour_and_a_command_has_none() {
+        let depth = theme::depth();
+        for name in ["read", "edit", "write"] {
+            let rows = rows_of(ended(name, "src/http/retry.rs", Style::Ok, None, None));
+            assert_eq!(span_with(&rows, "src/http/retry.rs").style, palette::style_at(Style::Path, depth), "{name}");
+        }
+        let rows = rows_of(ended("shell", "cat notes.txt", Style::Ok, None, None));
+        assert_eq!(span_with(&rows, "cat notes.txt").style, palette::style_at(Style::Plain, depth), "a command stays plain");
+    }
+
+    #[test]
+    fn a_note_that_names_a_file_and_a_command_have_the_path_colour() {
+        let home = std::env::home_dir();
+        let path = home.as_ref().map_or_else(
+            || "~/.teff/handoff/notes.md".to_owned(),
+            |h| h.join(".teff").join("handoff").join("notes.md").display().to_string(),
+        );
+        let note = Block::Note {
+            tone: NoteTone::Ok,
+            what: "The notes for the next session are written".into(),
+            why: path,
+            next: "/new, then ask teff to read this file".into(),
+            count: 1,
+        };
+        let rows = layout(&note, 100);
+        let ink = parts::style_at(Token::Path, theme::depth());
+        let file = span_with(&rows, "handoff");
+        assert_eq!(file.style, ink, "the path has the path colour");
+        assert!(file.content.starts_with('~'), "the home folder is written ~: {:?}", file.content);
+        let command = span_with(&rows, "/new");
+        assert_eq!((command.style, command.content.as_ref()), (ink, "/new"), "the command alone has the path colour");
+    }
+
+    #[test]
+    fn a_running_tool_stands_in_the_columns_of_the_ended_row() {
+        let mut a = app();
+        a.on_event(&tool("c1", Role::Worker, None, "read", "src/http/retry.rs"));
+        let rows = live_rows(&a, 100, Instant::now(), 8);
+        let glyph = marks::mark(Mark::Running, marks::plain()).0;
+        let want = format!(" {glyph} worker     Read  src/http/retry.rs  0s");
+        assert_eq!(rows.len(), 1, "one running tool, one row");
+        assert_eq!(text(&rows[0]).trim_end(), want);
     }
 }

@@ -177,7 +177,7 @@ fn meta_row_drops_parts_in_order() {
     assert!(width_of(&text) <= 100, "{text:?}");
     assert_eq!(span_with(&full, "Manual").style.fg, Some(fg_of(Token::Ok)), "the mode word takes the accent");
     assert_eq!(span_with(&full, "model-large1").style.fg, None, "the model is plain");
-    assert_eq!(span_with(&full, "very-high").style.fg, Some(fg_of(Token::Warn)), "the effort is yellow");
+    assert_eq!(span_with(&full, "very-high").style.fg, Some(fg_of(Token::Dim)), "the effort is dim");
     assert_eq!(span_with(&full, "$0.18").style.fg, Some(fg_of(Token::Dim)), "the cost is dim");
 
     let no_cost = line_text(&prompt_box::meta_row(&ran, 50));
@@ -190,10 +190,10 @@ fn meta_row_drops_parts_in_order() {
     assert!(no_effort.contains("5% context") && !no_effort.contains("$0.18"), "{no_effort:?}");
     assert!(width_of(&no_effort) <= 34, "{no_effort:?}");
 
-    let cut = line_text(&prompt_box::meta_row(&ran, 20));
+    let cut = line_text(&prompt_box::meta_row(&ran, 19));
     assert!(cut.contains("Manual") && cut.contains('\u{2026}'), "the model is cut with an ellipsis: {cut:?}");
     assert!(!cut.contains("model-large1") && !cut.contains("context"), "the share goes, then the model is cut: {cut:?}");
-    assert!(width_of(&cut) <= 20, "{cut:?}");
+    assert!(width_of(&cut) <= 19, "{cut:?}");
 
     for (ctx, percent, token) in [(0.691, "69%", Token::Dim), (0.701, "70%", Token::Warn), (0.901, "90%", Token::Err)] {
         let row = prompt_box::meta_row(&after_a_turn(ctx), 100);

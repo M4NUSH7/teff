@@ -105,6 +105,9 @@ pub fn enter_full(commands: &[CommandInfo], input: &str, selected: usize) -> Ent
 }
 
 fn enter_in(commands: &[CommandInfo], found: &[Hit], input: &str, selected: usize) -> Enter {
+    if commands.is_empty() {
+        return Enter::Send(input.to_owned());
+    }
     let rows: Vec<&Hit> = found.iter().filter(|h| h.selectable()).collect();
     let chosen = |at: usize| rows.get(at.min(rows.len().saturating_sub(1))).map(|h| h.run.clone());
     if selected > 0

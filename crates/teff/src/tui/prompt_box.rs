@@ -356,34 +356,42 @@ fn meta_row_at(app: &App, width: u16, depth: Depth) -> RLine<'static> {
     let totals = app.totals();
     let percent = totals.context_percent();
     let unknown = totals.context_used < 0.0;
+    // the share needs a counted token: before the first usage report only the cost is known
+    let counted = totals.input + totals.cache_read + totals.cache_write > 0;
     let cost = format!("${:.2}", totals.cost_usd);
     let ran = app.turns > 0;
+    let gap = " ".repeat(usize::from(space::GAP_CELL));
 
     let left = |model: Option<&str>, effort: Option<&str>| {
         let mut spans = vec![RSpan::styled(word.clone(), accent)];
         if let Some(model) = model {
-            spans.push(RSpan::styled(SEP, dim));
+            spans.push(RSpan::raw(gap.clone()));
             spans.push(RSpan::raw(model.to_owned()));
         }
         if let Some(effort) = effort {
-            spans.push(RSpan::styled(SEP, dim));
-            spans.push(RSpan::styled(effort.to_owned(), parts::style_at(Token::Warn, depth)));
+            spans.push(RSpan::raw(gap.clone()));
+            spans.push(RSpan::styled(effort.to_owned(), dim));
         }
         spans
     };
-    let right = |with_cost: bool| {
-        let (share, token) = if unknown {
-            (format!("{} tokens", view::tokens(totals.input + totals.cache_read + totals.cache_write)), Token::Dim)
-        } else if percent >= 90 {
-            (format!("{percent}% context"), Token::Err)
-        } else if percent >= 70 {
-            (format!("{percent}% context"), Token::Warn)
-        } else {
-            (format!("{percent}% context"), Token::Dim)
-        };
-        let mut spans = vec![RSpan::styled(share, parts::style_at(token, depth))];
+    let right = |with_share: bool, with_cost: bool| {
+        let mut spans: Row = Vec::new();
+        if with_share && counted {
+            let (share, token) = if unknown {
+                (format!("{} tokens", view::tokens(totals.input + totals.cache_read + totals.cache_write)), Token::Dim)
+            } else if percent >= 90 {
+                (format!("{percent}% context"), Token::Err)
+            } else if percent >= 70 {
+                (format!("{percent}% context"), Token::Warn)
+            } else {
+                (format!("{percent}% context"), Token::Dim)
+            };
+            spans.push(RSpan::styled(share, parts::style_at(token, depth)));
+        }
         if with_cost {
-            spans.push(RSpan::styled(SEP, dim));
+            if !spans.is_empty() {
+                spans.push(RSpan::styled(SEP, dim));
+            }
             spans.push(RSpan::styled(cost.clone(), dim));
         }
         spans
@@ -400,16 +408,16 @@ fn meta_row_at(app: &App, width: u16, depth: Depth) -> RLine<'static> {
     // the cost goes first, then the effort, then the share
     for (with_effort, with_cost, with_share) in [(true, true, true), (true, false, true), (false, false, true), (false, false, false)] {
         let left = left(model.as_deref(), effort.as_deref().filter(|_| with_effort));
-        let right = if ran && with_share { right(with_cost) } else { Vec::new() };
+        let right = if ran { right(with_share, with_cost) } else { Vec::new() };
         let right_width = if right.is_empty() { 0 } else { parts::spans_width(&right) + usize::from(space::GAP_CELL) };
         if parts::spans_width(&left) + right_width <= width {
             return join(left, right);
         }
     }
-    // last, the model is cut
-    let head = width_of(&word) + width_of(SEP);
+    // last, the model is shortened in the middle
+    let head = width_of(&word) + usize::from(space::GAP_CELL);
     match model {
-        Some(model) if width > head => RLine::from(left(Some(&parts::cut_end(&model, width - head).text), None)),
+        Some(model) if width > head => RLine::from(left(Some(&parts::cut_middle(&model, width - head).text), None)),
         _ => RLine::from(RSpan::styled(parts::cut_end(&word, width).text, accent)),
     }
 }
@@ -494,4 +502,53 @@ fn foot_row_at(app: &App, width: u16, depth: Depth) -> RLine<'static> {
     spans.push(RSpan::raw(" ".repeat(gap)));
     spans.extend(right);
     RLine::from(spans)
+}
+
+#[cfg(test)]
+mod live_rows {
+    use super::*;
+    use crate::tui::tests::{app, started_with, turn_ended, turn_started, usage};
+    use crate::tui::welcome::Welcome;
+
+    fn text(line: &RLine<'static>) -> String {
+        line.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    /// An app after one turn of `model`; `tokens` tells whether a usage report came in.
+    fn ran(model: &str, tokens: bool) -> App {
+        let mut a = app();
+        a.set_welcome(Some(Welcome { version: "0.3.2".into(), model: None, effort: None, cwd: "~/shop-api".into(), git: None }));
+        a.on_event(&started_with(Some(model), Some("high")));
+        a.on_event(&turn_started());
+        a.on_event(&turn_ended());
+        if tokens {
+            a.on_event(&usage(38_000, 62_000, 0.18, 0.05, model));
+        }
+        a
+    }
+
+    #[test]
+    fn the_share_waits_for_a_counted_token() {
+        let failed = text(&meta_row(&ran("acme/model-large1", false), 100));
+        assert!(!failed.contains('%') && !failed.contains("context"), "no share before a token was counted: {failed:?}");
+        assert!(failed.trim_end().ends_with("$0.00"), "only the cost at the right: {failed:?}");
+        let counted = text(&meta_row(&ran("acme/model-large1", true), 100));
+        assert!(counted.trim_end().ends_with("5% context \u{b7} $0.18"), "a counted token brings the share back: {counted:?}");
+        assert!(counted.contains("Manual  model-large1  high"), "two blank columns between the parts: {counted:?}");
+    }
+
+    #[test]
+    fn a_long_name_gives_up_the_effort_then_the_share_then_its_middle() {
+        let name = "deepseek-v4-long-model-name-for-the-retry-client";
+        let a = ran(name, true);
+        let wide = text(&meta_row(&a, 70));
+        assert!(!wide.contains("high") && wide.contains("5% context") && wide.contains(name), "the effort goes first: {wide:?}");
+        let no_share = text(&meta_row(&a, 60));
+        assert!(!no_share.contains("context") && no_share.contains(name), "the share goes second: {no_share:?}");
+        let cut = text(&meta_row(&a, 50));
+        let last = &name[name.len() - 28..];
+        assert!(cut.starts_with("Manual  deepseek-v4-l\u{2026}"), "the first third stays: {cut:?}");
+        assert!(cut.ends_with(last), "the end of the name stays: {cut:?}");
+        assert!(width_of(&cut) <= 50, "{cut:?}");
+    }
 }

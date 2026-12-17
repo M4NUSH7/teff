@@ -1554,6 +1554,7 @@ impl Runtime {
                 };
                 let shared = self.built.shared.clone();
                 if shared.screens_on() && crate::commands::screens::wants(&name, &args) {
+                    let args = if name == "help" && args.trim().is_empty() { "keys".to_owned() } else { args };
                     return self.capture(&commands, st, &name, &args, None, link).await;
                 }
                 let mut cx = CommandCx::new(&self.events, st, &shared);

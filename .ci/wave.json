@@ -5,9 +5,8 @@
   ],
   "tests": [
     "cargo build -p teff-core --examples",
-    "cargo accept -p teff --bin teff f53_rules::rule_1",
-    "cargo accept -p teff --bin teff f53_rules::rule_6",
-    "cargo accept -p teff --bin teff f53_rules::rule_8",
+    "cargo accept -p teff --bin teff f53_rules",
+    "cargo accept -p teff --bin teff f53_05_screen_states",
     "cargo accept -p teff --bin teff f53_03_menus",
     "cargo accept -p teff --bin teff f53_04_lists_panels",
     "cargo accept -p teff --bin teff f50_0",

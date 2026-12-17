@@ -225,7 +225,8 @@ fn code_fence_header_follows_the_width() {
         .find(|row| row.contains("src/auth/refresh.rs"))
         .expect("the fence header after the resize");
     assert!(header.ends_with("rust"), "the language follows the resize: {header:?}");
-    assert_eq!(header.chars().count(), usize::from(cols(&screen)), "the header follows the resize");
+    let want = usize::from(cols(&screen) - space::GAP_R).min(usize::from(space::TEXT + space::PROSE));
+    assert_eq!(header.chars().count(), want, "the header follows the resize");
 }
 
 #[test]
