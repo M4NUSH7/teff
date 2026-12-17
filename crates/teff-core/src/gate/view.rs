@@ -15,7 +15,7 @@ use crate::commands::{
 use crate::config::Gate;
 use crate::engine::CommandCx;
 use crate::judge_transport::Source;
-use crate::protocol::{Menu, MenuAct};
+use crate::protocol::{Menu, MenuAct, RowMark};
 use futures_util::future::BoxFuture;
 use teff_gate::{CheckOutcome, Conflict, Missing};
 use teff_store::Db;
@@ -101,12 +101,9 @@ impl Command for GateCommand {
                 }
             };
             match shown {
-                Ok((lines, rows)) => {
-                    say_lines(cx, &lines).await;
-                    if !rows.is_empty() {
-                        open_menu(cx, "gate", menu(&rows));
-                    }
-                }
+                // the decisions are a menu and print nothing; with none, the text says so
+                Ok((lines, rows)) if rows.is_empty() => say_lines(cx, &lines).await,
+                Ok((_, rows)) => open_menu(cx, "gate", menu(&rows)),
                 Err(e) => complain(cx, &e),
             }
         })
@@ -154,40 +151,31 @@ fn parse_use(text: &str) -> Result<Option<i64>, String> {
     }
 }
 
+/// One decision as a row: the mark of its verdict, the check, when it ran in the user's time, and what followed.
+fn decision_row(d: &DecisionRow) -> crate::protocol::MenuRow {
+    let name = format!("{} {}", d.task_id.as_deref().unwrap_or("-"), d.phase);
+    let when = crate::when::local(d.created_at, teff_store::now_ms(), crate::when::offset_at(d.created_at));
+    let result = match d.outcome.as_deref() {
+        Some(outcome) => format!("{}, {outcome}", d.behaviour),
+        None => d.behaviour.clone(),
+    };
+    let mut row = menu_row(&d.id, vec![name, when, result]);
+    row.mark = match d.verdict.as_str() {
+        "yes" => RowMark::On,
+        "no" => RowMark::Fail,
+        _ => RowMark::Warn,
+    };
+    row
+}
+
 fn menu(rows: &[DecisionRow]) -> Menu {
     Menu {
         menu: MENU.into(),
         title: "Gate decisions".into(),
-        columns: [
-            "when",
-            "task",
-            "phase",
-            "verdict",
-            "weight",
-            "behaviour",
-            "outcome",
-        ]
-        .map(String::from)
-        .to_vec(),
-        rows: rows
-            .iter()
-            .map(|d| {
-                menu_row(
-                    &d.id,
-                    vec![
-                        format_time(d.created_at),
-                        d.task_id.clone().unwrap_or_else(|| "-".into()),
-                        d.phase.clone(),
-                        d.verdict.clone(),
-                        format!("{:.2}", d.weight),
-                        d.behaviour.clone(),
-                        d.outcome.clone().unwrap_or_else(|| "-".into()),
-                    ],
-                )
-            })
-            .collect(),
-        keys: vec![menu_key("enter", "open"), menu_key("esc", "close")],
-        footer: None,
+        columns: Vec::new(),
+        rows: rows.iter().map(decision_row).collect(),
+        keys: vec![menu_key("enter", "details"), menu_key("esc", "close")],
+        footer: Some("The tables are in /gate stats".into()),
         selected: None,
         ..Menu::default()
     }

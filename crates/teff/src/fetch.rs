@@ -69,13 +69,22 @@ pub fn timed_client(
 
 /// Renames `from` over `to`; on Windows a file in use is tried 5 times over 1 second.
 pub fn rename_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    retry_busy(|| std::fs::rename(from, to))
+}
+
+/// Opens `path` for reading and drops it; on Windows a file in use is tried 5 times over 1 second.
+pub fn open_retry(path: &Path) -> std::io::Result<()> {
+    retry_busy(|| File::open(path).map(drop))
+}
+
+fn retry_busy(mut action: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
     let tries = if cfg!(windows) { 5 } else { 1 };
     let mut last = Ok(());
     for attempt in 0..tries {
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_millis(250));
         }
-        last = std::fs::rename(from, to);
+        last = action();
         if last.is_ok() {
             break;
         }

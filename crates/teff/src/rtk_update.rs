@@ -644,6 +644,10 @@ pub fn apply_staged(home: &TeffHome, answers: &dyn Fn(&Path) -> bool) -> Swap {
     let Some(_lock) = Lock::take(&bin) else {
         return Swap::Nothing;
     };
+    let live = bin.join(exe_name());
+    if live.exists() && fetch::open_retry(&live).is_err() {
+        return Swap::Busy;
+    }
     let usable = match (staged_info(&staged_dir), owner(home)) {
         (Some((version, archive)), Owner::Ours(old)) if is_newer(&version, &old.version) => Some((version, archive, old)),
         _ => None,
@@ -652,7 +656,6 @@ pub fn apply_staged(home: &TeffHome, answers: &dyn Fn(&Path) -> bool) -> Swap {
         let _ = fs::remove_dir_all(&staged_dir);
         return Swap::Nothing;
     };
-    let live = bin.join(exe_name());
     let prev = bin.join(PREV_FILE);
     if fetch::rename_retry(&live, &prev).is_err() {
         return Swap::Busy;

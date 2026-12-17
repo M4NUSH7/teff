@@ -102,13 +102,13 @@ fn user_lock_holds_agent_on_unapproved() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn cache_clear_key_is_labelled_clear() {
+async fn cache_clear_key_says_back_to_default() {
     let env = commands_common::Env::new();
     let (mut front, handle) = engine_with(&env.root, ScriptedProvider::new(vec![]), Approvals::Interactive, |_| {});
     start(&mut front).await;
     let events = command(&mut front, "cache", "").await;
     let Some(Event::Menu { keys, .. }) = menu_event(&events, "cache") else { panic!("no /cache menu: {events:?}") };
     let label = keys.iter().find(|k| k.key == "d").map(|k| k.label.as_str());
-    assert_eq!(label, Some("clear"));
+    assert_eq!(label, Some("back to default"));
     finish(front, handle).await;
 }

@@ -702,8 +702,18 @@ impl Models for RoleModels {
         std::mem::take(&mut self.modellist.lock().unwrap_or_else(|p| p.into_inner()).unread)
     }
 
+    // The lifetime is the one the role's first model is given, fitted to what its provider takes.
     fn cache_policy(&self, role: Role) -> CachePolicy {
-        config::cache::policy(&self.settings(), config_role(role))
+        let settings = self.settings();
+        let mut policy = config::cache::policy(&settings, config_role(role));
+        let first = settings.workflow.models_for(config_role(role)).ok().and_then(|l| l.first().cloned());
+        if let Some(first) = first
+            && let Some(provider) = self.registry().provider(&first.provider)
+        {
+            let entry = provider.model_or_default(&first.model);
+            policy.ttl = teff_provider::cache::fit(policy.ttl, teff_provider::cache::accepted(&entry, provider));
+        }
+        policy
     }
 
     fn cache_mode(&self, key: &ModelKey, entry: &ModelEntry) -> CacheMode {

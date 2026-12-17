@@ -82,6 +82,12 @@ pub(super) fn report(cx: &mut CommandCx<'_>) -> ContextReport {
     }
 }
 
+/// What this session spent and the limit of a run, read from the calls it recorded; `None` when the store cannot say.
+pub(super) fn spend(cx: &CommandCx<'_>) -> Option<(f64, Option<f64>)> {
+    let state = crate::lifecycle::budget::state(cx.db(), cx.session(), cx.settings()).ok()?;
+    Some((state.spent_usd, state.limit_usd))
+}
+
 impl Command for ContextCommand {
     fn spec(&self) -> &CommandSpec {
         &self.spec

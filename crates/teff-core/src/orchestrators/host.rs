@@ -83,10 +83,14 @@ pub(crate) struct Handoff {
     pub to: AgentId,
     pub n: u32,
     pub task: JoinHandle<StepOut>,
+    /// A `/handoff`: the document only, no new orchestrator.
+    pub plain: bool,
 }
 
 pub(crate) enum StepOut {
     Doc(Result<PathBuf, String>),
+    /// The end of a `/handoff`: the finding or the error to show.
+    Plain(Result<String, String>),
     Probe { state: Box<SessionState>, result: Result<String, String> },
     Lost(String),
 }
@@ -203,7 +207,7 @@ pub(crate) async fn next_stop(stopping: &mut Option<Stopping>) -> Option<Session
 }
 
 pub(crate) fn is_host_command(name: &str) -> bool {
-    matches!(name, "handoff-next" | "orchestrator" | "orchestrator-kill")
+    matches!(name, "handoff" | "handoff-next" | "orchestrator" | "orchestrator-kill")
 }
 
 fn state_word(state: OrchestratorState) -> &'static str {
@@ -222,7 +226,8 @@ fn parse_n(args: &str) -> Option<u32> {
 }
 
 fn clock_of(t: SystemTime) -> String {
-    rfc3339(t).get(11..16).unwrap_or("-").to_owned()
+    let ms = t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
+    crate::when::clock(ms, crate::when::offset_at(ms))
 }
 
 fn minutes(d: Duration) -> u64 {
@@ -302,13 +307,19 @@ impl Runtime {
             Some(command.spec().name.clone())
         };
         let full = self.built.commands.as_ref().and_then(|c| c.canonical(name)).or_else(from_registry).unwrap_or_else(|| name.to_owned());
-        is_host_command(&full).then_some(full)
+        // A writer that needs the command context stays a command.
+        let beside = || self.shared().get::<crate::commands::HandoffSlot>().is_some_and(|slot| slot.0.beside_the_loop());
+        (is_host_command(&full) && (full != "handoff" || beside())).then_some(full)
     }
 
     /// `/handoff-next`, `/orchestrator` and `/orchestrator-kill`, at once. True: a switch began.
     pub(crate) async fn host_command(&mut self, host: &mut Host, name: &str, args: &str) -> bool {
         let args = args.trim();
         match name {
+            "handoff" => {
+                self.start_plain_handoff(host, (!args.is_empty()).then(|| args.to_owned())).await;
+                false
+            }
             "handoff-next" => {
                 self.start_handoff(host, (!args.is_empty()).then(|| args.to_owned())).await;
                 false
@@ -384,17 +395,67 @@ impl Runtime {
         }
         cur.status = OrchestratorState::HandingOff;
         let (shared, session, from) = (self.shared().clone(), cur.session.clone(), cur.agent.clone());
+        let events = self.events.clone();
         let task = tokio::spawn(async move {
-            let doc = crate::lifecycle::write_handoff(&shared, &session, note.as_deref()).await;
-            StepOut::Doc(doc.map_err(|e| e.to_string()))
+            let doc = crate::lifecycle::HandoffWriter::document(&shared, &session, note.as_deref(), &events).await;
+            StepOut::Doc(doc)
         });
-        host.handoff = Some(Handoff { from, to: AgentId(format!("orchestrator-{n}")), n, task });
+        host.handoff = Some(Handoff { from, to: AgentId(format!("orchestrator-{n}")), n, task, plain: false });
         self.emit_orchestrators(host).await;
+    }
+
+    // `/handoff` writes the document in a task beside the loop; `Op::Interrupt` stops it.
+    async fn start_plain_handoff(&mut self, host: &mut Host, note: Option<String>) {
+        if host.handoff.is_some() {
+            self.error("A handoff is running; wait for it, or press ctrl+c to stop it".into()).await;
+            return;
+        }
+        if host.stopping.is_some() {
+            self.error("A switch is in progress; hand off when it ends".into()).await;
+            return;
+        }
+        let cur = host.cur();
+        let (shared, session, events) = (self.shared().clone(), cur.session.clone(), self.events.clone());
+        let from = cur.agent.clone();
+        let task = tokio::spawn(async move {
+            StepOut::Plain(crate::lifecycle::HandoffWriter::run(&shared, &session, note.as_deref(), &events).await)
+        });
+        host.handoff = Some(Handoff { to: from.clone(), from, n: 0, task, plain: true });
+    }
+
+    /// `Op::Interrupt` during a `/handoff`: no file stays behind. False when none runs.
+    pub(crate) async fn stop_plain_handoff(&mut self, host: &mut Host) -> bool {
+        if !host.handoff.as_ref().is_some_and(|h| h.plain) {
+            return false;
+        }
+        if let Some(h) = host.handoff.take() {
+            h.task.abort();
+            let _ = h.task.await;
+        }
+        let text = crate::trouble::build("Handoff stopped", "nothing was written", "/handoff to try again");
+        self.say(vec![text]).await;
+        self.emit(Event::Activity { phase: crate::protocol::ActivityPhase::Idle, detail: None }).await;
+        true
+    }
+
+    /// The end of a `/handoff`: its result, then `Idle`.
+    pub(crate) async fn plain_done(&mut self, step: StepOut) {
+        match step {
+            StepOut::Plain(Ok(text)) => self.say(vec![text]).await,
+            StepOut::Plain(Err(message)) => self.error(message).await,
+            StepOut::Lost(reason) => self.error(crate::lifecycle::HandoffWriter::failed(&reason)).await,
+            _ => {}
+        }
+        self.emit(Event::Activity { phase: crate::protocol::ActivityPhase::Idle, detail: None }).await;
     }
 
     pub(crate) async fn handoff_step(&mut self, host: &mut Host, step: StepOut) {
         let Some(h) = host.handoff.take() else { return };
+        if h.plain {
+            return self.plain_done(step).await;
+        }
         match step {
+            StepOut::Plain(_) => {}
             StepOut::Doc(Ok(path)) => self.begin_probe(host, h, path).await,
             StepOut::Doc(Err(reason)) | StepOut::Lost(reason) => self.handoff_failed(host, &h, reason).await,
             StepOut::Probe { state, result: Ok(line) } => self.promote(host, h, *state, line).await,

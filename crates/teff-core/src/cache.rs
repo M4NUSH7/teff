@@ -215,6 +215,7 @@ impl MissTracker {
         }
         let ttl = match (call.mode, call.ttl) {
             (CacheMode::Explicit, CacheTtl::OneHour) => Duration::from_secs(3600),
+            (CacheMode::Explicit, CacheTtl::Other(secs)) => Duration::from_secs(u64::from(secs)),
             _ => Duration::from_secs(300),
         };
         let since = now.duration_since(previous.at).unwrap_or(Duration::ZERO);

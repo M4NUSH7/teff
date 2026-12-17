@@ -69,7 +69,7 @@ fn agents_page_names_the_three_tabs() {
 #[test]
 fn commands_page_lists_the_sixteen() {
     let listed = listed_commands();
-    assert_eq!(listed.len(), 16, "{listed:?}");
+    assert_eq!(listed.len(), 17, "{listed:?}");
     let page = read("docs/commands.md");
     let absent: Vec<&String> = listed.iter().filter(|name| !page.contains(&format!("\n## {name}\n")) || !page.contains(&format!("\n| `{name}` |"))).collect();
     assert!(absent.is_empty(), "docs/commands.md has no section or no table row for these commands: {absent:?}");

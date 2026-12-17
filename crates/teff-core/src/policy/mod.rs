@@ -31,6 +31,7 @@ mod store;
 pub use classify::{Cell, Class, PathCx, cell, classify_command};
 pub use parse::{Segment, ShellKind, Unparseable, parse};
 pub(crate) use parse::split_hook_args;
+pub(crate) use seen::{judged_segments as seen_judged, segments as seen_segments};
 
 pub(crate) fn rules_glob(pat: &str, text: &str) -> bool {
     rules::glob_match(pat, text, false)
@@ -265,10 +266,11 @@ impl Permissions for Policy {
             if !self.refusals_for(a, req, shell, &cx).is_empty() {
                 continue;
             }
-            let rule = store::remember_rule(a, req.tool, req.root);
-            rec.push(rule.clone());
-            if let Ok(lib) = self.lib() {
-                let _ = lib.add_rule(&self.project_id, &rule);
+            for rule in store::remember_rules(a, req.tool, req.root) {
+                rec.push(rule.clone());
+                if let Ok(lib) = self.lib() {
+                    let _ = lib.add_rule(&self.project_id, &rule);
+                }
             }
         }
     }
@@ -400,7 +402,7 @@ impl Policy {
                     if let Some(oracle) = risk {
                         match oracle.shell_risk(cmd).await {
                             Some(Risk::Destructive) => {
-                                if let Ok(segs) = parse_shell(cmd, shell) {
+                                if let Ok(segs) = seen::judged_segments(cmd, shell) {
                                     classes = segs
                                         .iter()
                                         .map(|s| classify::as_delete(s, &cx))
@@ -421,7 +423,7 @@ impl Policy {
                             None => {
                                 worst = stricter(worst, Cell::Ask);
                                 if ask_why.is_empty() {
-                                    ask_why = format!("Unknown {cmd}");
+                                    ask_why = refusal::ask_phrase(&Class::Unknown, a, shell, &cx);
                                 }
                             }
                             Some(Risk::ReadOnly | Risk::Writes) => {}
@@ -504,7 +506,7 @@ impl Policy {
                 }
             }
             if this == Cell::Ask && ask_why.is_empty() {
-                *ask_why = format!("{} {}", c.name(), target_of(a, &self.root));
+                *ask_why = refusal::ask_phrase(c, a, shell, &self.cx());
             }
             cell = stricter(cell, this);
         }
@@ -519,7 +521,12 @@ impl Policy {
                         hard_never = true;
                         *never_why = Some(format!("mcp {server}/{tool} denied; next: allow it with permissions.mcp in config.toml or use another tool"));
                     }
-                    other => cell = stricter(cell, other),
+                    other => {
+                        if other == Cell::Ask && ask_why.is_empty() {
+                            *ask_why = refusal::ask_phrase(c, a, shell, &self.cx());
+                        }
+                        cell = stricter(cell, other);
+                    }
                 }
             }
         }
@@ -540,7 +547,9 @@ impl Policy {
             if self.matching_ask(a, req.tool, shell, learned).is_some() {
                 cell = Cell::Ask;
                 if ask_why.is_empty() {
-                    *ask_why = format!("{} {}", classes.first().map(Class::name).unwrap_or("ask"), target_of(a, &self.root));
+                    *ask_why = classes
+                        .first()
+                        .map_or_else(|| "ask".to_string(), |c| refusal::ask_phrase(c, a, shell, &self.cx()));
                 }
             } else if cell == Cell::Ask
                 && (self.matching_allow(a, req.tool, shell).is_some() || self.remembered_match(a, req.tool))
@@ -628,12 +637,8 @@ impl Policy {
     }
 
     fn remembered_match(&self, a: &Action, tool: &str) -> bool {
-        let want = store::remember_rule(a, tool, &self.root);
-        self.remembered
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .iter()
-            .any(|r| r == &want)
+        let rec = self.remembered.lock().unwrap_or_else(|p| p.into_inner());
+        store::remembered_by(&rec, a, tool, &self.root)
     }
 }
 
@@ -669,9 +674,10 @@ fn class_cell(c: &Class, mode: PermissionMode, a: &Action, git_push: &str) -> Ce
 }
 
 fn is_git_push(a: &Action) -> bool {
-    a.command
-        .as_deref()
-        .is_some_and(|cmd| classify::is_git_push_cmd(cmd, ShellKind::native()))
+    [a.command.as_deref(), a.source_command.as_deref()]
+        .into_iter()
+        .flatten()
+        .any(|cmd| classify::is_git_push_cmd(cmd, ShellKind::native()))
 }
 
 // [SOT:help:refusal] a refusal reads `{reason}; next: {step}`; the transcript prints `denied  <target> (<reason>)`.
@@ -687,16 +693,6 @@ fn never_reason(c: &Class, a: &Action) -> String {
         }
         _ => "yolo limit; next: switch to manual or auto mode with /mode, or ask the user to run it".into(),
     }
-}
-
-fn target_of(a: &Action, root: &Path) -> String {
-    if let Some(cmd) = &a.command {
-        return cmd.clone();
-    }
-    if let Some(p) = a.paths.first() {
-        return paths::rel_path(p, root).unwrap_or_else(|| p.display().to_string());
-    }
-    a.display.clone()
 }
 
 fn action_inside(a: &Action, root: &Path, shell: ShellKind, cx: &PathCx<'_>) -> bool {
@@ -716,7 +712,7 @@ fn needs_oracle(a: &Action, shell: ShellKind, cx: &PathCx<'_>) -> bool {
     let Some(cmd) = a.command.as_deref() else {
         return false;
     };
-    let Ok(segs) = parse_shell(cmd, shell) else {
+    let Ok(segs) = seen::judged_segments(cmd, shell) else {
         return false;
     };
     segs.iter().any(|s| {
@@ -744,7 +740,7 @@ fn protected_reason(a: &Action, root: &Path, home: &Path, shell: ShellKind, cx: 
     let mut paths: Vec<PathBuf> = a.paths.clone();
     if a.kind == ActionKind::Shell
         && let Some(cmd) = a.command.as_deref()
-        && let Ok(segs) = parse_shell(cmd, shell)
+        && let Ok(segs) = seen::segments(cmd, shell)
     {
                 for s in segs {
                     for r in &s.redir_writes {
@@ -777,12 +773,11 @@ fn rule_matches(rule: &Rule, a: &Action, tool: &str, shell: ShellKind, deny: boo
     let ci = cfg!(windows) && a.kind != ActionKind::Shell && a.kind != ActionKind::Mcp;
     match a.kind {
         ActionKind::Shell => {
-            let cmd = a.command.as_deref().unwrap_or("");
-            let segs = parse_shell(cmd, shell).unwrap_or_default();
+            let lines = command_lines(a, shell);
             if deny {
-                rules::shell_deny(&rule.pattern, cmd, &segs)
+                rules::shell_deny(&rule.pattern, &lines)
             } else {
-                rules::shell_allow(&rule.pattern, cmd, &segs)
+                rules::shell_allow(&rule.pattern, &lines)
             }
         }
         ActionKind::Mcp => {
@@ -798,6 +793,26 @@ fn rule_matches(rule: &Rule, a: &Action, tool: &str, shell: ShellKind, deny: boo
         }
         _ => file_targets_match(rule, a, root, ci),
     }
+}
+
+// A rule reads the command that runs and the one the model wrote, each as written and as it runs.
+fn command_lines(a: &Action, shell: ShellKind) -> Vec<rules::Line> {
+    let mut cmds: Vec<&str> = a.command.as_deref().into_iter().collect();
+    if let Some(source) = a.source_command.as_deref()
+        && !cmds.contains(&source)
+    {
+        cmds.push(source);
+    }
+    if cmds.is_empty() {
+        cmds.push("");
+    }
+    cmds.into_iter()
+        .map(|cmd| rules::Line {
+            whole: cmd.to_string(),
+            written: parse_shell(cmd, shell).unwrap_or_default(),
+            seen: seen::entries(cmd, shell, true).unwrap_or_default(),
+        })
+        .collect()
 }
 
 fn file_targets_match(rule: &Rule, a: &Action, root: &Path, ci: bool) -> bool {
