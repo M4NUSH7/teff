@@ -87,7 +87,7 @@ pub enum Enter {
 }
 
 // [SOT:popup:enter] a highlighted row runs (row 0 too); an exact name, or text after one, is sent
-// as typed; with no list the typed text is sent.
+// as typed; a trailing space leaves it off; with no list the typed text is sent.
 pub fn enter(commands: &[CommandInfo], input: &str, selected: usize) -> Enter {
     let found = matches(commands, input);
     let rows: Vec<&Hit> = found.iter().filter(|h| h.selectable()).collect();
@@ -100,6 +100,10 @@ pub fn enter(commands: &[CommandInfo], input: &str, selected: usize) -> Enter {
     let Some(typed) = input.strip_prefix('/') else {
         return Enter::Send(input.to_owned());
     };
+    let bare = typed.trim_end();
+    if bare.len() != typed.len() && complete_name(commands, bare) {
+        return Enter::Send(format!("/{bare}"));
+    }
     if complete_name(commands, typed) {
         return Enter::Send(input.to_owned());
     }
@@ -370,6 +374,9 @@ pub fn matches(commands: &[CommandInfo], input: &str) -> Vec<Hit> {
         }
         return arguments(commands, name, rest);
     }
+    if typed.contains(char::is_whitespace) {
+        return Vec::new();
+    }
     let mut found = select(command_cands(commands), &typed, true);
     // a whole old name of a listed command shows itself, under that command's summary
     let whole = commands
@@ -508,9 +515,77 @@ pub fn lines(
     lines_fit(commands, input, selected, visible, FIT)
 }
 
-/// The list for the full screen on `Panel`, `width` columns wide, on a terminal of `rows` rows.
-pub fn lines_full(_commands: &[CommandInfo], _input: &str, _selected: usize, _width: u16, _rows: u16) -> Vec<RLine<'static>> {
-    Vec::new()
+/// The list for the full screen on `Panel`, `width` columns wide, on a terminal of `rows` rows:
+/// ten rows at most, then `+N more`, with a blank row above and below from `FULL_PAD_FROM` rows.
+pub fn lines_full(commands: &[CommandInfo], input: &str, selected: usize, width: u16, rows: u16) -> Vec<RLine<'static>> {
+    let found = matches(commands, input);
+    let hits: Vec<&Hit> = found.iter().filter(|h| h.selectable()).collect();
+    if hits.is_empty() {
+        return Vec::new();
+    }
+    let at = selected.min(hits.len() - 1);
+    let bg = palette::surface(Token::Panel);
+    let mut lines: Vec<RLine<'static>> = hits
+        .iter()
+        .take(FULL_MAX)
+        .enumerate()
+        .map(|(i, hit)| {
+            let chosen = i == at;
+            let text = if chosen && more_below(commands, hit) {
+                "space: more".to_owned()
+            } else {
+                hit.summary.clone()
+            };
+            let right = if text.is_empty() {
+                Vec::new()
+            } else {
+                vec![RSpan::styled(text, palette::style(Style::Dim))]
+            };
+            let mut line = overlay::row(vec![RSpan::raw(hit.label.clone())], right, width, chosen);
+            for span in &mut line.spans {
+                if let Some(bg) = bg {
+                    span.style = span.style.bg(bg);
+                }
+            }
+            if chosen {
+                let pick = palette::selected();
+                for span in &mut line.spans {
+                    span.style = span.style.patch(pick);
+                }
+            }
+            line
+        })
+        .collect();
+    let more = hits.len().saturating_sub(FULL_MAX);
+    if more > 0 {
+        lines.push(panel_row(format!(" +{more} more"), bg));
+    }
+    if rows >= FULL_PAD_FROM {
+        lines.insert(0, panel_row(" ".repeat(usize::from(width)), bg));
+        lines.push(panel_row(" ".repeat(usize::from(width)), bg));
+    }
+    lines
+}
+
+/// One row of the panel's own background.
+fn panel_row(text: String, bg: Option<Color>) -> RLine<'static> {
+    let style = match bg {
+        Some(bg) => RStyle::default().bg(bg),
+        None => RStyle::default(),
+    };
+    RLine::from(RSpan::styled(text, style))
+}
+
+/// True for the row of a command that takes an argument or has children: a space lists more.
+fn more_below(commands: &[CommandInfo], hit: &Hit) -> bool {
+    let name = hit.label.trim_start_matches('/');
+    commands.iter().any(|c| {
+        c.kind == CommandKind::Command
+            && !c.hidden
+            && c.name == name
+            && (!c.args.is_empty()
+                || commands.iter().any(|k| k.kind == CommandKind::Child && k.parent.as_deref() == Some(&c.name)))
+    })
 }
 
 /// [`lines`] with every row cut to `width` columns (a summary ends in `…`).

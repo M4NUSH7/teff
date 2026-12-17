@@ -294,6 +294,9 @@ fn kept_at_16(token: Token) -> bool {
     )
 }
 
+/// The ground of a terminal with sixteen colours.
+pub const BLACK: Color = Color::Black;
+
 /// A token as a foreground (`foreground`) or background colour at `depth`; `None` when the
 /// depth shows no colour for it.
 pub fn color_at(token: Token, depth: Depth, foreground: bool) -> Option<Color> {
