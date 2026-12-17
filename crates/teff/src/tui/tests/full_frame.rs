@@ -100,12 +100,12 @@ const SAMPLE_ROWS: [&str; 14] = [
     "",
     "   plan  4 tasks  gate yes 0.88",
     "",
-    " \u{25cf} T1 worker  Edit(src/auth/refresh.ts)",
-    " \u{25cf} T2 impl    Edit(src/auth/session.ts)",
+    " \u{25cf} T1 worker  Edit  src/auth/refresh.ts",
+    " \u{25cf} T2 impl    Edit  src/auth/session.ts",
     "",
     "   T1 review  (refresh.ts:42 failed typecheck)",
     "",
-    " \u{25cf} T1 impl    Edit(src/auth/refresh.ts)",
+    " \u{25cf} T1 impl    Edit  src/auth/refresh.ts",
     "",
     "   T1 review  approved",
     "",
@@ -146,7 +146,7 @@ fn resize_between_frames_relays_out() {
                 fresh.event(&ev);
             }
             fresh.draw();
-            assert!(fresh.rows().iter().any(|r| r.contains("Edit(src/auth/refresh.ts)")), "{width}x{rows} -> {width2}x{rows2}: the sample is on screen");
+            assert!(fresh.rows().iter().any(|r| r.contains("Edit  src/auth/refresh.ts")), "{width}x{rows} -> {width2}x{rows2}: the sample is on screen");
             assert_eq!(moved.rows(), fresh.rows(), "{width}x{rows} -> {width2}x{rows2}");
         }
     }

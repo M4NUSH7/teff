@@ -165,13 +165,13 @@ fn height_grows_and_stops() {
 fn meta_row_drops_parts_in_order() {
     let before = welcomed("~/shop-api");
     let row = line_text(&prompt_box::meta_row(&before, 100));
-    assert!(row.contains("Manual \u{b7} model-large1 \u{b7} very-high"), "{row:?}");
+    assert!(row.contains("Manual  model-large1  very-high"), "{row:?}");
     assert!(!row.contains("context") && !row.contains('$'), "no share and no cost before the first turn: {row:?}");
 
     let ran = after_a_turn(0.05);
     let full = prompt_box::meta_row(&ran, 100);
     let text = line_text(&full);
-    assert!(text.contains("Manual \u{b7} model-large1 \u{b7} very-high"), "{text:?}");
+    assert!(text.contains("Manual  model-large1  very-high"), "{text:?}");
     assert!(text.trim_end().ends_with("5% context \u{b7} $0.18"), "the share and the cost at the right: {text:?}");
     assert!(!text.contains("acme"), "the provider is not shown: {text:?}");
     assert!(width_of(&text) <= 100, "{text:?}");
@@ -181,12 +181,12 @@ fn meta_row_drops_parts_in_order() {
     assert_eq!(span_with(&full, "$0.18").style.fg, Some(fg_of(Token::Dim)), "the cost is dim");
 
     let no_cost = line_text(&prompt_box::meta_row(&ran, 50));
-    assert!(no_cost.contains("Manual \u{b7} model-large1 \u{b7} very-high"), "{no_cost:?}");
+    assert!(no_cost.contains("Manual  model-large1  very-high"), "{no_cost:?}");
     assert!(no_cost.contains("5% context") && !no_cost.contains("$0.18"), "the cost goes first: {no_cost:?}");
     assert!(width_of(&no_cost) <= 50, "{no_cost:?}");
 
     let no_effort = line_text(&prompt_box::meta_row(&ran, 34));
-    assert!(no_effort.contains("Manual \u{b7} model-large1") && !no_effort.contains("very-high"), "the effort goes second: {no_effort:?}");
+    assert!(no_effort.contains("Manual  model-large1") && !no_effort.contains("very-high"), "the effort goes second: {no_effort:?}");
     assert!(no_effort.contains("5% context") && !no_effort.contains("$0.18"), "{no_effort:?}");
     assert!(width_of(&no_effort) <= 34, "{no_effort:?}");
 
