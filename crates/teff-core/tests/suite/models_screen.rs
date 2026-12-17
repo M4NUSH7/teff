@@ -475,16 +475,16 @@ async fn the_decision_settings_write_the_user_file() {
     let done = save_setting(&mut front, "judge.mode", "remote").await;
     assert!(errors(&done).is_empty(), "{done:?}");
     let said = findings(&done);
-    assert!(said[0].contains("remote") && said[0].ends_with("(saved to user)"), "{said:?}");
+    assert!(said[0].contains(" is now ") && said[0].contains("for all projects"), "{said:?}");
     assert_eq!(value("judge.mode").as_deref(), Some("\"remote\""));
     assert!(user_dir(&env).join("config.toml").exists());
     assert!(row_shows(setting_row(menu_event(&done, SETTINGS_MENU).expect("the screen again"), "judge.mode"), "remote"));
 
     let done = save_setting(&mut front, "judge.cascade", "false").await;
-    assert!(findings(&done)[0].ends_with("(saved to user)"), "{done:?}");
+    assert!(findings(&done)[0].contains(" is now ") && findings(&done)[0].contains("for all projects"), "{done:?}");
     assert_eq!(value("judge.cascade").as_deref(), Some("false"));
     let done = save_setting(&mut front, "judge.cascade", "true").await;
-    assert!(findings(&done)[0].ends_with("(saved to user)"), "{done:?}");
+    assert!(findings(&done)[0].contains(" is now ") && findings(&done)[0].contains("for all projects"), "{done:?}");
     assert_eq!(value("judge.cascade").as_deref(), Some("true"));
 
     let refused = save_setting(&mut front, "judge.mode", "sometimes").await;

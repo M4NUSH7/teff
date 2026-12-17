@@ -42,6 +42,8 @@ pub struct SelectState {
     pub cursors: Vec<(String, String)>,
     /// The answer to a save, shown in the overlay for a few seconds.
     pub note: Option<String>,
+    /// The answer in `note` is a refusal: its lines are what, why and what is allowed.
+    pub refused: bool,
 }
 
 impl SelectState {

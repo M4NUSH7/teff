@@ -969,6 +969,8 @@ impl Builder {
                 | Event::StatsView { .. }
                 | Event::Job { .. }
                 | Event::JobOutput { .. }
+                | Event::ToolTail { .. }
+                | Event::ReplyDeadline { .. }
                 | Event::ApprovalRequested { .. } => self.pending_plan = Some(p),
                 _ => out.extend(self.plan_lines(&p, None)),
             }

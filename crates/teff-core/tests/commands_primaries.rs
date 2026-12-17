@@ -1,4 +1,4 @@
-//! The 16 listed commands: the table (through the rows the client gets), `Registry::route`,
+//! The 17 listed commands: the table (through the rows the client gets), `Registry::route`,
 //! the prefix rule, `/session`, and `/help`.
 
 #[path = "suite/commands_common/mod.rs"]
@@ -72,15 +72,16 @@ fn pair(name: &str, args: &str) -> (String, String) {
     (name.to_string(), args.to_string())
 }
 
-const PRIMARIES: [&str; 16] = [
-    "new", "resume", "model", "settings", "compact", "providers", "agents", "context", "permissions", "memory",
+const PRIMARIES: [&str; 17] = [
+    "new", "resume", "rename", "model", "settings", "compact", "providers", "agents", "context", "permissions", "memory",
     "skills", "mcp", "workflow", "handoff", "help", "quit",
 ];
 
-/// The summaries of the 16, in the same order.
-const SUMMARIES: [&str; 16] = [
+/// The summaries of the 17, in the same order.
+const SUMMARIES: [&str; 17] = [
     "Start a fresh session",
     "Open an earlier session",
+    "Give this session a name",
     "Choose the models",
     "Change how teff works",
     "Shrink the context now",
@@ -97,10 +98,11 @@ const SUMMARIES: [&str; 16] = [
     "End teff",
 ];
 
-/// The children each of the 16 lists (with the binary's commands registered).
-const CHILDREN: [(&str, &[&str]); 16] = [
+/// The children each of the 17 lists (with the binary's commands registered).
+const CHILDREN: [(&str, &[&str]); 17] = [
     ("new", &[]),
     ("resume", &[]),
+    ("rename", &[]),
     ("model", &[]),
     ("settings", &[]),
     ("compact", &[]),
@@ -142,7 +144,7 @@ async fn the_rows_hold_the_sixteen_commands_in_order_with_their_listed_children(
     let primaries: Vec<&CommandInfo> =
         rows.iter().filter(|r| r.kind == CommandKind::Command && !r.hidden).collect();
     let names: Vec<&str> = primaries.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(names, PRIMARIES, "a bare / lists the sixteen commands and nothing else");
+    assert_eq!(names, PRIMARIES, "a bare / lists the seventeen commands and nothing else");
     let summaries: Vec<&str> = primaries.iter().map(|r| r.summary.as_str()).collect();
     assert_eq!(summaries, SUMMARIES);
     for (primary, children) in CHILDREN {

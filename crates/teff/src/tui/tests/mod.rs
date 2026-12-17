@@ -36,6 +36,8 @@ mod f50_03_select;
 mod f50_04_controls;
 mod f50_06_activity;
 mod f50_13_review_fixes;
+mod f53_03_menus;
+mod f53_02_prompt_home;
 mod w50_notices;
 mod w50_tabs;
 mod w50_wheel;

@@ -137,7 +137,7 @@ fn dump(blocks: &[Block]) -> Vec<String> {
 /// The text of a user block.
 fn user_of(block: &Block) -> &str {
     match block {
-        Block::User { text, agent: None } => text,
+        Block::User { text, agent: None, .. } => text,
         other => panic!("not a user block: {other:?}"),
     }
 }

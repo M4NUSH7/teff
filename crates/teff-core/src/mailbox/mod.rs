@@ -264,6 +264,10 @@ impl Mailbox {
         };
         if let Some(message) = self.get(id) {
             self.announce(&message);
+            let sink = lock(&self.inner.sink).clone();
+            if let (true, Some(until_ms), Some(sink)) = (message.blocking, message.due_ms, sink) {
+                sink.event(Event::ReplyDeadline { id: id.to_string(), until_ms });
+            }
         }
         Ok(id)
     }

@@ -15,7 +15,7 @@ use super::menu::config_menu;
 use super::{app, finished, key, text, tool, turn_ended, turn_started, type_text};
 use crate::transcript::{Builder, Line, LineKind, Span, Style};
 use crate::tui::app::App;
-use crate::tui::block::{Block, Gutter};
+use crate::tui::block::{Block, Gutter, UserState};
 use crate::tui::blocks::{self, GUTTER, Store, ingest};
 use crate::tui::copy::Copy;
 use crate::tui::home::{self, GLYPHS};
@@ -288,7 +288,7 @@ fn home_shows_until_the_first_turn() {
     said_store.push(Block::Lines(vec![said("hello")]));
     assert!(!home::shows(&app(), &said_store), "a line of text in the store");
     let mut user_store = Store::new();
-    user_store.push(Block::User { text: "hello".into(), agent: None });
+    user_store.push(Block::User { text: "hello".into(), agent: None, state: UserState::Sent });
     assert!(!home::shows(&app(), &user_store), "a message in the store");
 
     let mut running = app();

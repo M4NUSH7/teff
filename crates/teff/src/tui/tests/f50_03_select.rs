@@ -24,6 +24,8 @@ use crate::tui::frame::{self, FrameParts};
 use crate::tui::menu::MenuState;
 use crate::tui::palette;
 use crate::tui::select::{self, SelectState};
+use crate::tui::marks::{self, Mark};
+use crate::tui::space::{self, Panel, Size};
 use crate::tui::theme::{Depth, Token};
 
 // ---- keys ----
@@ -246,6 +248,9 @@ fn overlay_has_title_esc_search_and_keys() {
         "the key row follows the help row: {rows:#?}"
     );
     assert!(rows[keys].contains("check"), "a listed letter is in the key row: {rows:#?}");
+    let (top, bottom) = extent(&buf).expect("the overlay is painted");
+    let size = Size::of(100, 30);
+    assert_eq!(top, size.panel_y(bottom - top + 1), "the panel is centred on the whole screen: {rows:#?}");
 }
 
 #[test]
@@ -257,8 +262,12 @@ fn selected_row_has_bar_and_tint() {
     assert_eq!(Some(cell(&buf, bar, y).fg), palette::style(Style::Path).fg, "the bar is Path");
     let tint = palette::surface(Token::Select).expect("the selection has a colour at this depth");
     let name = col_of(&buf, y, "alpha").expect("the name is drawn");
-    for x in [bar, name, 77] {
-        assert_eq!(cell(&buf, x, y).bg, tint, "column {x} of the selected row has the Select background");
+    let width = Size::of(100, 30).panel_w(Panel::Small);
+    let left = (100 - width) / 2;
+    assert_eq!(bar, left + space::ROW_BAR, "the bar stands in the first column of the panel: {rows:#?}");
+    assert_eq!(name, left + space::ROW_TEXT, "the text stands in the text column of the panel: {rows:#?}");
+    for x in left + space::ROW_TINT..left + width {
+        assert_eq!(cell(&buf, x, y).bg, tint, "column {x} of the selected row has the Select background over the full panel");
     }
     let other = at(&rows, "bravo");
     assert!(col_of(&buf, other, "\u{2503}").is_none(), "only the selected row has a bar: {rows:#?}");
@@ -340,16 +349,19 @@ fn values_stand_in_one_column() {
     assert!(starts[0] + 15 <= 78, "inside the right inset: {starts:?}");
     assert_eq!(Some(cell(&buf, starts[1], lines[1]).fg), dim(), "a value is dim");
     assert_eq!(cell(&buf, 22, lines[1]).fg, Color::Reset, "the first cell is plain");
-    assert_eq!(col_of(&buf, lines[2], "\u{2713}"), Some(21), "a mark stands in the column before the text");
+    let (tick, _) = marks::mark(Mark::Chosen, false);
+    let mark_x = 18 + space::ROW_MARK;
+    assert_eq!(col_of(&buf, lines[2], tick), Some(mark_x), "a mark stands in the mark column, a blank column before the text");
+    assert_eq!(cell(&buf, mark_x + 1, lines[2]).symbol(), " ", "a blank column follows the mark");
     assert_eq!(
-        Some(cell(&buf, 21, lines[2]).fg),
+        Some(cell(&buf, mark_x, lines[2]).fg),
         palette::style(Style::Ok).fg,
         "an `On` mark is Ok"
     );
-    let dot = col_of(&buf, lines[3], "\u{25cf}").unwrap_or_else(|| panic!("a changed row has a dot: {screen:#?}"));
-    assert!(dot < 22, "the dot is before the name");
-    assert_eq!(Some(cell(&buf, dot, lines[3]).fg), palette::style(Style::Warn).fg, "the dot is Warn");
-    assert_eq!(cell(&buf, starts[3], lines[3]).fg, Color::Reset, "the value of a changed row is plain");
+    let (dot, _) = marks::mark(Mark::Changed, false);
+    assert_eq!(col_of(&buf, lines[3], dot), Some(mark_x), "a changed row has a dot in the mark column: {screen:#?}");
+    assert_eq!(Some(cell(&buf, mark_x, lines[3]).fg), palette::style(Style::Warn).fg, "the dot is Warn");
+    assert!(cell(&buf, starts[3], lines[3]).modifier.contains(Modifier::BOLD), "the value of a changed row is bold");
 }
 
 #[test]
@@ -667,15 +679,15 @@ fn effort_rows() -> Vec<MenuRow> {
 }
 
 #[test]
-fn control_shows_on_the_selected_row_only() {
+fn control_shows_on_every_row() {
     let menu = menu_of("controls", "Controls", effort_rows(), vec![plain_key("enter", "save")]);
     let screen = rows_of(&draw_menu(&menu, &SelectState::default(), 100, 30));
     let first = &screen[at(&screen, "effort")];
     assert!(first.contains('\u{2501}') && first.contains('\u{25cf}'), "the selected row has the track: {screen:#?}");
     assert!(first.contains("high"), "and the label of the stop: {screen:#?}");
     let second = &screen[at(&screen, "thinking")];
-    assert!(!second.contains('\u{2501}') && !second.contains('\u{25cf}') && !second.contains('\u{25cb}'), "the other row has no track: {screen:#?}");
-    assert!(second.contains("medium"), "it shows its value as text: {screen:#?}");
+    assert!(second.contains('\u{2501}') && second.contains('\u{25cf}'), "the other row has its track too: {screen:#?}");
+    assert!(second.contains("medium"), "and the label of its stop: {screen:#?}");
 }
 
 #[test]
@@ -683,10 +695,10 @@ fn control_key_saves_with_its_own_key() {
     let rows = vec![
         MenuRow { control: Some(toggle(true, "space")), ..item("skill-a", &["skill-a", "on"]) },
         MenuRow { control: Some(toggle(false, "enter")), ..item("skill-b", &["skill-b", "off"]) },
+        MenuRow { control: Some(slider(Some(1), "enter", false)), ..item("typed", &["typed", "medium"]) },
         MenuRow {
-            control: Some(slider(Some(1), "enter", true)),
             prompt: Some(MenuPrompt { label: "value".into(), initial: "{cell:1}".into(), ..MenuPrompt::default() }),
-            ..item("typed", &["typed", "medium"])
+            ..item("command", &["command", "cargo test"])
         },
     ];
     let mut menu = menu_of("skills", "Skills", rows, vec![plain_key("enter", "toggle")]);
@@ -700,7 +712,11 @@ fn control_key_saves_with_its_own_key() {
     assert_eq!(other.op, Some(act("skills", "skill-b", "enter", Some("true"))), "the other value is sent");
     select::on_key(&mut state, &mut menu, named(KeyCode::Down));
     let typed = select::on_key(&mut state, &mut menu, named(KeyCode::Enter));
-    assert_eq!(typed.op, None, "Enter on a typed control opens the editor");
+    assert_eq!(typed.op, None, "Enter on a slider sends nothing");
+    assert!(menu.editor.is_none(), "and opens no editor");
+    select::on_key(&mut state, &mut menu, named(KeyCode::Down));
+    let command = select::on_key(&mut state, &mut menu, named(KeyCode::Enter));
+    assert_eq!(command.op, None, "Enter on a row without stops opens the editor and sends nothing");
     assert!(menu.editor.is_some(), "the prompt of the row is open");
 }
 
@@ -778,7 +794,6 @@ fn secret_editor_is_masked() {
     assert!(screen[label + 1].contains(&"*".repeat(11)), "a secret shows `*`: {screen:#?}");
     let x = col_of(&buf, label, "API key").expect("the label is drawn");
     assert_eq!(Some(cell(&buf, x, label).fg), dim(), "the label is dim");
-    assert!(!screen.iter().any(|r| r.contains("Pick the alpha model")), "the editor takes the place of the help row: {screen:#?}");
     let done = select::on_key(&mut state, &mut menu, named(KeyCode::Enter));
     assert_eq!(done.op, Some(act("keys", "r1", "k", Some("sk-live-123"))), "Enter sends the text");
     assert!(menu.editor.is_none());
@@ -796,9 +811,10 @@ fn key_row_fits_the_row() {
     let on_control = rows_of(&draw_menu(&menu, &state, 100, 30));
     let control_keys = on_control[last(&on_control)].clone();
     assert!(!control_keys.contains("esc"), "esc is not in the key row of a row that was not moved: {on_control:#?}");
+    assert!(control_keys.contains("change \u{2190}/\u{2192}"), "the word, then the key: {on_control:#?}");
     select::on_key(&mut state, &mut menu, named(KeyCode::Right));
     let moved = rows_of(&draw_menu(&menu, &state, 100, 30));
-    assert!(moved[last(&moved)].contains("esc undo"), "esc undo while a slider is moved: {moved:#?}");
+    assert!(moved[last(&moved)].contains("undo esc"), "undo esc while a slider is moved: {moved:#?}");
     select::on_key(&mut state, &mut menu, named(KeyCode::Esc));
     select::on_key(&mut state, &mut menu, named(KeyCode::Down));
     let plain = rows_of(&draw_menu(&menu, &state, 100, 30));
@@ -886,6 +902,7 @@ fn stats_use_the_surface() {
     let view = StatsView {
         menu: "stats".into(),
         title: "this session".into(),
+        bar: Vec::new(),
         keys: vec![plain_key("x", "export")],
         lines: vec![
             section("spend"),
@@ -921,9 +938,10 @@ fn stats_use_the_surface() {
     let title = at(&screen, "this session");
     assert!(screen[title].contains("esc"), "esc stands in the title row: {screen:#?}");
     let tabs = at(&screen, "Session");
-    assert!(screen[tabs].contains("Session  Project  Everything"), "the tabs: {screen:#?}");
+    assert!(screen[tabs].contains("Session   Project   Everything"), "the tabs stand 3 apart: {screen:#?}");
     let session = col_of(&buf, tabs, "Session").expect("the open tab is drawn");
     assert!(cell(&buf, session, tabs).modifier.contains(Modifier::BOLD), "the open tab is bold");
+    assert_eq!(Some(cell(&buf, session, tabs).fg), palette::style(Style::Path).fg, "and cyan");
     let project = col_of(&buf, tabs, "Project").expect("the other tabs are drawn");
     assert_eq!(Some(cell(&buf, project, tabs).fg), dim(), "the others are dim");
     assert!(screen.iter().any(|r| r.trim() == "spend"), "a section title: {screen:#?}");
@@ -967,12 +985,14 @@ fn long_menu(wide: bool) -> MenuState {
 
 #[test]
 fn fits_at_four_widths() {
-    for (tabs, wide) in [(true, 88u16), (false, 64u16)] {
+    for tabs in [true, false] {
         let menu = long_menu(tabs);
+        let longest = menu.rows.iter().map(|r| r.cells.iter().map(|c| c.chars().count()).sum::<usize>()).max().unwrap_or(0);
         for width in [60u16, 80, 120, 200] {
             let buf = draw_menu(&menu, &SelectState::default(), width, 30);
             let screen = rows_of(&buf);
-            let w = wide.min(width - 4);
+            let size = Size::of(width, 30);
+            let w = if tabs { size.panel_w(Panel::Settings) } else { size.panel_grown(Panel::Small, longest) };
             let left = (width - w) / 2;
             let title = at(&screen, "Menu title");
             assert!(screen[title].contains("esc"), "{width}: esc in the title row: {screen:#?}");
