@@ -2,9 +2,9 @@
 
 Thank you for looking. This page says how to build teff, how to report a bug, and what a change will need before it can be merged.
 
-## Contributions are closed until 0.3.0
+## Contributions are closed until the benchmarks are finished
 
-teff is being rebuilt towards version 0.3.0 and the code changes daily. Until that release, pull requests are not accepted and will be closed without review. This is not a judgement of the change: nothing can be merged while the base moves this fast.
+New benchmarks of teff are still to be run, and the code can change a lot until they are done: see [benchmarks.md](benchmarks.md) for the earlier results. Until then, pull requests are not accepted and will be closed without review. This is not a judgement of the change: nothing can be merged while the base moves this fast.
 
 - Bug reports are welcome now: see "Reporting a bug" below.
 - Security reports are welcome now, in private: see `SECURITY.md`.

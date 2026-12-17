@@ -156,7 +156,7 @@ Run `teff uninstall`. It removes the binary and asks before deleting the global 
 
 ## Contributing
 
-Pull requests are not accepted until version 0.3.0 is released. Bug reports are welcome now: how to write one, and what a change will need once contributions open, is in [CONTRIBUTING.md](CONTRIBUTING.md). Security problems are reported privately: see [SECURITY.md](SECURITY.md).
+Pull requests are not accepted until the benchmarks are finished. Bug reports are welcome now: how to write one, and what a change will need once contributions open, is in [CONTRIBUTING.md](CONTRIBUTING.md). Security problems are reported privately: see [SECURITY.md](SECURITY.md).
 
 ## Licence
 
