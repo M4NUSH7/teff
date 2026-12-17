@@ -2,6 +2,10 @@
 
 teff is a terminal coding assistant with an interactive interface and a headless runner. It keeps sessions, project memory and usage in a global library, with optional settings in each project. Concise tool output and configurable roles help keep context small, optional typed decisions guide routing and checks, and permission modes control changes.
 
+## Benchmarks
+
+See [benchmarks.md](benchmarks.md). The architecture has changed massively since those runs, so they serve as reference only until newer results are published.
+
 ## Install
 
 The [release page](https://github.com/M4NUSH7/teff/releases) supplies binaries and installers of v0.3.0 for Windows x64, Linux x64 and arm64, and macOS arm64.

@@ -11,20 +11,19 @@ use crate::transcript::{Line, LineKind, Span};
 use crate::tui::block::Block;
 use crate::tui::frame;
 
-/// The visible rows of the transcript column, at the width the frame lays it out for.
+/// The visible rows of the transcript column, at the width the frame lays it out for, without the outer margin.
 fn body_rows(screen: &H43) -> Vec<String> {
     let (width, rows) = screen.size();
     let area = Rect::new(0, 0, width, rows);
-    let cols = frame::geometry(area, screen.state.sidebar.mode(width))
-        .map_or(usize::from(width), |g| usize::from(g.transcript.width));
+    let (left, cols) = frame::geometry(area).map_or((0, usize::from(width)), |g| (usize::from(g.body.x), usize::from(g.body.width)));
     screen
         .rows()
         .into_iter()
-        .map(|row| row.chars().take(cols).collect::<String>().trim_end().to_owned())
+        .map(|row| row.chars().skip(left).take(cols).collect::<String>().trim_end().to_owned())
         .collect()
 }
 
-/// The stream rows below the header, up to the first blank row.
+/// The stream rows below the top margin row, up to the first blank row.
 fn stream_lines(screen: &H43) -> Vec<String> {
     body_rows(screen)
         .into_iter()
@@ -47,51 +46,31 @@ fn status_line(body: &str) -> Line {
 }
 
 #[test]
-fn header_is_row_one_at_four_widths() {
+fn the_top_row_is_the_outer_margin_at_four_widths() {
     for (width, rows) in WIDTHS {
         let mut screen = H43::new(width, rows);
         screen.event(&started("shop-api", Some("feat/refresh-tokens"), PermissionMode::Manual));
         screen.event(&usage(38, 62, 0.18, 0.41, "provider/model-x"));
         screen.draw();
-        let header = screen.rows().into_iter().next().expect("a header row");
-        assert!(header.starts_with("shop-api"), "{width}x{rows}: {header:?}");
-        if width >= 120 {
-            assert!(header.contains("41% ctx · $0.18"), "{width}x{rows}: {header:?}");
-        } else {
-            assert!(header.ends_with("41% · $0.18"), "{width}x{rows}: {header:?}");
-        }
-        assert!(header.chars().count() <= usize::from(width), "{width}x{rows}: {header:?}");
+        let all = screen.rows();
+        assert_eq!(all.len(), usize::from(rows), "{width}x{rows}");
+        assert!(all[0].is_empty(), "{width}x{rows}: no header row, the first row is the margin: {:?}", all[0]);
+        assert!(!all.iter().any(|r| r.contains("shop-api")), "{width}x{rows}: the project is not drawn as a header: {all:?}");
+        assert!(all[all.len() - 1].is_empty(), "{width}x{rows}: the last row is the margin: {all:?}");
     }
 }
 
 #[test]
-fn footer_is_the_last_row_at_four_widths() {
+fn the_foot_row_is_above_the_bottom_margin_at_four_widths() {
     for (width, rows) in WIDTHS {
         let mut screen = H43::new(width, rows);
         screen.event(&started("shop-api", Some("main"), PermissionMode::Manual));
         screen.draw();
         let all = screen.rows();
         assert_eq!(all.len(), usize::from(rows), "{width}x{rows}");
-        let footer = all.last().expect("a footer row");
-        assert!(footer.starts_with("ctrl+p"), "{width}x{rows}: {footer:?}");
-        assert_eq!(footer.contains("palette"), width >= 120, "{width}x{rows}: the long hint from 120 columns: {footer:?}");
-        assert!(footer.chars().count() <= usize::from(width), "{width}x{rows}: {footer:?}");
-    }
-}
-
-#[test]
-fn prompt_box_sits_above_the_footer_at_four_widths() {
-    for (width, rows) in WIDTHS {
-        let mut screen = H43::new(width, rows);
-        screen.event(&started("shop-api", Some("main"), PermissionMode::Manual));
-        screen.draw();
-        let all = screen.rows();
-        let last = all.len();
-        assert_eq!(last, usize::from(rows), "{width}x{rows}");
-        assert!(all[last - 2].starts_with('╰') && all[last - 2].contains('╯'), "{width}x{rows}: the bottom border on the row above the footer: {all:?}");
-        assert!(!all[last - 1].starts_with('╰'), "{width}x{rows}: the footer is the last row: {all:?}");
-        assert!(all[last - 3].starts_with('│') && all[last - 3].contains('›'), "{width}x{rows}: the text row: {all:?}");
-        assert!(all[last - 4].starts_with('╭') && all[last - 4].contains("manual"), "{width}x{rows}: the titled top border: {all:?}");
+        let foot = &all[all.len() - 2];
+        assert!(foot.contains("/ commands"), "{width}x{rows}: the foot row names the command key: {foot:?}");
+        assert!(foot.chars().count() <= usize::from(width), "{width}x{rows}: {foot:?}");
     }
 }
 
@@ -218,8 +197,6 @@ fn resize_never_grows_the_scrollback() {
 fn below_the_floor_and_back_keeps_the_transcript() {
     for (width, rows) in WIDTHS {
         let mut screen = H43::new(width, rows);
-        // the sidebar's clock would move between the two frames
-        screen.state.sidebar.pinned = Some(false);
         for ev in sample_events() {
             screen.event(&ev);
         }
@@ -246,8 +223,7 @@ fn typing_and_enter_send_the_prompt() {
             screen.key(key(KeyCode::Char(c)));
         }
         screen.draw();
-        let typed = screen.rows().into_iter().find(|r| r.starts_with('│'));
-        assert!(typed.is_some_and(|r| r.contains("hello")), "{width}x{rows}: the typed text in the prompt");
+        assert!(screen.rows().iter().any(|r| r.contains("hello")), "{width}x{rows}: the typed text in the prompt");
         let ops = screen.key(key(KeyCode::Enter));
         assert_eq!(ops, vec![Op::UserPrompt { images: Vec::new(), text: "hello".into() }], "{width}x{rows}");
         screen.draw();
@@ -262,10 +238,12 @@ fn ctrl_c_twice_shuts_down() {
         screen.event(&started("shop-api", Some("main"), PermissionMode::Manual));
         screen.draw();
         let mut ops = screen.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        screen.draw();
+        assert!(screen.rows().iter().any(|r| r.contains("press ctrl+c again to quit")), "{width}x{rows}: the notice is drawn: {:?}", screen.rows());
         ops.extend(screen.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
         assert!(ops.contains(&Op::Shutdown), "{width}x{rows}: {ops:?}");
         screen.draw();
-        assert!(screen.rows()[0].starts_with("shop-api"), "{width}x{rows}: the frame is still drawn");
+        assert!(!screen.rows().iter().any(|r| r.contains("press ctrl+c again to quit")), "{width}x{rows}: the frame is still drawn, the notice gone");
     }
 }
 
@@ -305,28 +283,6 @@ fn windows_path_renders_byte_for_byte() {
 }
 
 #[test]
-fn input_rows_follow_the_height() {
-    // the prompt is laid out for the transcript area, two rows under the header and footer
-    let cases = WIDTHS
-        .iter()
-        .map(|&(width, rows)| (width, rows, if rows - 2 < 24 { 3usize } else { 6 }))
-        .chain([(60, 20, 3), (80, 23, 3), (80, 26, 6)]);
-    for (width, rows, want) in cases {
-        let mut screen = H43::new(width, rows);
-        screen.event(&started("shop-api", Some("main"), PermissionMode::Manual));
-        for _ in 0..10 {
-            screen.app.input.newline();
-        }
-        screen.draw();
-        let all = screen.rows();
-        let top = all.iter().position(|r| r.starts_with('╭')).expect("the input frame");
-        let text_rows = all.len() - 3 - top;
-        assert_eq!(text_rows, want, "{width}x{rows}: {all:?}");
-        assert!(all.last().is_some_and(|r| r.starts_with("ctrl+p")), "{width}x{rows}: the footer stays the last row");
-    }
-}
-
-#[test]
 fn approval_prompt_shows_the_question_and_keys() {
     for (width, rows) in WIDTHS {
         let mut screen = H43::new(width, rows);
@@ -339,11 +295,10 @@ fn approval_prompt_shows_the_question_and_keys() {
         });
         screen.draw();
         let all = screen.rows();
-        let top = all.iter().position(|r| r.starts_with('╭')).expect("the input frame");
-        let ask = all.iter().position(|r| r.contains("ask  git push origin main (pushes outside the machine)"));
-        let keys = all.iter().position(|r| r.contains("[y] once  [a] always  [n] deny"));
-        assert!(ask.is_some_and(|at| at < top), "{width}x{rows}: the question above the prompt: {all:?}");
-        assert!(keys.is_some_and(|at| at < top), "{width}x{rows}: the keys above the prompt: {all:?}");
+        let title = all.iter().position(|r| r.contains("Permission required"));
+        let action = all.iter().position(|r| r.contains("git push origin main"));
+        assert!(title.is_some_and(|at| at > usize::from(rows) / 2), "{width}x{rows}: the question in the prompt's place: {all:?}");
+        assert!(action.is_some_and(|at| at > usize::from(rows) / 2), "{width}x{rows}: the action in the prompt's place: {all:?}");
     }
 }
 
@@ -356,23 +311,11 @@ fn running_tool_shows_above_the_prompt() {
         screen.event(&tool("c1", Role::Orchestrator, None, "shell", "cargo test"));
         screen.draw();
         let all = screen.rows();
-        let top = all.iter().position(|r| r.starts_with('╭')).expect("the input frame");
         let live = all.iter().position(|r| r.contains("Shell(cargo test)")).expect("the running call is a live row");
-        assert!(live < top, "{width}x{rows}: the live row above the prompt: {all:?}");
+        assert!(live < all.len() - 2, "{width}x{rows}: the live row above the foot row: {all:?}");
         screen.key(key(KeyCode::PageUp));
         screen.draw();
         assert!(!screen.rows().iter().any(|r| r.contains("Shell(cargo test)")), "{width}x{rows}: no live row while scrolled back: {:?}", screen.rows());
-    }
-}
-
-#[test]
-fn sidebar_shows_from_120_and_not_below() {
-    for (width, rows) in WIDTHS {
-        let mut screen = H43::new(width, rows);
-        screen.event(&started("shop-api", Some("main"), PermissionMode::Manual));
-        screen.draw();
-        let shown = screen.rows().iter().any(|r| r.contains("context"));
-        assert_eq!(shown, width >= 120, "{width}x{rows}: the sidebar sections: {:?}", screen.rows());
     }
 }
 
@@ -385,7 +328,6 @@ fn status_rows_never_pass_the_right_edge() {
         screen.draw();
         let all = screen.rows();
         assert_eq!(all.len(), usize::from(rows), "{width}x{rows}");
-        assert!(all[0].starts_with('x'), "{width}x{rows}: the header keeps its left side: {:?}", all[0]);
         for row in &all {
             assert!(row.chars().count() <= usize::from(width), "{width}x{rows}: {row:?} passes the right edge");
         }
