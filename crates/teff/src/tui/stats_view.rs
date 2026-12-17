@@ -204,6 +204,7 @@ pub fn body_at(v: &StatsView, cols: u16, in_overlay: bool, depth: Depth) -> (Vec
         if is_picked {
             selected_row = Some(out.len());
         }
+        let is_picked = is_picked && !barred;
         if l.label.is_empty() {
             for piece in wrap(&l.value, cols) {
                 out.push(plain(value_spans(&piece)));
