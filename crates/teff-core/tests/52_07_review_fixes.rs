@@ -161,3 +161,16 @@ async fn a_wrong_branch_name_is_not_an_empty_repository() {
     assert!(wrong.contains("no-such-branch"), "git's own line names the branch: {wrong}");
     assert!(!wrong.contains("no commit yet"), "a wrong name is not an empty repository: {wrong}");
 }
+
+#[tokio::test]
+async fn a_c_and_an_o_in_one_word_do_not_hide_the_command() {
+    let h = Harness::new();
+    for cmd in [
+        "bash -co pipefail 'git push origin main'",
+        "bash -oc pipefail 'git push origin main'",
+        "bash -c -oe pipefail 'git push origin main'",
+    ] {
+        assert!(classes(&h, cmd).contains(&Class::External), "classes of `{cmd}`");
+        assert_as_bare(&h, "sh -c 'git push origin main'", cmd).await;
+    }
+}

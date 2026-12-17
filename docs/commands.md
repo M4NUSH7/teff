@@ -122,7 +122,7 @@ Type `/` to list the commands and keep typing to narrow the list. Words after a 
 |---|---|
 | `/new` | nothing |
 | `/resume` | nothing; opens the earlier sessions |
-| `/rename` | the new name of the session |
+| `/rename` | the new name of the session, at most 60 characters; without one, a row opens to type it; an empty name removes the name |
 | `/model` | `main`, `orchestrator`, `implementor`, `worker`, `reviewer`, `utility` or `decision`, to choose that role's model |
 | `/settings` | a tab name (`essentials`, `models`, `work`, `git`, `context`, `screen`, `changed`), a key or any words to search; the older screens `harness`, `output`, `workflow`, `cache` and `hooks` |
 | `/compact` | nothing |
@@ -137,6 +137,29 @@ Type `/` to list the commands and keep typing to narrow the list. Words after a 
 | `/handoff` | nothing |
 | `/help` | `keys`, `commands`, `health`, or a command name |
 | `/quit` | nothing |
+
+### What the `/` list shows
+
+The `/` list shows commands and their children, and nothing else: no settings, skills, agents or models. It is as wide as the prompt and shows 10 rows, then `+N more`. Each row is the name and one line of what it does; when the line is too long, the chosen row's whole line shows under the list.
+
+Type a word that is not a command but the name or a keyword of a setting, and the list gives one row: `/settings` with the tab and `"word" is set there`. `Enter` opens that screen with your word in its search row. The same holds for a skill (`/skills`), an agent (`/agents`) and a model (`/model`).
+
+### `/rename`
+
+`/rename NAME` gives the session a name, up to 60 characters. Without a name it opens one row, `Name`, ready to type. An empty name removes it. The name shows in the foot row, in the title of the terminal and in every list of sessions; it is kept when you resume the session. In the list of `/resume`, `ctrl+r` renames the chosen session. `/name` and `/title` do the same.
+
+### `/resume`
+
+`/resume` opens the earlier sessions, newest first, with their times in your own time zone (`today 14:32`, `yesterday`, `12 Dec`). The one you choose is drawn as it was: your messages, the answers, each tool row with its counts, and a failed tool with its reason. A faint row `resumed, 14:32` stands before what is new. At most 500 blocks are drawn; a row says how many older ones are left out. A change to a file is shown by its counts and not as a diff, because teff does not keep diffs.
+
+### `/handoff` and `/compact`
+
+Both take a few seconds and both show where they are on the working line above the prompt.
+
+- `/handoff` shows `Handing over`, then `1 of 3, reading this session`, `2 of 3, writing the summary` and `3 of 3, saving the file`. When it ends, the conversation says `The notes for the next session are written` and the path of the file under it. Then `/new`, and ask teff to read that file. `ctrl+c` stops it and writes no file. The helper model has 60 seconds: if it is too slow or fails, the file is still written without the summary paragraph, and the result says so.
+- `/compact` shows `Compacting` and `the older messages`. When it ends, the conversation says `The context is smaller` and how full it was and is now, in percent, or in tokens when the size of the model's window is not known. `ctrl+c` stops it.
+
+You can type while either runs. Your message waits, like a message sent during an answer.
 
 ### Two editors of the roles
 
@@ -165,28 +188,48 @@ Every command name of earlier versions still runs, so scripts and habits keep wo
 
 `/help keys` prints this table. The panel of agents, shell commands and sessions has its own keys, in [agents.md](agents.md).
 
+**Writing**
+
 | Key | What it does |
 |---|---|
-| `Enter` | send the message, or run the command picked in the `/` list |
-| `Tab` | complete the command picked in the `/` list |
-| `Up and Down` | move through the `/` list and the lines of the input |
-| `Esc` | clear the input, or leave the focused agent |
-| `shift+tab` | switch the permission mode |
-| `!` | run a shell command as you, like `!ls` |
-| `ctrl+c` | interrupt the turn; press twice to quit |
-| `ctrl+d` | quit when the input is empty |
+| `enter` | send the message, or run the command picked in the `/` list; in a menu, choose the row |
 | `alt+enter` | start a new line in the input |
-| `ctrl+t` | open the panel of agents, shell commands and sessions |
+| `/` | list the commands; keep typing to narrow the list |
+| `!` | run a shell command as you, like `!ls`; end it with `&` to run it in the background, like `! npm run dev &` |
+| `↑ ↓` | earlier messages; also move through the `/` list and the lines of the input |
+| `tab` | complete the command picked in the `/` list; in a menu, the next group or tab |
+| `esc` | clear the input, or leave the focused agent |
+
+**Screen**
+
+| Key | What it does |
+|---|---|
 | `ctrl+p` | open the command palette |
+| `ctrl+t` | open the panel of agents, shell commands and sessions |
 | `ctrl+f` | find in the conversation |
 | `ctrl+y` | copy from the conversation |
 | `ctrl+o` | read the whole text of a row |
+| `pageup pagedown` | scroll the conversation |
 | `PageUp and PageDown` | scroll the conversation by a page |
 | `Home and End` | jump to the start or the end of the conversation |
 | `mouse wheel` | scroll the conversation |
 | `shift + mouse` | select text with the terminal's own selection |
-| `/` | list the commands; keep typing to narrow the list |
-| `! ... &` | run a shell command in the background, like `! npm run dev &` |
+
+**Control**
+
+| Key | What it does |
+|---|---|
+| `shift+tab` | switch the permission mode |
+| `ctrl+c` | interrupt the turn; press twice to quit |
+| `alt+1 to alt+9` | switch to that session |
+
+**In every menu**
+
+| Key | What it does |
+|---|---|
+| `type` | search the rows |
+| `← →` | change a value |
+| `ctrl+d` | remove the row, in a menu that lists it |
 
 The foot row under the prompt shows the folder and branch on the left. On the right it shows `/ commands` and, while something runs, how many subagents and shell commands are running with `ctrl+t` to open them.
 
@@ -212,6 +255,32 @@ Every menu (settings, models, sessions, the command palette) uses the same keys:
 | `y`, `n` | answer a yes or no question |
 
 The keys a menu adds are listed in its foot row.
+
+## When something goes wrong
+
+Every problem is a note in the conversation with three parts: what happened in bold, why in dim text, and under it `Next`, the step to take. The words below are the ones on the screen. A word in braces is filled in by teff.
+
+| What happened | Why | What to do |
+|---|---|---|
+| `Not run: {command}` | `Your rule "{rule}" never allows this.` | `/permissions shows the rule` |
+| `Not changed: {path}` | `teff asks for a plan before it changes a file.` | nothing to do; the model was told to write the plan first |
+| `Not run: {command}` | `You said no.` | tell teff what to do in its place |
+| `{Tool}  {target}  exit {n}` | the last 5 rows of the command's output | read the rows; ask teff to fix it, or run it yourself with `!` |
+| `You stopped this answer` | you pressed `ctrl+c` | send a message to go on |
+| `Stopped after {2 minutes}: {command}` | `A command may run for {2 minutes}.` | end the command with `&` to run it in the background |
+| `Paused until {14:32}` | `{Provider} allows no more requests before then. teff goes on by itself.` | wait, or `/model` to use another model |
+| `Paused: this run has used its budget` | `{$5.00} of {$5.00} is spent.` | `/settings budget` to raise it, then send a message |
+| `The model sent an empty answer` | `It ended without text and without a tool.` | send the message again, or `/model` to use another one |
+| `The connection broke while the answer came in` | `The text above is what arrived. teff tried {3} times.` | check the network, then send "go on" |
+| `{Provider} refused the key` | `The key that ends in {4f2a} is not valid ({401}).` | `/providers` to enter a new one |
+| `{Provider} has a problem` | `Its server answered {500}. teff tried {3} times.` | try again in a minute, or `/model` to use another model |
+| `{Provider} refused the request` | `It said: "{sentence}"` | `/model` to use another model |
+| `Your {Provider} allowance is used up` | `It said: "{sentence}"` | `/model` to use another model |
+| `The conversation is too long for this model` | `It holds {212k} tokens and the model takes {200k}.` | `/compact` to shrink it, or `/new` to start again |
+| `The handoff was not written` | `{why}` and `This session goes on as before.` | `/handoff` to try again |
+| `{Label} was not changed` | `{why}` | `{what is allowed}`: the note names the values the setting takes |
+
+A few notes are not faults. A background command that ends says `Background command ended: {command}` with `exit {n} after {2m 4s}`; `ctrl+t` shows its output. A value you set in the file that the screen does not offer shows with a yellow mark and `your own value, set in {file}`; `Left` and `Right` pick a shipped one.
 
 ## Shell commands
 

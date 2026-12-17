@@ -58,28 +58,29 @@ macro_rules! simple {
 }
 
 /// The keys `/help keys` lists: the key, then what it does.
-const KEYS: [(&str, &str); 20] = [
-    ("Enter", "send the message, or run the command picked in the / list"),
-    ("Tab", "complete the command picked in the / list"),
-    ("Up and Down", "move through the / list and the lines of the input"),
-    ("Esc", "clear the input, or leave the focused agent"),
-    ("shift+tab", "switch the permission mode"),
-    ("!", "run a shell command as you, like !ls"),
-    ("ctrl+c", "interrupt the turn; press twice to quit"),
-    ("ctrl+d", "quit when the input is empty"),
-    ("alt+enter", "start a new line in the input"),
-    ("ctrl+t", "open the panel of agents, shell commands and sessions"),
-    ("ctrl+p", "open the command palette"),
-    ("ctrl+f", "find in the conversation"),
-    ("ctrl+y", "copy from the conversation"),
-    ("ctrl+o", "read the whole text of a row"),
-    ("PageUp and PageDown", "scroll the conversation by a page"),
-    ("Home and End", "jump to the start or the end of the conversation"),
-    ("mouse wheel", "scroll the conversation"),
-    ("shift + mouse", "select text with the terminal's own selection"),
-    ("/", "list the commands; keep typing to narrow the list"),
-    ("! ... &", "run a shell command in the background, like ! npm run dev &"),
+const KEYS: [(&str, &str); 18] = [
+    ("enter", "send"),
+    ("alt+enter", "new line"),
+    ("/", "commands"),
+    ("!", "shell command; end with & for the background"),
+    ("↑ ↓", "earlier messages"),
+    ("ctrl+p", "commands"),
+    ("ctrl+t", "activity: subagents, shell, sessions"),
+    ("ctrl+f", "find"),
+    ("ctrl+y", "copy"),
+    ("pageup pagedown", "scroll"),
+    ("shift+tab", "permission mode"),
+    ("ctrl+c", "interrupt; twice to quit"),
+    ("alt+1 to alt+9", "switch session"),
+    ("type", "search"),
+    ("← →", "change a value"),
+    ("enter", "choose"),
+    ("ctrl+d", "remove"),
+    ("tab", "next group"),
 ];
+
+/// The groups of [`KEYS`] under their headings: the heading and how many rows of the table it takes, in order.
+const KEY_GROUPS: [(&str, usize); 4] = [("Writing", 5), ("Screen", 5), ("Control", 3), ("In every menu", 5)];
 
 /// What `/help NAME` prints for a primary: its children and its aliases.
 fn primary_usage(p: &Primary, children: &[&Child]) -> String {
@@ -125,7 +126,12 @@ simple!(Help, "help", "List the commands, or show one's usage", "/help [command]
     };
     let wanted = args.trim().trim_start_matches('/');
     if wanted == "keys" {
-        let lines: Vec<String> = KEYS.iter().map(|(key, what)| format!("{key}  {what}")).collect();
+        let mut rows = KEYS.iter();
+        let mut lines: Vec<String> = Vec::new();
+        for (heading, count) in KEY_GROUPS {
+            lines.push(heading.to_string());
+            lines.extend(rows.by_ref().take(count).map(|(key, what)| format!("{key}  {what}")));
+        }
         say_lines(cx, &lines).await;
         return;
     }

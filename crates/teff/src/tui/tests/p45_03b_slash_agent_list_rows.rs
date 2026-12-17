@@ -61,12 +61,12 @@ fn p45_03b_two_typed_characters_show_no_agent_rows() {
 #[test]
 fn p45_03b_three_typed_characters_show_the_agent_rows() {
     let commands = commands();
-    let found = complete::matches(&commands, "/sco");
-    let hit = found.iter().find(|h| h.label == "/scout").unwrap_or_else(|| panic!("no /scout row in {found:?}"));
-    assert_eq!(hit.group, Group::Agents);
-    assert_eq!(hit.summary, "Finds where something lives");
-    assert!(!hit.run.is_empty(), "an agent row can be chosen");
-    assert!(found.iter().all(|h| h.label != "/scribe"), "{found:?}");
+    let found = complete::commands_only(&commands, "/sco");
+    assert_eq!(found.iter().filter(|h| h.label == "/agents").count(), 1, "one row for the agents: {found:?}");
+    let hit = found.iter().find(|h| h.label == "/agents").expect("the agents row");
+    assert_eq!(hit.group, Group::Commands);
+    assert!(!hit.run.is_empty(), "the agents row can be chosen");
+    assert!(found.iter().all(|h| h.group != Group::Agents && h.label != "/scout" && h.label != "/scribe"), "no row of its own for an agent: {found:?}");
 }
 
 #[test]
@@ -79,10 +79,11 @@ fn p45_03b_an_agent_row_completes_with_a_trailing_space() {
 fn p45_03b_the_primaries_keep_their_place() {
     let mut commands = commands();
     commands.push(agent("modeler", "Drafts a data model"));
-    let found = complete::matches(&commands, "/mod");
+    let found = complete::commands_only(&commands, "/mod");
     let model = found.iter().position(|h| h.label == "/model" && h.group == Group::Commands).expect("the model primary");
-    let drafted = found.iter().position(|h| h.label == "/modeler" && h.group == Group::Agents).expect("the agent row");
+    let drafted = found.iter().position(|h| h.label == "/agents" && h.group == Group::Commands).expect("the agents row");
     assert!(model < drafted, "{found:?}");
+    assert!(found.iter().all(|h| h.label != "/modeler"), "no row of its own for the agent: {found:?}");
 }
 
 #[test]
