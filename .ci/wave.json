@@ -1,0 +1,21 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff-provider --all-targets",
+    "cargo check -p teff-core --all-targets",
+    "cargo clippy -p teff-provider --all-targets -- -D warnings",
+    "cargo clippy -p teff-core --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-provider --examples",
+    "cargo build -p teff-core --examples",
+    "cargo accept -p teff-provider --test 52_06_cache_lifetime",
+    "cargo accept -p teff-core --test 52_06_cache_use",
+    "cargo accept -p teff-provider --test cache_ttl",
+    "cargo accept -p teff-provider --test wire_cache_ttl",
+    "cargo accept -p teff-core --test 42_13_keepalive_idle"
+  ],
+  "shards": 4,
+  "windows": false
+}

@@ -6,6 +6,7 @@ use crate::config::rules::ValueKind;
 pub fn rows() -> Vec<Key> {
     [
         ("harness.rtk", "Rewrite shell commands to reduce output"),
+        ("harness.rtk_update", "Check once a day for a newer RTK and install it"),
         ("harness.cut", "Shape long tool and shell output within hard caps"),
         ("harness.read_trim", "Outline and point to unchanged file reads"),
         ("harness.search_shape", "Collapse search results"),

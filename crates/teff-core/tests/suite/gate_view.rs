@@ -3,7 +3,7 @@
 use crate::commands_common;
 
 use commands_common::*;
-use teff_core::protocol::Event;
+use teff_core::protocol::{Event, RowMark};
 use teff_core::session::Approvals;
 use teff_core::testing::{ScriptedProvider, engine_with};
 use teff_store::Db;
@@ -160,6 +160,25 @@ async fn gate_prints_bands_last_decisions_calibration_and_the_menu() {
     let events = command(&mut front, "gate", "").await;
     assert!(errors(&events).is_empty(), "{events:?}");
     let lines = findings(&events);
+    assert!(!lines.iter().any(|l| l.starts_with("last ")), "the decisions are menu rows, not text: {lines:?}");
+
+    let menu = menu_event(&events, "gate").expect("a menu");
+    let rows = menu_rows(menu);
+    assert_eq!(rows.len(), 10);
+    assert_eq!(rows[0].0, "d5");
+    assert!(
+        rows.iter().all(|(id, _)| id != "f1" && id != "f2"),
+        "{rows:?}"
+    );
+    let Event::Menu { rows: shown, .. } = menu else { unreachable!() };
+    let said = |id: &str| shown.iter().find(|r| r.key == id).unwrap_or_else(|| panic!("no row {id}"));
+    let (d2, d1) = (said("d2"), said("d1"));
+    let words = d2.cells.join(" ");
+    assert!(words.contains("T2") && words.contains("review"), "the name of the check: {d2:?}");
+    assert!(d2.cells.len() <= 4 && !d2.cells.iter().any(|c| c == "0.60"), "no raw weight column: {d2:?}");
+    assert_eq!((d2.mark, d1.mark), (RowMark::Fail, RowMark::On), "{d2:?} {d1:?}");
+    // the printed blocks stay behind `/gate stats`
+    let lines = findings(&command(&mut front, "gate", "stats").await);
     assert_eq!(
         lines[0],
         "bands     proceed >= 0.85   fill 0.75-0.85 (max 2 rounds)   replan below or no (max 2)   missing plan: direct"
@@ -198,19 +217,6 @@ async fn gate_prints_bands_last_decisions_calibration_and_the_menu() {
         lines.contains(&"routing   no data yet".to_string()),
         "{lines:?}"
     );
-
-    let menu = menu_event(&events, "gate").expect("a menu");
-    let rows = menu_rows(menu);
-    assert_eq!(rows.len(), 10);
-    assert_eq!(rows[0].0, "d5");
-    assert!(
-        rows.iter().all(|(id, _)| id != "f1" && id != "f2"),
-        "{rows:?}"
-    );
-    assert_eq!(
-        rows[3].1[1..],
-        ["T2", "review", "no", "0.60", "replan", "failure"]
-    );
     finish(front, handle).await;
 }
 
@@ -226,8 +232,8 @@ async fn gate_per_use_table_counts_all_answers_without_inventing_outcomes() {
         tx.execute("UPDATE judge_answers SET kind='score', probabilities='[0.2,0.8]', decoded='{\"score\":1}' WHERE id='a105'", [])?;
         Ok(())
     }).unwrap();
-    for args in ["", "stats"] {
-        let events = command(&mut front, "gate", args).await;
+    {
+        let events = command(&mut front, "gate", "stats").await;
         assert!(errors(&events).is_empty(), "{events:?}");
         let lines = findings(&events);
         let start = lines
@@ -415,9 +421,11 @@ async fn a_per_use_failure_shows_one_line_and_keeps_the_other_blocks() {
     }).unwrap();
     let events = command(&mut front, "gate", "").await;
     assert!(errors(&events).is_empty(), "{events:?}");
+    assert!(menu_rows(menu_event(&events, "gate").expect("a menu")).iter().any(|r| r.0 == "d5"), "{events:?}");
+    let events = command(&mut front, "gate", "stats").await;
+    assert!(errors(&events).is_empty(), "{events:?}");
     let lines = findings(&events);
     assert!(lines[0].starts_with("bands     proceed"), "{lines:?}");
-    assert!(lines.iter().any(|l| l.starts_with("last      T5")), "{lines:?}");
     assert!(lines.contains(&row("0.9-1.0", 4, "75%")), "{lines:?}");
     let unavailable: Vec<_> = lines.iter().filter(|l| l.starts_with("per-use   unavailable")).collect();
     assert_eq!(unavailable.len(), 1, "{lines:?}");
@@ -436,7 +444,7 @@ async fn calibration_header_names_the_band_in_force_and_gate_keeps_its_header() 
         lines.contains(&"calibration (answers with a known outcome; unsure band 0.30-0.90)".to_string()),
         "{lines:?}"
     );
-    let overview = findings(&command(&mut front, "gate", "").await);
+    let overview = findings(&command(&mut front, "gate", "stats").await);
     assert!(overview.contains(&"calibration (answers with a known outcome)".to_string()), "{overview:?}");
     finish(front, handle).await;
 }

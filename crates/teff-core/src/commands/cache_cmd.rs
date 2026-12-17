@@ -74,7 +74,7 @@ fn values(r: &ResolvedCache) -> [String; 4] {
     let p = &r.policy;
     [
         if p.enabled { "on" } else { "off" }.to_string(),
-        ttl_str(p.ttl).to_string(),
+        ttl_str(p.ttl),
         p.breakpoints.as_str().to_string(),
         p.min_prefix_tokens.map_or_else(|| "provider".to_string(), |n| n.to_string()),
     ]

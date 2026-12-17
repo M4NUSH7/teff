@@ -116,6 +116,7 @@ async fn an_answer_ends_the_ask() {
         .lock()
         .unwrap()
         .iter()
+        .filter(|e| !matches!(e, Event::ReplyDeadline { .. }))
         .map(|e| match e {
             Event::AgentMessage { message } => message.status,
             other => panic!("{other:?}"),
@@ -149,7 +150,9 @@ async fn a_timeout_applies_the_default_and_a_late_answer_is_refused() {
     assert_eq!((row.decision, row.answer.as_deref()), (Some(Decision::Deny), Some("no answer")));
     let late = k.mail.answer(id, Decision::Answer, "too late", DecidedBy::User);
     assert_eq!(late.map(|_| ()), Err(AnswerError::NotOpen(MessageStatus::Expired)));
-    assert_eq!(k.events.0.lock().unwrap().len(), 2);
+    let sent = k.events.0.lock().unwrap();
+    assert_eq!(sent.iter().filter(|e| matches!(e, Event::AgentMessage { .. })).count(), 2);
+    assert_eq!(sent.iter().filter(|e| matches!(e, Event::ReplyDeadline { .. })).count(), 1, "the deadline is said once");
 }
 
 #[tokio::test]
