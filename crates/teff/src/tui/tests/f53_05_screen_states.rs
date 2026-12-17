@@ -793,6 +793,7 @@ fn name_everywhere() {
 
     // a resumed session brings its own name after its start
     h.event(&session_started("s2"));
+    assert_eq!(h.app.title(), "teff", "the name of the session before does not stay");
     h.event(&Event::StatusNote { key: "session.name".into(), text: "invoices".into() });
     assert_eq!(h.app.title(), "teff: invoices");
     assert_eq!(h.app.notes.get("session.name").map(String::as_str), Some("invoices"));

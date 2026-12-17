@@ -73,7 +73,7 @@ pub struct ActivityState {
     /// The open job had ended when it was opened: that first ask is already the last.
     pub opened_ended: bool,
     /// The rows of the terminal at the last `height`: the padding of the panel follows them.
-    rows: Cell<u16>,
+    pub rows: Cell<u16>,
 }
 
 /// What a key did to the panel.
@@ -497,7 +497,8 @@ fn plus_item(words: &str) -> Item {
 fn entries(app: &App, tab: Tab, now: Instant) -> Vec<Entry> {
     let mut out = Vec::new();
     let mut rows: Vec<Item> = Vec::new();
-    let (mut lead, mut trail): (Option<&str>, Option<&str>) = (None, None);
+    let lead: Option<&str>;
+    let mut trail: Option<&str> = None;
     let plus = match tab {
         Tab::Subagents => {
             rows.extend(sorted_agents(app).into_iter().map(|l| agent_item(app, l, now)));

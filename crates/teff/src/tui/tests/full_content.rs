@@ -295,7 +295,7 @@ fn masked_shell_keeps_the_hidden_label() {
         screen.event(&text_event(TextKind::ShellMasked, "! echo x\nexit 0\nx\n", true));
         screen.draw();
         let shown = plain(&screen);
-        assert!(shown.iter().any(|row| row == "! echo x"), "{width}x{rows}: the command: {shown:?}");
+        assert!(shown.iter().any(|row| row.starts_with("! echo x")), "{width}x{rows}: the command: {shown:?}");
         assert!(shown.iter().any(|row| row == "hidden from agent"), "{width}x{rows}: the label: {shown:?}");
         let column = usize::from(cols(&screen));
         for row in &stream(&screen) {

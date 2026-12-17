@@ -47,9 +47,9 @@ pub struct PaletteState {
     pub shown: Vec<usize>,
     pub selected: usize,
     /// The items the palette was opened with; `rows` is these and, when nothing matches, the hint row.
-    base: Vec<Item>,
+    pub base: Vec<Item>,
     /// The commands the palette was opened with, for the hint row of a word of a setting.
-    commands: Vec<CommandInfo>,
+    pub commands: Vec<CommandInfo>,
 }
 
 /// The palette as a dialog over the commands the engine listed.

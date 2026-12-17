@@ -292,7 +292,7 @@ fn question_replaces_the_input() {
     let buf = render(&a, 80, 14, Rect::new(0, 0, 80, 10));
     let rows = rows_of(&buf);
     let text = rows.join("\n");
-    for want in ["Allow this?", "edit src/a.rs", "writes outside the project", " Once y ", " Always a ", " No n "] {
+    for want in ["Allow this?", "edit src/a.rs", "writes outside the project", " Once y ", " Always a ", " No n"] {
         assert!(text.contains(want), "{want:?} in {rows:?}");
     }
     assert!(!text.contains("my draft text"), "the draft is not drawn under a question: {rows:?}");

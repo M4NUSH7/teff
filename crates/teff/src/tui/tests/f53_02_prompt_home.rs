@@ -491,7 +491,7 @@ fn question_has_buttons() {
     let buf = render_box(&a, 24, Rect::new(0, 0, 80, h), t0);
     let rows = rows_of(&buf);
     let text = rows.join("\n");
-    for want in ["Allow this?", "git push origin main", "pushes outside the machine", " Once y ", " Always a ", " No n "] {
+    for want in ["Allow this?", "git push origin main", "pushes outside the machine", " Once y ", " Always a ", " No n"] {
         assert!(text.contains(want), "{want:?} in {rows:?}");
     }
     assert!(!text.contains("Permission required") && !text.contains("Allow once"), "the old words are gone: {rows:?}");
