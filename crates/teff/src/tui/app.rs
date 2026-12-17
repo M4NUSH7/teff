@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use teff_core::trouble;
 use teff_core::protocol::{
     ActivityPhase, AgentId, ApprovalDecision, CallId, CommandInfo, Event, ImageInput, JobId, JobInfo, MenuTab, Op,
     OrchestratorInfo, Decision, MessageKind, OutputStyle, PermissionMode, RequestId, Role, StatsView, TextKind,
@@ -13,14 +14,16 @@ use teff_core::protocol::{
 use super::ShellInfo;
 use super::agents::{AgentList, Pending};
 use super::attach::{self, AttachError, ClipboardFn};
-use super::block::{Block, PlanNote};
+use super::block::{Block, NoteTone, PlanNote, UserState};
 use super::complete;
 use super::focus::{self, Focus};
 use super::input::Input;
 use super::menu::{MenuState, Reaction};
+use super::prompt_box::Question;
 use super::select::SelectState;
 use super::shell_mode::{self, ShellSubmit};
 use super::stats_view;
+use super::theme::Token;
 use super::view::MARKER;
 use super::welcome::{self, Welcome};
 use super::{orb, phrases};
@@ -31,6 +34,21 @@ use crate::transcript::{Builder, Line, LineKind, Span, Style, Totals, diff_lines
 pub const QUIT_WINDOW: Duration = Duration::from_secs(2);
 /// How long an attach error stays in the live area.
 const NOTICE_WINDOW: Duration = Duration::from_secs(4);
+/// How long the short answer of a command stands under the prompt.
+const NOTICE_FOR: Duration = Duration::from_millis(3500);
+/// How long the way to stop an answer stands on the working line after `esc`.
+const HINT_FOR: Duration = Duration::from_secs(2);
+/// The words of the note for an answer that came with nothing in it.
+const EMPTY_WHAT: &str = "The model sent an empty answer";
+const EMPTY_WHY: &str = "It ended without text and without a tool.";
+const EMPTY_NEXT: &str = "send the message again, or /model to use another one";
+/// The note that stands under an answer `ctrl+c` stopped.
+const STOPPED_WHAT: &str = "You stopped this answer";
+const STOPPED_NEXT: &str = "send a message to go on";
+/// What the working line of the full screen says for a handoff.
+const HANDING_OVER: &str = "Handing over";
+/// The words of the refusal of `/terminal` while teff works.
+const TERMINAL_WAITS: &str = "A terminal opens when the answer has ended";
 /// Columns one Left or Right press moves a clipped diff.
 const DIFF_STEP: i32 = 8;
 /// Columns before an agent message's text: the orb and a space.
@@ -48,6 +66,7 @@ pub fn phase_word(phase: ActivityPhase) -> &'static str {
         ActivityPhase::Editing => "editing",
         ActivityPhase::Orchestrating => "orchestrating",
         ActivityPhase::Compacting => "compacting",
+        ActivityPhase::HandingOff => "handing off",
         ActivityPhase::Waiting => "waiting",
         ActivityPhase::Retrying => "retrying",
         ActivityPhase::Paused => "paused",
@@ -67,6 +86,34 @@ pub struct Turn {
     /// The phase keyword (`thinking`, `reading`, ...) and its detail.
     pub phase: String,
     pub detail: String,
+}
+
+/// What a note says: its tone and its three parts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Said {
+    tone: NoteTone,
+    what: String,
+    why: String,
+    next: String,
+}
+
+impl Said {
+    fn new(tone: NoteTone, what: &str, why: &str, next: &str) -> Said {
+        Said { tone, what: what.to_owned(), why: why.to_owned(), next: next.to_owned() }
+    }
+
+    /// The parts of a text of the form `what: why; next: step`; a text without them is all `what`.
+    fn of(tone: NoteTone, text: &str) -> Said {
+        let parts = trouble::split(text);
+        let why = parts.why.unwrap_or_default();
+        Said { tone, what: parts.what, why, next: parts.next.unwrap_or_default() }
+    }
+}
+
+/// A note of the running turn, held until the turn ends so that a repeat is counted.
+struct Held {
+    said: Said,
+    count: u32,
 }
 
 pub struct Approval {
@@ -172,6 +219,10 @@ pub struct App {
     /// The choice made with the arrow keys on the first waiting question.
     #[allow(dead_code, reason = "the prompt box reads it")]
     pub ask_choice: Option<usize>,
+    /// When the first waiting question came up; `None`: long ago.
+    pub ask_since: Option<Instant>,
+    /// A question of the screen itself, which is asked before those of the engine.
+    pub asking: Option<Question>,
     /// The state of the menu overlay.
     #[allow(dead_code, reason = "the select overlay reads it")]
     pub select: SelectState,
@@ -183,6 +234,24 @@ pub struct App {
     /// The app runs in the full screen.
     #[allow(dead_code, reason = "the full screen sets it")]
     pub full: bool,
+    /// Messages sent while an answer runs, in order, until their turn starts.
+    pub queued: Vec<String>,
+    /// A command was sent and its answer has not come yet.
+    command_open: bool,
+    /// The text of a command's answer, or of an error, that comes in pieces.
+    text_buf: String,
+    /// The short answer of a command, its tone and when it came.
+    answered: Option<(String, NoteTone, Instant)>,
+    /// When `esc` came during an answer.
+    esc_at: Option<Instant>,
+    /// The notes of the running turn, in the order they came.
+    held: Vec<Held>,
+    /// The running turn showed a text, a tool or a note.
+    turn_content: bool,
+    /// `ctrl+c` stopped the running answer.
+    stopped: bool,
+    /// The answer to the trust question of the first screen.
+    trust: Option<bool>,
 }
 
 impl App {
@@ -237,11 +306,152 @@ impl App {
             jobs: Vec::new(),
             job_text: None,
             ask_choice: None,
+            ask_since: None,
+            asking: None,
             select: SelectState::default(),
             select_tabs: Vec::new(),
             menu_note: None,
             full: false,
+            queued: Vec::new(),
+            command_open: false,
+            text_buf: String::new(),
+            answered: None,
+            esc_at: None,
+            held: Vec::new(),
+            turn_content: false,
+            stopped: false,
+            trust: None,
         }
+    }
+
+    /// The short answer of a command and its tone, until a few seconds pass or the next key.
+    #[allow(dead_code, reason = "the notice under the prompt reads it")]
+    pub fn notice_of(&self, now: Instant) -> Option<(String, NoteTone)> {
+        self.answered
+            .as_ref()
+            .filter(|(_, _, at)| now.duration_since(*at) <= NOTICE_FOR)
+            .map(|(words, tone, _)| (words.clone(), *tone))
+    }
+
+    /// Whether the working line says that `ctrl+c` stops the answer, after an `esc` during it.
+    #[allow(dead_code, reason = "the working line reads it")]
+    pub fn stop_hint(&self, now: Instant) -> bool {
+        self.esc_at.is_some_and(|at| now.duration_since(at) <= HINT_FOR)
+    }
+
+    /// The title of the terminal: `teff`, or `teff: {name}` once the session has a name.
+    pub fn title(&self) -> String {
+        match self.notes.get("session.name").filter(|name| !name.is_empty()) {
+            Some(name) => format!("teff: {name}"),
+            None => "teff".to_owned(),
+        }
+    }
+
+    /// The answer to the trust question of the first screen: `Some(true)` for Trust; `None` until it is answered.
+    pub fn trust_answer(&self) -> Option<bool> {
+        self.trust
+    }
+
+    /// Refuses a terminal while teff works, with a notice under the prompt; false when nothing runs.
+    pub fn refuse_terminal(&mut self) -> bool {
+        if !self.turn_running {
+            return false;
+        }
+        self.answered = Some((TERMINAL_WAITS.to_owned(), NoteTone::Warn, Instant::now()));
+        true
+    }
+
+    /// The background commands that run now.
+    fn background_running(&self) -> Vec<&JobInfo> {
+        self.jobs.iter().filter(|j| j.background && j.state == JobState::Running).collect()
+    }
+
+    /// The question before teff ends while background commands run; `None` when none does.
+    fn quit_question(&self) -> Option<Question> {
+        let running = self.background_running();
+        if running.is_empty() {
+            return None;
+        }
+        let name = |job: &JobInfo| if job.masked { "a hidden command".to_owned() } else { job.command.clone() };
+        let subject = running.iter().take(3).map(|j| name(j)).collect::<Vec<_>>().join(", ");
+        let noun = if running.len() == 1 { "command" } else { "commands" };
+        Some(Question {
+            title: format!("Stop {} background {noun} and quit?", running.len()),
+            subject,
+            reason: "A background command ends when teff does.".to_owned(),
+            buttons: vec![('q', "Quit".to_owned()), ('s', "Stay".to_owned())],
+            due: None,
+            accent: Token::Warn,
+        })
+    }
+
+    /// The note of `said` as the marker line of its block.
+    fn note_line(&mut self, said: &Said, count: u32) -> Line {
+        let block = Block::Note { tone: said.tone, what: said.what.clone(), why: said.why.clone(), next: said.next.clone(), count };
+        self.builder.enable_sink().borrow_mut().put(LineKind::Status, block)
+    }
+
+    // [SOT:tui:note-of-event] a note stands once in the conversation; during a turn a repeat only raises its count
+    /// Puts a note in the conversation: at once, or when the running turn ends so that a repeat is counted.
+    fn note(&mut self, said: Said) -> Vec<Line> {
+        self.turn_content = true;
+        if !self.turn_running {
+            return vec![self.note_line(&said, 1)];
+        }
+        match self.held.iter_mut().find(|h| h.said == said) {
+            Some(held) => held.count += 1,
+            None => self.held.push(Held { said, count: 1 }),
+        }
+        Vec::new()
+    }
+
+    /// The notes a turn leaves when it ends: those held, the stop, or the empty answer.
+    fn end_of_turn(&mut self) -> Vec<Line> {
+        let mut lines = Vec::new();
+        for held in std::mem::take(&mut self.held) {
+            lines.push(self.note_line(&held.said, held.count));
+        }
+        if std::mem::take(&mut self.stopped) {
+            lines.push(self.note_line(&Said::new(NoteTone::Warn, STOPPED_WHAT, "", STOPPED_NEXT), 1));
+        }
+        if !std::mem::take(&mut self.turn_content) && lines.is_empty() {
+            lines.push(self.note_line(&Said::new(NoteTone::Warn, EMPTY_WHAT, EMPTY_WHY, EMPTY_NEXT), 1));
+        }
+        lines
+    }
+
+    /// The message that waited for its turn becomes an ordinary one.
+    fn dequeue(&mut self) -> Vec<Line> {
+        if self.queued.is_empty() {
+            return Vec::new();
+        }
+        let text = self.queued.remove(0);
+        let mut lines = Vec::new();
+        if !self.last_blank {
+            lines.push(Line::new(LineKind::Status, Vec::new()));
+        }
+        let block = Block::User { text, agent: None, state: UserState::Sent };
+        lines.push(self.builder.enable_sink().borrow_mut().put(LineKind::Status, block));
+        lines.push(Line::new(LineKind::Status, Vec::new()));
+        lines
+    }
+
+    /// What a text does in the full screen: the answer of a command is a notice or a note, an error is a note; `None` when the builder takes it.
+    fn on_text(&mut self, kind: TextKind, whole: &str) -> Option<Vec<Line>> {
+        let said = whole.trim();
+        if said.is_empty() {
+            return Some(Vec::new());
+        }
+        let tone = if kind == TextKind::Error { NoteTone::Err } else { NoteTone::Ok };
+        let parts = trouble::split(said);
+        if parts.next.is_none() && !said.contains('\n') && self.command_open && !self.turn_running {
+            self.answered = Some((said.to_owned(), tone, Instant::now()));
+            return Some(Vec::new());
+        }
+        if kind == TextKind::Error || parts.next.is_some() {
+            return Some(self.note(said_of_error(tone, said)));
+        }
+        None
     }
 
     /// The project's name, empty until `SessionStarted`.
@@ -254,6 +464,61 @@ impl App {
     #[allow(dead_code, reason = "read by the prompt box")]
     pub fn branch(&self) -> Option<&str> {
         self.branch.as_deref()
+    }
+
+    /// The question that stands in place of the prompt, when there is one.
+    pub fn question(&self) -> Option<Question> {
+        if self.asking.is_some() {
+            return self.asking.clone();
+        }
+        let first = self.approvals.front()?;
+        let helper = first.action.split_once(": ").filter(|_| first.from_agent);
+        let (title, subject) = match helper {
+            Some((name, action)) => (format!("{name} asks"), action),
+            None => ("Allow this?".to_owned(), first.action.as_str()),
+        };
+        let due = helper
+            .and_then(|(name, _)| self.agents.get(&AgentId(name.to_owned())))
+            .and_then(|line| line.pending.as_ref())
+            .and_then(|pending| pending.due);
+        Some(Question {
+            title,
+            subject: subject.to_owned(),
+            reason: first.reason.clone(),
+            buttons: vec![('y', "Once".to_owned()), ('a', "Always".to_owned()), ('n', "No".to_owned())],
+            due,
+            accent: if helper.is_some() { Token::Agent } else { Token::Warn },
+        })
+    }
+
+    /// Answers the question with the button of this key; returns what the engine is told.
+    pub fn answer(&mut self, button: char) -> Vec<Op> {
+        self.ask_choice = None;
+        self.ask_since = None;
+        if let Some(question) = self.asking.take() {
+            // the question of the screen itself: what the pressed button says is what happens
+            let word = question.buttons.iter().find(|(key, _)| *key == button).map_or("", |(_, word)| word.as_str());
+            return match word {
+                "Trust" => {
+                    self.trust = Some(true);
+                    Vec::new()
+                }
+                "Not now" => {
+                    self.trust = Some(false);
+                    Vec::new()
+                }
+                "Quit" => vec![Op::Shutdown],
+                _ => Vec::new(),
+            };
+        }
+        let decision = match button {
+            'y' => ApprovalDecision::AllowOnce,
+            'a' => ApprovalDecision::AllowAlways,
+            _ => ApprovalDecision::Deny,
+        };
+        let Some(first) = self.approvals.pop_front() else { return Vec::new() };
+        self.ask_since = self.approvals.front().map(|_| Instant::now());
+        vec![Op::Approval { request: first.request, decision }]
     }
 
     /// The welcome box printed at the first `SessionStarted` and again for a fresh session.
@@ -377,6 +642,10 @@ impl App {
         self.turn_running = false;
         self.plan = None;
         self.changed.clear();
+        self.queued.clear();
+        self.held.clear();
+        self.command_open = false;
+        self.answered = None;
     }
 
     /// The active model's short name (after its provider): the latest `Usage.model`, else
@@ -469,19 +738,35 @@ impl App {
         let mut head = Vec::new();
         self.agents.on_event(ev);
         let asking = self.approvals.front().map(|a| a.request.clone());
-        // the answer to a save, while an overlay is open, shows in the overlay and not in the transcript
-        if let Event::Text { text, kind, .. } = ev
-            && !matches!(kind, TextKind::Shell | TextKind::ShellMasked)
-            && self.full
+        // the answer to a save or a refusal, while an overlay is open, shows in the overlay and not in the transcript
+        if self.full
             && !self.turn_running
             && (self.menu.is_some() || self.stats.is_some())
+            && let Some((rows, refused)) = menu_answer(ev)
         {
-            if let Some(last) = text.lines().map(str::trim).rfind(|l| !l.is_empty()) {
-                self.menu_note = Some((last.to_owned(), Instant::now()));
-                self.select.note = Some(last.to_owned());
-            }
+            self.menu_note = Some((rows.first().cloned().unwrap_or_default(), Instant::now()));
+            self.select.note = Some(rows.join("\n"));
+            self.select.refused = refused;
             return head;
         }
+        // an error is a note, and the answer of a command is a notice, a note or rows of the conversation
+        if self.full
+            && let Event::Text { kind, text, done } = ev
+            && (*kind == TextKind::Error || (self.command_open && !self.turn_running && matches!(kind, TextKind::Finding | TextKind::Question)))
+        {
+            self.text_buf.push_str(text);
+            if !*done {
+                return head;
+            }
+            let whole = std::mem::take(&mut self.text_buf);
+            if let Some(lines) = self.on_text(*kind, &whole) {
+                return lines;
+            }
+            return self.builder.push(&Event::Text { kind: *kind, text: whole, done: true });
+        }
+        // the lines the builder makes of an event that became a note are dropped
+        let mut intercepted = false;
+        let mut tail: Vec<Line> = Vec::new();
         match ev {
             Event::SessionStarted {
                 project,
@@ -494,6 +779,7 @@ impl App {
             } => {
                 self.in_message = false;
                 self.sessions += 1;
+                self.notes.remove("session.name");
                 if self.sessions > 1 && std::mem::take(&mut self.fresh_pending) {
                     self.fresh_session(*output_style);
                 }
@@ -517,6 +803,13 @@ impl App {
                 self.turns = self.turns.saturating_add(1);
                 self.turn_running = true;
                 self.start_indicator();
+                self.held.clear();
+                self.turn_content = false;
+                self.stopped = false;
+                self.command_open = false;
+                if self.full {
+                    head.extend(self.dequeue());
+                }
             }
             Event::Activity { phase, detail } => {
                 if *phase == ActivityPhase::Idle {
@@ -524,7 +817,8 @@ impl App {
                 } else {
                     self.start_indicator();
                     if let Some(t) = self.turn.as_mut() {
-                        t.phase = phase_word(*phase).to_owned();
+                        let word = if self.full && *phase == ActivityPhase::HandingOff { HANDING_OVER } else { phase_word(*phase) };
+                        t.phase = word.to_owned();
                         t.detail = detail.clone().unwrap_or_default();
                     }
                 }
@@ -543,8 +837,37 @@ impl App {
                 self.in_message = false;
                 self.turn_running = false;
                 self.turn = None;
+                if self.full {
+                    tail = self.end_of_turn();
+                }
             }
-            Event::Status { role, .. } => self.role = *role,
+            Event::Status { role, verb, target, .. } => {
+                self.role = *role;
+                if self.full && verb == "compacted" {
+                    let said = compaction_said(target);
+                    head.push(self.note_line(&said, 1));
+                    self.turn_content = true;
+                    intercepted = true;
+                }
+            }
+            Event::Error { message } if self.full => {
+                head.extend(self.note(said_of_error(NoteTone::Err, message)));
+                intercepted = true;
+            }
+            Event::Denied { action, reason } if self.full => {
+                head.extend(self.note(denied_said(action, reason)));
+                intercepted = true;
+            }
+            Event::Paused { reason, until } if self.full => {
+                head.push(self.note_line(&paused_said(reason, until.as_deref()), 1));
+                self.turn_content = true;
+                intercepted = true;
+            }
+            Event::Resumed if self.full => {
+                head.push(self.note_line(&Said::new(NoteTone::Info, "Resumed", "", ""), 1));
+                self.turn_content = true;
+                intercepted = true;
+            }
             Event::ToolStarted { call, role, .. } => {
                 self.calls.insert(call.clone(), Instant::now());
                 self.role = *role;
@@ -617,7 +940,8 @@ impl App {
                             // only a change of tab keeps the search and the cursors of the overlay
                             if newer.tabs.is_empty() || newer.tabs != self.select_tabs {
                                 let note = self.select.note.take();
-                                self.select = SelectState { note, ..SelectState::default() };
+                                let refused = self.select.refused;
+                                self.select = SelectState { note, refused, ..SelectState::default() };
                             }
                             self.select_tabs.clone_from(&newer.tabs);
                             self.menu = Some(newer);
@@ -662,12 +986,18 @@ impl App {
                     self.changed.push(path.clone());
                 }
             }
-            Event::Job { job } => match self.jobs.iter_mut().find(|j| j.id == job.id) {
-                // an entry that has ended never goes back to running
-                Some(known) if known.state != JobState::Running && job.state == JobState::Running => {}
-                Some(known) => known.clone_from(job),
-                None => self.jobs.push(job.clone()),
-            },
+            Event::Job { job } => {
+                let was_running = self.jobs.iter().any(|j| j.id == job.id && j.state == JobState::Running);
+                match self.jobs.iter_mut().find(|j| j.id == job.id) {
+                    // an entry that has ended never goes back to running
+                    Some(known) if known.state != JobState::Running && job.state == JobState::Running => {}
+                    Some(known) => known.clone_from(job),
+                    None => self.jobs.push(job.clone()),
+                }
+                if self.full && was_running && job.background && job.state != JobState::Running {
+                    head.push(self.note_line(&job_said(job), 1));
+                }
+            }
             Event::JobOutput { job, text, end } => self.job_text = Some((*job, text.clone(), *end)),
             Event::SessionEnded => {
                 self.ended = true;
@@ -677,8 +1007,15 @@ impl App {
         }
         if self.approvals.front().map(|a| &a.request) != asking.as_ref() {
             self.ask_choice = None;
+            self.ask_since = self.approvals.front().map(|_| Instant::now());
         }
         let mut pushed = self.builder.push(ev);
+        if intercepted && pushed.last().is_some_and(|l| matches!(l.kind, LineKind::Error | LineKind::Denied | LineKind::Pause | LineKind::Status)) {
+            pushed.pop();
+        }
+        if self.full && self.turn_running && (!pushed.is_empty() || is_content(ev)) {
+            self.turn_content = true;
+        }
         if let Some(focus) = self.focus.as_mut()
             && !matches!(ev, Event::Agent { .. })
         {
@@ -692,6 +1029,7 @@ impl App {
             }
         }
         head.extend(pushed);
+        head.extend(tail);
         if let Event::OrchestratorSwitched { to, .. } = ev {
             head.extend(self.replay(to));
         }
@@ -744,6 +1082,15 @@ impl App {
         {
             self.menu_note = None;
             self.select.note = None;
+            self.select.refused = false;
+            changed = true;
+        }
+        if self.answered.as_ref().is_some_and(|(_, _, at)| now.duration_since(*at) > NOTICE_FOR) {
+            self.answered = None;
+            changed = true;
+        }
+        if self.esc_at.is_some_and(|at| now.duration_since(at) > HINT_FOR) {
+            self.esc_at = None;
             changed = true;
         }
         self.ticks = self.ticks.wrapping_add(1);
@@ -773,6 +1120,14 @@ impl App {
             .as_ref()
             .filter(|(_, t)| now.duration_since(*t) <= NOTICE_WINDOW)
             .map(|(text, _)| text.as_str())
+    }
+
+    /// A handoff or a compaction runs: the working line shows without a turn.
+    fn working_apart(&self) -> bool {
+        self.full
+            && self.turn.as_ref().is_some_and(|t| {
+                t.phase.eq_ignore_ascii_case(HANDING_OVER) || t.phase.eq_ignore_ascii_case(phase_word(ActivityPhase::Compacting))
+            })
     }
 
     pub fn on_paste(&mut self, text: &str) {
@@ -834,15 +1189,35 @@ impl App {
             return out;
         }
         out.lines = self.commit_diff();
+        let command = self.full && text.starts_with('/');
+        if command {
+            let rest = text.strip_prefix('/').unwrap_or_default();
+            let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
+            let target = complete::target(&self.commands, name, args);
+            let quits = matches!(name.to_lowercase().as_str(), "quit" | "exit") || target.as_deref() == Some("quit");
+            if quits && let Some(question) = self.quit_question() {
+                self.asking = Some(question);
+                self.ask_since = Some(Instant::now());
+                return out;
+            }
+            self.command_open = true;
+            self.answered = None;
+            self.text_buf.clear();
+        }
         let gap = !out.lines.is_empty() || !self.last_blank;
-        if self.full {
+        if command {
+            // a command is never echoed: its answer is a notice, a note, a menu or its rows
+        } else if self.full && self.turn_running && self.focus.is_none() && !text.starts_with('!') {
+            // a message sent while teff works waits under the answer for its turn
+            self.queued.push(text.clone());
+        } else if self.full {
             // the full screen keeps the message as a block; the inline screen keeps its echo
             let agent = self.focus.as_ref().filter(|_| !text.starts_with('/')).map(|f| f.agent.0.clone());
             let sink = self.builder.enable_sink();
             if gap {
                 out.lines.push(Line::new(LineKind::Status, Vec::new()));
             }
-            out.lines.push(sink.borrow_mut().put(LineKind::Status, Block::User { text: text.clone(), agent }));
+            out.lines.push(sink.borrow_mut().put(LineKind::Status, Block::User { text: text.clone(), agent, state: UserState::Sent }));
             out.lines.push(Line::new(LineKind::Status, Vec::new()));
         } else {
             out.lines.extend(echo(&text, gap));
@@ -935,17 +1310,26 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        // the short answer of a command goes with the next key
+        self.answered = None;
 
         if ctrl && key.code == KeyCode::Char('c') {
-            if self.turn_running {
+            if self.turn_running || self.working_apart() {
                 self.quit_armed = None;
+                self.stopped |= self.full && self.turn_running;
                 out.ops.push(Op::Interrupt);
             } else if self
                 .quit_armed
                 .is_some_and(|t| now.duration_since(t) <= QUIT_WINDOW)
             {
                 self.quit_armed = None;
-                out.ops.push(Op::Shutdown);
+                match self.quit_question().filter(|_| self.full) {
+                    Some(question) => {
+                        self.asking = Some(question);
+                        self.ask_since = Some(now);
+                    }
+                    None => out.ops.push(Op::Shutdown),
+                }
             } else {
                 self.quit_armed = Some(now);
             }
@@ -1125,6 +1509,8 @@ impl App {
                     None => out.lines = self.unfocus(),
                 }
             }
+            // esc stops nothing: it says what does
+            KeyCode::Esc if self.full && self.turn_running => self.esc_at = Some(now),
             KeyCode::Esc => {
                 self.input.clear();
                 self.complete_sel = 0;
@@ -1137,6 +1523,160 @@ impl App {
             }
         }
         out
+    }
+}
+
+/// The rows an overlay shows as the answer of the engine, and whether it is a refusal.
+fn menu_answer(ev: &Event) -> Option<(Vec<String>, bool)> {
+    match ev {
+        Event::Error { message } => error_rows(message),
+        Event::Text { kind: TextKind::Error, text, .. } => error_rows(text),
+        Event::Text { kind, text, .. } if !matches!(kind, TextKind::Shell | TextKind::ShellMasked) => {
+            text.lines().map(str::trim).rfind(|l| !l.is_empty()).map(|last| (vec![last.to_owned()], false))
+        }
+        _ => None,
+    }
+}
+
+/// What, why and next of an error text as three rows; only the parts it has.
+fn error_rows(text: &str) -> Option<(Vec<String>, bool)> {
+    let parts = trouble::split(text.trim());
+    if parts.what.is_empty() {
+        return None;
+    }
+    let mut rows = vec![parts.what];
+    rows.extend(parts.why);
+    rows.extend(parts.next);
+    Some((rows, true))
+}
+
+/// Whether an event is something the answer of a turn is made of.
+fn is_content(ev: &Event) -> bool {
+    match ev {
+        Event::Text { kind, text, .. } => *kind != TextKind::Reasoning && !text.trim().is_empty(),
+        Event::ToolStarted { .. }
+        | Event::ToolFinished { .. }
+        | Event::SubagentQueued { .. }
+        | Event::SubagentStarted { .. }
+        | Event::AgentMessage { .. }
+        | Event::Plan { .. }
+        | Event::Diff { .. }
+        | Event::Commit { .. }
+        | Event::Agent { .. } => true,
+        _ => false,
+    }
+}
+
+/// The note of an error text; the empty answer is a warning and the others are failures.
+fn said_of_error(tone: NoteTone, text: &str) -> Said {
+    let mut said = Said::of(tone, text);
+    if said.what == EMPTY_WHAT {
+        said.tone = NoteTone::Warn;
+    }
+    said
+}
+
+/// The note of a refusal: the engine sends the bare target and a reason that may lack its next step.
+fn denied_said(action: &str, reason: &str) -> Said {
+    let parts = trouble::split(reason);
+    let own = action.starts_with("Not run: ") || action.starts_with("Not changed: ");
+    let plan = parts.what.contains("asks for a plan");
+    let what = if own {
+        action.to_owned()
+    } else if plan {
+        format!("Not changed: {action}")
+    } else {
+        format!("Not run: {action}")
+    };
+    let next = match parts.next {
+        Some(next) => next,
+        None => refusal_next(&parts.what).to_owned(),
+    };
+    let why = match parts.why {
+        Some(why) => format!("{}: {why}", parts.what),
+        None => parts.what,
+    };
+    Said { tone: NoteTone::Warn, what, why, next }
+}
+
+/// The next step of a refusal whose reason came without one.
+fn refusal_next(why: &str) -> &'static str {
+    if why.starts_with("Your rule ") && why.ends_with("never allows this.") {
+        "/permissions shows the rule"
+    } else if why.contains("asks for a plan") {
+        "nothing to do; the model was told to write the plan first"
+    } else if why == "You said no." {
+        "tell teff what to do in its place"
+    } else {
+        ""
+    }
+}
+
+/// The note of a pause: by a limit it names the clock the user reads, by the budget it is the whole text.
+fn paused_said(reason: &str, until: Option<&str>) -> Said {
+    let trouble::Trouble { what, why, next } = trouble::split(reason);
+    let next = next.unwrap_or_default();
+    match until.and_then(until_clock) {
+        Some(clock) => {
+            let why = match why {
+                Some(why) => format!("{what}: {why}"),
+                None => what,
+            };
+            Said { tone: NoteTone::Wait, what: format!("Paused until {clock}"), why, next }
+        }
+        None => Said { tone: NoteTone::Wait, what, why: why.unwrap_or_default(), next },
+    }
+}
+
+/// `HH:MM` of an RFC 3339 timestamp in its own offset; ` UTC` is added for `Z` and `+00:00`.
+fn until_clock(ts: &str) -> Option<String> {
+    let (_, time) = ts.split_once(['T', 't', ' '])?;
+    let hhmm = time.get(..5)?;
+    if hhmm.as_bytes().get(2) != Some(&b':') {
+        return None;
+    }
+    let zone = &time[hhmm.len()..];
+    let utc = zone.ends_with('Z') || zone.ends_with('z') || zone.ends_with("+00:00");
+    Some(if utc { format!("{hhmm} UTC") } else { hhmm.to_owned() })
+}
+
+/// The note of a compaction: the context before and after, in percent or in tokens.
+fn compaction_said(target: &str) -> Said {
+    let why = match target.split_once(" -> ") {
+        Some((from, to)) if from.ends_with('%') && to.ends_with('%') => format!("It was {from} full and is now {to} full."),
+        Some((from, to)) => {
+            let (from, to) = (from.trim_end_matches(" tokens"), to.trim_end_matches(" tokens"));
+            format!("It was {from} tokens and is now {to} tokens.")
+        }
+        None => target.to_owned(),
+    };
+    Said::new(NoteTone::Ok, "The context is smaller", &why, "")
+}
+
+/// The note of a background command that ended: its exit and how long it ran.
+fn job_said(job: &JobInfo) -> Said {
+    let took = duration_words(job.ended_ms.unwrap_or(job.started_ms).saturating_sub(job.started_ms));
+    let (tone, why) = match &job.state {
+        JobState::Done { exit } => (if *exit == 0 { NoteTone::Ok } else { NoteTone::Err }, format!("exit {exit} after {took}")),
+        JobState::TimedOut => (NoteTone::Err, format!("timed out after {took}")),
+        JobState::Killed => (NoteTone::Warn, format!("stopped after {took}")),
+        JobState::Failed { reason } => (NoteTone::Err, format!("{reason} after {took}")),
+        JobState::Running => (NoteTone::Info, String::new()),
+    };
+    let what = if job.masked { "Background command ended".to_owned() } else { format!("Background command ended: {}", job.command) };
+    Said { tone, what, why, next: "ctrl+t shows its output".to_owned() }
+}
+
+/// `4s`, `2m 4s`, `1h 5m`.
+fn duration_words(ms: u64) -> String {
+    let secs = ms / 1000;
+    let (hours, minutes, seconds) = (secs / 3600, secs % 3600 / 60, secs % 60);
+    if hours > 0 {
+        format!("{hours}h {minutes}m")
+    } else if minutes > 0 {
+        format!("{minutes}m {seconds}s")
+    } else {
+        format!("{seconds}s")
     }
 }
 

@@ -230,8 +230,8 @@ async fn loop_hook_deny_stops_the_call_with_a_denied_event() {
     assert!(events.iter().any(|e| matches!(
         e,
         Event::Denied { action, reason }
-            if reason == "not here; next: change the action the hook named, or ask the user" && action == "{}"
-    )), "the action is the tool's target alone, without the tool name");
+            if reason.contains("\"deny\"") && reason.contains("not here") && action == "{}"
+    )), "the hook is named with its own reason, and the action is the tool's target alone: {events:?}");
     let back = script.requests()[1].messages.iter().find(|m| m.role == MsgRole::Tool).cloned().unwrap();
     assert_eq!(
         results(&back)[0].1,

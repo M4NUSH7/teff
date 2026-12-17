@@ -2,23 +2,40 @@
 
 #![allow(dead_code, reason = "the cache counters are read by the frozen test only")]
 
-use ratatui::style::Style as RStyle;
+use ratatui::style::{Modifier, Style as RStyle};
 use ratatui::text::{Line as RLine, Span as RSpan};
+use teff_core::protocol::{BarPart, ContextCategory as Cat, ContextReport, StatsTone};
 
-use super::block::{Block, Gutter, SinkRef};
+use super::block::{Block, Gutter, NoteTone, SinkRef, UserState};
+use super::marks::{self, Mark};
+use super::parts::{self, Ctx};
+use super::space;
 use super::theme::{self, Depth, Token};
 use super::view;
-use super::{orb, palette};
+use super::{context_grid, orb, palette};
 use crate::transcript::{Line, Span, Style, diff_blocks, intro_blocks, md_blocks, shell_blocks};
 
 /// The widths whose rows the store keeps before dropping the least recently used one.
 const MAX_WIDTHS: usize = 4;
 
 /// Columns before every text of the conversation; the markers stand in them.
-pub const GUTTER: u16 = 3;
+pub const GUTTER: u16 = space::TEXT;
 
-/// The widest prose, agent and tool row, the gutter included.
-const MAX_TEXT: usize = 104;
+/// The words at the right of a message that waits for its turn.
+const QUEUED: &str = "queued, sent when this answer ends";
+
+/// What the builder puts before the first row of a tool result, and before the later rows.
+const RESULT_LEAD: &str = "  \u{23bf}  ";
+const RESULT_MORE: &str = "     ";
+
+/// What the inline code rows start with; the full screen draws one indent instead.
+const CODE_EDGE: &str = "\u{2502} ";
+
+type MarkedRow = (Option<Mark>, Vec<RSpan<'static>>);
+
+fn u(n: u16) -> usize {
+    usize::from(n)
+}
 
 fn span_blank(span: &Span) -> bool {
     span.text.trim().is_empty()
@@ -39,13 +56,6 @@ fn trim_blank_lines(lines: &mut Vec<Line>) {
         .map_or(start + 1, |i| i + 1);
     lines.truncate(end);
     lines.drain(..start);
-}
-
-fn token_fg(token: Token, depth: Depth) -> RStyle {
-    match theme::color_at(token, depth, true) {
-        Some(color) => RStyle::default().fg(color),
-        None => RStyle::default(),
-    }
 }
 
 fn styled_span(span: &Span, depth: Depth) -> RSpan<'static> {
@@ -71,6 +81,79 @@ fn strip_gutter(text: &str) -> &str {
     ""
 }
 
+/// The columns of text in a block of `frame` columns: the gap at the right, the limit of the prose.
+fn text_cols(frame: usize) -> usize {
+    parts::prose_width(frame)
+}
+
+fn mark_span(mark: Mark, ctx: Ctx) -> RSpan<'static> {
+    let (glyph, token) = marks::mark(mark, ctx.plain);
+    RSpan::styled(glyph, parts::style_at(token, ctx.depth))
+}
+
+/// `rows` with the gutter before each; `first` is the mark of the first row.
+fn gutter_rows(rows: Vec<Vec<RSpan<'static>>>, first: Option<Mark>, ctx: Ctx) -> Vec<RLine<'static>> {
+    rows.into_iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let mut spans = parts::gutter_at(if i == 0 { first } else { None }, ctx);
+            spans.extend(row);
+            RLine::from(spans)
+        })
+        .collect()
+}
+
+// ---- wrapping with styles ----
+
+fn group(cells: Vec<(char, RStyle)>) -> Vec<RSpan<'static>> {
+    let mut out: Vec<RSpan<'static>> = Vec::new();
+    let mut run = String::new();
+    let mut style = RStyle::default();
+    for (c, s) in cells {
+        if !run.is_empty() && s != style {
+            out.push(RSpan::styled(std::mem::take(&mut run), style));
+        }
+        style = s;
+        run.push(c);
+    }
+    if !run.is_empty() {
+        out.push(RSpan::styled(run, style));
+    }
+    out
+}
+
+/// `spans` in rows of at most `width` columns, broken by `parts::wrap_at`, every character in its own style.
+fn wrap_rat(spans: &[RSpan<'static>], width: usize) -> Vec<Vec<RSpan<'static>>> {
+    let mut flat: Vec<(char, RStyle)> = Vec::new();
+    for span in spans {
+        for c in span.content.chars() {
+            if c == '\t' {
+                flat.extend(std::iter::repeat_n((' ', span.style), 4));
+            } else if c == '\n' || !c.is_control() {
+                flat.push((c, span.style));
+            }
+        }
+    }
+    let text: String = flat.iter().map(|(c, _)| *c).collect();
+    let mut at = 0;
+    parts::wrap_at(&text, width)
+        .into_iter()
+        .map(|row| {
+            let mut cells: Vec<(char, RStyle)> = Vec::new();
+            for c in row.chars() {
+                while at < flat.len() && flat[at].0 != c {
+                    at += 1;
+                }
+                if let Some(cell) = flat.get(at) {
+                    cells.push(*cell);
+                    at += 1;
+                }
+            }
+            group(cells)
+        })
+        .collect()
+}
+
 // [SOT:tui:user-block] rows of a message the user sent, on the raised surface with a bar
 /// The rows of a message the user sent, at `width` columns; `agent` names the agent it went to.
 pub fn user_rows(text: &str, agent: Option<&str>, width: u16) -> Vec<RLine<'static>> {
@@ -79,62 +162,501 @@ pub fn user_rows(text: &str, agent: Option<&str>, width: u16) -> Vec<RLine<'stat
 
 /// [`user_rows`] for a colour depth.
 pub fn user_rows_at(text: &str, agent: Option<&str>, width: u16, depth: Depth) -> Vec<RLine<'static>> {
-    let cols = usize::from(width);
-    let gutter = usize::from(GUTTER);
-    let raised = palette::surface_at(Token::Raised, depth);
-    let add_bg = |style: RStyle| match raised {
+    user_block(text, agent, UserState::Sent, width, Ctx { depth, plain: marks::plain() })
+}
+
+fn user_block(text: &str, agent: Option<&str>, state: UserState, width: u16, ctx: Ctx) -> Vec<RLine<'static>> {
+    let cols = u(width);
+    let tw = text_cols(cols);
+    let bar = match (state, agent) {
+        (UserState::Queued, _) => Token::Faint,
+        (_, Some(_)) => Token::Agent,
+        (_, None) => Token::Path,
+    };
+    let dim = parts::style_at(Token::Dim, ctx.depth);
+    let mut rows: Vec<Vec<RSpan<'static>>> = Vec::new();
+    if let Some(name) = agent {
+        rows.push(vec![RSpan::styled(format!("to {name}"), dim)]);
+    }
+    for line in text.split('\n') {
+        for row in view::wrap(&[Span::plain(line)], tw) {
+            rows.push(row.iter().map(|s| styled_span(s, ctx.depth)).collect());
+        }
+    }
+    if state == UserState::Queued {
+        let words = vec![RSpan::styled(QUEUED, dim)];
+        let room = parts::spans_width(&words) + 1;
+        match rows.pop() {
+            Some(last) if parts::spans_width(&last) + room <= tw => rows.push(parts::spread(last, words, tw)),
+            Some(last) => {
+                rows.push(last);
+                rows.push(parts::spread(Vec::new(), words, tw));
+            }
+            None => rows.push(parts::spread(Vec::new(), words, tw)),
+        }
+    }
+    parts::block_at(rows, bar, Token::Raised, cols, ctx)
+}
+
+// ---- tool rows ----
+
+fn line_starts_tool(line: &Line) -> bool {
+    line.spans
+        .first()
+        .is_some_and(|s| s.text.starts_with(['\u{25cf}', '\u{25d0}']))
+}
+
+/// The mark of a dot the builder drew: its glyph and its colour name the state.
+fn dot_mark(dot: &Span) -> Mark {
+    if dot.text.starts_with('\u{25d0}') {
+        return Mark::Running;
+    }
+    match dot.style {
+        Style::Ok => Mark::Done,
+        Style::Err => Mark::DoneFailed,
+        Style::Warn => Mark::Refused,
+        _ => Mark::Info,
+    }
+}
+
+/// The cells right of the target: counts, the reason, the time, each after a gap of the table.
+fn tail_cells(tail: &[Span]) -> Vec<Span> {
+    let gap = " ".repeat(u(space::GAP_CELL));
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < tail.len() {
+        let counts = tail.get(at..at + 4).is_some_and(|c| {
+            c[0].text == " "
+                && c[1].text.starts_with('+')
+                && c[1].style == Style::Ok
+                && c[2].text == " "
+                && c[3].text.starts_with('\u{2212}')
+                && c[3].style == Style::Err
+        });
+        if counts {
+            out.push(Span::plain(gap.clone()));
+            out.push(tail[at + 1].clone());
+            out.push(Span::plain(" "));
+            out.push(tail[at + 3].clone());
+            at += 4;
+            continue;
+        }
+        let text = tail[at].text.trim_start();
+        if !text.is_empty() {
+            out.push(Span::plain(gap.clone()));
+            out.push(Span::new(text, tail[at].style));
+        }
+        at += 1;
+    }
+    out
+}
+
+// [SOT:tui:tool-row] the head of a tool as name, target and result in the columns of the table, whatever state it is in
+/// A tool head of the builder (`● Name(target) +a −r reason`) as its mark and the spans `Name  target  cells`.
+fn read_head(line: &Line) -> Option<(Mark, Vec<Span>)> {
+    let spans = &line.spans;
+    let dot = spans.first()?;
+    if !line_starts_tool(line) || dot.text.chars().count() != 1 || spans.get(1)?.text != " " {
+        return None;
+    }
+    let name_at = spans
+        .iter()
+        .enumerate()
+        .skip(2)
+        .find(|(_, s)| s.style == Style::Bold)
+        .map(|(i, _)| i)?;
+    let mut out: Vec<Span> = spans[2..=name_at].to_vec();
+    let rest = &spans[name_at + 1..];
+    let (target, tail) = match rest.first() {
+        Some(open) if open.text == "(" => {
+            let close = rest.iter().rposition(|s| s.text == ")" && s.style == Style::Plain)?;
+            (&rest[1..close], &rest[close + 1..])
+        }
+        _ => (&rest[..0], rest),
+    };
+    if !target.is_empty() {
+        out.push(Span::plain(" ".repeat(u(space::GAP_CELL))));
+        out.extend_from_slice(target);
+    }
+    out.extend(tail_cells(tail));
+    Some((dot_mark(dot), out))
+}
+
+/// The spans of `line` after `lead`, when it starts with it.
+fn after(line: &Line, lead: &str) -> Option<Vec<Span>> {
+    let first = line.spans.first()?;
+    let rest = first.text.strip_prefix(lead)?;
+    let mut spans = vec![Span::new(rest, first.style)];
+    spans.extend(line.spans[1..].iter().cloned());
+    Some(spans)
+}
+
+fn strip_lead(mut spans: Vec<Span>, lead: &str) -> Vec<Span> {
+    if let Some(first) = spans.first_mut()
+        && first.text.starts_with(lead)
+    {
+        first.text = first.text[lead.len()..].to_owned();
+    }
+    spans
+}
+
+/// The first span of a code row is the edge of the inline screen: one indent takes its place.
+fn without_edge(mut spans: Vec<Span>) -> Vec<Span> {
+    if let Some(first) = spans.first_mut()
+        && first.text == CODE_EDGE
+    {
+        first.text = " ".repeat(u(space::GAP_CELL));
+        first.style = Style::Plain;
+    }
+    spans
+}
+
+fn take_marker(line: &Line) -> (Option<Span>, Vec<Span>) {
+    let Some(first) = line.spans.first() else {
+        return (None, Vec::new());
+    };
+    let Some(ch) = first.text.chars().next() else {
+        return (None, line.spans.clone());
+    };
+    if ch != '\u{25cf}' && ch != '\u{25d0}' {
+        return (None, line.spans.clone());
+    }
+    let marker = Span::new(ch.to_string(), first.style);
+    let rest = &first.text[ch.len_utf8()..];
+    let mut spans = Vec::with_capacity(line.spans.len());
+    if !rest.is_empty() {
+        spans.push(Span::new(rest, first.style));
+    }
+    spans.extend(line.spans[1..].iter().cloned());
+    if let Some(first) = spans.first_mut()
+        && first.text.starts_with(' ')
+    {
+        first.text.remove(0);
+    }
+    if spans.first().is_some_and(|s| s.text.is_empty()) {
+        spans.remove(0);
+    }
+    (Some(marker), spans)
+}
+
+/// `spans` wrapped to `tw` columns after the gutter, the mark on the first row.
+fn spans_rows(spans: &[Span], marker: Option<Mark>, tw: usize, ctx: Ctx) -> Vec<RLine<'static>> {
+    view::wrap(spans, tw)
+        .into_iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let mut out = parts::gutter_at(if i == 0 { marker } else { None }, ctx);
+            out.extend(row.iter().map(|s| styled_span(s, ctx.depth)));
+            RLine::from(out)
+        })
+        .collect()
+}
+
+/// One line that is not the head of a tool: plain text, a code row, a result left without its head.
+fn plain_rows(line: &Line, tw: usize, ctx: Ctx) -> Vec<RLine<'static>> {
+    let (marker, content) = take_marker(line);
+    let content = match marker {
+        Some(_) => content,
+        None => without_edge(strip_lead(content, RESULT_LEAD)),
+    };
+    spans_rows(&content, marker.as_ref().map(dot_mark), tw, ctx)
+}
+
+/// The rows of a run of lines: each tool head with its result on its row, its later rows under it.
+fn lines_rows(lines: &[Line], tw: usize, ctx: Ctx) -> Vec<RLine<'static>> {
+    let mut out: Vec<RLine<'static>> = Vec::new();
+    let mut failed = false;
+    let mut at = 0;
+    while at < lines.len() {
+        let Some((mark, mut head)) = read_head(&lines[at]) else {
+            out.extend(plain_rows(&lines[at], tw, ctx));
+            at += 1;
+            continue;
+        };
+        at += 1;
+        let mut more: Vec<Vec<Span>> = Vec::new();
+        if let Some(result) = lines.get(at).and_then(|l| after(l, RESULT_LEAD)) {
+            head.push(Span::plain(" ".repeat(u(space::GAP_CELL))));
+            head.extend(result);
+            at += 1;
+            while let Some(rest) = lines.get(at).and_then(|l| after(l, RESULT_MORE)) {
+                more.push(rest);
+                at += 1;
+            }
+        }
+        if failed {
+            out.push(RLine::default());
+        }
+        failed = mark == Mark::DoneFailed;
+        let spans: Vec<RSpan<'static>> = head.iter().map(|s| styled_span(s, ctx.depth)).collect();
+        out.extend(gutter_rows(wrap_rat(&spans, tw), Some(mark), ctx));
+        for rest in &more {
+            out.extend(spans_rows(rest, None, tw, ctx));
+        }
+        while at < lines.len() && !line_starts_tool(&lines[at]) {
+            out.extend(plain_rows(&lines[at], tw, ctx));
+            at += 1;
+        }
+    }
+    out
+}
+
+fn wrapped_block_rows(lines: &[Line], gutter: Gutter, content_width: usize, depth: Depth) -> Vec<RLine<'static>> {
+    let mut out = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let orb_here = matches!(gutter, Gutter::Orb) && i == 0;
+        let spans = without_edge(line.spans.clone());
+        for (j, row) in view::wrap(&spans, content_width).into_iter().enumerate() {
+            let mut spans: Vec<RSpan<'static>> = Vec::new();
+            if orb_here && j == 0 {
+                for s in orb_gutter() {
+                    spans.push(styled_span(&s, depth));
+                }
+            } else {
+                spans.push(RSpan::raw(" ".repeat(usize::from(GUTTER))));
+            }
+            spans.extend(row.iter().map(|s| styled_span(s, depth)));
+            out.push(RLine::from(spans));
+        }
+    }
+    out
+}
+
+// ---- the shell block ----
+
+/// Puts `mark` in the mark column of a block row: it takes the place of the first blank column.
+fn put_mark(line: &mut RLine<'static>, mark: Mark, ground: Token, ctx: Ctx) {
+    if line.spans.len() < 2 || line.spans[1].content.chars().count() + 1 != u(space::TEXT) {
+        return;
+    }
+    let bg = palette::surface_at(ground, ctx.depth);
+    let glyph = mark_span(mark, ctx);
+    let on = |style: RStyle| match bg {
         Some(color) => style.bg(color),
         None => style,
     };
-    let bar_style = token_fg(if agent.is_some() { Token::Agent } else { Token::Path }, depth);
-    let name_style = token_fg(Token::Dim, depth);
-    let mut body: Vec<Vec<RSpan<'static>>> = Vec::new();
-    if let Some(name) = agent {
-        body.push(vec![RSpan::styled(format!("to {name}"), name_style)]);
+    let blank = RSpan::styled(" ", on(RStyle::default()));
+    line.spans[1] = RSpan::styled(glyph.content, on(glyph.style));
+    line.spans.insert(2, blank);
+}
+
+fn shell_block(text: &str, hidden: bool, width: u16, ctx: Ctx) -> Vec<RLine<'static>> {
+    let cols = u(width);
+    let tw = text_cols(cols);
+    let run = shell_blocks::shell_run(text, hidden);
+    if run.command.is_none() && run.output.is_empty() {
+        return Vec::new();
     }
-    let text_width = cols.saturating_sub(gutter);
-    for line in text.split('\n') {
-        for row in view::wrap(&[Span::plain(line)], text_width) {
-            body.push(
-                row.into_iter()
-                    .map(|s| RSpan::styled(s.text, palette::style_at(s.style, depth)))
-                    .collect(),
-            );
-        }
-    }
-    let mut rows = Vec::new();
-    let padding = |rows: &mut Vec<RLine<'static>>| {
-        let fill = " ".repeat(cols);
-        rows.push(RLine::from(RSpan::styled(fill, add_bg(RStyle::default()))));
-    };
-    if raised.is_some() {
-        padding(&mut rows);
-    }
-    for content in body {
-        let mut spans: Vec<RSpan<'static>> = vec![
-            RSpan::styled("\u{2503}".to_owned(), add_bg(bar_style)),
-            RSpan::styled(
-                " ".repeat(gutter.saturating_sub(1)),
-                add_bg(RStyle::default()),
-            ),
+    let mut rows: Vec<Vec<RSpan<'static>>> = Vec::new();
+    if let Some(command) = &run.command {
+        let right = run
+            .end
+            .as_deref()
+            .map(|e| {
+                let token = if e.trim() == "exit 0" { Token::Dim } else { Token::Err };
+                vec![RSpan::styled(e.to_owned(), parts::style_at(token, ctx.depth))]
+            })
+            .unwrap_or_default();
+        let room = if right.is_empty() { tw } else { tw.saturating_sub(parts::spans_width(&right) + 2) };
+        let left = vec![
+            RSpan::styled("! ", palette::style_at(Style::Shell, ctx.depth)),
+            RSpan::styled(command.clone(), palette::style_at(Style::Bold, ctx.depth)),
         ];
-        let mut used = gutter;
-        for span in content {
-            used += view::width_of(span.content.as_ref());
-            spans.push(RSpan::styled(span.content.into_owned(), add_bg(span.style)));
+        let mut wrapped = wrap_rat(&left, room.max(1));
+        if !right.is_empty() {
+            let first = wrapped.remove(0);
+            wrapped.insert(0, parts::spread(first, right, tw));
         }
-        if raised.is_some() && used < cols {
-            spans.push(RSpan::styled(
-                " ".repeat(cols - used),
-                add_bg(RStyle::default()),
-            ));
+        rows.extend(wrapped);
+    }
+    let mut body: Vec<Vec<RSpan<'static>>> = Vec::new();
+    for line in &run.output {
+        for row in view::wrap(&line.spans, tw) {
+            body.push(row.iter().map(|s| styled_span(s, ctx.depth)).collect());
         }
-        rows.push(RLine::from(spans));
     }
-    if raised.is_some() {
-        padding(&mut rows);
+    if run.command.is_some() && !body.is_empty() {
+        rows.push(Vec::new());
     }
-    rows
+    rows.extend(body);
+    let mut lines = parts::block_at(rows, Token::Shell, Token::Panel, cols, ctx);
+    let running = run.command.is_some() && run.end.is_none();
+    let pad = if palette::surface_at(Token::Panel, ctx.depth).is_some() { u(space::PAD) } else { 0 };
+    if running && let Some(first) = lines.get_mut(pad) {
+        put_mark(first, Mark::Running, Token::Panel, ctx);
+    }
+    lines
+}
+
+// ---- notes ----
+
+/// `text` with the words between backticks as commands in cyan, the ticks gone.
+fn inline(text: &str, ctx: Ctx) -> Vec<RSpan<'static>> {
+    text.split('`')
+        .enumerate()
+        .filter(|(_, piece)| !piece.is_empty())
+        .map(|(i, piece)| {
+            if i % 2 == 1 {
+                RSpan::styled(piece.to_owned(), parts::style_at(Token::Path, ctx.depth))
+            } else {
+                RSpan::raw(piece.to_owned())
+            }
+        })
+        .collect()
+}
+
+// [SOT:tui:note-block] what happened, why and the next step: a mark, the words in the text column, no bar
+fn note_block(tone: NoteTone, what: &str, why: &str, next: &str, width: u16, ctx: Ctx) -> Vec<RLine<'static>> {
+    let tw = text_cols(u(width));
+    let mark = match tone {
+        NoteTone::Ok => Mark::Done,
+        NoteTone::Warn => Mark::Refused,
+        NoteTone::Wait => Mark::Paused,
+        NoteTone::Err => Mark::Failed,
+        NoteTone::Run => Mark::Running,
+        NoteTone::Info => Mark::Info,
+    };
+    let dim = parts::style_at(Token::Dim, ctx.depth);
+    let bold = RStyle::default().add_modifier(Modifier::BOLD);
+    let mut out = gutter_rows(wrap_rat(&[RSpan::styled(what.to_owned(), bold)], tw), Some(mark), ctx);
+    if !why.is_empty() {
+        out.extend(gutter_rows(wrap_rat(&[RSpan::styled(why.to_owned(), dim)], tw), None, ctx));
+    }
+    if !next.is_empty() {
+        let mut step = vec![RSpan::styled("Next  ", dim)];
+        step.extend(inline(next, ctx));
+        out.extend(gutter_rows(wrap_rat(&step, tw), None, ctx));
+    }
+    out
+}
+
+// ---- the context block ----
+
+fn category_name(category: Cat) -> &'static str {
+    match category {
+        Cat::System => "system prompt",
+        Cat::Tools => "tools",
+        Cat::Instructions => "instructions",
+        Cat::Vocabulary => "vocabulary (sot)",
+        Cat::Memory => "memory",
+        Cat::Messages => "messages",
+        Cat::ToolResults => "tool results",
+    }
+}
+
+fn category_tone(category: Cat) -> StatsTone {
+    match category {
+        Cat::System => StatsTone::Plain,
+        Cat::Tools => StatsTone::Shell,
+        Cat::Instructions => StatsTone::Path,
+        Cat::Vocabulary => StatsTone::Ok,
+        Cat::Memory => StatsTone::Warn,
+        Cat::Messages => StatsTone::Agent,
+        Cat::ToolResults => StatsTone::Number,
+    }
+}
+
+fn category_tokens(report: &ContextReport, category: Cat) -> u64 {
+    report
+        .rows
+        .iter()
+        .filter(|row| row.category == category)
+        .map(|row| row.tokens)
+        .sum()
+}
+
+/// The context of the window: one bar of the parts, one legend row for each, the notes under them.
+fn context_rows(report: &ContextReport, tw: usize, ctx: Ctx) -> Vec<RLine<'static>> {
+    let window = report.window;
+    if window == 0 {
+        let mut lines = intro_blocks::context_lines(report, u16::try_from(tw).unwrap_or(u16::MAX));
+        trim_blank_lines(&mut lines);
+        return wrapped_block_rows(&lines, Gutter::None, tw, ctx.depth);
+    }
+    let dim = parts::style_at(Token::Dim, ctx.depth);
+    let left = window.saturating_sub(report.used);
+    let reserve = (((1.0 - f64::from(report.compact_at.clamp(0.0, 1.0))) * window as f64).round() as u64).min(left);
+    let free = left.saturating_sub(reserve);
+    let mut entries: Vec<(String, u64, StatsTone)> = Cat::ALL
+        .iter()
+        .map(|c| (category_name(*c).to_owned(), category_tokens(report, *c), category_tone(*c)))
+        .collect();
+    entries.push(("free".to_owned(), free, StatsTone::Line));
+    entries.push((format!("reserve (compact at {:.0}%)", report.compact_at * 100.0), reserve, StatsTone::Dim));
+    let bar_parts: Vec<BarPart> = entries
+        .iter()
+        .map(|(label, tokens, tone)| BarPart {
+            label: label.clone(),
+            tokens: *tokens,
+            permille: u16::try_from(tokens.saturating_mul(1000) / window).unwrap_or(1000),
+            tone: *tone,
+        })
+        .collect();
+    let label_width = entries.iter().map(|(label, _, _)| label.chars().count()).max().unwrap_or(0);
+    let mut rows: Vec<MarkedRow> = vec![(
+        None,
+        vec![
+            RSpan::styled("Context", RStyle::default().add_modifier(Modifier::BOLD)),
+            RSpan::styled(
+                format!(
+                    " {} \u{b7} {} of {} tokens ({:.0}%)",
+                    report.model,
+                    context_grid::number(report.used),
+                    context_grid::number(window),
+                    100.0 * report.used as f64 / window as f64
+                ),
+                dim,
+            ),
+        ],
+    )];
+    let mut bar_row: Vec<MarkedRow> = vec![(None, parts::bar_at(&bar_parts, tw, ctx))];
+    let mut legend: Vec<MarkedRow> = Vec::new();
+    for (i, (label, tokens, tone)) in entries.iter().enumerate() {
+        legend.push((
+            Some(Mark::Legend(parts::tone_token(*tone))),
+            vec![
+                RSpan::raw(format!("{label:<label_width$} {:>5}", context_grid::number(*tokens))),
+                RSpan::styled(format!(" {:>5.1}%", 100.0 * *tokens as f64 / window as f64), dim),
+            ],
+        ));
+        if let Some(category) = Cat::ALL.get(i) {
+            for note in report
+                .rows
+                .iter()
+                .filter(|row| row.category == *category)
+                .filter_map(|row| row.note.as_deref())
+            {
+                legend.push((None, vec![RSpan::styled(format!("  {note}"), dim)]));
+            }
+        }
+    }
+    let remaining = (f64::from(report.compact_at) * window as f64 - report.used as f64).max(0.0) as u64;
+    let suffix = if remaining == 0 {
+        "compaction due".to_owned()
+    } else {
+        format!("compaction in about {} tokens", context_grid::number(remaining))
+    };
+    legend.push((
+        None,
+        vec![RSpan::styled(
+            format!(
+                "cached prefix {} (system, tools, instructions) \u{b7} {suffix}",
+                context_grid::number(report.cached_prefix)
+            ),
+            dim,
+        )],
+    ));
+    rows.append(&mut bar_row);
+    rows.append(&mut legend);
+    let mut out = Vec::new();
+    for (i, (mark, row)) in rows.into_iter().enumerate() {
+        if i == 1 {
+            out.extend(gutter_rows(vec![row], None, ctx));
+        } else {
+            out.extend(gutter_rows(wrap_rat(&row, tw), mark, ctx));
+        }
+    }
+    out
 }
 
 /// The rows of every block at one width.
@@ -143,7 +665,7 @@ struct Cached {
     used: u64,
     blocks: Vec<Vec<RLine<'static>>>,
     rows: Vec<RLine<'static>>,
-    last: Option<bool>,
+    last: Option<Kind>,
 }
 
 impl Cached {
@@ -280,186 +802,76 @@ impl Store {
     }
 }
 
+/// What a block is for the blank rows between blocks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Tool,
+    ToolFailed,
+    Diff,
+    CodeHead,
+    Code,
+    Other,
+}
+
+fn kind_of(block: &Block) -> Kind {
+    match block {
+        Block::Lines(lines) => {
+            let Some(first) = lines.iter().find(|l| !line_is_blank(l)) else {
+                return Kind::Other;
+            };
+            if let Some((mark, _)) = read_head(first) {
+                return if mark == Mark::DoneFailed { Kind::ToolFailed } else { Kind::Tool };
+            }
+            if line_starts_tool(first) {
+                Kind::Tool
+            } else if first.spans.first().is_some_and(|s| s.text == CODE_EDGE) {
+                Kind::Code
+            } else {
+                Kind::Other
+            }
+        }
+        Block::Diff { .. } => Kind::Diff,
+        Block::CodeHeader { .. } => Kind::CodeHead,
+        _ => Kind::Other,
+    }
+}
+
+/// True when no blank row stands between the two: tool rows, a tool and its diff, a code header and its code.
+fn joined(prev: Kind, kind: Kind) -> bool {
+    matches!(
+        (prev, kind),
+        (Kind::Tool, Kind::Tool) | (Kind::Tool, Kind::Diff) | (Kind::CodeHead, Kind::Code)
+    )
+}
+
 /// Lays out the blocks `cached` does not have yet and appends their rows.
 fn lay_out(blocks: &[Block], laid: &mut usize, cached: &mut Cached) {
     for block in &blocks[cached.blocks.len()..] {
-        let tool = is_tool_block(block);
+        let kind = kind_of(block);
         let mut rows = layout(block, cached.width);
         if rows.is_empty() {
             cached.blocks.push(rows);
             *laid += 1;
             continue;
         }
-        if let Some(prev_tool) = cached.last
-            && !(prev_tool && tool)
+        if let Some(prev) = cached.last
+            && !joined(prev, kind)
         {
             rows.insert(0, RLine::default());
         }
         cached.rows.extend(rows.iter().cloned());
-        cached.last = Some(tool);
+        cached.last = Some(kind);
         cached.blocks.push(rows);
         *laid += 1;
     }
 }
 
-fn line_starts_tool(line: &Line) -> bool {
-    line.spans
-        .first()
-        .is_some_and(|s| s.text.starts_with(['\u{25cf}', '\u{25d0}']))
-}
-
-fn is_tool_block(block: &Block) -> bool {
-    match block {
-        Block::Lines(lines) => lines
-            .iter()
-            .find(|l| !line_is_blank(l))
-            .is_some_and(line_starts_tool),
-        _ => false,
-    }
-}
-
-fn take_marker(line: &Line) -> (Option<Span>, Vec<Span>) {
-    let Some(first) = line.spans.first() else {
-        return (None, Vec::new());
-    };
-    let Some(ch) = first.text.chars().next() else {
-        return (None, line.spans.clone());
-    };
-    if ch != '\u{25cf}' && ch != '\u{25d0}' {
-        return (None, line.spans.clone());
-    }
-    let marker = Span::new(ch.to_string(), first.style);
-    let rest = &first.text[ch.len_utf8()..];
-    let mut spans = Vec::with_capacity(line.spans.len());
-    if !rest.is_empty() {
-        spans.push(Span::new(rest, first.style));
-    }
-    spans.extend(line.spans[1..].iter().cloned());
-    if let Some(first) = spans.first_mut()
-        && first.text.starts_with(' ')
-    {
-        first.text.remove(0);
-    }
-    if spans.first().is_some_and(|s| s.text.is_empty()) {
-        spans.remove(0);
-    }
-    (Some(marker), spans)
-}
-
-fn wrapped_block_rows(
-    lines: &[Line],
-    gutter: Gutter,
-    content_width: usize,
-    depth: Depth,
-) -> Vec<RLine<'static>> {
-    let mut out = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
-        let orb_here = matches!(gutter, Gutter::Orb) && i == 0;
-        for (j, row) in view::wrap(&line.spans, content_width).into_iter().enumerate() {
-            let mut spans: Vec<RSpan<'static>> = Vec::new();
-            if orb_here && j == 0 {
-                for s in orb_gutter() {
-                    spans.push(styled_span(&s, depth));
-                }
-            } else {
-                spans.push(RSpan::raw(" ".repeat(usize::from(GUTTER))));
-            }
-            spans.extend(row.iter().map(|s| styled_span(s, depth)));
-            out.push(RLine::from(spans));
-        }
-    }
-    out
-}
-
-fn plain_block_rows(lines: &[Line], content_width: usize, depth: Depth) -> Vec<RLine<'static>> {
-    let mut out = Vec::new();
-    for line in lines {
-        let (marker, content) = take_marker(line);
-        for (j, row) in view::wrap(&content, content_width).into_iter().enumerate() {
-            let mut spans: Vec<RSpan<'static>> = Vec::new();
-            if j == 0 && let Some(marker) = &marker {
-                spans.push(RSpan::raw(" "));
-                spans.push(styled_span(marker, depth));
-                spans.push(RSpan::raw(" "));
-            } else {
-                spans.push(RSpan::raw(" ".repeat(usize::from(GUTTER))));
-            }
-            spans.extend(row.iter().map(|s| styled_span(s, depth)));
-            out.push(RLine::from(spans));
-        }
-    }
-    out
-}
-
-fn shell_block_rows(text: &str, hidden: bool, width: u16, depth: Depth) -> Vec<RLine<'static>> {
-    let frame = usize::from(width);
-    let gutter = usize::from(GUTTER);
-    let max_content = frame.saturating_sub(gutter + 2);
-    let mut lines = shell_blocks::shell_rows(text, hidden, width);
-    trim_blank_lines(&mut lines);
-    let mut rows: Vec<Vec<Span>> = Vec::new();
-    for line in &lines {
-        rows.extend(view::wrap(&line.spans, max_content));
-    }
-    if rows.is_empty() {
-        return Vec::new();
-    }
-    let longest = rows
-        .iter()
-        .map(|r| r.iter().map(|s| view::width_of(&s.text)).sum::<usize>())
-        .max()
-        .unwrap_or(0);
-    let panel_w = (gutter + longest + 2).min(frame);
-    let panel = palette::surface_at(Token::Panel, depth);
-    let add_bg = |style: RStyle| match panel {
-        Some(color) => style.bg(color),
-        None => style,
-    };
-    let bar_style = add_bg(palette::style_at(Style::Shell, depth));
-    let mut out = Vec::new();
-    if panel.is_some() {
-        let fill = " ".repeat(panel_w);
-        out.push(RLine::from(RSpan::styled(fill, add_bg(RStyle::default()))));
-    }
-    for row in &rows {
-        let mut spans: Vec<RSpan<'static>> = vec![
-            RSpan::styled("\u{2503}".to_owned(), bar_style),
-            RSpan::styled(
-                " ".repeat(gutter.saturating_sub(1)),
-                add_bg(RStyle::default()),
-            ),
-        ];
-        let mut used = gutter;
-        for span in row {
-            used += view::width_of(&span.text);
-            spans.push(RSpan::styled(
-                span.text.clone(),
-                add_bg(palette::style_at(span.style, depth)),
-            ));
-        }
-        if panel.is_some() && used < panel_w {
-            spans.push(RSpan::styled(
-                " ".repeat(panel_w - used),
-                add_bg(RStyle::default()),
-            ));
-        }
-        out.push(RLine::from(spans));
-    }
-    if panel.is_some() {
-        let fill = " ".repeat(panel_w);
-        out.push(RLine::from(RSpan::styled(fill, add_bg(RStyle::default()))));
-    }
-    out
-}
-
 // [SOT:tui:layout] a pure function of the block and the width of the frame being drawn
 pub fn layout(block: &Block, width: u16) -> Vec<RLine<'static>> {
-    let depth = theme::depth();
-    let frame = usize::from(width);
-    let cap = |full: bool| -> usize {
-        let limit = if full { frame } else { frame.min(MAX_TEXT) };
-        limit.saturating_sub(usize::from(GUTTER))
-    };
+    let ctx = Ctx::now();
+    let depth = ctx.depth;
+    let tw = text_cols(usize::from(width));
+    let tw16 = u16::try_from(tw).unwrap_or(u16::MAX);
     match block {
         Block::Lines(lines) => {
             let mut lines = lines.clone();
@@ -467,44 +879,47 @@ pub fn layout(block: &Block, width: u16) -> Vec<RLine<'static>> {
             if lines.is_empty() {
                 return Vec::new();
             }
-            let content = if is_tool_block(block) {
-                cap(false)
-            } else {
-                cap(true)
-            };
-            plain_block_rows(&lines, content, depth)
+            lines_rows(&lines, tw, ctx)
         }
         Block::Markdown { src, kind, gutter } => {
-            let content = cap(false);
-            let mut lines = md_blocks::lines(src, *kind, u16::try_from(content).unwrap_or(u16::MAX));
+            let mut lines = md_blocks::block_lines(src, *kind, tw16);
             trim_blank_lines(&mut lines);
-            wrapped_block_rows(&lines, *gutter, content, depth)
+            wrapped_block_rows(&lines, *gutter, tw, depth)
         }
         Block::CodeHeader { info, gutter } => {
-            let content = cap(true);
-            let lines = md_blocks::header_lines(info, u16::try_from(content).unwrap_or(u16::MAX));
-            wrapped_block_rows(&lines, *gutter, content, depth)
+            let Some((lang, file)) = md_blocks::header_parts(info) else {
+                return Vec::new();
+            };
+            let left: Vec<RSpan<'static>> = file
+                .map(|f| RSpan::styled(f, parts::style_at(Token::Path, depth)))
+                .into_iter()
+                .collect();
+            let right: Vec<RSpan<'static>> = if lang.is_empty() {
+                Vec::new()
+            } else {
+                vec![RSpan::styled(lang, parts::style_at(Token::Dim, depth))]
+            };
+            let mut spans: Vec<RSpan<'static>> = if matches!(gutter, Gutter::Orb) {
+                orb_gutter().iter().map(|s| styled_span(s, depth)).collect()
+            } else {
+                vec![RSpan::raw(" ".repeat(u(space::TEXT)))]
+            };
+            spans.extend(parts::spread(left, right, tw));
+            vec![RLine::from(spans)]
         }
-        Block::Shell { text: shell, hidden } => shell_block_rows(shell, *hidden, width, depth),
+        Block::Shell { text: shell, hidden } => shell_block(shell, *hidden, width, ctx),
         Block::Section { title } => {
-            let content = cap(true);
-            let lines = shell_blocks::section_rows(title, u16::try_from(content).unwrap_or(u16::MAX));
-            wrapped_block_rows(&lines, Gutter::None, content, depth)
+            let lines = shell_blocks::section_rows(title, tw16);
+            wrapped_block_rows(&lines, Gutter::None, tw, depth)
         }
         Block::Diff { input } => {
-            let content = cap(true);
-            let lines = diff_blocks::lines(input, u16::try_from(content).unwrap_or(u16::MAX));
-            wrapped_block_rows(&lines, Gutter::None, content, depth)
+            let lines = diff_blocks::lines(input, tw16);
+            wrapped_block_rows(&lines, Gutter::None, tw, depth)
         }
         Block::Welcome(_) => Vec::new(),
-        Block::Context(report) => {
-            let content = cap(true);
-            let mut lines =
-                intro_blocks::context_lines(report, u16::try_from(content).unwrap_or(u16::MAX));
-            trim_blank_lines(&mut lines);
-            wrapped_block_rows(&lines, Gutter::None, content, depth)
-        }
-        Block::User { text: said, agent } => user_rows_at(said, agent.as_deref(), width, depth),
+        Block::Context(report) => context_rows(report, tw, ctx),
+        Block::Note { tone, what, why, next, .. } => note_block(*tone, what, why, next, width, ctx),
+        Block::User { text: said, agent, state } => user_block(said, agent.as_deref(), *state, width, ctx),
     }
 }
 

@@ -1,22 +1,42 @@
-version = "0.51.0"
+version = "1.4.0"
 source = "https://github.com/rtk-ai/rtk"
 
 [targets.x86_64-pc-windows-msvc]
-asset = "rtk-x86_64-pc-windows-msvc.zip"
-sha256 = "1623e9b45d28b15122d69e7314776e1123a804224885ce07e7182fb40080f05c"
+asset = "rtk-oss-x86_64-pc-windows-msvc.zip"
+sha256 = "21b784caca5ade58b7db59ef91cd57d6ba453fe16f4416d47351526b0f65ae37"
 
 [targets.x86_64-apple-darwin]
-asset = "rtk-x86_64-apple-darwin.tar.gz"
-sha256 = "bd39c8153f4147358360c7dc51665a8131cc9ee16f81f69a9402ffa500be3cc2"
+asset = "rtk-oss-x86_64-apple-darwin.tar.gz"
+sha256 = "30c5fb9f9a72008fc0b66788035157cce4d8ff27e8d48bc52ce135fdcc5a615e"
 
 [targets.aarch64-apple-darwin]
-asset = "rtk-aarch64-apple-darwin.tar.gz"
-sha256 = "8817d8b71afc02ac8bf06eb24bcc41c306592ab735b68e8fee9db1ba0de7cb59"
+asset = "rtk-oss-aarch64-apple-darwin.tar.gz"
+sha256 = "a8914701b8b7406924b48f2427e819c79fc6e0a56c7f4ef871301cf4fe1b56cc"
 
 [targets.x86_64-unknown-linux-gnu]
-asset = "rtk-x86_64-unknown-linux-musl.tar.gz"
-sha256 = "5028d3b19a8f0990d30fec9fbb07e32782bc5698e618fb1861aad8a9ccba4eb5"
+asset = "rtk-oss-x86_64-unknown-linux-musl.tar.gz"
+sha256 = "73a40ba6c7a1c4d2dc92f59976dfb043203e52d714d20efc906297a254a7a838"
 
 [targets.aarch64-unknown-linux-gnu]
-asset = "rtk-aarch64-unknown-linux-gnu.tar.gz"
-sha256 = "8d6d1aad9e69b42481eda7039507d1f7ee93698f87713cecd873d287c1931632"
+asset = "rtk-oss-aarch64-unknown-linux-gnu.tar.gz"
+sha256 = "3ee81b89d0e10da1f5de4bf9041763bf97f013ebaf6b09e7b0fa68b20dcd31a3"
+
+[[known]]
+version = "0.51.0"
+binary_sha256 = "b45ff8d76fe5f16fead41b9151bb52d357e9f8621d5d1e53932ea90a396760c2"
+
+[[known]]
+version = "0.51.0"
+binary_sha256 = "a9b029bfc6a4c4d567f8403e8c02f802c613e005a809a986005415cd9f7a2f1a"
+
+[[known]]
+version = "0.51.0"
+binary_sha256 = "02866e65968c0359b19495a5dc2d3ec643a1553fdd1c83c0ad33a8ad33bac3c9"
+
+[[known]]
+version = "0.51.0"
+binary_sha256 = "b947215511bfd8f5f6eb12c6b6d4a9f70b72e9ce37442cfa4df2352b033cd0ea"
+
+[[known]]
+version = "0.51.0"
+binary_sha256 = "c9a048412139955ce48f85f82065067b524e98b86bf34f012a92a45d719816b5"

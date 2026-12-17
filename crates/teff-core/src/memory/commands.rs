@@ -191,16 +191,9 @@ impl MemoryCommand {
                 let staleness = if marks.is_empty() { m.staleness.as_str().to_string() } else { format!("{} ({marks})", m.staleness.as_str()) };
                 let mut row = menu_row(
                     &m.id,
-                    vec![
-                        m.short_id().into(),
-                        m.kind.as_str().into(),
-                        tags_cell(m),
-                        m.trust.as_str().into(),
-                        m.verify.as_str().into(),
-                        staleness,
-                        m.content.clone(),
-                    ],
+                    vec![m.kind.as_str().into(), tags_cell(m), m.content.clone()],
                 );
+                row.hint = Some(format!("{}  {}, {}, {staleness}", m.short_id(), m.trust.as_str(), m.verify.as_str()));
                 row.dim = m.staleness != Staleness::Fresh || m.trust == Trust::Imported || !marks.is_empty();
                 row
             })
@@ -226,7 +219,7 @@ impl MemoryCommand {
             Menu {
                 menu: MEMORY_MENU.into(),
                 title,
-                columns: ["ID", "TYPE", "TAGS", "TRUST", "VERIFY", "STALENESS", "CONTENT"].map(String::from).to_vec(),
+                columns: ["type", "tags", "memory"].map(String::from).to_vec(),
                 rows,
                 keys: vec![
                     menu_key("t", "type filter"),
