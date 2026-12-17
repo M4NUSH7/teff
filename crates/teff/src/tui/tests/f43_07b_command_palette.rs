@@ -162,6 +162,12 @@ fn enter_runs_the_selected_action() {
     p.on_key(key(KeyCode::Down));
     p.on_key(key(KeyCode::Down));
     assert_eq!(p.selected, 2);
+    assert_eq!(p.clone().on_key(key(KeyCode::Enter)), PaletteKey::Run(slash("new")), "the third command");
+    // the actions stand after the twelve commands
+    for _ in 0..12 {
+        p.on_key(key(KeyCode::Down));
+    }
+    assert_eq!(p.selected, 14);
     assert_eq!(p.on_key(key(KeyCode::Enter)), PaletteKey::Run(Action::Top));
 }
 

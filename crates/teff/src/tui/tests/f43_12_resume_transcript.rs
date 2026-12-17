@@ -341,7 +341,7 @@ fn replay_blocks_lay_out_at_four_widths() {
     for width in [60u16, 80, 120, 200] {
         let plain = store.plain(width);
         assert!(plain.iter().any(|r| r.contains("add tokens")), "{width}: the user line is laid out");
-        assert!(plain.iter().any(|r| r.contains("Edit(src/auth/refresh.ts)")), "{width}: the tool line is laid out");
+        assert!(plain.iter().any(|r| r.contains("Edit  src/auth/refresh.ts")), "{width}: the tool line is laid out");
         for row in store.rows(width) {
             assert!(row.width() <= usize::from(width), "{width}: a row is {} wide", row.width());
         }

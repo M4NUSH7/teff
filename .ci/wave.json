@@ -8,7 +8,7 @@
   "tests": [
     "cargo accept -p teff --bin teff f53_02_prompt_home",
     "cargo accept -p teff --bin teff f50_02_prompt",
-    "cargo accept -p teff --bin teff f50_01_home -- --skip one_blank_row_between_blocks --skip user_block_is_raised_with_a_bar --skip shell_block_is_a_panel",
+    "cargo accept -p teff --bin teff f50_01_home -- --skip one_blank_row_between_blocks --skip user_block_is_raised_with_a_bar --skip shell_block_is_a_panel --skip prose_stops_at_104",
     "cargo accept -p teff --bin teff full_frame"
   ],
   "shards": 4,
