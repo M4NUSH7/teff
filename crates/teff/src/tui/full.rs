@@ -516,8 +516,10 @@ impl<B: Backend> FullScreen<B> {
             .term
             .draw(|f| {
                 frame::draw(f, app, &parts, now);
-                if let Some(body) = body {
-                    dialog::draw(f, body, &state.dialogs);
+                // the palette stands over the whole terminal, as the menus do
+                if body.is_some() {
+                    let whole = f.area();
+                    dialog::draw(f, whole, &state.dialogs);
                 }
             })
             .map(|_| ())

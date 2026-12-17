@@ -256,8 +256,8 @@ fn below_the_floor_draws_the_notice() {
     h.resize(60, 15);
     h.draw();
     let rows = h.rows();
-    // the first screen at 60x15: a 4-row logo, 1 gap, a 2-row prompt and the foot row, centred (3 rows above)
-    assert!(rows[10].contains("/ commands"), "the foot row is drawn under the prompt: {rows:?}");
+    // the first screen at 60x15: the logo, a 2-row prompt, a blank row and the foot row, one row above the edge
+    assert!(rows[13].contains("/ commands"), "the foot row is drawn under the prompt: {rows:?}");
     assert!(!rows.iter().any(|r| r.contains("Terminal too small")), "{rows:?}");
 }
 

@@ -391,8 +391,8 @@ impl App {
         self.builder.enable_sink().borrow_mut().put(LineKind::Status, block)
     }
 
-    // [SOT:tui:note-of-event] a note stands once in the conversation; during a turn a repeat only raises its count
-    /// Puts a note in the conversation: at once, or when the running turn ends so that a repeat is counted.
+    // [SOT:tui:note-of-event] a note stands where it happened; held notes that follow each other are counted, and any other row puts them in
+    /// Puts a note in the conversation: at once, or held until the next row of the turn (or its end) so that a repeat is counted.
     fn note(&mut self, said: Said) -> Vec<Line> {
         self.turn_content = true;
         if !self.turn_running {
@@ -405,12 +405,18 @@ impl App {
         Vec::new()
     }
 
-    /// The notes a turn leaves when it ends: those held, the stop, or the empty answer.
-    fn end_of_turn(&mut self) -> Vec<Line> {
+    /// The held notes of the running turn, put in the conversation now, in the order they came.
+    fn flush_held(&mut self) -> Vec<Line> {
         let mut lines = Vec::new();
         for held in std::mem::take(&mut self.held) {
             lines.push(self.note_line(&held.said, held.count));
         }
+        lines
+    }
+
+    /// The notes a turn leaves when it ends: those held, the stop, or the empty answer.
+    fn end_of_turn(&mut self) -> Vec<Line> {
+        let mut lines = self.flush_held();
         if std::mem::take(&mut self.stopped) {
             lines.push(self.note_line(&Said::new(NoteTone::Warn, STOPPED_WHAT, "", STOPPED_NEXT), 1));
         }
@@ -749,6 +755,10 @@ impl App {
             self.select.refused = refused;
             return head;
         }
+        // the end of a `!` run names its command again, so the start is not drawn
+        if self.full && matches!(ev, Event::Text { kind: TextKind::Shell, done: false, .. }) {
+            return head;
+        }
         // an error is a note, and the answer of a command is a notice, a note or rows of the conversation
         if self.full
             && let Event::Text { kind, text, done } = ev
@@ -845,6 +855,7 @@ impl App {
                 self.role = *role;
                 if self.full && verb == "compacted" {
                     let said = compaction_said(target);
+                    head.extend(self.flush_held());
                     head.push(self.note_line(&said, 1));
                     self.turn_content = true;
                     intercepted = true;
@@ -859,11 +870,13 @@ impl App {
                 intercepted = true;
             }
             Event::Paused { reason, until } if self.full => {
+                head.extend(self.flush_held());
                 head.push(self.note_line(&paused_said(reason, until.as_deref()), 1));
                 self.turn_content = true;
                 intercepted = true;
             }
             Event::Resumed if self.full => {
+                head.extend(self.flush_held());
                 head.push(self.note_line(&Said::new(NoteTone::Info, "Resumed", "", ""), 1));
                 self.turn_content = true;
                 intercepted = true;
@@ -995,6 +1008,7 @@ impl App {
                     None => self.jobs.push(job.clone()),
                 }
                 if self.full && was_running && job.background && job.state != JobState::Running {
+                    head.extend(self.flush_held());
                     head.push(self.note_line(&job_said(job), 1));
                 }
             }
@@ -1009,6 +1023,8 @@ impl App {
             self.ask_choice = None;
             self.ask_since = self.approvals.front().map(|_| Instant::now());
         }
+        // the held notes stand before the row that enters now
+        let mut before = if self.full && self.turn_running && (is_content(ev) || matches!(ev, Event::ApprovalRequested { .. })) { self.flush_held() } else { Vec::new() };
         let mut pushed = self.builder.push(ev);
         if intercepted && pushed.last().is_some_and(|l| matches!(l.kind, LineKind::Error | LineKind::Denied | LineKind::Pause | LineKind::Status)) {
             pushed.pop();
@@ -1016,6 +1032,8 @@ impl App {
         if self.full && self.turn_running && (!pushed.is_empty() || is_content(ev)) {
             self.turn_content = true;
         }
+        before.extend(pushed);
+        let mut pushed = before;
         if let Some(focus) = self.focus.as_mut()
             && !matches!(ev, Event::Agent { .. })
         {
@@ -1293,7 +1311,12 @@ impl App {
 
     /// Whether the input is a command name with matches to offer.
     fn completing(&self) -> bool {
-        !complete::matches(&self.commands, &self.input.text()).is_empty()
+        let typed = self.input.text();
+        if self.full {
+            complete::choices_full(&self.commands, &typed) > 0
+        } else {
+            !complete::matches(&self.commands, &typed).is_empty()
+        }
     }
 
     pub fn on_key(&mut self, key: KeyEvent, now: Instant) -> Out {
@@ -1427,9 +1450,13 @@ impl App {
 
         match key.code {
             KeyCode::Tab if self.completing() => {
-                if let Some(text) =
-                    complete::completion(&self.commands, &self.input.text(), self.complete_sel)
-                {
+                let typed = self.input.text();
+                let taken = if self.full {
+                    complete::completion_full(&self.commands, &typed, self.complete_sel)
+                } else {
+                    complete::completion(&self.commands, &typed, self.complete_sel)
+                };
+                if let Some(text) = taken {
                     self.input.clear();
                     self.input.insert_str(&text);
                     self.complete_sel = 0;
@@ -1439,7 +1466,12 @@ impl App {
                 self.complete_sel = self.complete_sel.saturating_sub(1);
             }
             KeyCode::Down if self.completing() => {
-                let shown = complete::choices(&self.commands, &self.input.text());
+                let typed = self.input.text();
+                let shown = if self.full {
+                    complete::choices_full(&self.commands, &typed)
+                } else {
+                    complete::choices(&self.commands, &typed)
+                };
                 self.complete_sel = (self.complete_sel + 1).min(shown.saturating_sub(1));
             }
             KeyCode::Down if !self.agents.is_empty() && self.input.down_is_idle() => {
@@ -1482,7 +1514,12 @@ impl App {
             // a match chosen with Up/Down runs instead of what is typed
             KeyCode::Enter => {
                 let typed = self.input.text();
-                match complete::enter(&self.commands, &typed, self.complete_sel) {
+                let entered = if self.full {
+                    complete::enter_full(&self.commands, &typed, self.complete_sel)
+                } else {
+                    complete::enter(&self.commands, &typed, self.complete_sel)
+                };
+                match entered {
                     complete::Enter::Send(t) if t == typed => {
                         let images = self.input.images();
                         let text = self.input.take();
@@ -1737,4 +1774,95 @@ fn without_image_tokens(text: &str) -> String {
     }
     out.push_str(rest);
     out.trim().to_owned()
+}
+
+#[cfg(test)]
+mod notes_in_place {
+    use super::*;
+    use teff_core::protocol::TurnId;
+
+    /// A full screen whose conversation is kept in blocks.
+    fn screen() -> App {
+        let info = ShellInfo { subagents_max: 0, style: OutputStyle::Efficient, initial_prompt: None, clear_on_start: false, resize_settle_ms: 0 };
+        let mut app = App::new(&info);
+        app.full = true;
+        app.builder.enable_sink();
+        app
+    }
+
+    /// The conversation as one word per block: `note:{what}:{count}`, `shell:{text}` or `row`.
+    fn stand(app: &mut App, lines: &[Line]) -> Vec<String> {
+        let sink = app.builder.enable_sink();
+        let blocks: Vec<Block> = lines.iter().filter_map(|l| l.slot).filter_map(|id| sink.borrow_mut().take(id)).collect();
+        blocks
+            .iter()
+            .map(|b| match b {
+                Block::Note { what, count, .. } => format!("note:{what}:{count}"),
+                Block::Shell { text, .. } => format!("shell:{text}"),
+                _ => "row".to_owned(),
+            })
+            .collect()
+    }
+
+    fn refusal() -> Event {
+        Event::Denied { action: "Not changed: notes.txt".into(), reason: trouble::build("You said no.", "", "tell teff what to do in its place") }
+    }
+
+    fn answer(words: &str) -> Event {
+        Event::Text { kind: TextKind::Finding, text: words.into(), done: true }
+    }
+
+    fn started() -> Event {
+        Event::TurnStarted { turn: TurnId::from("t1") }
+    }
+
+    fn ended() -> Event {
+        Event::TurnEnded { turn: TurnId::from("t1") }
+    }
+
+    const NOTE: &str = "note:Not changed: notes.txt";
+
+    /// Fails before the unit: the note was held to the end of the turn and stood under the answer.
+    #[test]
+    fn a_note_stands_before_the_answer_written_after_it() {
+        let mut app = screen();
+        let mut lines = Vec::new();
+        for ev in [started(), refusal(), answer("The file stays as it is."), ended()] {
+            lines.extend(app.on_event(&ev));
+        }
+        assert_eq!(stand(&mut app, &lines), vec![format!("{NOTE}:1"), "row".to_owned()]);
+    }
+
+    /// A question does not hide a refusal: the note stands in the conversation before the turn ends.
+    #[test]
+    fn a_note_stands_before_a_question() {
+        let mut app = screen();
+        let mut lines = Vec::new();
+        let ask = Event::ApprovalRequested { request: "r1".into(), call: None, action: "git push origin main".into(), reason: "pushes outside the machine".into() };
+        for ev in [started(), refusal(), ask] {
+            lines.extend(app.on_event(&ev));
+        }
+        assert_eq!(stand(&mut app, &lines), vec![format!("{NOTE}:1")]);
+    }
+
+    /// Fails before the unit: the second refusal after an answer joined the first one and raised its count.
+    #[test]
+    fn the_same_note_twice_in_a_row_counts_and_after_a_row_stands_again() {
+        let mut app = screen();
+        let mut lines = Vec::new();
+        for ev in [started(), refusal(), refusal(), answer("Done."), refusal(), ended()] {
+            lines.extend(app.on_event(&ev));
+        }
+        assert_eq!(stand(&mut app, &lines), vec![format!("{NOTE}:2"), "row".to_owned(), format!("{NOTE}:1")]);
+    }
+
+    /// Fails before the unit: the start of the command was joined with its end, `! exit 7! exit 7`.
+    #[test]
+    fn a_command_the_user_runs_is_named_once() {
+        let mut app = screen();
+        let mut lines = Vec::new();
+        lines.extend(app.on_event(&Event::Text { kind: TextKind::Shell, text: "! exit 7".into(), done: false }));
+        lines.extend(app.on_event(&Event::Text { kind: TextKind::Shell, text: "! exit 7\nexit 7".into(), done: true }));
+        assert_eq!(stand(&mut app, &lines), vec!["shell:! exit 7\nexit 7".to_owned()]);
+    }
 }
