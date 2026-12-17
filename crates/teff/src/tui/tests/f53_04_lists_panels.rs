@@ -249,7 +249,7 @@ fn old_names_lead_to_the_new_one() {
 }
 
 /// The item rows of a list: the lines whose text starts in the text column with a `/`.
-fn item_rows(lines: &[RLine<'static>]) -> Vec<&RLine<'static>> {
+fn item_rows<'a>(lines: &'a [RLine<'static>]) -> Vec<&'a RLine<'static>> {
     lines.iter().filter(|l| text_of(l).chars().nth(usize::from(space::TEXT)) == Some('/')).collect()
 }
 
@@ -513,7 +513,7 @@ fn body_lines(view: &StatsView, cols: u16) -> Vec<RLine<'static>> {
     stats_view::body(view, cols, true).0
 }
 
-fn bar_line(lines: &[RLine<'static>]) -> (usize, &RLine<'static>) {
+fn bar_line<'a>(lines: &'a [RLine<'static>]) -> (usize, &'a RLine<'static>) {
     let at: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| text_of(l).contains(BAR)).map(|(i, _)| i).collect();
     assert_eq!(at.len(), 1, "one row of bar: {:?}", lines.iter().map(text_of).collect::<Vec<_>>());
     (at[0], &lines[at[0]])
