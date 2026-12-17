@@ -81,42 +81,24 @@ Every agent with `slash = true` gets a command: `/<name> <task>` starts it on th
 
 ## The activity panel
 
-On the full screen, `ctrl+t` opens a panel in the place of the prompt, and `ctrl+t` again closes it. When something is running, the foot row says so, for example `2 subagents · 1 shell  ctrl+t`. The panel has three tabs, and `Tab` and `shift+tab` (or `Right` and `Left`) move between them. It opens on Subagents, or on Shell when only a shell command is running.
+On the full screen, `ctrl+t` opens a panel in the place of the prompt, and `ctrl+t` again closes it. When something is running, the foot row says so, for example `2 subagents · 1 shell  ctrl+t`. `Tab` and `shift+tab` (or `Right` and `Left`) move between its three tabs. It opens on Subagents, or on Shell when only a shell command is running. The inline screen has no panel.
 
-| Tab | What it lists |
-|---|---|
-| Subagents | Every helper agent, running ones first, with what it is doing and how long it has run |
-| Shell | Every shell command, yours and the agents', with its state and who started it; the last row opens a terminal |
-| Sessions | The sessions of the lead agent |
-
-Inside the panel:
+- **Subagents**: every helper agent, running ones first, with what it is doing and how long it has run.
+- **Shell**: every shell command, yours and the agents', with its state and who started it. The last row opens a terminal.
+- **Sessions**: the sessions of the lead agent.
 
 | Key | What it does |
 |---|---|
 | `Up`, `Down`, `PageUp`, `PageDown` | move through the list; `Up` on the first row closes the panel |
 | `Enter` | Subagents: follow that agent. Shell: read the output of that command. Sessions: switch to it |
 | `ctrl+d` | interrupt the selected running agent, or stop the selected running shell command |
-| `r` | answer the question of the selected agent, in the prompt |
+| `r` | answer the question of the selected agent, in the prompt; its row shows `?` and the question |
 | `y`, `n` | approve or deny what the selected agent asks to do outside its task |
 | `Esc` | close the panel, or close the output of a command |
 
-### Talking to a helper agent
+While you follow an agent, the prompt reads `Message <agent>...` and what you type goes to that agent instead of the lead. `Esc` on an empty prompt leaves it and talks to the lead again. `ctrl+c` in the prompt interrupts the lead's turn.
 
-Press `Enter` on an agent in the Subagents tab to follow it. The prompt then reads `Message <agent>...` and what you type goes to that agent instead of the lead. `Esc` on an empty prompt leaves the agent and talks to the lead again. An agent that has a question for you shows `?` and the question in its row: press `r` to answer it.
-
-### Interrupting an agent
-
-Select a running agent and press `ctrl+d`. The agent stops and its row shows it as interrupted. `ctrl+c` in the prompt interrupts the lead's turn.
-
-### Switching sessions
-
-In the Sessions tab, `Enter` on a row switches to that session of the lead agent.
-
-### Opening a terminal
-
-In the Shell tab, `Enter` on the last row, `Open a terminal`, gives the screen to a shell started in the project folder. `teff is waiting. Type exit to come back.` is shown. Type `exit` and teff takes the screen back. The same entry is in the command palette (`ctrl+p`).
-
-The inline screen (`general.screen = "inline"`, or a terminal that does not take escape sequences) has no panel, no find, no copy mode and no command palette.
+`Open a terminal`, the last row of the Shell tab and also in the command palette (`ctrl+p`), gives the screen to a shell started in the project folder. Type `exit` and teff takes the screen back.
 
 ## Old agent tables
 
