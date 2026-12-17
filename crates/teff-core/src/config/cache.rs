@@ -7,6 +7,8 @@ use serde_json::Value;
 use teff_provider::CacheTtl;
 
 use super::merge::normalise_path;
+use super::rules;
+use super::schema::stops::duration_text;
 use super::{CacheSettings, ConfigError, ProjectRef, Result, Role, Target, TeffHome, config, io, read_optional};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,19 +41,21 @@ impl Breakpoints {
     }
 }
 
-/// `5m` or `1h`, as the files spell it.
-pub fn ttl_str(ttl: CacheTtl) -> &'static str {
+/// `5m`, `1h` or `36m`, as the files spell it.
+pub fn ttl_str(ttl: CacheTtl) -> String {
     match ttl {
-        CacheTtl::FiveMinutes => "5m",
-        CacheTtl::OneHour => "1h",
+        CacheTtl::FiveMinutes => "5m".into(),
+        CacheTtl::OneHour => "1h".into(),
+        CacheTtl::Other(secs) => duration_text(u64::from(secs) * 1000),
     }
 }
 
 fn parse_ttl(s: &str) -> Option<CacheTtl> {
-    match s {
-        "5m" => Some(CacheTtl::FiveMinutes),
-        "1h" => Some(CacheTtl::OneHour),
-        _ => None,
+    rules::check("cache.ttl", &Value::String(s.into())).ok()?;
+    match rules::duration_ms(s)? / 1000 {
+        300 => Some(CacheTtl::FiveMinutes),
+        3600 => Some(CacheTtl::OneHour),
+        secs => u32::try_from(secs).ok().map(CacheTtl::Other),
     }
 }
 

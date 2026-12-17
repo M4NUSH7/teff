@@ -1,5 +1,6 @@
 //! The shell jobs of a session: every command the user or an agent runs, its state and its output tail.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -40,6 +41,10 @@ struct Entry {
 struct Table {
     last: u32,
     entries: Vec<Entry>,
+    /// States not sent yet, oldest first; a newer state of a job replaces its older one.
+    pending: VecDeque<JobInfo>,
+    /// A task is sending `pending`, so nothing else may jump ahead of it.
+    sending: bool,
 }
 
 impl Table {
@@ -72,15 +77,48 @@ fn now() -> u64 {
     u64::try_from(teff_store::now_ms()).unwrap_or(0)
 }
 
-/// Sends the state of a job. The calls are not async, so a full channel hands the event to a task.
-fn announce(events: &Sender<Event>, info: JobInfo) {
-    if let Err(TrySendError::Full(event)) = events.try_send(Event::Job { job: info })
-        && let Ok(runtime) = tokio::runtime::Handle::try_current()
-    {
-        let events = events.clone();
-        runtime.spawn(async move {
-            let _ = events.send(event).await;
-        });
+/// Sends the state of a job in order, so an end is never followed by an older state; a full channel hands the rest to one task.
+fn announce(table: &Shared, events: &Sender<Event>, info: JobInfo) {
+    let mut guard = lock(table);
+    guard.pending.retain(|queued| queued.id != info.id);
+    guard.pending.push_back(info);
+    if guard.sending {
+        return;
+    }
+    while let Some(next) = guard.pending.pop_front() {
+        match events.try_send(Event::Job { job: next }) {
+            Ok(()) | Err(TrySendError::Closed(_)) => {}
+            Err(TrySendError::Full(Event::Job { job })) => {
+                if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                    guard.pending.push_front(job);
+                    guard.sending = true;
+                    runtime.spawn(send_pending(table.clone(), events.clone()));
+                }
+                return;
+            }
+            Err(TrySendError::Full(_)) => {}
+        }
+    }
+}
+
+/// Sends what `announce` could not, in order, until nothing is left.
+async fn send_pending(table: Shared, events: Sender<Event>) {
+    loop {
+        let next = {
+            let mut guard = lock(&table);
+            let next = guard.pending.pop_front();
+            if next.is_none() {
+                guard.sending = false;
+            }
+            next
+        };
+        let Some(job) = next else { return };
+        if events.send(Event::Job { job }).await.is_err() {
+            let mut guard = lock(&table);
+            guard.pending.clear();
+            guard.sending = false;
+            return;
+        }
     }
 }
 
@@ -121,7 +159,7 @@ impl Jobs {
             info
         };
         let id = info.id;
-        announce(&self.events, info);
+        announce(&self.table, &self.events, info);
         JobHandle { id, table: self.table.clone(), events: self.events.clone(), killed }
     }
 
@@ -220,7 +258,7 @@ impl JobHandle {
             table.trim();
             info
         };
-        announce(&self.events, info);
+        announce(&self.table, &self.events, info);
     }
 }
 

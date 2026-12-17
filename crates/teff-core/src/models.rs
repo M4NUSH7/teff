@@ -79,6 +79,10 @@ pub trait Models: Send + Sync {
     fn key_in_use(&self, _key: &ModelKey) -> Option<String> {
         None
     }
+    /// The last four characters of the key `key`'s provider was connected with; none for a key under twelve characters.
+    fn key_tail(&self, _key: &ModelKey) -> Option<String> {
+        None
+    }
     /// [`Models::report`] for a request that used the key `used`; a report for a key no longer active changes nothing.
     fn report_used(&self, key: &ModelKey, _used: Option<&str>, err: &ProviderError) {
         self.report(key, err)
@@ -174,6 +178,8 @@ struct Inner {
     providers: HashMap<ModelKey, Arc<dyn Provider>>,
     /// The vault key name each connected provider was built with; none without a vault.
     used_keys: HashMap<ModelKey, String>,
+    /// The last four characters of the key each connected provider was built with.
+    key_tails: HashMap<ModelKey, String>,
     overrides: HashMap<Role, ModelKey>,
     efforts: HashMap<Role, Effort>,
     /// One chain per agent entry that sets its own `models`, by agent name.
@@ -443,9 +449,14 @@ impl RoleModels {
                 key.provider, key.provider
             )));
         }
+        let tail = secret.as_ref().and_then(|s| tail_of(s.expose()));
         let provider = (self.connect)(entry, &model, secret)
             .map_err(|e| no_model(format!("cannot connect to {key}: {e}")))?;
         inner.providers.insert(key.clone(), provider.clone());
+        match tail {
+            Some(tail) => inner.key_tails.insert(key.clone(), tail),
+            None => inner.key_tails.remove(key),
+        };
         if let Some(vault) = &self.vault {
             inner.used_keys.insert(key.clone(), vault.active(&key.provider));
         }
@@ -515,6 +526,12 @@ impl RoleModels {
     }
 }
 
+/// The last four characters of a key of at least twelve; a shorter key is never named.
+fn tail_of(key: &str) -> Option<String> {
+    let chars: Vec<char> = key.chars().collect();
+    (chars.len() >= 12).then(|| chars[chars.len() - 4..].iter().collect())
+}
+
 impl Models for RoleModels {
     fn pick(&self, role: Role) -> Result<Picked, PickError> {
         self.pick_from(role, None)
@@ -535,6 +552,10 @@ impl Models for RoleModels {
 
     fn key_in_use(&self, key: &ModelKey) -> Option<String> {
         self.lock().used_keys.get(key).cloned()
+    }
+
+    fn key_tail(&self, key: &ModelKey) -> Option<String> {
+        self.lock().key_tails.get(key).cloned()
     }
 
     fn report_used(&self, key: &ModelKey, used: Option<&str>, err: &ProviderError) {
@@ -681,8 +702,18 @@ impl Models for RoleModels {
         std::mem::take(&mut self.modellist.lock().unwrap_or_else(|p| p.into_inner()).unread)
     }
 
+    // The lifetime is the one the role's first model is given, fitted to what its provider takes.
     fn cache_policy(&self, role: Role) -> CachePolicy {
-        config::cache::policy(&self.settings(), config_role(role))
+        let settings = self.settings();
+        let mut policy = config::cache::policy(&settings, config_role(role));
+        let first = settings.workflow.models_for(config_role(role)).ok().and_then(|l| l.first().cloned());
+        if let Some(first) = first
+            && let Some(provider) = self.registry().provider(&first.provider)
+        {
+            let entry = provider.model_or_default(&first.model);
+            policy.ttl = teff_provider::cache::fit(policy.ttl, teff_provider::cache::accepted(&entry, provider));
+        }
+        policy
     }
 
     fn cache_mode(&self, key: &ModelKey, entry: &ModelEntry) -> CacheMode {
@@ -740,5 +771,16 @@ fn config_role(role: Role) -> config::Role {
         Role::Worker => config::Role::Worker,
         Role::Reviewer => config::Role::Reviewer,
         Role::Utility => config::Role::Utility,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tail_of;
+
+    #[test]
+    fn only_a_long_key_gives_its_last_four_characters() {
+        assert_eq!(tail_of("sk-live-7f3a").as_deref(), Some("7f3a"));
+        assert_eq!(tail_of("sk-live-7f3"), None);
     }
 }

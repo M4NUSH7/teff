@@ -368,6 +368,8 @@ pub struct ToolOutput {
     pub compression: Option<Compression>,
     /// The run ends after the model's next response.
     pub end_run: bool,
+    /// The time limit in milliseconds, when the command was stopped by it.
+    pub over_time: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -434,6 +436,7 @@ impl ToolOutput {
             events: Vec::new(),
             compression: None,
             end_run: false,
+            over_time: None,
         }
     }
 

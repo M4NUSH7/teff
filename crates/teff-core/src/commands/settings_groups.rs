@@ -92,6 +92,7 @@ pub static GROUPS: &[Group] = &[
             row!("Prompt cache", "cache.enabled"),
             row!("Keep the cache for", "cache.ttl"),
             row!("Shorten shell output", "harness.rtk"),
+            row!("Keep RTK current", "harness.rtk_update"),
             row!("Trim long output", "harness.cut"),
         ],
     },
@@ -101,7 +102,6 @@ pub static GROUPS: &[Group] = &[
             row!("Output style", "general.output_style"),
             row!("Screen", "general.screen"),
             row!("Clear on start", "general.clear_on_start"),
-            row!("Check for updates", "general.update_check"),
         ],
     },
 ];

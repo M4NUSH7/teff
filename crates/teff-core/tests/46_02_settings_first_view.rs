@@ -209,7 +209,7 @@ async fn budget_row_uses_money() {
     let opened = first_view(&mut front).await;
     assert_shows(&opened, "Run budget", "$5.00");
     let control = row_named(the_first(&opened), "Run budget").control.clone().expect("a slider");
-    assert!(control.typed, "a value can also be typed");
+    assert!(!control.typed, "a number with stops offers its stops only");
     assert_eq!((control.current, control.recommended), (Some(1), Some(1)), "$5.00 is the second stop and the shipped default");
     let typed = save_text(&mut front, &opened, "Run budget", "$8").await;
     assert!(errors(&typed).is_empty(), "{typed:?}");

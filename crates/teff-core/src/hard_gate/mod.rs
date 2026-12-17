@@ -4,7 +4,7 @@ use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
 use crate::policy::paths as ppaths;
-use crate::policy::{Segment, ShellKind, parse};
+use crate::policy::{Segment, ShellKind, seen_segments};
 use crate::tool::{Action, ActionKind};
 
 pub mod binaries;
@@ -15,8 +15,8 @@ const OS_BINARY: &str = "hard.os-binary";
 const CATASTROPHIC: &str = "hard.catastrophic-delete";
 const PERMISSIONS_FILE: &str = "hard.permissions-file";
 
-const DELETERS: &[&str] = &["rm", "rmdir", "unlink", "shred", "del", "erase", "rd", "remove-item", "ri"];
-const MUTATORS: &[&str] = &[
+pub(crate) const DELETERS: &[&str] = &["rm", "rmdir", "unlink", "shred", "del", "erase", "rd", "remove-item", "ri"];
+pub(crate) const MUTATORS: &[&str] = &[
     "rm", "rmdir", "unlink", "shred", "del", "erase", "rd", "mv", "move", "touch", "mkdir", "ln", "truncate",
     "tee", "chmod", "chown", "chgrp", "install", "remove-item", "move-item", "new-item", "set-content",
     "add-content", "out-file", "clear-content", "rename-item", "ri", "md", "ren", "rni", "ni", "mi",
@@ -59,7 +59,7 @@ pub fn refuse(a: &Action, shell: ShellKind, cx: &HardCx<'_>) -> Option<HardRefus
         ActionKind::Write | ActionKind::Delete => (file_touches(a), Vec::new()),
         ActionKind::Shell => {
             let command = a.command.as_deref()?;
-            let segs = parse(command, shell).unwrap_or_else(|_| lenient_segments(command));
+            let segs = seen_segments(command, shell).unwrap_or_else(|_| lenient_segments(command));
             let touches = segs.iter().flat_map(|s| segment_touches(s, shell)).collect();
             (touches, segs)
         }
