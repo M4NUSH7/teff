@@ -886,6 +886,7 @@ fn stats_use_the_surface() {
     let view = StatsView {
         menu: "stats".into(),
         title: "this session".into(),
+        bar: Vec::new(),
         keys: vec![plain_key("x", "export")],
         lines: vec![
             section("spend"),

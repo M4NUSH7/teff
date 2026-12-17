@@ -329,6 +329,7 @@ async fn capture(
 
 fn finish(run: Run, rewritten: bool, timeout: Duration, cx: &ToolCx) -> ToolOutput {
     let Run { end, output } = run;
+    let over_time = matches!(end, End::Timeout).then(|| u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX));
     let (header, status, exit_code, failure) = match &end {
         End::Done(s) => {
             let code = s.code().unwrap_or(-1);
@@ -400,5 +401,6 @@ fn finish(run: Run, rewritten: bool, timeout: Duration, cx: &ToolCx) -> ToolOutp
         events: Vec::new(),
         compression,
         end_run: false,
+        over_time,
     }
 }
