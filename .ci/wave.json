@@ -1,0 +1,20 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo accept -p teff --bin teff f53_rules::rule_5",
+    "cargo accept -p teff --bin teff f53_rules::rule_7",
+    "cargo accept -p teff --bin teff f53_01_conversation",
+    "cargo accept -p teff --bin teff f53_02_prompt_home",
+    "cargo accept -p teff --bin teff f53_05_screen_states",
+    "cargo accept -p teff --bin teff f50_0",
+    "cargo accept -p teff --bin teff f43_",
+    "cargo accept -p teff --bin teff full_",
+    "cargo accept -p teff --bin teff w50_notices",
+    "cargo accept -p teff --bin teff live_rows"
+  ],
+  "shards": 4,
+  "windows": false
+}
