@@ -10,7 +10,7 @@
     "cargo build -p teff-provider --examples",
     "cargo accept -p teff-core --test 52_03_errors_and_refusals",
     "cargo accept -p teff-provider --lib --test 44_02a_gemini_wire --test 44_02c_decisions_format --test 44_08_named_keys --test 44_09_key_migration --test 44_11_key_failover --test 44_15_review_fixes --test 45_16f_refusals_teff_provider --test 46_04a_effort_none_wires --test batch --test batch_live --test cache_prefix --test cache_ttl --test catalogue_added --test chat --test chat_tokens --test decisions --test decisions_live --test decisions_sources --test gemini --test image_chat --test image_gemini --test image_messages --test image_responses --test messages --test model_list --test pace --test probe --test rate_reset --test record --test responses --test wire_cache_ttl -- --skip a_refused_ttl_is_resent_once_without_it_and_noted",
-    "cargo accept -p teff-core --test suite -- loop_provider:: loop_repeated_failures:: image_turn:: orchestrators_handoff::",
+    "cargo accept -p teff-core --test suite -- loop_provider:: loop_repeated_failures:: image_turn:: orchestrators_handoff:: plan_gate_check:: loop_store:: loop_tools::",
     "cargo accept -p teff-core --test 44_20_report_path"
   ],
   "shards": 4,

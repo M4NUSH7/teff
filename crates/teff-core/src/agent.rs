@@ -1213,7 +1213,8 @@ impl Agent {
             let sent: u64 = self.context.breakdown().rows.iter().map(|(_, n)| n).sum();
             (sent, window::effective_for(&self.shared, key, entry))
         });
-        let message = provider_words(&provider_name(&key.provider), e, tried, arrived, held);
+        let tail = self.shared.models.key_tail(key);
+        let message = provider_words(&provider_name(&key.provider), e, tried, arrived, held, tail.as_deref());
         self.report_error(io, "provider", Some(code), &message, json!({"model": key.to_string()})).await;
         Failure::End
     }
@@ -1568,7 +1569,26 @@ impl Agent {
         reason: String,
         ctx: Vec<String>,
     ) -> CallDone {
-        self.refused(io, target, &reason).await;
+        let shown = plain_reason(&reason);
+        self.denied_shown(io, msg_id, id, name, target, input, started, reason, &shown, ctx).await
+    }
+
+    /// [`Self::denied`] with the person's words given: the model still reads `denied: {reason}`.
+    #[allow(clippy::too_many_arguments)]
+    async fn denied_shown(
+        &self,
+        io: &TurnIo,
+        msg_id: &str,
+        id: &str,
+        name: &str,
+        target: &str,
+        input: &Value,
+        started: Instant,
+        reason: String,
+        shown: &str,
+        ctx: Vec<String>,
+    ) -> CallDone {
+        io.emit(Event::Denied { action: target.to_string(), reason: shown.to_string() }).await;
         let text = format!("denied: {reason}");
         self.log_call(io.turn(), msg_id, name, input, None, ToolStatus::Denied, Some("deny"), started.elapsed(), &text);
         CallDone {
@@ -1644,11 +1664,17 @@ impl Agent {
         let said = said_of(&input);
         let target = tool.target(&input);
         if pre.decision == Some(HookDecision::Deny) {
+            let given = pre.reason.clone();
             let mut reason = pre.reason.unwrap_or_else(|| "denied by a hook".into());
             if !reason.contains("next:") {
                 reason.push_str("; next: change the action the hook named, or ask the user");
             }
-            return self.denied(io, msg_id, &id, &name, &target, &input, started, reason, ctx).await;
+            let shown = match (&pre.by, &given) {
+                (Some(by), Some(own)) => format!("The hook \"{by}\" refused this. {own}"),
+                (Some(by), None) => format!("The hook \"{by}\" refused this."),
+                _ => reason.clone(),
+            };
+            return self.denied_shown(io, msg_id, &id, &name, &target, &input, started, reason, &shown, ctx).await;
         }
         if !input.is_object() {
             self.refused(io, &name, "the input was not a JSON object").await;
@@ -1916,12 +1942,18 @@ enum Ending {
 }
 
 // [SOT:help:trouble] What went wrong with the provider, in the form what, why, next.
-fn provider_words(provider: &str, e: &ProviderError, tried: u32, arrived: Option<bool>, held: Option<(u64, u64)>) -> String {
+fn provider_words(provider: &str, e: &ProviderError, tried: u32, arrived: Option<bool>, held: Option<(u64, u64)>, key_tail: Option<&str>) -> String {
     let times = |n: u32| if n == 1 { "1 time".to_string() } else { format!("{n} times") };
     let said = |message: &str| if message.is_empty() { "It gave no reason.".to_string() } else { format!("It said: \"{message}\"") };
     let thousands = |n: u64| if n >= 1000 { format!("{}k", n / 1000) } else { n.to_string() };
     match e {
-        ProviderError::Auth => trouble::build(&format!("{provider} refused the key"), "The key is not valid (401 or 403).", "/providers to enter a new one"),
+        ProviderError::Auth => {
+            let why = match key_tail {
+                Some(tail) => format!("The key that ends in {tail} is not valid (401 or 403)."),
+                None => "The key is not valid (401 or 403).".to_string(),
+            };
+            trouble::build(&format!("{provider} refused the key"), &why, "/providers to enter a new one")
+        }
         ProviderError::RateLimited { .. } => trouble::build(
             &format!("{provider} allows no more requests for now"),
             "It asked teff to wait.",

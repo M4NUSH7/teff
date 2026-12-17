@@ -143,8 +143,15 @@ impl Tool for EditTool {
     }
 }
 
-/// The lines of `new` that `old` lacks and the lines of `old` that `new` lacks: the one count of an edit.
+/// The lines added and the lines removed between `old` and `new`: the one count of an edit.
 fn diff_counts(old: &str, new: &str) -> (usize, usize) {
-    let (before, after): (std::collections::HashSet<&str>, std::collections::HashSet<&str>) = (old.lines().collect(), new.lines().collect());
-    (new.lines().filter(|l| !before.contains(l)).count(), old.lines().filter(|l| !after.contains(l)).count())
+    let (mut added, mut removed) = (0, 0);
+    for change in similar::TextDiff::from_lines(old, new).iter_all_changes() {
+        match change.tag() {
+            similar::ChangeTag::Insert => added += 1,
+            similar::ChangeTag::Delete => removed += 1,
+            similar::ChangeTag::Equal => {}
+        }
+    }
+    (added, removed)
 }

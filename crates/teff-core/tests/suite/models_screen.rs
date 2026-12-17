@@ -79,7 +79,7 @@ async fn the_screen_is_the_lead_model_list_with_six_role_tabs() {
     assert_eq!(*tab, 0);
     // the session and effort keys stay; the tabs replace the hint about `s`
     let names: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
-    assert_eq!(names, ["enter", "s", "f", "esc"]);
+    assert_eq!(names, ["enter", "ctrl+s", "ctrl+e", "esc"]);
     assert!(!footer.as_deref().unwrap_or("").contains("s applies to this session only"), "{footer:?}");
 
     // the list holds models, not roles: one group per provider, a mark on the model in use
