@@ -79,6 +79,7 @@ pub fn open_menu(cx: &CommandCx<'_>, owner: &str, mut m: Menu) {
     }
     if m.tabs.is_empty() {
         m.tabs = primaries::tabs(&m.menu);
+        m.tab = primaries::tab_at(&m.menu);
     }
     let _ = cx.events().try_send(m.into());
 }
