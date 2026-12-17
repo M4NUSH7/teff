@@ -399,6 +399,9 @@ async fn background_needs_the_same_permission() {
 
     let allowed = shell_events(&mut front, "hostname &").await;
     assert!(says_background(&allowed), "a permitted command starts in the background: {allowed:?}");
+    // its end line must not arrive in place of the answer to the next command
+    let id = first_job_id(&allowed);
+    read_until(&mut front, allowed, |seen| has_ended(seen, id) && told_end(seen, id, 0) > 0).await;
 
     let denied = shell_events(&mut front, "echo hi > marker.txt &").await;
     let text = match denied.last() {
