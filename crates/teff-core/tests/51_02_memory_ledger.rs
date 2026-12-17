@@ -287,7 +287,9 @@ async fn accept_makes_a_row_known() {
     let text = injected(&store, &["raw-0001"]).await.expect("the next prompt has it");
     assert!(text.contains("mem:raw-0001"), "{text}");
     let listed = findings(&command(&mut front, "memory", "list").await).join("\n");
-    assert!(!listed.contains("unsigned"), "{listed}");
+    let marked = |id: &str| listed.lines().any(|l| l.contains(id) && l.contains("unsigned"));
+    assert!(!marked("raw-0001"), "the accepted row lost its mark: {listed}");
+    assert!(marked("imp-0001"), "the other row keeps it: {listed}");
 
     let said = command(&mut front, "memory", "accept imp-0001").await;
     assert!(errors(&said).is_empty(), "{:?}", errors(&said));
