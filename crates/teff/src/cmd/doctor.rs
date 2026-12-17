@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use teff_core::config::{self, Role, TeffHome, Workflow};
 
 use crate::cmd::setup;
+use crate::rtk_update;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckStatus {
@@ -240,20 +241,20 @@ impl DoctorCheck for RtkCheck {
 
         match std::process::Command::new(&rtk_path).arg("--version").output() {
             Ok(out) if out.status.success() => {
-                let ver_str = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if ver_str.contains(&pins.version) {
-                    vec![CheckResult::ok(
-                        self.name(),
-                        format!("{} at {}", ver_str, rtk_path.display()),
-                    )]
-                } else {
-                    vec![CheckResult::fail(
-                        self.name(),
-                        format!(
-                            "version mismatch (expected {}, found '{}')",
-                            pins.version, ver_str
-                        ),
-                    )]
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+                let line = rtk_update::health_line(&ctx.home, now_ms);
+                let detail = format!("{line} at {}", rtk_path.display());
+                // A newer rtk is never a fault; only one of teff's own that is older than the pin is.
+                match rtk_update::owner(&ctx.home) {
+                    rtk_update::Owner::Ours(marker) if !rtk_update::at_least(&marker.version, &pins.version) => {
+                        vec![CheckResult::warn(
+                            self.name(),
+                            format!("{detail}; older than the pinned {}, run `teff setup`", pins.version),
+                        )]
+                    }
+                    _ => vec![CheckResult::ok(self.name(), detail)],
                 }
             }
             Ok(out) => vec![CheckResult::fail(

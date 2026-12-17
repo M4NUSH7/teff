@@ -138,7 +138,8 @@ impl Tool for ShellTool {
             self.core.log_rtk_problem(cx, why);
         }
         self.core.stash_rewrite(cx, p.command, &r.command);
-        let mut action = Action::new(ActionKind::Shell, format!("run {}", short(&r.command)));
+        // The question shows what the model wrote; the rewrite is what runs and is judged as well.
+        let mut action = Action::new(ActionKind::Shell, format!("run {}", short(p.command)));
         action.command = Some(r.command);
         action.source_command = Some(p.command.to_string());
         action.paths.push(p.cwd);
