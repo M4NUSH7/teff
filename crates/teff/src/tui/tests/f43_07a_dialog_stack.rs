@@ -108,14 +108,14 @@ fn notice_closes_on_enter_and_q() {
 #[test]
 fn palette_run_pops_and_returns_the_action() {
     let palette = PaletteState {
-        rows: vec![Item { label: "Toggle sidebar".into(), hint: String::new(), action: Action::ToggleSidebar }],
+        rows: vec![Item { label: "Scroll to top".into(), hint: String::new(), action: Action::Top }],
         shown: vec![0],
         ..PaletteState::default()
     };
     let mut stack = stack_of(&["below"]);
     stack.push(Dialog::Palette(palette));
     assert_eq!(stack.len(), 2);
-    assert_eq!(stack.on_key(key(KeyCode::Enter)), Keyed::Do(Action::ToggleSidebar));
+    assert_eq!(stack.on_key(key(KeyCode::Enter)), Keyed::Do(Action::Top));
     assert_eq!(stack.len(), 1, "the palette is popped and the notice below stays");
 }
 

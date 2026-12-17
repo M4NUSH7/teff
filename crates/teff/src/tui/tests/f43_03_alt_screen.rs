@@ -1,18 +1,15 @@
 //! Frozen tests of the alternate screen module: the enter and leave bytes and the exit print.
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::MutexGuard;
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line as RLine, Span as RSpan};
 
 use crate::tui::alt;
 
-/// `enter` and `leave` share one process-wide flag, so the tests that touch it run one at a time.
-static FLAG: Mutex<()> = Mutex::new(());
-
 /// Takes the lock and clears the flag.
 fn exclusive() -> MutexGuard<'static, ()> {
-    let guard = FLAG.lock().unwrap_or_else(|e| e.into_inner());
+    let guard = super::ALT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     alt::leave_to(&mut Vec::new()).unwrap();
     guard
 }
