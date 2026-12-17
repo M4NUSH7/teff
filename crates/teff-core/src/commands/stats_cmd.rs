@@ -140,7 +140,8 @@ impl StatsCommand {
         };
         let screens = cx.screens();
         let context = (screens && level == Level::Session).then(|| context_cmd::report(cx));
-        let spend = if context.is_some() { context_cmd::spend(cx).map(|(spent, limit)| spend_lines(spent, limit, &cache_share(cx))).unwrap_or_default() } else { Vec::new() };
+        let window_known = context.as_ref().is_some_and(|c| c.window > 0);
+        let spend = if context.is_some() { context_cmd::spend(cx).map(|(spent, limit)| spend_lines(spent, limit, &cache_share(cx), window_known)).unwrap_or_default() } else { Vec::new() };
         let look = Look { screens, level, window, context, spend };
         match self.read(cx, q, stats::report).await {
             Ok(report) => {
@@ -336,8 +337,9 @@ fn cache_share(cx: &CommandCx<'_>) -> String {
     hit.map_or_else(|| "0%".to_string(), |row| row.value.clone())
 }
 
-/// The spend under the context: this session, the budget of a run (`no limit` when there is none) and the share read from the cache.
-fn spend_lines(spent: f64, limit: Option<f64>, cache: &str) -> Vec<StatsViewLine> {
+/// The spend under the context: this session, the budget of a run (`no limit` when there is none) and the share read from the cache (`none` for `0%` while the window is not known).
+fn spend_lines(spent: f64, limit: Option<f64>, cache: &str, window_known: bool) -> Vec<StatsViewLine> {
+    let cache = if cache == "0%" && !window_known { "none" } else { cache };
     let line = |key: &str, label: &str, text: String| StatsViewLine {
         key: key.into(),
         section: false,
@@ -563,10 +565,14 @@ mod tests {
 
     #[test]
     fn the_spend_ends_with_the_share_read_from_the_cache() {
-        let lines = spend_lines(0.18, Some(5.0), "0%");
+        let lines = spend_lines(0.18, Some(5.0), "0%", true);
         let keys: Vec<&str> = lines.iter().map(|l| l.key.as_str()).collect();
         assert_eq!(keys, ["spend", "spend.session", "spend.budget", "spend.cache"]);
         let cache = lines.last().expect("a cache row");
         assert_eq!((cache.label.as_str(), text(cache).as_str()), ("read from the cache", "0%"));
+        let unknown = spend_lines(0.18, Some(5.0), "0%", false);
+        assert_eq!(text(unknown.last().expect("a cache row")), "none");
+        let some = spend_lines(0.18, Some(5.0), "42%", false);
+        assert_eq!(text(some.last().expect("a cache row")), "42%");
     }
 }
