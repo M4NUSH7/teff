@@ -17,7 +17,7 @@ use teff_store::Db;
 
 use crate::cmd::resume::{self, Which};
 use crate::{commands_bin, commands_creds, commands_decision};
-use crate::headless;
+use crate::{headless, rtk_update};
 use crate::tui::block::Block;
 use crate::tui::{self, ShellInfo};
 
@@ -78,6 +78,7 @@ pub async fn interactive(
         prepared.approve_trust().map_err(|e| e.to_string())?;
     }
     migrate_keys(&prepared);
+    rtk_update::at_start(&prepared.home, &prepared.settings.config);
     let style = style_for(&prepared);
     let info = ShellInfo {
         subagents_max: prepared.settings.config.subagents.max,

@@ -2,7 +2,7 @@
 //! on its own, or not at all; and the shortest prefix it caches.
 
 use crate::provider::{ModelEntry, ProviderEntry};
-use crate::types::WireFormat;
+use crate::types::{CacheTtl, WireFormat};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CacheMode {
@@ -35,6 +35,18 @@ pub fn mode_for(entry: &ModelEntry, local: bool) -> CacheMode {
         WireFormat::Responses | WireFormat::Gemini => CacheMode::Implicit,
         WireFormat::Decisions => CacheMode::None,
     }
+}
+
+// [SOT:cache:lifetime] The lifetimes `provider` takes for `entry`; empty when nothing is known.
+pub fn accepted(entry: &ModelEntry, provider: &ProviderEntry) -> &'static [CacheTtl] {
+    let _ = (entry, provider);
+    &[]
+}
+
+/// The lifetime to send for `asked` where only `accepted` ones are taken.
+pub fn fit(asked: CacheTtl, accepted: &[CacheTtl]) -> CacheTtl {
+    let _ = accepted;
+    asked
 }
 
 /// The model's minimum cacheable prefix; unknown models use 1024, uncached models 0.

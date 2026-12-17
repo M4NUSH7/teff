@@ -25,6 +25,11 @@ fn tone(t: StatsTone) -> RStyle {
         StatsTone::Ok => Style::Ok,
         StatsTone::Warn => Style::Warn,
         StatsTone::Path => Style::Path,
+        StatsTone::Err => Style::Err,
+        StatsTone::Agent => Style::Agent,
+        StatsTone::Shell => Style::Shell,
+        StatsTone::Number => Style::Plain,
+        StatsTone::Line => Style::Faint,
     })
 }
 

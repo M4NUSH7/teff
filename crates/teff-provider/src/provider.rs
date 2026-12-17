@@ -23,6 +23,10 @@ pub trait Provider: Send + Sync {
         req: &'a ChatRequest,
     ) -> BoxFuture<'a, Result<EventStream, ProviderError>>;
     fn list_models(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>>;
+    /// What the user should know about the requests sent so far; each text is given once.
+    fn take_notices(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// What a model can do, from the catalogue until `teff provider check` probes it.
