@@ -862,9 +862,15 @@ impl Shot {
     /// The column of the first text of a row, after bars, marks and blanks; a button's first blank counts.
     fn text_start(&self, y: usize) -> Option<usize> {
         let row = &self.ch[y];
+        // the plus of a row that starts something is a mark in the mark column and text elsewhere
+        let mark_at = usize::from(self.size().outer_x()) + 1;
         let mut x = 0;
         while x < row.len() {
             let c = row[x];
+            if c == '+' && x == mark_at && row.get(x + 1) == Some(&' ') {
+                x += 1;
+                continue;
+            }
             if c == ' ' || BARS.contains(&c) || MARKS.contains(&c) || ('\u{2800}'..='\u{28ff}').contains(&c) {
                 x += 1;
                 continue;

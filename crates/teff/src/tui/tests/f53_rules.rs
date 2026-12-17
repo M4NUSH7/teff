@@ -178,6 +178,12 @@ fn proof_rule_7_text_in_column_6_breaks_it_and_column_4_keeps_it() {
     let mut kept = canvas(80, 24);
     put(&mut kept, 4, 3, "Fix the retry client");
     assert!(rule_7(&seen(&kept, "default")).is_empty());
+    let mut plus = canvas(80, 24);
+    put(&mut plus, 2, 3, "+ Open a terminal");
+    assert!(rule_7(&seen(&plus, "default")).is_empty());
+    let mut tight = canvas(80, 24);
+    put(&mut tight, 2, 3, "+Open a terminal");
+    assert_eq!(rule_7(&seen(&tight, "default")).len(), 1);
 }
 
 #[test]

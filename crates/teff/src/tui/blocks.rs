@@ -1198,7 +1198,7 @@ mod live_rows {
         a.on_event(&tool("c1", Role::Worker, None, "read", "src/http/retry.rs"));
         let rows = live_rows(&a, 100, Instant::now(), 8);
         let glyph = marks::mark(Mark::Running, marks::plain()).0;
-        let want = format!(" {glyph} Read  src/http/retry.rs  0s");
+        let want = format!(" {glyph} worker     Read  src/http/retry.rs  0s");
         assert_eq!(rows.len(), 1, "one running tool, one row");
         assert_eq!(text(&rows[0]).trim_end(), want);
     }

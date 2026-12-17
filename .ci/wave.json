@@ -5,10 +5,10 @@
   ],
   "tests": [
     "cargo accept -p teff --bin teff f53_rules::rule_5",
-    "cargo accept -p teff --bin teff f53_rules::rule_7",
+    "cargo accept -p teff --bin teff f53_rules::proof",
     "cargo accept -p teff --bin teff f53_01_conversation",
     "cargo accept -p teff --bin teff f53_02_prompt_home",
-    "cargo accept -p teff --bin teff f53_05_screen_states",
+    "cargo accept -p teff --bin teff f53_05_screen_states::notice_and_stop_hint_are_drawn",
     "cargo accept -p teff --bin teff f50_0",
     "cargo accept -p teff --bin teff f43_",
     "cargo accept -p teff --bin teff full_",

@@ -336,11 +336,11 @@ fn running_tool_shows_above_the_prompt() {
         screen.event(&tool("c1", Role::Orchestrator, None, "shell", "cargo test"));
         screen.draw();
         let all = screen.rows();
-        let live = all.iter().position(|r| r.contains("Shell(cargo test)")).expect("the running call is a live row");
+        let live = all.iter().position(|r| r.contains("Shell  cargo test")).expect("the running call is a live row");
         assert!(live < all.len() - 2, "{width}x{rows}: the live row above the foot row: {all:?}");
         screen.key(key(KeyCode::PageUp));
         screen.draw();
-        assert!(!screen.rows().iter().any(|r| r.contains("Shell(cargo test)")), "{width}x{rows}: no live row while scrolled back: {:?}", screen.rows());
+        assert!(!screen.rows().iter().any(|r| r.contains("Shell  cargo test")), "{width}x{rows}: no live row while scrolled back: {:?}", screen.rows());
     }
 }
 
