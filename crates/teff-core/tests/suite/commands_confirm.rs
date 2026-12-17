@@ -64,7 +64,7 @@ async fn a_workflow_edit_says_the_label_the_value_and_the_scope() {
     let env = Env::new();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
-    command(&mut front, "workflow", "").await;
+    command(&mut front, "workflow", "roles").await;
     let done = menu_action(&mut front, "workflow", Some("workflow.gate.pass"), "e", Some("0.9")).await;
     assert!(errors(&done).is_empty(), "{done:?}");
     let want = confirm::set(&confirm::label("workflow.gate.pass"), "0.9", Scope::Project);
@@ -189,7 +189,7 @@ async fn a_write_the_session_cannot_reload_says_so_in_a_sentence() {
     std::fs::create_dir_all(env.root.join(".teff")).unwrap();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
-    command(&mut front, "workflow", "").await;
+    command(&mut front, "workflow", "roles").await;
     std::fs::write(env.root.join(".teff/config.toml"), "[[[ not toml").unwrap();
     let done = menu_action(&mut front, "workflow", Some("workflow.gate.pass"), "e", Some("0.9")).await;
     let errs = errors(&done);

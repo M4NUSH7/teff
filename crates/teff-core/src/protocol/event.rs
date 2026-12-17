@@ -154,6 +154,10 @@ pub enum Event {
         search: Option<MenuSearch>,
         #[serde(default)]
         empty: Option<MenuEmpty>,
+        #[serde(default)]
+        tabs: Vec<MenuTab>,
+        #[serde(default)]
+        tab: usize,
     },
     MenuClosed {
         menu: String,
@@ -201,6 +205,16 @@ pub enum Event {
     StatusNote {
         key: String,
         text: String,
+    },
+    /// A command of the shell jobs list started, changed or ended; a newer one with the same id replaces it.
+    Job {
+        job: JobInfo,
+    },
+    /// A piece of the output of a job, in answer to `Op::JobOutput`; `end` closes it.
+    JobOutput {
+        job: JobId,
+        text: String,
+        end: bool,
     },
 }
 
@@ -257,6 +271,9 @@ pub struct CommandInfo {
     pub canonical: Option<String>,
     #[serde(default)]
     pub hidden: bool,
+    /// One note per entry of `args`; may be empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arg_notes: Vec<String>,
 }
 
 impl CommandInfo {
@@ -274,6 +291,115 @@ pub struct MenuRow {
     /// Enter on the row opens this editor.
     #[serde(default)]
     pub prompt: Option<MenuPrompt>,
+    /// The group heading the row sits under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// A short note at the right of the row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    #[serde(default, skip_serializing_if = "RowMark::is_none")]
+    pub mark: RowMark,
+    /// The row is changed with the arrow keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<Control>,
+    /// The value differs from the default.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub changed: bool,
+    /// One line of help for the row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// A mark in front of a row: the model in use, a setting that is on or off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RowMark {
+    #[default]
+    None,
+    On,
+    Off,
+}
+
+impl RowMark {
+    fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlKind {
+    Toggle,
+    Slider,
+}
+
+/// One position of a control: the text a save sends and the words shown.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ControlStop {
+    pub value: String,
+    pub label: String,
+}
+
+/// A value changed with the arrow keys: a toggle or a slider over `stops`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Control {
+    pub kind: ControlKind,
+    pub stops: Vec<ControlStop>,
+    /// `None`: the value in use is not a stop.
+    #[serde(default)]
+    pub current: Option<usize>,
+    #[serde(default)]
+    pub recommended: Option<usize>,
+    /// A value can also be typed.
+    #[serde(default)]
+    pub typed: bool,
+    /// The menu key a save sends; `enter` unless the row says otherwise.
+    pub key: String,
+}
+
+/// One tab of a menu; `run` is the command line that opens it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MenuTab {
+    pub label: String,
+    pub run: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct JobId(pub u32);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobOrigin {
+    User,
+    /// `None`: the lead agent.
+    Agent(Option<AgentId>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobState {
+    Running,
+    Done { exit: i32 },
+    TimedOut,
+    Killed,
+    Failed { reason: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobInfo {
+    pub id: JobId,
+    pub origin: JobOrigin,
+    pub command: String,
+    pub masked: bool,
+    pub background: bool,
+    pub state: JobState,
+    pub started_ms: u64,
+    pub ended_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -330,6 +456,10 @@ pub struct Menu {
     pub search: Option<MenuSearch>,
     #[serde(default)]
     pub empty: Option<MenuEmpty>,
+    #[serde(default)]
+    pub tabs: Vec<MenuTab>,
+    #[serde(default)]
+    pub tab: usize,
 }
 
 impl From<Menu> for Event {
@@ -344,6 +474,8 @@ impl From<Menu> for Event {
             selected: m.selected,
             search: m.search,
             empty: m.empty,
+            tabs: m.tabs,
+            tab: m.tab,
         }
     }
 }
@@ -376,7 +508,7 @@ pub struct StatsViewLine {
 
 /// The `/stats` screen: values only, one per line, under section titles. Keys arrive as
 /// `Op::MenuAction { menu, row, key }`; `row` is the key of the selected line.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatsView {
     pub menu: String,
     pub title: String,
@@ -384,6 +516,13 @@ pub struct StatsView {
     pub lines: Vec<StatsViewLine>,
     pub footer: String,
     pub selected: Option<String>,
+    #[serde(default)]
+    pub tabs: Vec<MenuTab>,
+    #[serde(default)]
+    pub tab: usize,
+    /// The period of the numbers, as a slider.
+    #[serde(default)]
+    pub period: Option<Control>,
 }
 
 /// The seven non-overlapping sources of context, in display order.

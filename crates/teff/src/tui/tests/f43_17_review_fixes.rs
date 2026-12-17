@@ -14,7 +14,9 @@ use crate::tui::blocks::Store;
 use crate::tui::copy::Copy;
 use crate::tui::dialog::{self, Dialog, DialogStack};
 use crate::tui::find::Find;
+use crate::tui::palette;
 use crate::tui::scroll::ScrollState;
+use crate::tui::theme::Token;
 
 const W: u16 = 80;
 const H: u16 = 10;
@@ -23,12 +25,11 @@ fn row(text: &str) -> Block {
     Block::Lines(vec![Line::new(LineKind::Finding, vec![Span::plain(text)])])
 }
 
-/// `n` blocks of one row `row {i}`.
+/// One block of `n` rows `row {i}`: no blank row stands between them.
 fn store_of(n: usize) -> Store {
     let mut store = Store::new();
-    for i in 0..n {
-        store.push(row(&format!("row {i}")));
-    }
+    let lines = (0..n).map(|i| Line::new(LineKind::Finding, vec![Span::plain(format!("row {i}"))])).collect();
+    store.push(Block::Lines(lines));
     store
 }
 
@@ -70,13 +71,14 @@ fn a_match_in_the_last_screen_keeps_following() {
     for i in 100..105 {
         store.push(row(&format!("row {i}")));
     }
-    assert_eq!(scroll.window(&mut store, W, H), (95, true), "new rows are followed");
+    // each late block stands under a blank row: 100 + 5 * 2 rows
+    assert_eq!(scroll.window(&mut store, W, H), (100, true), "new rows are followed");
 }
 
 #[test]
 fn a_cursor_reaching_the_last_screen_keeps_following() {
     let mut store = store_of(100);
-    let mut scroll = ScrollState { top: Some((89, 0)) };
+    let mut scroll = ScrollState { top: Some((0, 89)) };
     let mut copy = Copy::default();
     let mut clip = |_: &str| Ok(());
     copy.open(98);
@@ -86,7 +88,7 @@ fn a_cursor_reaching_the_last_screen_keeps_following() {
     for i in 100..105 {
         store.push(row(&format!("row {i}")));
     }
-    assert_eq!(scroll.window(&mut store, W, H), (95, true), "new rows are followed");
+    assert_eq!(scroll.window(&mut store, W, H), (100, true), "new rows are followed");
 }
 
 #[test]
@@ -117,12 +119,16 @@ fn a_notice_keeps_blank_rows_and_indentation() {
     terminal.draw(|frame| dialog::draw(frame, Rect::new(0, 0, 80, 20), &stack)).unwrap();
     let buf = terminal.backend().buffer();
 
-    // a 64 x 7 box centred in 80 x 20: five rows and two borders
-    let (left, top, right, bottom) = (8, 6, 71, 12);
-    assert_eq!(buf[(left, top)].symbol(), "\u{256d}");
-    assert_eq!(buf[(right, bottom)].symbol(), "\u{256f}", "the box grows by the blank rows");
-    let drawn: Vec<String> = (top + 1..bottom)
-        .map(|y| (left + 1..right).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().to_owned())
+    // a 64 x 9 panel centred in 80 x 20 (x 8 to 71, y 5 to 13), with no border: the title row, a blank
+    // row, then the five rows from y 8, 4 columns in
+    let panel = palette::surface(Token::Panel).expect("tests draw in truecolor");
+    assert_eq!(buf[(8, 5)].bg, panel);
+    assert_eq!(buf[(71, 13)].bg, panel, "the panel grows by the blank rows");
+    assert_ne!(buf[(7, 5)].bg, panel);
+    assert_ne!(buf[(8, 14)].bg, panel);
+    let (left, top, right) = (12, 8, 68);
+    let drawn: Vec<String> = (top..top + 5)
+        .map(|y| (left..right).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().to_owned())
         .collect();
     assert_eq!(drawn, ["Title line", "", "  indented detail", "", "last"]);
 }

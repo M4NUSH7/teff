@@ -1,0 +1,11 @@
+{
+  "lint": [
+    "cargo check -p teff"
+  ],
+  "tests": [
+    "cargo build -p teff",
+    "bash -c \"cp target/debug/teff target/debug/teff.exe results/ 2>/dev/null; ls -l results\""
+  ],
+  "shards": 4,
+  "windows": true
+}

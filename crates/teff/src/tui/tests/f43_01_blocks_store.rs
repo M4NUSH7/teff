@@ -104,19 +104,21 @@ fn only_four_widths_are_kept() {
 
 #[test]
 fn block_row_lookups_agree() {
-    let sizes = [1usize, 3, 2, 4, 1];
-    let blocks = sizes
+    // blocks of 1, 3, 2, 4 and 1 rows; every block but the first also owns the blank row above it
+    let content = [1usize, 3, 2, 4, 1];
+    let sizes = [1usize, 4, 3, 5, 2];
+    let blocks = content
         .iter()
         .map(|n| Block::Lines((0..*n).map(|i| line(&format!("row {i}"))).collect()))
         .collect();
     let mut store = store_of(blocks);
-    let starts = [0usize, 1, 4, 6, 10];
-    assert_eq!(store.count(80), 11);
+    let starts = [0usize, 1, 5, 8, 13];
+    assert_eq!(store.count(80), 15);
     for (i, start) in starts.iter().enumerate() {
         assert_eq!(store.row_of_block(80, i), *start, "block {i}");
     }
-    assert_eq!(store.row_of_block(80, 5), 11);
-    assert_eq!(store.row_of_block(80, 9), 11);
+    assert_eq!(store.row_of_block(80, 5), 15);
+    assert_eq!(store.row_of_block(80, 9), 15);
     let mut row = 0;
     for (i, n) in sizes.iter().enumerate() {
         for _ in 0..*n {
@@ -124,7 +126,7 @@ fn block_row_lookups_agree() {
             row += 1;
         }
     }
-    assert_eq!(store.block_of_row(80, 11), None);
+    assert_eq!(store.block_of_row(80, 15), None);
 }
 
 #[test]
@@ -151,7 +153,7 @@ fn ingest_resolves_slots_in_order() {
     let marker = shared.borrow_mut().put(LineKind::Finding, lines_block(&["middle"]));
     let mut store = Store::new();
     ingest(&mut store, &shared, vec![line("before"), marker, line("after")]);
-    assert_eq!(store.plain(80), ["before", "middle", "after"]);
+    assert_eq!(store.plain(80), ["before", "", "middle", "", "after"], "one blank row stands between two blocks");
     assert!(shared.borrow().is_empty());
 }
 

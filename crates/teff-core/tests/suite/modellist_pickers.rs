@@ -138,33 +138,32 @@ async fn the_model_workflow_and_config_pickers_omit_a_disallowed_model_but_a_typ
     };
 
     // /model
-    command(&mut front, "model", "worker").await;
-    let opened = menu_action(&mut front, "models", Some("worker"), "enter", None).await;
-    assert_eq!(rows_of(&opened, "models.pick"), ["fa/a-two", "fa/a-one"], "active first, b and c omitted");
+    let opened = command(&mut front, "model", "worker").await;
+    assert_eq!(rows_of(&opened, "models"), ["fa/a-two", "fa/a-one"], "active first, b and c omitted");
 
     // /workflow: the add list of a role
-    command(&mut front, "workflow", "").await;
+    command(&mut front, "workflow", "roles").await;
     menu_action(&mut front, "workflow", Some("workflow.roles.worker"), "enter", None).await;
     let add = menu_action(&mut front, "workflow.role", None, "a", None).await;
     assert_eq!(rows_of(&add, "workflow.add"), ["fa/a-two", "fa/a-one"]);
 
     // /config: the model picker of a role key
-    open_advanced(&mut front).await;
-    let picker = menu_action(&mut front, "config", Some("workflow.roles.worker"), "enter", None).await;
+    let found = open_setting(&mut front, "workflow.roles.worker").await;
+    let row = setting_row(menu_event(&found, SETTINGS_MENU).expect("the search"), "workflow.roles.worker");
+    let picker = menu_action(&mut front, SETTINGS_MENU, Some(row.key.as_str()), "enter", None).await;
     assert_eq!(rows_of(&picker, "config.pick"), ["fa/a-two", "fa/a-one"]);
 
     // A typed id the file does not allow is still accepted, by /model and as a role entry.
     let typed = command(&mut front, "model", "worker fa/c-four").await;
     assert!(errors(&typed).is_empty(), "{typed:?}");
     assert_eq!(findings(&typed), ["Set Worker model to fa/c-four (this session only)"]);
-    let set = menu_action(&mut front, "config", Some("workflow.roles.worker"), "e", Some("fa/b-three")).await;
+    let set = save_setting_in(&mut front, &found, "workflow.roles.worker", "fa/b-three").await;
     assert!(errors(&set).is_empty(), "{set:?}");
 
     // The file is read again at the next open.
     std::fs::write(user_file(&env), "[providers.fa]\nmodels = [\"c-*\"]\n").unwrap();
-    command(&mut front, "model", "worker").await;
-    let again = menu_action(&mut front, "models", Some("worker"), "enter", None).await;
-    assert_eq!(rows_of(&again, "models.pick"), ["fa/c-four"]);
+    let again = command(&mut front, "model", "worker").await;
+    assert_eq!(rows_of(&again, "models"), ["fa/c-four"]);
     finish(front, handle).await;
 }
 
@@ -188,16 +187,15 @@ fn parse_notices(events: &[Event]) -> Vec<String> {
 async fn the_pickers_show_the_modellist_parse_notice_once() {
     let env = Env::new();
     let (mut front, handle) = broken_list_session(&env).await;
-    command(&mut front, "model", "worker").await;
-    let first = menu_action(&mut front, "models", Some("worker"), "enter", None).await;
+    let first = command(&mut front, "model", "worker").await;
     assert_eq!(parse_notices(&first).len(), 1, "/model: {first:?}");
-    let again = menu_action(&mut front, "models", Some("worker"), "enter", None).await;
+    let again = command(&mut front, "model", "worker").await;
     assert!(parse_notices(&again).is_empty(), "once per session: {again:?}");
     finish(front, handle).await;
 
     let env = Env::new();
     let (mut front, handle) = broken_list_session(&env).await;
-    command(&mut front, "workflow", "").await;
+    command(&mut front, "workflow", "roles").await;
     menu_action(&mut front, "workflow", Some("workflow.roles.worker"), "enter", None).await;
     let add = menu_action(&mut front, "workflow.role", None, "a", None).await;
     assert_eq!(parse_notices(&add).len(), 1, "/workflow add: {add:?}");
@@ -205,8 +203,9 @@ async fn the_pickers_show_the_modellist_parse_notice_once() {
 
     let env = Env::new();
     let (mut front, handle) = broken_list_session(&env).await;
-    open_advanced(&mut front).await;
-    let pick = menu_action(&mut front, "config", Some("workflow.roles.worker"), "enter", None).await;
-    assert_eq!(parse_notices(&pick).len(), 1, "/config pick: {pick:?}");
+    let found = open_setting(&mut front, "workflow.roles.worker").await;
+    let row = setting_row(menu_event(&found, SETTINGS_MENU).expect("the search"), "workflow.roles.worker");
+    let pick = menu_action(&mut front, SETTINGS_MENU, Some(row.key.as_str()), "enter", None).await;
+    assert_eq!(parse_notices(&found).len() + parse_notices(&pick).len(), 1, "/settings pick: {pick:?}");
     finish(front, handle).await;
 }

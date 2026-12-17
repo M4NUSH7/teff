@@ -33,10 +33,10 @@ fn block_builder() -> (Builder, crate::tui::block::SinkRef) {
 fn shell_rows_equal_inline_at_four_widths() {
     for w in WIDTHS {
         let rows = shell_rows(RUN, false, w);
-        assert_eq!(rows.len(), 4, "rule, command, exit, output at {w}");
-        assert_eq!(rows, inline(TextKind::Shell, RUN, w), "width {w}");
+        assert_eq!(rows.len(), 3, "command, exit, output at {w}: the block draws its own bar, the rule is inline only");
+        assert_eq!(rows, inline(TextKind::Shell, RUN, w)[1..], "width {w}");
         let masked = shell_rows(RUN, true, w);
-        assert_eq!(masked, inline(TextKind::ShellMasked, RUN, w), "masked at width {w}");
+        assert_eq!(masked, inline(TextKind::ShellMasked, RUN, w)[1..], "masked at width {w}");
         let section = section_rows("files", w);
         assert_eq!(section, inline(TextKind::Section, "files", w), "section at width {w}");
     }
@@ -45,7 +45,9 @@ fn shell_rows_equal_inline_at_four_widths() {
 #[test]
 fn rule_follows_the_width() {
     for w in WIDTHS {
-        let rows = shell_rows(RUN, false, w);
+        // the rule is the first inline row; the block's rows start at the command
+        assert_eq!(shell_rows(RUN, false, w)[0].text(), "! echo hi");
+        let rows = inline(TextKind::Shell, RUN, w);
         let first = &rows[0];
         let text = first.text();
         assert!(text.starts_with("\u{2500}\u{2500} shell \u{2500}"), "{text:?}");
@@ -64,7 +66,7 @@ fn masked_block_ends_with_the_label() {
     assert!(last.spans.iter().all(|s| s.style == Style::Shell));
     let ends_with_label = format!("! echo hi\nexit 0\n{HIDDEN}\n");
     let plain = shell_rows(&ends_with_label, false, 80);
-    assert_eq!(plain.len(), 4, "rule and three body rows, no extra label");
+    assert_eq!(plain.len(), 3, "three body rows, no extra label");
     assert_eq!(plain.iter().filter(|l| l.text() == HIDDEN).count(), 1);
     assert_eq!(plain.last().unwrap().spans[0].style, Style::Plain);
 }
