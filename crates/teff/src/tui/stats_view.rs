@@ -121,7 +121,8 @@ fn bar_row(v: &StatsView, cols: usize, ctx: Ctx) -> Vec<RSpan<'static>> {
     let used: u64 = v.bar.iter().filter(|p| !matches!(p.tone, StatsTone::Line)).map(|p| p.tokens).sum();
     let free: u64 = v.bar.iter().filter(|p| matches!(p.tone, StatsTone::Line)).map(|p| p.tokens).sum();
     let right = if known {
-        let pct = if used + free == 0 { 0 } else { (used * 100 + (used + free) / 2) / (used + free) };
+        let total = used + free;
+        let pct = (used * 100 + total / 2).checked_div(total).unwrap_or(0);
         format!("{pct}% used")
     } else {
         format!("{} tokens", tokens_word(used))
