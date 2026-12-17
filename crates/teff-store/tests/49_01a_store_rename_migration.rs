@@ -61,8 +61,8 @@ fn project_files() -> Vec<String> {
 /// A database as the release before this one left it: every earlier migration applied and one row per renamed table. Returns the migration count.
 fn build_old(path: &Path) -> usize {
     let files = project_files();
-    let (last, before) = files.split_last().unwrap();
-    assert_eq!(last, NEW_MIGRATION, "the rename migration is registered last");
+    let at = files.iter().position(|f| f == NEW_MIGRATION).expect("the rename migration is registered");
+    let before = &files[..at];
     let conn = Connection::open(path).unwrap();
     conn.pragma_update(None, "foreign_keys", "ON").unwrap();
     for file in before {

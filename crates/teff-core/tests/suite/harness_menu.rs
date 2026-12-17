@@ -218,21 +218,20 @@ async fn a_toggle_that_is_not_a_bool_is_refused() {
 }
 
 #[tokio::test]
-async fn the_config_menu_says_applies_now_only_for_keys_the_session_re_reads() {
+async fn the_settings_screen_says_applies_now_only_for_keys_the_session_re_reads() {
     let env = Env::new();
     let (mut front, handle) = session(&env);
     start(&mut front).await;
-    open_advanced(&mut front).await;
 
-    let live = menu_action(&mut front, "config", Some("harness.cut"), "enter", Some("false")).await;
+    let live = save_setting(&mut front, "harness.cut", "false").await;
     assert!(errors(&live).is_empty(), "{live:?}");
     assert!(findings(&live).contains(&"applies now".to_string()), "{live:?}");
     assert!(!findings(&live).contains(&"applies next session".to_string()), "{live:?}");
 
-    let judge = menu_action(&mut front, "config", Some("judge.mode"), "enter", Some("off")).await;
+    let judge = save_setting(&mut front, "judge.mode", "off").await;
     assert!(findings(&judge).contains(&"applies now".to_string()), "{judge:?}");
 
-    let later = menu_action(&mut front, "config", Some("general.output_style"), "enter", Some("descriptive")).await;
+    let later = save_setting(&mut front, "general.output_style", "descriptive").await;
     assert!(errors(&later).is_empty(), "{later:?}");
     assert!(findings(&later).contains(&"applies next session".to_string()), "{later:?}");
     assert!(!findings(&later).contains(&"applies now".to_string()), "{later:?}");

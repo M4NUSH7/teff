@@ -44,12 +44,11 @@ pub fn open(commands: &[CommandInfo]) -> Dialog {
     Dialog::Palette(PaletteState::new(commands))
 }
 
-/// The six screen actions, in the order the palette lists them.
+/// The five screen actions, in the order the palette lists them.
 fn actions() -> Vec<Item> {
     [
         ("Find in transcript", "ctrl+f", Action::Find),
         ("Copy mode", "ctrl+y", Action::CopyMode),
-        ("Toggle sidebar", "", Action::ToggleSidebar),
         ("Scroll to top", "ctrl+home", Action::Top),
         ("Scroll to bottom", "ctrl+end", Action::Bottom),
         ("Cycle mode", "shift+tab", Action::Mode),

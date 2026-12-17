@@ -3,6 +3,7 @@
 pub mod boundary;
 pub mod check;
 pub mod checkpoint;
+pub mod cites;
 pub mod driver;
 pub mod escalate;
 pub mod evidence;

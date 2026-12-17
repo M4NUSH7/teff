@@ -464,7 +464,7 @@ fn write_specs(db: &Arc<Db>, specs: &[Spec]) -> Result<(), String> {
                     .map_err(|e| e.to_string())?;
             }
             Spec::Memory { id, content, supersedes, at } => {
-                let mut new = NewMemory::new(content, MemoryType::Fact);
+                let mut new = NewMemory::new(content, MemoryType::Fact).by(super::ledger::Writer::Tool);
                 new.id = Some(id.clone());
                 new.created_at = Some(*at);
                 new.supersedes = supersedes.clone();

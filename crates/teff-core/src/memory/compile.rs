@@ -527,7 +527,7 @@ sot_tags: only these keywords, or [] when none fits:\n{}",
             report.merged_judge += 1;
             return Ok(());
         }
-        let mut new = NewMemory::new(&e.content, asked_kind.unwrap_or(kind));
+        let mut new = NewMemory::new(&e.content, asked_kind.unwrap_or(kind)).by(super::ledger::Writer::Compiler);
         new.confidence = e.confidence;
         new.sources = sources;
         new.sot_tags = e.sot_tags;
