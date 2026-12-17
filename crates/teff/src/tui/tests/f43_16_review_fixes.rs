@@ -220,7 +220,7 @@ fn a_block_without_a_marker_still_starts_after_the_gutter() {
     assert!(rows_at_80(&markdown(Gutter::Blank)).len() > 1);
 
     let header = Block::CodeHeader { info: "rust src/a.rs".into(), gutter: Gutter::None };
-    assert_eq!(rows_at_80(&header)[0].chars().count(), 80);
+    assert_eq!(rows_at_80(&header)[0].chars().count(), 77, "3 columns stay free at the right");
 }
 
 #[test]

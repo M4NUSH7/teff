@@ -96,7 +96,18 @@ pub enum Enter {
 // [SOT:popup:enter] a highlighted row runs (row 0 too); an exact name, or text after one, is sent
 // as typed; a trailing space leaves it off; with no list the typed text is sent.
 pub fn enter(commands: &[CommandInfo], input: &str, selected: usize) -> Enter {
-    let found = matches(commands, input);
+    enter_in(commands, &matches(commands, input), input, selected)
+}
+
+/// [`enter`] over the list the full screen draws (`commands_only`).
+pub fn enter_full(commands: &[CommandInfo], input: &str, selected: usize) -> Enter {
+    enter_in(commands, &commands_only(commands, input), input, selected)
+}
+
+fn enter_in(commands: &[CommandInfo], found: &[Hit], input: &str, selected: usize) -> Enter {
+    if commands.is_empty() {
+        return Enter::Send(input.to_owned());
+    }
     let rows: Vec<&Hit> = found.iter().filter(|h| h.selectable()).collect();
     let chosen = |at: usize| rows.get(at.min(rows.len().saturating_sub(1))).map(|h| h.run.clone());
     if selected > 0
@@ -498,9 +509,18 @@ pub fn choices(commands: &[CommandInfo], input: &str) -> usize {
     matches(commands, input).iter().filter(|h| h.selectable()).count()
 }
 
+/// [`choices`] over the list the full screen draws: the hits of `commands_only`.
+pub fn choices_full(commands: &[CommandInfo], input: &str) -> usize {
+    commands_only(commands, input).iter().filter(|h| h.selectable()).count()
+}
+
 /// The `n`th selectable entry, `n` clamped to the list; header rows are skipped.
 pub fn selected(commands: &[CommandInfo], input: &str, selected: usize) -> Option<Hit> {
-    let mut rows: Vec<Hit> = matches(commands, input).into_iter().filter(Hit::selectable).collect();
+    chosen_of(matches(commands, input), selected)
+}
+
+fn chosen_of(found: Vec<Hit>, selected: usize) -> Option<Hit> {
+    let mut rows: Vec<Hit> = found.into_iter().filter(Hit::selectable).collect();
     if rows.is_empty() {
         return None;
     }
@@ -511,6 +531,11 @@ pub fn selected(commands: &[CommandInfo], input: &str, selected: usize) -> Optio
 /// What Tab puts in the input for the selected match.
 pub fn completion(commands: &[CommandInfo], input: &str, selected: usize) -> Option<String> {
     self::selected(commands, input, selected).map(|h| h.completion())
+}
+
+/// [`completion`] over the list the full screen draws.
+pub fn completion_full(commands: &[CommandInfo], input: &str, selected: usize) -> Option<String> {
+    chosen_of(commands_only(commands, input), selected).map(|h| h.completion())
 }
 
 /// The first row of the window of `visible` rows that shows `selected`.
@@ -676,6 +701,9 @@ fn description_rows(summary: &str, room: usize, width: usize) -> Vec<String> {
     parts::wrap_at(summary, parts::text_width(width))
 }
 
+/// Rows of a tiny screen that do not stand above the prompt: the first row, the prompt text, the model line and the foot row.
+const TINY_NOT_ABOVE: usize = 4;
+
 /// The full-screen list as wide as the prompt: ten rows at most, `+N more`, the chosen description whole.
 pub fn lines_full(commands: &[CommandInfo], input: &str, selected: usize, width: u16, rows: u16) -> Vec<RLine<'static>> {
     let hits = commands_only(commands, input);
@@ -694,7 +722,8 @@ pub fn lines_full(commands: &[CommandInfo], input: &str, selected: usize, width:
     let describe = description_rows(&hits[at].summary, chosen_room, wide);
     let most = usize::from(space::SLASH_MAX);
     let cap = if size.tiny() {
-        (usize::from(rows) / 2).saturating_sub(1 + describe.len()).max(usize::from(space::MIN_LIST)).min(most)
+        // the rows above the prompt, less the `+N more` row and the description of the chosen one
+        usize::from(rows).saturating_sub(TINY_NOT_ABOVE + 1 + describe.len()).max(usize::from(space::MIN_LIST)).min(most)
     } else {
         most
     };
@@ -834,4 +863,72 @@ fn fit(text: &str, width: usize) -> String {
     }
     let keep: String = text.chars().take(width.saturating_sub(1)).collect();
     format!("{keep}\u{2026}")
+}
+
+#[cfg(test)]
+mod marked_row {
+    use std::time::Instant;
+
+    use crossterm::event::KeyCode;
+    use teff_core::protocol::{CommandInfo, CommandKind, Op};
+
+    use super::{Hit, commands_only};
+    use crate::tui::app::App;
+    use crate::tui::tests::{app, key};
+
+    /// Three commands (one with a child) and one setting whose keyword is `theme`.
+    fn list() -> Vec<CommandInfo> {
+        vec![
+            CommandInfo::new("alpha", "First command"),
+            CommandInfo::new("beta", "Second command"),
+            CommandInfo::new("gamma", "Third command"),
+            CommandInfo { kind: CommandKind::Child, parent: Some("beta".into()), ..CommandInfo::new("sub", "A child") },
+            CommandInfo {
+                kind: CommandKind::Setting,
+                keywords: vec!["theme".into()],
+                ..CommandInfo::new("general.output_style", "How long replies are")
+            },
+        ]
+    }
+
+    fn fresh(input: &str) -> App {
+        let mut a = app();
+        a.full = true;
+        a.commands = list();
+        a.input.insert_str(input);
+        a
+    }
+
+    fn marked(input: &str, n: usize) -> App {
+        let mut a = fresh(input);
+        for _ in 0..n {
+            a.on_key(key(KeyCode::Down), Instant::now());
+        }
+        a
+    }
+
+    fn rows(input: &str) -> Vec<Hit> {
+        commands_only(&list(), input)
+    }
+
+    #[test]
+    fn enter_and_tab_take_the_marked_row() {
+        for input in ["/", "/theme"] {
+            let hits = rows(input);
+            assert!(!hits.is_empty(), "{input} lists rows");
+            for (n, hit) in hits.iter().enumerate() {
+                let run = hit.run.strip_prefix('/').unwrap_or(&hit.run);
+                let (name, args) = run.split_once(' ').unwrap_or((run, ""));
+                let out = marked(input, n).on_key(key(KeyCode::Enter), Instant::now());
+                assert!(
+                    out.ops.iter().any(|op| matches!(op, Op::SlashCommand { name: n2, args: a2 } if n2 == name && a2 == args)),
+                    "{input} row {n}: Enter runs {}",
+                    hit.run
+                );
+                let mut a = marked(input, n);
+                a.on_key(key(KeyCode::Tab), Instant::now());
+                assert_eq!(a.input.text(), hit.completion(), "{input} row {n}: Tab takes {}", hit.label);
+            }
+        }
+    }
 }

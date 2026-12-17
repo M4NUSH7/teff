@@ -5,7 +5,7 @@
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Style as RStyle;
+use ratatui::style::{Modifier, Style as RStyle};
 use ratatui::text::{Line as RLine, Span as RSpan};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 use teff_core::protocol::MenuTab;
@@ -13,7 +13,7 @@ use teff_core::protocol::MenuTab;
 use super::palette;
 use super::parts;
 use super::space::{self, Size};
-use super::theme::{self, Token};
+use super::theme::{self, Depth, Token};
 use super::view::width_of;
 use crate::transcript::Style;
 
@@ -128,10 +128,26 @@ pub fn panel(frame: &mut Frame, area: Rect, title: &str, width: u16, height: u16
     at
 }
 
-/// Draws every cell of `area` in the dim colour; the panel is cleared over it. Nothing without colour.
+/// Dims what stands behind a panel; the panel is cleared over it. At truecolor every cell keeps its
+/// own colours (text times `DIM_TEXT`, ground times `DIM_GROUND`) and loses bold and the other
+/// attributes; at the other depths the text takes the dim colour. Nothing without colour.
 pub fn dim_behind(frame: &mut Frame, area: Rect) {
-    if let Some(color) = theme::color_at(Token::Dim, theme::depth(), true) {
-        frame.buffer_mut().set_style(area, RStyle::default().fg(color));
+    if theme::depth() != Depth::TrueColor {
+        if let Some(color) = theme::color_at(Token::Dim, theme::depth(), true) {
+            frame.buffer_mut().set_style(area, RStyle::default().fg(color));
+        }
+        return;
+    }
+    let text = theme::text_color();
+    let buf = frame.buffer_mut();
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let cell = &mut buf[(x, y)];
+            let ink = if theme::is_unset(cell.fg) { text } else { cell.fg };
+            cell.fg = theme::scaled(ink, space::DIM_TEXT);
+            cell.bg = theme::scaled(cell.bg, space::DIM_GROUND);
+            cell.modifier = Modifier::empty();
+        }
     }
 }
 

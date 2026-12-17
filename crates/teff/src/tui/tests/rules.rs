@@ -278,6 +278,10 @@ async fn ask_engine() -> Engine {
             break;
         }
     }
+    // the full screen asks for panels right after the start; without it the engine answers with the inline form
+    if front.ops.send(Op::Screens { on: true }).await.is_err() {
+        return out;
+    }
     for line in COMMANDS {
         if SKIPPED.contains(&line) || out.commands.is_none() {
             continue;
@@ -862,9 +866,15 @@ impl Shot {
     /// The column of the first text of a row, after bars, marks and blanks; a button's first blank counts.
     fn text_start(&self, y: usize) -> Option<usize> {
         let row = &self.ch[y];
+        // the plus of a row that starts something is a mark in the mark column and text elsewhere
+        let mark_at = usize::from(self.size().outer_x()) + 1;
         let mut x = 0;
         while x < row.len() {
             let c = row[x];
+            if c == '+' && x == mark_at && row.get(x + 1) == Some(&' ') {
+                x += 1;
+                continue;
+            }
             if c == ' ' || BARS.contains(&c) || MARKS.contains(&c) || ('\u{2800}'..='\u{28ff}').contains(&c) {
                 x += 1;
                 continue;
@@ -1122,6 +1132,10 @@ pub(super) fn rule_7(shot: &Shot) -> Vec<Violation> {
     let ox = usize::from(size.outer_x());
     let text_at = ox + usize::from(space::TEXT);
     let mut starts = vec![text_at];
+    if shot.screen == "conversation" {
+        // the rows of a code block stand one indent in
+        starts.push(text_at + usize::from(space::GAP_CELL));
+    }
     if shot.home {
         let free = size.area_w().saturating_sub(size.home_w());
         starts.push(ox + usize::from(free) / 2 + usize::from(space::TEXT));

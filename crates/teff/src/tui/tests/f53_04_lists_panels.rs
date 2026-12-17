@@ -313,8 +313,8 @@ fn slash_on_a_low_screen() {
         let lines = complete::lines_full(&list, "/", selected, width, rows);
         let shown = item_rows(&lines).len();
         assert!(shown >= usize::from(space::MIN_LIST), "{selected}: at least {} rows at 60x15: {lines:?}", space::MIN_LIST);
-        assert!(shown < usize::from(space::SLASH_MAX), "{selected}: fewer than ten rows on a low screen: {shown}");
-        assert!(lines.len() <= usize::from(rows) / 2, "{selected}: the list leaves room for the prompt: {}", lines.len());
+        assert!(shown <= usize::from(space::SLASH_MAX), "{selected}: at most ten rows on a low screen: {shown}");
+        assert!(lines.len() <= usize::from(rows) - 4, "{selected}: the list leaves the first row, the prompt, the model line and the foot row: {}", lines.len());
         let marked: Vec<String> = lines.iter().map(text_of).filter(|t| t.contains('\u{2503}')).collect();
         assert_eq!(marked.len(), 1, "{selected}: one chosen row: {lines:?}");
         assert!(from_col(&marked[0], space::TEXT).starts_with(&format!("/cmd{selected:02}")), "{selected}: the chosen row shows: {marked:?}");

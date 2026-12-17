@@ -13,7 +13,6 @@ use ratatui::widgets::{Clear, Paragraph};
 use super::activity::{self, ActivityState};
 use super::app::App;
 use super::block::{FooterState, NoteTone};
-use super::home::HomeLayout;
 use super::parts as shared;
 use super::space::{self, Size};
 use super::theme::Token;
@@ -137,7 +136,10 @@ pub fn arrange(app: &App, body: Rect, bottom: u16, scrolled: bool, now: Instant)
         left -= h;
         h
     };
-    let foot_h = give(1);
+    // the notice takes the place of the foot row and wraps over the rows it needs
+    let notice_rows = notice_line(app, now)
+        .map_or(1, |(text, _)| shared::wrap_at(&text, shared::text_width(usize::from(body.width))).len().max(1));
+    let foot_h = give(u16::try_from(notice_rows).unwrap_or(u16::MAX));
     let foot_gap_h = give(size.foot_gap());
     let bottom_h = give(bottom);
     let gap_h = give(1);
@@ -260,15 +262,15 @@ fn notice_line(app: &App, now: Instant) -> Option<(String, Token)> {
 }
 
 /// The notice from the text column of the prompt, in the place of the foot row; it wraps and is never cut.
-fn draw_notice(frame: &mut Frame, layout: &HomeLayout, floor: u16, text: &str, token: Token) {
-    let tw = shared::text_width(usize::from(layout.foot.width));
+fn draw_notice(frame: &mut Frame, foot: Rect, floor: u16, text: &str, token: Token) {
+    let tw = shared::text_width(usize::from(foot.width));
     let width = u16::try_from(tw).unwrap_or(u16::MAX);
     for (i, row) in shared::wrap_at(text, tw).into_iter().enumerate() {
-        let y = layout.foot.y.saturating_add(u16::try_from(i).unwrap_or(u16::MAX));
+        let y = foot.y.saturating_add(u16::try_from(i).unwrap_or(u16::MAX));
         if y >= floor {
             break;
         }
-        let at = Rect::new(layout.foot.x + space::FOOT_X, y, width, 1);
+        let at = Rect::new(foot.x + space::FOOT_X, y, width, 1);
         frame.render_widget(Paragraph::new(RLine::from(RSpan::styled(row, shared::style(token)))), at);
     }
 }
@@ -325,11 +327,11 @@ pub fn draw(frame: &mut Frame, app: &App, parts: &FrameParts, now: Instant) {
         prompt_box::draw(frame, layout.prompt, app, now);
         // the notice takes the place of the foot row
         match notice_line(app, now).filter(|_| layout.foot.height > 0 && matches!(parts.footer, FooterState::Keys)) {
-            Some((text, token)) => draw_notice(frame, &layout, body.bottom(), &text, token),
+            Some((text, token)) => draw_notice(frame, layout.foot, body.bottom(), &text, token),
             None => draw_foot(frame, app, parts, layout.foot),
         }
         draw_list(frame, app, layout.prompt, body.y);
-        draw_overlays(frame, app, body);
+        draw_overlays(frame, app, area);
         return;
     }
     let (plan, rows) = arrange(app, body, bottom, parts.scrolled, now);
@@ -375,9 +377,12 @@ pub fn draw(frame: &mut Frame, app: &App, parts: &FrameParts, now: Instant) {
             prompt_box::draw(frame, rows.bottom, app, now);
         }
     }
-    draw_foot(frame, app, parts, rows.foot);
+    match notice_line(app, now).filter(|_| rows.foot.height > 0 && matches!(parts.footer, FooterState::Keys)) {
+        Some((text, token)) => draw_notice(frame, rows.foot, body.bottom(), &text, token),
+        None => draw_foot(frame, app, parts, rows.foot),
+    }
     if !banded && !parts.activity.open {
         draw_list(frame, app, rows.bottom, body.y);
     }
-    draw_overlays(frame, app, rows.transcript);
+    draw_overlays(frame, app, area);
 }
