@@ -229,6 +229,10 @@ fn stops_hold_the_default_and_are_three_to_five() {
             continue;
         }
         assert!(!key.path.contains('*') && !key.template, "{}: the rule leaves this key out", key.path);
+        if key.path == "cache.ttl" {
+            assert_eq!(key.stops, ["5m", "1h"], "a lifetime has no default: each agent type has its own");
+            continue;
+        }
         assert!((3..=5).contains(&key.stops.len()), "{}: {:?}", key.path, key.stops);
         let kind = key.kind.0;
         let numbers: Vec<f64> = key.stops.iter().map(|s| number(kind, s)).collect();

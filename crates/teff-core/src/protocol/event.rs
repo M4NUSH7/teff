@@ -216,6 +216,17 @@ pub enum Event {
         text: String,
         end: bool,
     },
+    // [SOT:protocol:tool-tail] The last rows of a failed tool, sent right before its `ToolFinished`.
+    ToolTail {
+        call: CallId,
+        text: String,
+    },
+    /// Until when the question of a helper waits for an answer; `id` is the id of its `AgentMessage`.
+    ReplyDeadline {
+        id: String,
+        /// Milliseconds since 1970 in UTC.
+        until_ms: i64,
+    },
 }
 
 /// One orchestrator session of the run, for the session strip.
@@ -322,6 +333,10 @@ pub enum RowMark {
     None,
     On,
     Off,
+    /// Works, with something to look at.
+    Warn,
+    /// Does not work.
+    Fail,
 }
 
 impl RowMark {
@@ -489,6 +504,20 @@ pub enum StatsTone {
     Ok,
     Warn,
     Path,
+    Err,
+    Agent,
+    Shell,
+    Number,
+    Line,
+}
+
+/// One part of the context bar: its name, its tokens, its share of the window in thousandths and its colour.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BarPart {
+    pub label: String,
+    pub tokens: u64,
+    pub permille: u16,
+    pub tone: StatsTone,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -523,6 +552,9 @@ pub struct StatsView {
     /// The period of the numbers, as a slider.
     #[serde(default)]
     pub period: Option<Control>,
+    /// The parts of the context, in the order of the bar; empty when the screen has no bar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bar: Vec<BarPart>,
 }
 
 /// The seven non-overlapping sources of context, in display order.
