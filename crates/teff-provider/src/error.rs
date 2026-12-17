@@ -152,10 +152,11 @@ pub fn error_message(body: &str) -> String {
     one_line(message)
 }
 
-/// `text` as one clean line of at most 200 characters; a page of HTML gives its title or nothing.
+/// `text` as one clean line of at most 200 characters; a page of HTML gives its title or nothing, any other text stays.
 fn one_line(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
-    let text = if lower.starts_with('<') {
+    let page = ["<!doctype", "<html", "<head", "<body"].iter().any(|p| lower.starts_with(p)) || (lower.starts_with('<') && lower.contains("<title"));
+    let text = if page {
         match (lower.find("<title"), lower.find("</title>")) {
             (Some(open), Some(close)) if open < close => lower[open..close].find('>').map(|at| &text[open + at + 1..close]).unwrap_or(""),
             _ => "",
@@ -468,6 +469,18 @@ mod tests {
             Some(ProviderError::QuotaExhausted { reset: None })
         );
         assert_eq!(from_code_name("something_else"), None);
+    }
+
+    #[test]
+    fn a_page_gives_its_title_or_nothing() {
+        assert_eq!(one_line("<html><head><title>Bad gateway</title></head><body>x</body></html>"), "Bad gateway");
+        assert_eq!(one_line("<!DOCTYPE html><html><body>down</body></html>"), "");
+        assert_eq!(one_line("<body>down</body>"), "");
+    }
+
+    #[test]
+    fn other_text_that_starts_with_an_angle_stays() {
+        assert_eq!(one_line("<tool_use> block is invalid"), "<tool_use> block is invalid");
     }
 
     #[test]

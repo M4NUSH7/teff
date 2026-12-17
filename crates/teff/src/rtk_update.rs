@@ -282,7 +282,7 @@ fn pin_plan() -> Option<Plan> {
     Some(Plan { pin_version, source, triple: target_triple().to_string() })
 }
 
-// [SOT:rtk:update] Called once when an interactive session starts; returns at once.
+// [SOT:rtk:update] Called once at an interactive start: a waiting swap runs first, the check on its own thread.
 pub fn at_start(home: &TeffHome, config: &Config) {
     let switches = Switches { rtk: config.harness.rtk, update: config.harness.rtk_update, env_off: env_off(), print: false };
     if !switches.rtk || !switches.update || switches.env_off {
@@ -337,7 +337,7 @@ pub fn start_check(home: &TeffHome, switches: Switches, plan: Plan, now_ms: i64)
     if !switches.rtk || !switches.update || switches.env_off || switches.print {
         return None;
     }
-    if !is_due(read_stamp(home).as_ref(), now_ms) {
+    if !safe_source(&plan.source) || !is_due(read_stamp(home).as_ref(), now_ms) {
         return None;
     }
     let home = home.clone();
@@ -349,6 +349,22 @@ pub fn start_check(home: &TeffHome, switches: Switches, plan: Plan, now_ms: i64)
             }));
         })
         .ok()
+}
+
+/// True for `https://` and for `http://` to this machine (`127.0.0.1`, `localhost`, `[::1]`): no program comes over plain http from elsewhere.
+fn safe_source(source: &str) -> bool {
+    if source.starts_with("https://") {
+        return true;
+    }
+    let Some(rest) = source.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = match authority.find(']') {
+        Some(i) if authority.starts_with('[') => &authority[..=i],
+        _ => authority.split(':').next().unwrap_or(""),
+    };
+    !authority.contains('@') && matches!(host.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost" | "[::1]")
 }
 
 /// A lock file, taken with create-new, stale after 10 minutes, removed when dropped.
@@ -619,10 +635,15 @@ fn run_bounded(binary: &Path, args: &[&str], limit: Duration) -> Result<(Option<
     Ok((status.code(), String::from_utf8_lossy(&bytes).into_owned()))
 }
 
+/// True when the first version in the output of `--version` is exactly `version`: `1.4.10` is not `1.4.1`.
+fn names_version(out: &str, version: &str) -> bool {
+    version_in(out).is_some_and(|found| found == version.trim_start_matches('v'))
+}
+
 /// The real trial: `--version` names `version`, `rewrite -- "git status"` exits 0 or 3, 5 seconds each, stdin closed.
 pub fn trial(binary: &Path, version: &str) -> Result<(), String> {
     let (code, out) = run_bounded(binary, &["--version"], TRIAL_LIMIT).map_err(|e| format!("the trial failed: {e}"))?;
-    if code != Some(0) || !out.contains(version) {
+    if code != Some(0) || !names_version(&out, version) {
         return Err(format!("the trial failed: --version does not name {version}"));
     }
     let (code, _) = run_bounded(binary, &["rewrite", "--", "git status"], TRIAL_LIMIT)
@@ -726,6 +747,30 @@ pub fn health_line(home: &TeffHome, now_ms: i64) -> String {
                 _ => parts.push("not checked yet".to_string()),
             }
             parts.join(", ")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_version_must_be_the_announced_one() {
+        assert!(names_version("rtk 1.4.1", "1.4.1"));
+        assert!(names_version("rtk v1.4.1\n", "1.4.1"));
+        assert!(!names_version("rtk 1.4.10", "1.4.1"));
+        assert!(!names_version("rtk 11.4.1", "1.4.1"));
+        assert!(!names_version("rtk", "1.4.1"));
+    }
+
+    #[test]
+    fn only_a_safe_source_starts_a_check() {
+        for ok in ["https://github.com/rtk-ai/rtk", "http://127.0.0.1:8080", "http://localhost", "http://localhost:9/x", "http://[::1]:7"] {
+            assert!(safe_source(ok), "{ok}");
+        }
+        for bad in ["http://mirror.example.com", "http://127.0.0.1.example.com", "http://127.0.0.1@example.com/", "ftp://127.0.0.1", "file:///tmp/x", "127.0.0.1", ""] {
+            assert!(!safe_source(bad), "{bad}");
         }
     }
 }

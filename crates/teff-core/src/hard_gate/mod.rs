@@ -4,7 +4,7 @@ use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
 use crate::policy::paths as ppaths;
-use crate::policy::{Segment, ShellKind, seen_segments};
+use crate::policy::{Segment, ShellKind, seen_dynamic_texts, seen_segments};
 use crate::tool::{Action, ActionKind};
 
 pub mod binaries;
@@ -14,6 +14,8 @@ const SYSTEM_PATH: &str = "hard.system-path";
 const OS_BINARY: &str = "hard.os-binary";
 const CATASTROPHIC: &str = "hard.catastrophic-delete";
 const PERMISSIONS_FILE: &str = "hard.permissions-file";
+/// Wrapper texts read one inside the other; a deeper one is left to the policy, which asks.
+const MAX_TEXT_DEPTH: usize = 4;
 
 pub(crate) const DELETERS: &[&str] = &["rm", "rmdir", "unlink", "shred", "del", "erase", "rd", "remove-item", "ri"];
 pub(crate) const MUTATORS: &[&str] = &[
@@ -59,9 +61,9 @@ pub fn refuse(a: &Action, shell: ShellKind, cx: &HardCx<'_>) -> Option<HardRefus
         ActionKind::Write | ActionKind::Delete => (file_touches(a), Vec::new()),
         ActionKind::Shell => {
             let command = a.command.as_deref()?;
-            let segs = seen_segments(command, shell).unwrap_or_else(|_| lenient_segments(command));
-            let touches = segs.iter().flat_map(|s| segment_touches(s, shell)).collect();
-            (touches, segs)
+            let found = command_segments(command, shell, 0);
+            let touches = found.iter().flat_map(|(s, dialect)| segment_touches(s, *dialect)).collect();
+            (touches, found.into_iter().map(|(s, _)| s).collect())
         }
         _ => return None,
     };
@@ -69,6 +71,18 @@ pub fn refuse(a: &Action, shell: ShellKind, cx: &HardCx<'_>) -> Option<HardRefus
         .or_else(|| catastrophic_delete(&touches, cx))
         .or_else(|| system_path(&touches, cx))
         .or_else(|| os_binary_hit(&segs))
+}
+
+/// The segments of a command with the dialect each is read in, and those of every wrapper text that stays unread for a variable.
+fn command_segments(command: &str, shell: ShellKind, depth: usize) -> Vec<(Segment, ShellKind)> {
+    let segs = seen_segments(command, shell).unwrap_or_else(|_| lenient_segments(command));
+    let mut out: Vec<(Segment, ShellKind)> = segs.into_iter().map(|s| (s, shell)).collect();
+    if depth < MAX_TEXT_DEPTH {
+        for (text, dialect) in seen_dynamic_texts(command, shell).unwrap_or_default() {
+            out.extend(command_segments(&text, dialect, depth + 1));
+        }
+    }
+    out
 }
 
 /// A shell word list for a command the parser rejects: split at `;`, `&` and `|`, quotes dropped.
