@@ -66,8 +66,19 @@ impl CommandSpec {
     }
 }
 
+/// One value a command offers for its first argument, with a short note.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Opt {
+    pub value: String,
+    pub note: String,
+}
+
 pub trait Command: Send + Sync {
     fn spec(&self) -> &CommandSpec;
+    /// The first-argument values offered now; by default the `args` of the spec, with no note.
+    fn options(&self, _cx: &CommandCx<'_>) -> Vec<Opt> {
+        self.spec().args.iter().map(|a| Opt { value: a.clone(), note: String::new() }).collect()
+    }
     fn run<'a>(&'a self, args: &'a str, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()>;
     /// A key pressed in a menu this command opened.
     fn menu<'a>(&'a self, _act: &'a MenuAct, _cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
@@ -290,15 +301,16 @@ impl Registry {
         let shown: Vec<&'static Primary> = primaries::table().iter().filter(|p| table.shows(p)).collect();
         let mut rows: Vec<CommandInfo> = shown
             .iter()
+            .filter(|p| p.listed)
             .map(|p| CommandInfo {
-                args: p.children.iter().filter(|c| table.lists(c)).map(|c| c.name.to_string()).collect(),
+                args: p.children.iter().filter(|c| c.listed && table.lists(c)).map(|c| c.name.to_string()).collect(),
                 kind: CommandKind::Command,
                 keywords: p.keywords.iter().map(|k| (*k).to_string()).collect(),
                 ..CommandInfo::new(p.name, p.summary)
             })
             .collect();
         for p in &shown {
-            rows.extend(p.children.iter().filter(|c| table.lists(c)).map(|c| CommandInfo {
+            rows.extend(p.children.iter().filter(|c| c.listed && table.lists(c)).map(|c| CommandInfo {
                 kind: CommandKind::Child,
                 parent: Some(p.name.to_string()),
                 keywords: c.keywords.iter().map(|k| (*k).to_string()).collect(),

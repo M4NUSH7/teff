@@ -126,6 +126,8 @@ fn a_secret_prompt_is_masked_and_the_text_is_still_sent() {
         selected: None,
         search: None,
         empty: None,
+        tabs: vec![],
+        tab: 0,
     });
     press(&mut app, KeyCode::Enter);
     type_text(&mut app, "sk-secret");

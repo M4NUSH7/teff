@@ -3,6 +3,8 @@
 
 use std::sync::Once;
 
+use crate::protocol::MenuTab;
+
 /// What a child does with the word that names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
@@ -25,6 +27,8 @@ pub struct Child {
     pub summary: &'static str,
     pub keywords: &'static [&'static str],
     pub route: Route,
+    /// False hides the row from the `/` list; the name still runs.
+    pub listed: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -39,6 +43,8 @@ pub struct Primary {
     pub children: &'static [Child],
     /// Hidden old names and the child each now belongs to; an empty child is the primary itself.
     pub old: &'static [(&'static str, &'static str)],
+    /// False hides the row from the `/` list; the name still runs.
+    pub listed: bool,
 }
 
 impl Primary {
@@ -63,7 +69,7 @@ const fn child(
     keywords: &'static [&'static str],
     route: Route,
 ) -> Child {
-    Child { name, summary, keywords, route }
+    Child { name, summary, keywords, route, listed: true }
 }
 
 const fn to(target: &'static str) -> Route {
@@ -165,6 +171,7 @@ const HELP: [Child; 2] = [
 static TABLE: [Primary; 12] = [
     Primary {
         name: "model",
+        listed: true,
         runs: None,
         aliases: &[],
         summary: "Choose the main and role models",
@@ -182,6 +189,7 @@ static TABLE: [Primary; 12] = [
     },
     Primary {
         name: "settings",
+        listed: true,
         runs: Some("config"),
         aliases: &["config"],
         summary: "Search and change settings",
@@ -199,6 +207,7 @@ static TABLE: [Primary; 12] = [
     },
     Primary {
         name: "session",
+        listed: true,
         runs: None,
         aliases: &[],
         summary: "Start, resume, compact or end a session",
@@ -208,6 +217,7 @@ static TABLE: [Primary; 12] = [
     },
     Primary {
         name: "context",
+        listed: true,
         runs: None,
         aliases: &[],
         summary: "What fills the context window and what it costs",
@@ -217,6 +227,7 @@ static TABLE: [Primary; 12] = [
     },
     Primary {
         name: "agents",
+        listed: true,
         runs: None,
         aliases: &[],
         summary: "Running agents, orchestrators and replies",
@@ -226,6 +237,7 @@ static TABLE: [Primary; 12] = [
     },
     Primary {
         name: "workflow",
+        listed: true,
         runs: None,
         aliases: &[],
         summary: "Waves, gates, git rules and branches",
@@ -235,6 +247,7 @@ static TABLE: [Primary; 12] = [
     },
     Primary {
         name: "memory",
+        listed: true,
         runs: None,
         aliases: &[],
         summary: "What teff remembers about this project",
@@ -244,6 +257,7 @@ static TABLE: [Primary; 12] = [
     },
     Primary {
         name: "skills",
+        listed: true,
         runs: None,
         aliases: &[],
         summary: "Browse, hide and show skills",
@@ -253,6 +267,7 @@ static TABLE: [Primary; 12] = [
     },
     Primary {
         name: "mcp",
+        listed: true,
         runs: None,
         aliases: &[],
         summary: "MCP servers and their tools",
@@ -262,6 +277,7 @@ static TABLE: [Primary; 12] = [
     },
     Primary {
         name: "providers",
+        listed: true,
         runs: Some("provider"),
         aliases: &["login", "provider"],
         summary: "Providers, API keys and the decision source",
@@ -271,6 +287,7 @@ static TABLE: [Primary; 12] = [
     },
     Primary {
         name: "permissions",
+        listed: true,
         runs: None,
         aliases: &[],
         summary: "What teff may do without asking",
@@ -280,6 +297,7 @@ static TABLE: [Primary; 12] = [
     },
     Primary {
         name: "help",
+        listed: true,
         runs: None,
         aliases: &[],
         summary: "Commands, keys and health checks",
@@ -355,6 +373,11 @@ pub fn place_of(name: &str) -> Option<(&'static Primary, Option<&'static Child>)
         }
     }
     None
+}
+
+/// The tabs a menu shows when it names none of its own; none for any menu yet.
+pub fn tabs(_menu: &str) -> Vec<MenuTab> {
+    Vec::new()
 }
 
 /// `session new` for a child, `model` for a primary: how the user would type the row.

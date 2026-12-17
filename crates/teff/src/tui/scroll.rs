@@ -8,6 +8,9 @@ use ratatui::text::Line as RLine;
 use super::block::Keyed;
 use super::blocks::Store;
 
+/// Rows one notch of the mouse wheel moves the conversation, an open list or an open output.
+pub const WHEEL_ROWS: usize = 3;
+
 // [SOT:tui:scroll] `None` follows the end; `Some((block, skip))` pins the first visible row to a row of a block
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScrollState {
@@ -52,18 +55,30 @@ impl ScrollState {
             }
             _ => return Keyed::Pass,
         };
-        let target = target.min(last);
-        if target < last {
-            let Some(block) = store.block_of_row(width, target) else {
-                self.top = None;
-                return Keyed::Taken;
-            };
-            let skip = target - store.row_of_block(width, block);
-            self.top = Some((block, skip));
-        } else {
-            self.top = None;
-        }
+        self.pin(store, width, target.min(last), last);
         Keyed::Taken
+    }
+
+    /// One wheel notch: the window moves `WHEEL_ROWS` rows up or down and follows the end when it gets there.
+    pub fn wheel(&mut self, up: bool, store: &mut Store, width: u16, height: u16) {
+        let last = store.count(width).saturating_sub(usize::from(height));
+        let (top, _) = self.window(store, width, height);
+        let target = if up { top.saturating_sub(WHEEL_ROWS) } else { top.saturating_add(WHEEL_ROWS) };
+        self.pin(store, width, target.min(last), last);
+    }
+
+    /// Pins the first visible row to `target`, or follows the end when `target` is the last window.
+    fn pin(&mut self, store: &mut Store, width: u16, target: usize, last: usize) {
+        if target >= last {
+            self.top = None;
+            return;
+        }
+        let Some(block) = store.block_of_row(width, target) else {
+            self.top = None;
+            return;
+        };
+        let skip = target - store.row_of_block(width, block);
+        self.top = Some((block, skip));
     }
 
     /// The rows of the window, `height` of them or fewer when the store is shorter.

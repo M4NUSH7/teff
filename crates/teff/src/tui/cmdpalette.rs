@@ -3,12 +3,16 @@
 #![allow(dead_code, reason = "the full-frame screen opens the palette and runs its keys")]
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::style::Modifier;
 use ratatui::text::{Line as RLine, Span as RSpan};
 use teff_core::protocol::{CommandInfo, CommandKind};
 
 use super::block::Action;
 use super::dialog::Dialog;
-use super::palette;
+use super::select::{pad, put};
+use super::{overlay, palette};
 use crate::transcript::Style;
 
 /// Typed characters before skills and settings join the list, as in `complete.rs`.
@@ -44,15 +48,16 @@ pub fn open(commands: &[CommandInfo]) -> Dialog {
     Dialog::Palette(PaletteState::new(commands))
 }
 
-/// The six screen actions, in the order the palette lists them.
+/// The screen actions, in the order the palette lists them.
 fn actions() -> Vec<Item> {
     [
         ("Find in transcript", "ctrl+f", Action::Find),
         ("Copy mode", "ctrl+y", Action::CopyMode),
-        ("Toggle sidebar", "", Action::ToggleSidebar),
         ("Scroll to top", "ctrl+home", Action::Top),
         ("Scroll to bottom", "ctrl+end", Action::Bottom),
         ("Cycle mode", "shift+tab", Action::Mode),
+        ("Open a terminal", "", Action::Terminal),
+        ("Activity", "ctrl+t", Action::Activity),
     ]
     .into_iter()
     .map(|(label, hint, action)| Item { label: label.to_owned(), hint: hint.to_owned(), action })
@@ -242,4 +247,76 @@ impl PaletteState {
         out.truncate(height);
         out
     }
+}
+
+/// A line of the palette's list.
+enum Slot {
+    Head(&'static str),
+    Blank,
+    Item(usize),
+}
+
+/// The heading an item stands under while nothing is typed.
+fn group_of(item: &Item) -> &'static str {
+    if gated(item) {
+        "Skills and settings"
+    } else if matches!(item.action, Action::Slash(_)) {
+        "Commands"
+    } else {
+        "Screen"
+    }
+}
+
+/// Draws the palette on the overlay surface in `area`: the search row, the groups and the count.
+pub fn draw(frame: &mut Frame, area: Rect, state: &PaletteState) {
+    if area.width < 24 || area.height < 8 {
+        return;
+    }
+    let gap = usize::from(area.height >= 22);
+    let width = area.width.saturating_sub(4).min(64);
+    let inner = overlay::surface(frame, area, "Commands", width, area.height.saturating_sub(2));
+    let text_w = usize::from(inner.width);
+    put(frame, inner, 0, 0, overlay::field(&state.query, "type to search", inner.width));
+    let list_h = usize::from(inner.height).saturating_sub(2 + gap).max(1);
+
+    let mut slots = Vec::new();
+    let mut last: Option<&str> = None;
+    for (pos, &i) in state.shown.iter().enumerate() {
+        if let Some(item) = state.rows.get(i) {
+            if state.query.is_empty() {
+                let group = group_of(item);
+                if last != Some(group) {
+                    if !slots.is_empty() {
+                        slots.push(Slot::Blank);
+                    }
+                    slots.push(Slot::Head(group));
+                    last = Some(group);
+                }
+            }
+            slots.push(Slot::Item(pos));
+        }
+    }
+    let at = slots.iter().position(|s| matches!(s, Slot::Item(pos) if *pos == state.selected)).unwrap_or(0);
+    let top = if at < list_h { 0 } else { at + 1 - list_h };
+    let dim = palette::style(Style::Dim);
+    for (n, slot) in slots.iter().skip(top).take(list_h).enumerate() {
+        let y = 1 + gap + n;
+        match slot {
+            Slot::Blank => {}
+            Slot::Head(name) => {
+                let head = RSpan::styled((*name).to_owned(), dim.add_modifier(Modifier::BOLD));
+                put(frame, inner, y, 0, RLine::from(head));
+            }
+            Slot::Item(pos) => {
+                let Some(item) = state.shown.get(*pos).and_then(|i| state.rows.get(*i)) else {
+                    continue;
+                };
+                let right = vec![RSpan::styled(pad(&item.hint, 18), dim)];
+                let line = overlay::row(vec![RSpan::raw(item.label.clone())], right, inner.width + 2, *pos == state.selected);
+                put(frame, inner, y, 2, line);
+            }
+        }
+    }
+    let count = footer_row(state.shown.len(), state.rows.len(), text_w);
+    put(frame, inner, 1 + gap + list_h, 0, count);
 }

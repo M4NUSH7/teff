@@ -15,9 +15,9 @@ pub use enums::{
     ActivityPhase, ApprovalDecision, GateVerdict, OutputStyle, PermissionMode, Role, TextKind, ToolStatus,
 };
 pub use event::{
-    CommandInfo, CommandKind, ContextCategory, ContextReport, ContextRow, Event, Menu, MenuAct,
-    MenuEmpty, MenuKey, MenuPrompt, MenuRow, MenuSearch, OrchestratorInfo, OrchestratorState, StatsSpan, StatsTone, StatsView,
-    StatsViewLine,
+    CommandInfo, CommandKind, Control, ControlKind, ControlStop, ContextCategory, ContextReport, ContextRow, Event,
+    JobId, JobInfo, JobOrigin, JobState, Menu, MenuAct, MenuEmpty, MenuKey, MenuPrompt, MenuRow, MenuSearch,
+    MenuTab, OrchestratorInfo, OrchestratorState, RowMark, StatsSpan, StatsTone, StatsView, StatsViewLine,
 };
 pub use ids::{AgentId, CallId, RequestId, SessionId, TaskId, TurnId};
 pub use mail::{DecidedBy, Decision, MessageInfo, MessageKind, MessageStatus};
