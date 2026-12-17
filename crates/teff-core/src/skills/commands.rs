@@ -195,6 +195,9 @@ impl SkillsCommand {
                 ];
                 let mut row = menu_row(&r.id, cells);
                 row.dim = !r.enabled;
+                if !r.awaiting {
+                    row.control = Some(crate::commands::controls::toggle(r.enabled, "space"));
+                }
                 row
             })
             .collect();

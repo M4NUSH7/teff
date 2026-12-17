@@ -5,11 +5,12 @@
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::text::{Line as RLine, Span as RSpan, Text};
-use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
+use ratatui::text::{Line as RLine, Span as RSpan};
 
 use super::block::Keyed;
-use super::cmdpalette::{PaletteKey, PaletteState};
+use super::cmdpalette::{self, PaletteKey, PaletteState};
+use super::overlay;
+use super::select::put;
 
 /// The deepest the stack goes; a push beyond it is ignored.
 pub const MAX_DEPTH: usize = 4;
@@ -111,7 +112,7 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     out
 }
 
-/// Draws the top dialog centred in `area`, over a cleared rectangle; nothing when `area` is under 20 x 5.
+/// Draws the top dialog on the overlay surface in `area`; nothing when `area` is under 20 x 5.
 pub fn draw(frame: &mut Frame, area: Rect, stack: &DialogStack) {
     let Some(dialog) = stack.top() else {
         return;
@@ -119,45 +120,18 @@ pub fn draw(frame: &mut Frame, area: Rect, stack: &DialogStack) {
     if area.width < 20 || area.height < 5 {
         return;
     }
-    let width = area.width.min(64);
+    let width = area.width.saturating_sub(4).min(64);
     let max_height = area.height.saturating_sub(2).max(5);
-    let title = match dialog {
-        Dialog::Notice { title, .. } => title.as_str(),
-        Dialog::Palette(_) => "Commands",
-    };
-    let height = match dialog {
-        Dialog::Notice { rows, .. } => {
-            let inner = usize::from(width - 2);
-            let rows: usize = rows.iter().map(|row| wrap(row, inner).len()).sum();
-            (rows as u16 + 2).clamp(5, max_height)
-        }
-        Dialog::Palette(_) => max_height,
-    };
-    let centring = (area.height - height) / 2;
-    let at = Rect::new(
-        area.x + (area.width - width) / 2,
-        area.y + centring,
-        width,
-        height,
-    );
-    frame.render_widget(Clear, at);
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .title(title);
-    let inner = block.inner(at);
-    frame.render_widget(block, at);
     match dialog {
-        Dialog::Notice { rows, .. } => {
-            let lines: Vec<RLine<'static>> = rows
-                .iter()
-                .flat_map(|row| wrap(row, usize::from(inner.width)))
-                .map(RLine::from)
-                .collect();
-            frame.render_widget(Paragraph::new(Text::from(lines)), inner);
+        Dialog::Notice { title, rows } => {
+            let text_w = usize::from(width.saturating_sub(8)).max(1);
+            let lines: Vec<String> = rows.iter().flat_map(|row| wrap(row, text_w)).collect();
+            let height = u16::try_from(lines.len() + 4).unwrap_or(u16::MAX).clamp(5, max_height);
+            let inner = overlay::surface(frame, area, title, width, height);
+            for (n, line) in lines.into_iter().enumerate() {
+                put(frame, inner, n, 0, RLine::from(line));
+            }
         }
-        Dialog::Palette(state) => {
-            let rows = state.rows(inner.width, inner.height);
-            frame.render_widget(Paragraph::new(Text::from(rows)), inner);
-        }
+        Dialog::Palette(state) => cmdpalette::draw(frame, area, state),
     }
 }

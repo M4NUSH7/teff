@@ -1,4 +1,4 @@
-//! The full frame: header row, transcript, optional sidebar column, the prompt chrome and the footer row (43-02).
+//! The full frame: the outer margin, the transcript and the chrome from the bottom up, then the overlays (43-02, 50).
 
 #![allow(dead_code, reason = "the screen loop of phase 43 draws through this frame from 04")]
 
@@ -6,31 +6,45 @@ use std::time::Instant;
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
+use ratatui::style::Style as RStyle;
 use ratatui::text::{Line as RLine, Span as RSpan, Text};
 use ratatui::widgets::{Clear, Paragraph};
 
+use super::activity::{self, ActivityState};
 use super::app::App;
-use super::block::{FooterState, SidebarMode};
-use super::{palette, view};
-use crate::transcript::Style;
+use super::block::FooterState;
+use super::theme::Token;
+use super::view::{self, Plan};
+use super::{complete, home, palette, prompt_box, select};
+use crate::transcript::{Span, Style};
 
-/// Columns a column sidebar takes.
-const SIDEBAR_COLS: u16 = 32;
-/// Columns from which the header and the footer show their long text.
-const WIDE: u16 = 120;
-const KEYS_LONG: &str = "ctrl+p palette  shift+tab mode  esc back";
-const KEYS_SHORT: &str = "ctrl+p  shift+tab  esc";
-const SCROLLED: &str = "scrolled \u{b7} ctrl+end to follow";
+/// Columns of the outer margin from `NARROW_BELOW` columns.
+const MARGIN_COLS: u16 = 2;
+/// Columns of the outer margin under `NARROW_BELOW` columns.
+const MARGIN_COLS_NARROW: u16 = 1;
+/// Columns under which the outer margin is one column.
+const NARROW_BELOW: u16 = 100;
+/// Rows from which the outer margin has a blank row above and below.
+const MARGIN_ROWS_FROM: u16 = 24;
 const FLOOR_QUIT: &str = "Ctrl+C quits";
 
-/// The rectangles of the full frame for one terminal size.
+/// The rectangle the frame draws in, inside the outer margin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Geometry {
-    pub header: Rect,
     pub body: Rect,
+}
+
+/// The rects of the full screen from the bottom up: the foot row, the prompt or panel, then the rows
+/// above the blank row, and what is left for the transcript.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rows {
+    pub foot: Rect,
+    pub bottom: Rect,
+    pub agents: Rect,
+    pub strip: Rect,
+    pub status: Rect,
+    pub band: Rect,
     pub transcript: Rect,
-    pub sidebar: Option<Rect>,
-    pub footer: Rect,
 }
 
 /// What one draw of the frame shows, besides the app.
@@ -40,7 +54,14 @@ pub struct FrameParts {
     pub tail: Vec<RLine<'static>>,
     /// False while the window is scrolled away from the end: the live rows are not drawn.
     pub following: bool,
-    pub sidebar: Option<(SidebarMode, Vec<RLine<'static>>)>,
+    /// The layout keeps its status row for a scrolled-up window.
+    pub scrolled: bool,
+    /// Rows of the conversation below the window.
+    pub below: usize,
+    /// The first screen shows instead of the conversation.
+    pub home: bool,
+    /// The activity panel, which takes the prompt's place while it is open.
+    pub activity: ActivityState,
     pub footer: FooterState,
 }
 
@@ -80,109 +101,102 @@ fn cut(row: RLine<'static>, width: usize) -> RLine<'static> {
     RLine::from(spans)
 }
 
-/// `left` and `right` on one row of `width` columns; the left part is cut first.
-fn spread(left: Vec<RSpan<'static>>, right: Vec<RSpan<'static>>, width: usize) -> RLine<'static> {
-    let rw = columns(&right);
-    if rw + 1 >= width {
-        return cut(RLine::from(left), width);
-    }
-    let mut row = cut(RLine::from(left), width - rw - 1);
-    let gap = width - rw - columns(&row.spans);
-    if gap > 0 {
-        row.spans.push(RSpan::raw(" ".repeat(gap)));
-    }
-    row.spans.extend(right);
-    row
-}
-
-// [SOT:tui:geometry] where the header, transcript, sidebar and footer sit; `None` below the floor
-pub fn geometry(area: Rect, sidebar: SidebarMode) -> Option<Geometry> {
+// [SOT:tui:geometry] where the frame draws inside the outer margin; `None` below the floor
+pub fn geometry(area: Rect) -> Option<Geometry> {
     if view::floor(area.width, area.height).is_some() {
         return None;
     }
-    let header = Rect::new(area.x, area.y, area.width, 1);
-    let footer = Rect::new(area.x, area.bottom() - 1, area.width, 1);
-    let body = Rect::new(area.x, area.y + 1, area.width, area.height - 2);
-    let (transcript, side) = match sidebar {
-        SidebarMode::Hidden => (body, None),
-        SidebarMode::Column => {
-            let side = Rect::new(body.right() - SIDEBAR_COLS, body.y, SIDEBAR_COLS, body.height);
-            let transcript = Rect::new(body.x, body.y, body.width - SIDEBAR_COLS - 1, body.height);
-            (transcript, Some(side))
-        }
-        SidebarMode::Overlay => {
-            let w = SIDEBAR_COLS.min(body.width / 2);
-            (body, Some(Rect::new(body.right() - w, body.y, w, body.height)))
-        }
-    };
-    Some(Geometry { header, body, transcript, sidebar: side, footer })
+    let cols = if area.width < NARROW_BELOW { MARGIN_COLS_NARROW } else { MARGIN_COLS };
+    let rows = u16::from(area.height >= MARGIN_ROWS_FROM);
+    let body = Rect::new(area.x + cols, area.y + rows, area.width - 2 * cols, area.height - 2 * rows);
+    Some(Geometry { body })
 }
 
-/// `{project} \u{b7} {branch}` at the left, the context share and cost (and turns from 120 columns) at the right.
-pub fn header_row(app: &App, width: u16) -> RLine<'static> {
-    let totals = app.totals();
-    let project = if app.project.is_empty() { "teff" } else { app.project.as_str() };
-    let mut left = vec![RSpan::styled(project.to_owned(), palette::style(Style::Bold))];
-    if let Some(branch) = app.branch.as_deref().filter(|b| !b.is_empty()) {
-        left.push(RSpan::styled(format!(" \u{b7} {branch}"), palette::style(Style::Dim)));
-    }
-    let right = if width >= WIDE {
-        format!(
-            "{}% ctx \u{b7} ${:.2} \u{b7} {} t",
-            totals.context_percent(),
-            totals.cost_usd,
-            app.turns
-        )
+/// Rows the prompt takes, or the activity panel while it is open, on a terminal of `rows` rows.
+pub fn bottom_height(app: &App, activity: &ActivityState, width: u16, rows: u16) -> u16 {
+    if activity.open {
+        activity::height(app, activity, rows)
     } else {
-        format!("{}% \u{b7} ${:.2}", totals.context_percent(), totals.cost_usd)
-    };
-    spread(left, vec![RSpan::styled(right, palette::style(Style::Dim))], usize::from(width))
-}
-
-/// The key hints, the scrolled notice or the custom row, cut to `width`.
-pub fn footer_row(width: u16, state: &FooterState) -> RLine<'static> {
-    let dim = || palette::style(Style::Dim);
-    let row = match state {
-        FooterState::Keys => {
-            let text = if width >= WIDE { KEYS_LONG } else { KEYS_SHORT };
-            RLine::from(RSpan::styled(text, dim()))
-        }
-        FooterState::Scrolled => RLine::from(RSpan::styled(SCROLLED, dim())),
-        FooterState::Custom(row) => row.clone(),
-    };
-    cut(row, usize::from(width))
-}
-
-/// `{mode} \u{b7} {model}`, the title of the prompt frame.
-pub fn prompt_title(app: &App) -> String {
-    format!("{} \u{b7} {}", app.mode.as_str(), app.model_name())
-}
-
-/// Draws the sidebar rows into `rect`: a dim rule in Column mode, a cleared rect under an overlay.
-fn sidebar_rows(frame: &mut Frame, rect: Rect, mode: SidebarMode, rows: &[RLine<'static>]) {
-    match mode {
-        SidebarMode::Column => {
-            let rule = Rect::new(rect.x.saturating_sub(1), rect.y, 1, rect.height);
-            let line = RLine::from(RSpan::styled("\u{2502}", palette::style(Style::Dim)));
-            let bar = Text::from(vec![line; usize::from(rect.height)]);
-            frame.render_widget(Paragraph::new(bar), rule);
-        }
-        SidebarMode::Overlay => frame.render_widget(Clear, rect),
-        SidebarMode::Hidden => return,
+        prompt_box::height(app, width, rows)
     }
-    let rows: Vec<RLine<'static>> = rows
-        .iter()
-        .take(usize::from(rect.height))
-        .map(|row| cut(row.clone(), usize::from(rect.width)))
-        .collect();
-    if !rows.is_empty() {
-        frame.render_widget(Paragraph::new(Text::from(rows)), rect);
+}
+
+/// The plan of the chrome and the rects of one frame inside `body`; a short terminal clips the rows
+/// above the prompt first and keeps the foot row, the prompt and the blank row.
+pub fn arrange(app: &App, body: Rect, bottom: u16, scrolled: bool, now: Instant) -> (Plan, Rows) {
+    let plan = Plan::new_full(app, body.width, body.height, bottom.saturating_add(2), scrolled, now);
+    let mut left = body.height;
+    let mut give = |h: u16| {
+        let h = h.min(left);
+        left -= h;
+        h
+    };
+    let foot_h = give(1);
+    let bottom_h = give(bottom);
+    let gap_h = give(1);
+    let agents_h = give(plan.agents_len());
+    let strip_h = give(plan.strip_len());
+    let status_h = give(plan.status_len());
+    let band_h = give(plan.band_len());
+    let mut top = body.bottom();
+    let mut take = |h: u16| {
+        top -= h;
+        Rect::new(body.x, top, body.width, h)
+    };
+    let foot = take(foot_h);
+    let bottom = take(bottom_h);
+    let _blank = take(gap_h);
+    let agents = take(agents_h);
+    let strip = take(strip_h);
+    let status = take(status_h);
+    let band = take(band_h);
+    let transcript = Rect::new(body.x, body.y, body.width, top.saturating_sub(body.y));
+    (plan, Rows { foot, bottom, agents, strip, status, band, transcript })
+}
+
+/// The foot row: the bar of find or copy when one is open, else the prompt's own row.
+fn draw_foot(frame: &mut Frame, app: &App, parts: &FrameParts, rect: Rect) {
+    if rect.height == 0 {
+        return;
     }
+    let row = match &parts.footer {
+        FooterState::Custom(row) => cut(row.clone(), usize::from(rect.width)),
+        FooterState::Keys => prompt_box::foot_row(app, rect.width),
+    };
+    frame.render_widget(Paragraph::new(row), rect);
+}
+
+/// The menu, or else the stats screen, over `area`.
+fn draw_overlays(frame: &mut Frame, app: &App, area: Rect) {
+    if let Some(menu) = &app.menu {
+        select::draw(frame, area, menu, &app.select);
+    } else if let Some(stats) = &app.stats {
+        select::draw_stats(frame, area, stats);
+    }
+}
+
+/// The `/` list over the rows above `prompt` down from `top`, as wide as the prompt; it moves nothing.
+fn draw_list(frame: &mut Frame, app: &App, prompt: Rect, top: u16) {
+    if app.menu.is_some() || app.stats.is_some() || !app.approvals.is_empty() {
+        return;
+    }
+    let rows = frame.area().height;
+    let list = complete::lines_full(&app.commands, &app.input.text(), app.complete_sel, prompt.width, rows);
+    let h = u16::try_from(list.len()).unwrap_or(u16::MAX).min(prompt.y.saturating_sub(top));
+    if h == 0 {
+        return;
+    }
+    let at = Rect::new(prompt.x, prompt.y - h, prompt.width, h);
+    frame.render_widget(Clear, at);
+    frame.render_widget(Paragraph::new(Text::from(list)), at);
 }
 
 // [SOT:tui:frame] one draw of the whole screen over one buffer; keeps no state and reads no terminal
 pub fn draw(frame: &mut Frame, app: &App, parts: &FrameParts, now: Instant) {
     let area = frame.area();
+    if let Some(ground) = palette::surface(Token::Ground) {
+        frame.buffer_mut().set_style(area, RStyle::default().bg(ground));
+    }
     if let Some(notice) = view::floor(area.width, area.height) {
         let mut rows = vec![RLine::from(RSpan::raw(notice))];
         if area.height >= view::MIN_CHROME {
@@ -191,21 +205,62 @@ pub fn draw(frame: &mut Frame, app: &App, parts: &FrameParts, now: Instant) {
         frame.render_widget(Paragraph::new(Text::from(rows)), area);
         return;
     }
-    let mode = parts.sidebar.as_ref().map_or(SidebarMode::Hidden, |(mode, _)| *mode);
-    let Some(layout) = geometry(area, mode) else {
+    let Some(geometry) = geometry(area) else {
         return;
     };
-    let header = header_row(app, layout.header.width);
-    frame.render_widget(Paragraph::new(header), layout.header);
-    let mut plan = view::Plan::new_full(app, layout.transcript.width, layout.transcript.height, now);
-    if !parts.following {
-        plan.hide_live();
+    let body = geometry.body;
+    let bottom = bottom_height(app, &parts.activity, body.width, area.height);
+    let first = if parts.home && !parts.activity.open { home::layout(body, bottom) } else { None };
+    if let Some(layout) = first {
+        home::draw(frame, app, &layout);
+        prompt_box::draw(frame, layout.prompt, app, now);
+        draw_foot(frame, app, parts, layout.foot);
+        draw_list(frame, app, layout.prompt, body.y);
+        draw_overlays(frame, app, body);
+        return;
     }
-    let title = prompt_title(app);
-    view::draw_plan_in(frame, layout.transcript, app, plan, &parts.tail, Some(&title));
-    if let (Some(rect), Some((mode, rows))) = (layout.sidebar, parts.sidebar.as_ref()) {
-        sidebar_rows(frame, rect, *mode, rows);
+    let (plan, rows) = arrange(app, body, bottom, parts.scrolled, now);
+    let Plan { popup, indicator, strip, agents, live, .. } = plan;
+    let live = if parts.following { live } else { Vec::new() };
+    let banded = popup.is_some();
+
+    let all = parts.tail.len() + live.len();
+    let shown = all.min(usize::from(rows.transcript.height));
+    if shown > 0 {
+        let lines: Vec<RLine<'static>> = parts.tail.iter().chain(live.iter()).skip(all - shown).cloned().collect();
+        let at = Rect::new(rows.transcript.x, rows.transcript.y, rows.transcript.width, shown as u16);
+        frame.render_widget(Paragraph::new(Text::from(lines)), at);
     }
-    let footer = footer_row(layout.footer.width, &parts.footer);
-    frame.render_widget(Paragraph::new(footer), layout.footer);
+    if let Some(popup) = popup.filter(|_| rows.band.height > 0) {
+        frame.render_widget(Paragraph::new(Text::from(popup)), rows.band);
+    }
+    if rows.status.height > 0 {
+        let left = indicator.unwrap_or_default();
+        let spans = if parts.below > 0 && app.approvals.is_empty() {
+            let right = vec![Span::new(format!("{} rows below \u{b7} ctrl+end to follow", parts.below), Style::Dim)];
+            view::spread(left, right, usize::from(rows.status.width))
+        } else {
+            left
+        };
+        frame.render_widget(Paragraph::new(view::to_rline(&spans)), rows.status);
+    }
+    if let Some(row) = strip.filter(|_| rows.strip.height > 0) {
+        frame.render_widget(Paragraph::new(row), rows.strip);
+    }
+    if rows.agents.height > 0 {
+        let lines: Vec<RLine<'static>> = agents.iter().map(|r| view::to_rline(r)).collect();
+        frame.render_widget(Paragraph::new(Text::from(lines)), rows.agents);
+    }
+    if rows.bottom.height > 0 {
+        if parts.activity.open {
+            activity::draw(frame, rows.bottom, app, &parts.activity, now);
+        } else {
+            prompt_box::draw(frame, rows.bottom, app, now);
+        }
+    }
+    draw_foot(frame, app, parts, rows.foot);
+    if !banded && !parts.activity.open {
+        draw_list(frame, app, rows.bottom, body.y);
+    }
+    draw_overlays(frame, app, rows.transcript);
 }

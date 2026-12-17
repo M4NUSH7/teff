@@ -17,6 +17,7 @@ pub mod budget_cmd;
 mod cache_cmd;
 mod config_menu;
 pub mod confirm;
+pub mod controls;
 mod context_cmd;
 mod group;
 mod harness_cmd;
@@ -28,8 +29,10 @@ mod models_screen;
 pub(crate) mod primaries;
 mod registry;
 mod resume;
+pub mod screens;
 pub mod settings_decisions;
 pub mod settings_first;
+pub mod settings_groups;
 pub mod settings_index;
 pub mod settings_units;
 mod stats_cmd;
@@ -41,7 +44,7 @@ pub use menu::{
     applied, close_menu, complain, menu_key, menu_key_prompt, menu_row, open_menu, say, say_lines,
     say_sections, section, section_rule,
 };
-pub use registry::{Command, CommandSpec, Registry};
+pub use registry::{Command, CommandSpec, Opt, Registry};
 pub use resume::{SessionSummary, format_time, recent_sessions, resolve_session, session_groups};
 
 /// The three orchestrator commands the engine's host handles (05-workflow/04); their args are

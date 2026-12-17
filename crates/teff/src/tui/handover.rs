@@ -1,0 +1,126 @@
+//! The key source of the full screen and the hand-over of the terminal to a shell.
+
+#![allow(dead_code, reason = "the full screen reads its keys and hands over through it")]
+
+use std::io::{self, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use crossterm::event::Event as CtEvent;
+use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
+use tokio::sync::mpsc;
+use tokio::sync::mpsc::error::TryRecvError;
+
+use super::{StopReader, alt, term};
+
+/// Bracketed paste on.
+const PASTE_ON: &[u8] = b"\x1b[?2004h";
+/// What the user reads while the shell has the terminal.
+const WAITING: &str = "teff is waiting. Type exit to come back.";
+/// The longest a pause waits for the reader thread; it ends within one 50 ms poll.
+const PAUSE_LIMIT: Duration = Duration::from_secs(2);
+
+/// The terminal events a screen reads: a reader thread, or a channel a test fills.
+pub struct Keys {
+    rx: mpsc::UnboundedReceiver<CtEvent>,
+    /// Stops the reader thread when dropped; `None` for a channel and while paused.
+    stop: Option<StopReader>,
+    /// True while the reader thread runs.
+    alive: Arc<AtomicBool>,
+    /// The keys come from the terminal, so `resume` starts a reader.
+    terminal: bool,
+}
+
+impl Keys {
+    /// Starts the reader thread on the terminal.
+    pub fn spawn() -> Keys {
+        let (rx, stop) = super::spawn_reader();
+        Keys { rx, stop: Some(stop), alive: Arc::new(AtomicBool::new(true)), terminal: true }
+    }
+
+    /// Keys from a channel, for tests; `pause` does nothing.
+    pub fn from_channel(rx: mpsc::UnboundedReceiver<CtEvent>) -> Keys {
+        Keys { rx, stop: None, alive: Arc::new(AtomicBool::new(false)), terminal: false }
+    }
+
+    /// The next terminal event, or `None` when the source has ended.
+    pub async fn recv(&mut self) -> Option<CtEvent> {
+        self.rx.recv().await
+    }
+
+    /// True while the reader thread runs; false for keys made by `from_channel` and after `pause`.
+    pub fn reader_alive(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.alive)
+    }
+
+    /// Stops reading the terminal and waits until the reader has ended.
+    pub fn pause(&mut self) {
+        if !self.terminal || self.stop.take().is_none() {
+            return;
+        }
+        // the thread holds the only sender: the channel is disconnected once the thread has ended
+        let limit = Instant::now() + PAUSE_LIMIT;
+        loop {
+            match self.rx.try_recv() {
+                Err(TryRecvError::Disconnected) => break,
+                Err(TryRecvError::Empty) => {
+                    if Instant::now() >= limit {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Ok(_) => {}
+            }
+        }
+        self.alive.store(false, Ordering::SeqCst);
+    }
+
+    /// Starts reading the terminal again.
+    pub fn resume(&mut self) {
+        if self.terminal && self.stop.is_none() {
+            let (rx, stop) = super::spawn_reader();
+            self.rx = rx;
+            self.stop = Some(stop);
+            self.alive.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+/// The command that opens a shell: PowerShell on Windows, else `$SHELL`, else `sh`.
+pub fn shell() -> Command {
+    if cfg!(windows) {
+        let mut command = Command::new("powershell.exe");
+        command.arg("-NoLogo");
+        return command;
+    }
+    Command::new(std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "sh".to_owned()))
+}
+
+// [SOT:tui:handover] the reader ends, the screen is left, `start` runs, the screen and the reader come back on every path
+/// Gives the terminal to `start` (a shell started in `root`) and takes it back; the error is a notice.
+pub fn run(
+    keys: &mut Keys,
+    out: &mut impl Write,
+    root: &Path,
+    start: impl FnOnce(Command) -> io::Result<()>,
+) -> Result<(), String> {
+    keys.pause();
+    let _ = out.write_all(term::PASTE_OFF);
+    let _ = alt::leave_to(out);
+    let _ = out.write_all(term::SHOW_CURSOR);
+    let _ = disable_raw_mode();
+    let _ = writeln!(out, "{WAITING}");
+    let _ = out.flush();
+    let mut command = shell();
+    command.current_dir(root).stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
+    let result = start(command);
+    let _ = enable_raw_mode();
+    let _ = out.write_all(PASTE_ON);
+    let _ = alt::enter(out, term::ansi());
+    let _ = out.flush();
+    keys.resume();
+    result.map_err(|e| e.to_string())
+}

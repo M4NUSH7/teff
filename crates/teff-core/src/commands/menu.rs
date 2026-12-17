@@ -3,6 +3,7 @@
 use crate::engine::CommandCx;
 use crate::protocol::{Event, Menu, MenuKey, MenuPrompt, MenuRow, TextKind};
 
+use super::primaries;
 use super::registry::Registry;
 
 fn finding(text: &str) -> Event {
@@ -72,9 +73,13 @@ pub fn complain(cx: &CommandCx<'_>, message: &str) {
 }
 
 /// Emits `Event::Menu` and remembers `owner` (a command name) as the handler of its keys.
-pub fn open_menu(cx: &CommandCx<'_>, owner: &str, m: Menu) {
+pub fn open_menu(cx: &CommandCx<'_>, owner: &str, mut m: Menu) {
     if let Some(registry) = cx.get::<Registry>() {
         registry.set_owner(&m.menu, owner);
+    }
+    if m.tabs.is_empty() {
+        m.tabs = primaries::tabs(&m.menu);
+        m.tab = primaries::tab_at(&m.menu);
     }
     let _ = cx.events().try_send(m.into());
 }

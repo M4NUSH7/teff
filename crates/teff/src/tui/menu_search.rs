@@ -4,14 +4,16 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::text::{Line as RLine, Span as RSpan};
-use teff_core::protocol::Op;
+use teff_core::protocol::{MenuTab, Op};
 
 use super::menu::{MenuState, Reaction};
 use super::palette;
 use crate::transcript::Style;
 
 /// Shown after the cursor while the query is empty (the menu event's hint is the same text).
-const HINT: &str = "type to search";
+pub const HINT: &str = "type to search";
+/// Letters pressed with alt: a terminal cannot tell their ctrl form from another key, or the search uses it.
+const ALT_LETTERS: [char; 6] = ['c', 'h', 'i', 'j', 'm', 'u'];
 /// Rows a Page key moves.
 const PAGE: usize = 10;
 
@@ -106,4 +108,106 @@ pub fn line(menu: &MenuState) -> Option<RLine<'static>> {
         spans.push(RSpan::styled(HINT, palette::style(Style::Dim)));
     }
     Some(RLine::from(spans))
+}
+
+/// The listed key a chord stands for: ctrl+d is `d`, alt+c is `c`, alt+s is `S`, a listed `ctrl+g` is itself.
+pub fn chord(key: KeyEvent, listed: impl Fn(&str) -> bool) -> Option<String> {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    let KeyCode::Char(c) = key.code else {
+        return None;
+    };
+    if ctrl == alt {
+        return None;
+    }
+    if ctrl {
+        let own = format!("ctrl+{c}");
+        if listed(&own) {
+            return Some(own);
+        }
+        let name = c.to_string();
+        return (c.is_ascii_lowercase() && !ALT_LETTERS.contains(&c) && listed(&name)).then_some(name);
+    }
+    if c.is_ascii_uppercase() {
+        let name = c.to_string();
+        return listed(&name).then_some(name);
+    }
+    let lower = c.to_string();
+    if ALT_LETTERS.contains(&c) && listed(&lower) {
+        return Some(lower);
+    }
+    let upper = c.to_ascii_uppercase().to_string();
+    (c.is_ascii_lowercase() && listed(&upper)).then_some(upper)
+}
+
+/// How a user presses the listed key `name`: `d` is ctrl+d, `c` is alt+c, `S` is alt+s, other names stand as they are.
+pub fn chord_label(name: &str) -> String {
+    let mut chars = name.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if c.is_ascii_uppercase() => format!("alt+{}", c.to_ascii_lowercase()),
+        (Some(c), None) if ALT_LETTERS.contains(&c) => format!("alt+{c}"),
+        (Some(c), None) if c.is_ascii_lowercase() => format!("ctrl+{c}"),
+        _ => name.to_owned(),
+    }
+}
+
+/// Whether the menu lists the key `name`; `left/right` lists both arrows.
+pub fn lists(menu: &MenuState, name: &str) -> bool {
+    menu.keys
+        .iter()
+        .any(|k| k.key == name || (k.key == "left/right" && (name == "left" || name == "right")))
+}
+
+/// A key of a menu with an engine search: text goes as `search`; Tab, Left and Right only when the menu lists them.
+pub fn on_overlay_key(menu: &mut MenuState, key: KeyEvent) -> Option<Reaction> {
+    let query = menu.search.clone()?;
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    Some(match key.code {
+        KeyCode::Char('u') if ctrl && !alt => {
+            if query.is_empty() {
+                return Some(Reaction::default());
+            }
+            search(menu, String::new())
+        }
+        KeyCode::Char(c) if ctrl == alt && !c.is_control() => {
+            let mut query = query;
+            query.push(c);
+            search(menu, query)
+        }
+        KeyCode::Backspace => {
+            let mut query = query;
+            if query.pop().is_none() {
+                return Some(Reaction::default());
+            }
+            search(menu, query)
+        }
+        KeyCode::Esc if !query.is_empty() => search(menu, String::new()),
+        KeyCode::Tab | KeyCode::Left | KeyCode::Right => {
+            let name = match key.code {
+                KeyCode::Tab => "tab",
+                KeyCode::Left => "left",
+                _ => "right",
+            };
+            if lists(menu, name) {
+                send(menu, name, None)
+            } else {
+                Reaction::default()
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// The command that opens the tab after (or before) `at`, wrapping at the ends; `run` is `name args`.
+pub fn tab_command(tabs: &[MenuTab], at: usize, back: bool) -> Option<Op> {
+    let n = tabs.len();
+    if n == 0 {
+        return None;
+    }
+    let at = at.min(n - 1);
+    let next = if back { (at + n - 1) % n } else { (at + 1) % n };
+    let run = tabs[next].run.trim();
+    let (name, args) = run.split_once(char::is_whitespace).unwrap_or((run, ""));
+    Some(Op::SlashCommand { name: name.to_owned(), args: args.trim().to_owned() })
 }

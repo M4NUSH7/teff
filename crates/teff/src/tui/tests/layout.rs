@@ -381,6 +381,8 @@ fn long_menu(n: usize) -> Event {
         selected: None,
         search: None,
         empty: None,
+        tabs: vec![],
+        tab: 0,
     }
 }
 
