@@ -44,6 +44,7 @@ pub enum Mark {
 }
 
 /// Every mark with a fixed colour (the legend square takes its colour from the part).
+#[cfg(test)]
 pub const ALL: [Mark; 15] = [
     Mark::Done,
     Mark::DoneFailed,

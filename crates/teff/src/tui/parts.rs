@@ -357,11 +357,6 @@ fn mark_span(m: Mark, ctx: Ctx) -> Span<'static> {
 }
 
 /// The first columns of a row without a bar: a blank column, the mark in its column and a blank one, so that the text starts in the text column (the moving mark starts at column 0).
-pub fn gutter(mark: Option<Mark>) -> Vec<Span<'static>> {
-    gutter_at(mark, Ctx::now())
-}
-
-/// [`gutter`] for a terminal.
 pub fn gutter_at(mark: Option<Mark>, ctx: Ctx) -> Vec<Span<'static>> {
     let text = u(space::TEXT);
     let Some(m) = mark else {
@@ -382,11 +377,6 @@ pub fn gutter_at(mark: Option<Mark>, ctx: Ctx) -> Vec<Span<'static>> {
 // ---- blocks ----
 
 /// The rows of a block, each with the bar of the block in its first column and the ground from the bar to the last column (`width` columns in all), without padding rows.
-pub fn bar_rows(rows: Vec<Vec<Span<'static>>>, bar: Token, ground: Token, width: usize) -> Vec<Line<'static>> {
-    bar_rows_at(rows, bar, ground, width, Ctx::now())
-}
-
-/// [`bar_rows`] for a terminal.
 pub fn bar_rows_at(
     rows: Vec<Vec<Span<'static>>>,
     bar: Token,
@@ -422,11 +412,6 @@ pub fn bar_rows_at(
 }
 
 /// A block: a blank padding row above and below `rows` and a bar on every row, the padding rows too, over the ground.
-pub fn block(rows: Vec<Vec<Span<'static>>>, bar: Token, ground: Token, width: usize) -> Vec<Line<'static>> {
-    block_at(rows, bar, ground, width, Ctx::now())
-}
-
-/// [`block`] for a terminal.
 pub fn block_at(
     rows: Vec<Vec<Span<'static>>>,
     bar: Token,
@@ -516,11 +501,6 @@ impl Cell {
     /// A dim cell.
     pub fn dim(text: impl Into<String>) -> Cell {
         Cell::new(text, Token::Dim)
-    }
-
-    pub fn bold(mut self) -> Cell {
-        self.bold = true;
-        self
     }
 
     /// The cell fills at least `cols` columns, so that the next cell stands in the same column in every row.
@@ -936,11 +916,6 @@ pub fn reader(text: &str, panel_w: usize) -> Vec<Line<'static>> {
 // ---- buttons ----
 
 /// The buttons of a question in one row: each is ` Once y ` (one blank column each side, the word and then the key) on the line ground, the chosen one bold on the tint
-pub fn buttons(items: &[(char, String)], chosen: Option<usize>) -> Vec<Span<'static>> {
-    buttons_at(items, chosen, Ctx::now())
-}
-
-/// [`buttons`] for a terminal.
 pub fn buttons_at(items: &[(char, String)], chosen: Option<usize>, ctx: Ctx) -> Vec<Span<'static>> {
     let d = ctx.depth;
     let pad = " ".repeat(u(space::BUTTON_PAD));
@@ -1063,11 +1038,6 @@ pub fn letters(parts: &[BarPart]) -> Vec<char> {
 }
 
 /// The context bar in `width` columns: one run of `█` per part in the colour of its tone, the cells from [`bar_cells`].
-pub fn bar(parts: &[BarPart], width: usize) -> Vec<Span<'static>> {
-    bar_at(parts, width, Ctx::now())
-}
-
-/// [`bar`] for a terminal.
 pub fn bar_at(parts: &[BarPart], width: usize, ctx: Ctx) -> Vec<Span<'static>> {
     if parts.is_empty() {
         return vec![Span::styled("\u{2588}".repeat(width), style_at(Token::Line, ctx.depth))];

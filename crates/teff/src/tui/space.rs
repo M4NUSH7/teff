@@ -118,6 +118,7 @@ pub const ACT_ROW: u16 = PROSE;
 /// `esc` of the activity panel ends this many columns before the right edge.
 pub const ACT_ESC: u16 = 3;
 /// What stands behind a panel is dimmed: text and ground, as factors of the colour.
+#[cfg(test)]
 pub const DIM: (f32, f32) = (0.38, 0.6);
 /// The factor of the text behind a panel.
 pub const DIM_TEXT: f32 = 0.38;
@@ -152,6 +153,7 @@ pub enum Class {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
     Small,
+    #[cfg(test)]
     List,
     WideList,
     Settings,
@@ -160,7 +162,13 @@ pub enum Panel {
 impl Panel {
     /// The width of this kind before the screen limits it.
     pub fn width(self) -> u16 {
-        PANEL_W[self as usize]
+        match self {
+            Panel::Small => PANEL_W[0],
+            #[cfg(test)]
+            Panel::List => PANEL_W[1],
+            Panel::WideList => PANEL_W[2],
+            Panel::Settings => PANEL_W[3],
+        }
     }
 }
 
@@ -228,6 +236,7 @@ impl Size {
     }
 
     /// 20 and 21 rows.
+    #[cfg(test)]
     pub fn low(self) -> bool {
         self.class() == Class::Low
     }
@@ -253,6 +262,7 @@ impl Size {
     }
 
     /// `OUTER_Y`: blank rows at the top and the bottom: 1 when full, else 0.
+    #[cfg(test)]
     pub fn outer_y(self) -> u16 {
         u16::from(self.full())
     }
@@ -263,6 +273,7 @@ impl Size {
     }
 
     /// The rows inside `OUTER_Y`.
+    #[cfg(test)]
     pub fn area_h(self) -> u16 {
         self.rows.saturating_sub(2 * self.outer_y())
     }
@@ -302,6 +313,7 @@ impl Size {
     }
 
     /// `LOGO`: the big logo from 44 columns and the prompt height + 13 rows, the small logo from the prompt height + 8 rows, else none (the area inside `OUTER_X` and `OUTER_Y` counts).
+    #[cfg(test)]
     pub fn logo(self, prompt_h: u16) -> Logo {
         let (w, h) = (self.area_w(), self.area_h());
         if w >= LOGO_BIG_W && h >= prompt_h.saturating_add(LOGO_BIG_PLUS) {
