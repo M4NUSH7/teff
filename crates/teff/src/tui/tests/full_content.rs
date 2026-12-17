@@ -18,7 +18,7 @@ use teff_store::rows::{self, Message, Session, ToolCall};
 use super::context_grid::report;
 use super::h43::{H43, WIDTHS};
 use super::vt::has;
-use super::{key, plain_key, row as menu_row, sample_events, started, text as text_event};
+use super::{frame_time, key, plain_key, row as menu_row, sample_events, started, text as text_event};
 use crate::tui::block::Keyed;
 use crate::tui::dialog::Dialog;
 use crate::tui::full::finish_to;
@@ -31,21 +31,34 @@ use crate::tui::{alt, frame};
 fn cols(screen: &H43) -> u16 {
     let (width, rows) = screen.size();
     let area = Rect::new(0, 0, width, rows);
-    frame::geometry(area, screen.state.sidebar.mode(width)).map_or(width, |g| g.transcript.width)
+    frame::geometry(area).map_or(width, |g| g.body.width)
 }
 
-/// The rows between the header and the prompt box.
+/// Columns of the outer margin on the left at the size the screen holds.
+fn left(screen: &H43) -> usize {
+    let (width, rows) = screen.size();
+    frame::geometry(Rect::new(0, 0, width, rows)).map_or(0, |g| usize::from(g.body.x))
+}
+
+/// The rows from the top of the transcript to the end of the agent rows: no margin, no prompt, no foot row.
 fn body(screen: &H43) -> Vec<String> {
+    let (width, rows) = screen.size();
     let all = screen.rows();
-    all[1..all.len().saturating_sub(4)].to_vec()
+    let Some(g) = frame::geometry(Rect::new(0, 0, width, rows)) else {
+        return all;
+    };
+    let bottom = frame::bottom_height(&screen.app, &screen.state.activity, g.body.width, rows);
+    let (_, laid) = frame::arrange(&screen.app, g.body, bottom, false, frame_time());
+    all[usize::from(laid.transcript.y)..usize::from(laid.agents.bottom())].to_vec()
 }
 
 /// The transcript column of every body row, trailing spaces trimmed.
 fn stream(screen: &H43) -> Vec<String> {
     let width = usize::from(cols(screen));
+    let skip = left(screen);
     body(screen)
         .into_iter()
-        .map(|row| row.chars().take(width).collect::<String>().trim_end().to_owned())
+        .map(|row| row.chars().skip(skip).take(width).collect::<String>().trim_end().to_owned())
         .collect()
 }
 
@@ -115,6 +128,8 @@ fn config_menu() -> Event {
         selected: None,
         search: None,
         empty: None,
+        tabs: vec![],
+        tab: 0,
     }
 }
 
@@ -309,7 +324,7 @@ fn context_grid_keeps_one_hundred_cells() {
         screen
             .rows()
             .into_iter()
-            .map(|row| row.chars().take(20).collect::<String>())
+            .map(|row| row.chars().skip(left(screen)).take(20).collect::<String>())
             .filter(|lead| lead.contains(['\u{25a0}', '\u{25a1}', '\u{22a0}']))
             .filter(|lead| lead.chars().all(|c| matches!(c, '\u{25a0}' | '\u{25a1}' | '\u{22a0}' | ' ')))
             .map(|lead| lead.chars().filter(|c| *c != ' ').count())
@@ -446,11 +461,11 @@ fn palette_lists_the_primaries() {
         };
         let labels: Vec<String> = state.rows.iter().map(|item| item.label.clone()).collect();
         assert_eq!(
-            labels[..6].to_vec(),
-            ["Find in transcript", "Copy mode", "Toggle sidebar", "Scroll to top", "Scroll to bottom", "Cycle mode"],
-            "{width}x{rows}: the six screen actions"
+            labels[..5].to_vec(),
+            ["Find in transcript", "Copy mode", "Scroll to top", "Scroll to bottom", "Cycle mode"],
+            "{width}x{rows}: the five screen actions"
         );
-        assert_eq!(labels[6..].to_vec(), ["/model", "/help"], "{width}x{rows}: the visible primaries only");
+        assert_eq!(labels[5..].to_vec(), ["/model", "/help"], "{width}x{rows}: the visible primaries only");
     }
 }
 

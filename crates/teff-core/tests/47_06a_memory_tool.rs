@@ -81,6 +81,7 @@ fn cx(r: &Rig, session: &str, turn: u32) -> ToolCx {
         write_set: None,
         cancel,
         access: None,
+        jobs: None,
     }
 }
 

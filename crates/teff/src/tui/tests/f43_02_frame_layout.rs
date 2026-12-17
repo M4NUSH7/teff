@@ -1,4 +1,4 @@
-//! Frozen tests of the full frame: geometry, header, footer, prompt title and one draw over a buffer.
+//! Frozen tests of the full frame: geometry, the foot row and one draw over a buffer.
 
 use std::time::Instant;
 
@@ -7,13 +7,14 @@ use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
 use ratatui::text::Line as RLine;
 use ratatui::{Terminal, TerminalOptions, Viewport};
-use teff_core::protocol::{PermissionMode, Role};
+use teff_core::protocol::Role;
 use unicode_width::UnicodeWidthStr;
 
-use super::{app, screen_rows, tool, type_text, usage};
+use super::{app, screen_rows, tool, usage};
+use crate::tui::activity::ActivityState;
 use crate::tui::app::App;
-use crate::tui::block::{FooterState, SidebarMode};
-use crate::tui::frame::{self, FrameParts, footer_row, geometry, header_row, prompt_title};
+use crate::tui::block::FooterState;
+use crate::tui::frame::{self, FrameParts, geometry};
 
 const WIDTHS: [u16; 4] = [60, 80, 120, 200];
 
@@ -25,12 +26,16 @@ fn sample_app() -> App {
     app
 }
 
-fn text(row: &RLine<'static>) -> String {
-    row.spans.iter().map(|s| s.content.as_ref()).collect()
-}
-
-fn parts(tail: Vec<RLine<'static>>, following: bool, sidebar: Option<(SidebarMode, Vec<RLine<'static>>)>) -> FrameParts {
-    FrameParts { tail, following, sidebar, footer: FooterState::Keys }
+fn parts(tail: Vec<RLine<'static>>, following: bool) -> FrameParts {
+    FrameParts {
+        tail,
+        following,
+        scrolled: !following,
+        below: 0,
+        home: false,
+        activity: ActivityState::default(),
+        footer: FooterState::Keys,
+    }
 }
 
 fn filled(c: char, width: u16, rows: usize) -> Vec<RLine<'static>> {
@@ -52,111 +57,38 @@ fn region(buf: &Buffer, area: Rect) -> Vec<String> {
 
 #[test]
 fn geometry_none_below_the_floor() {
-    assert_eq!(geometry(Rect::new(0, 0, 59, 15), SidebarMode::Hidden), None);
-    assert_eq!(geometry(Rect::new(0, 0, 60, 14), SidebarMode::Hidden), None);
-    assert!(geometry(Rect::new(0, 0, 60, 15), SidebarMode::Hidden).is_some());
+    assert_eq!(geometry(Rect::new(0, 0, 59, 15)), None);
+    assert_eq!(geometry(Rect::new(0, 0, 60, 14)), None);
+    assert!(geometry(Rect::new(0, 0, 60, 15)).is_some());
 }
 
 #[test]
-fn geometry_partitions_the_area() {
-    for w in WIDTHS {
-        for h in [24, 40] {
-            let area = Rect::new(0, 0, w, h);
-            for mode in [SidebarMode::Hidden, SidebarMode::Column, SidebarMode::Overlay] {
-                let g = geometry(area, mode).unwrap_or_else(|| panic!("{w}x{h} {mode:?}"));
-                let label = format!("{w}x{h} {mode:?}");
-                assert_eq!(g.header.height + g.body.height + g.footer.height, h, "{label}");
-                assert_eq!((g.header.y, g.body.y, g.footer.y), (0, 1, h - 1), "{label}");
-                assert_eq!((g.header.width, g.footer.width, g.body.width), (w, w, w), "{label}");
-                match mode {
-                    SidebarMode::Column => {
-                        let side = g.sidebar.expect("a column sidebar");
-                        assert_eq!(g.transcript.width + 1 + side.width, g.body.width, "{label}");
-                        assert_eq!(side.right(), g.body.right(), "{label}");
-                        assert_eq!((side.y, side.height), (g.body.y, g.body.height), "{label}");
-                        assert_eq!((g.transcript.x, g.transcript.height), (g.body.x, g.body.height), "{label}");
-                    }
-                    SidebarMode::Hidden => {
-                        assert_eq!(g.transcript, g.body, "{label}");
-                        assert_eq!(g.sidebar, None, "{label}");
-                    }
-                    SidebarMode::Overlay => assert_eq!(g.transcript, g.body, "{label}"),
-                }
-            }
+fn geometry_keeps_the_outer_margin() {
+    for w in [60, 80, 99, 100, 120, 200] {
+        for h in [15, 23, 24, 40] {
+            let g = geometry(Rect::new(0, 0, w, h)).unwrap_or_else(|| panic!("{w}x{h}"));
+            let (cols, rows) = (if w < 100 { 1 } else { 2 }, u16::from(h >= 24));
+            assert_eq!((g.body.x, g.body.y), (cols, rows), "{w}x{h}");
+            assert_eq!((g.body.width, g.body.height), (w - 2 * cols, h - 2 * rows), "{w}x{h}");
         }
     }
 }
 
 #[test]
-fn column_sidebar_takes_32_columns() {
-    let g = geometry(Rect::new(0, 0, 120, 40), SidebarMode::Column).expect("geometry at 120x40");
-    assert_eq!(g.sidebar.expect("a sidebar").width, 32);
-    assert_eq!(g.transcript.width, 87);
-}
-
-#[test]
-fn overlay_leaves_the_transcript_whole() {
-    let g = geometry(Rect::new(0, 0, 100, 30), SidebarMode::Overlay).expect("geometry at 100x30");
-    assert_eq!(g.transcript, g.body);
-    assert_eq!(g.sidebar.expect("a sidebar").width, 32, "min(32, 50)");
-    let g = geometry(Rect::new(0, 0, 60, 30), SidebarMode::Overlay).expect("geometry at 60x30");
-    assert_eq!(g.sidebar.expect("a sidebar").width, 30, "half of a narrow body");
-}
-
-#[test]
-fn header_fits_and_keeps_the_right_side() {
-    let mut app = sample_app();
-    app.project = "x".repeat(120);
-    for w in WIDTHS {
-        let row = text(&header_row(&app, w));
-        let right = if w >= 120 { "41% ctx \u{b7} $0.18 \u{b7} 12 t" } else { "41% \u{b7} $0.18" };
-        assert!(UnicodeWidthStr::width(row.as_str()) <= usize::from(w), "{w}: {row:?}");
-        assert!(row.ends_with(right), "{w}: {row:?} must end with {right:?}");
-    }
-}
-
-#[test]
-fn header_text_changes_at_120() {
+fn the_foot_row_is_the_last_row_of_the_body() {
     let app = sample_app();
-    let narrow = text(&header_row(&app, 119));
-    let wide = text(&header_row(&app, 120));
-    assert!(narrow.ends_with("41% \u{b7} $0.18"), "{narrow:?}");
-    assert!(wide.ends_with("41% ctx \u{b7} $0.18 \u{b7} 12 t"), "{wide:?}");
-    assert!(wide.starts_with("shop-api \u{b7} main"), "{wide:?}");
-}
-
-#[test]
-fn footer_text_changes_at_120() {
-    let long = "ctrl+p palette  shift+tab mode  esc back";
-    let short = "ctrl+p  shift+tab  esc";
-    assert_eq!(text(&footer_row(120, &FooterState::Keys)).trim_end(), long);
-    assert_eq!(text(&footer_row(119, &FooterState::Keys)).trim_end(), short);
-    let scrolled = text(&footer_row(120, &FooterState::Scrolled));
-    assert!(scrolled.contains("scrolled \u{b7} ctrl+end to follow"), "{scrolled:?}");
-    assert!(!scrolled.contains("ctrl+p"), "{scrolled:?}");
-    let custom = text(&footer_row(120, &FooterState::Custom(RLine::from("find: abc"))));
-    assert!(custom.starts_with("find: abc") && !custom.contains("ctrl+p"), "{custom:?}");
-    let cut = footer_row(40, &FooterState::Custom(RLine::from("c".repeat(100))));
-    assert!(UnicodeWidthStr::width(text(&cut).as_str()) <= 40, "a custom row is cut to the width");
-}
-
-#[test]
-fn prompt_title_names_mode_and_model() {
-    let mut app = sample_app();
-    assert_eq!(prompt_title(&app), "manual \u{b7} model-x");
-    app.mode = PermissionMode::Auto;
-    assert_eq!(prompt_title(&app), "auto \u{b7} model-x");
-    app.mode = PermissionMode::Yolo;
-    assert_eq!(prompt_title(&app), "yolo \u{b7} model-x");
-    app.mode = PermissionMode::Manual;
-
-    let top_border = |rows: &[String]| rows.iter().find(|r| r.contains('\u{256d}')).cloned().expect("the prompt frame");
-    let rows = render(&app, &parts(Vec::new(), true, None), 80, 24);
-    assert!(top_border(&rows).contains("manual \u{b7} model-x"), "{rows:?}");
-    type_text(&mut app, "!ls");
-    let rows = render(&app, &parts(Vec::new(), true, None), 80, 24);
-    let border = top_border(&rows);
-    assert!(border.contains("shell") && !border.contains("manual"), "the shell label wins: {border:?}");
+    for w in WIDTHS {
+        let mut p = parts(Vec::new(), true);
+        p.footer = FooterState::Custom(RLine::from("find: abc"));
+        let rows = render(&app, &p, w, 24);
+        assert!(rows[22].trim_start().starts_with("find: abc"), "{w}: the body ends on row 22 of 24: {rows:?}");
+        assert!(rows[23].is_empty() && rows[0].is_empty(), "{w}: the margin rows are blank: {rows:?}");
+        let mut long = parts(Vec::new(), true);
+        long.footer = FooterState::Custom(RLine::from("c".repeat(100)));
+        let rows = render(&app, &long, w, 24);
+        let cols = if w < 100 { 1 } else { 2 };
+        assert!(UnicodeWidthStr::width(rows[22].as_str()) <= usize::from(w - cols), "{w}: a custom row is cut to the body: {:?}", rows[22]);
+    }
 }
 
 #[test]
@@ -166,8 +98,7 @@ fn draw_never_writes_outside_the_area() {
         let area = Rect::new(3, 2, w, 24);
         let backend = TestBackend::new(w + 10, 30);
         let mut terminal = Terminal::with_options(backend, TerminalOptions { viewport: Viewport::Fixed(area) }).unwrap();
-        let side = (w >= 120).then(|| (SidebarMode::Column, filled('S', 40, 30)));
-        let p = parts(filled('L', w + 30, 30), true, side);
+        let p = parts(filled('L', w + 30, 30), true);
         terminal.draw(|f| frame::draw(f, &app, &p, Instant::now())).unwrap();
         let buf = terminal.backend().buffer();
         for y in buf.area.top()..buf.area.bottom() {
@@ -177,8 +108,9 @@ fn draw_never_writes_outside_the_area() {
             }
         }
         let rows = region(buf, area);
-        assert!(rows[0].contains("shop-api"), "{w}: the header is the first row of the area: {rows:?}");
-        assert!(rows[23].contains("ctrl+p"), "{w}: the footer is the last row of the area: {rows:?}");
+        assert!(rows[0].is_empty(), "{w}: the first row of the area is the margin: {rows:?}");
+        assert!(rows[1].trim_start().starts_with('L'), "{w}: the transcript starts under the margin: {rows:?}");
+        assert!(rows[22].contains("/ commands"), "{w}: the foot row is the last row of the body: {rows:?}");
         for row in &rows {
             assert!(UnicodeWidthStr::width(row.as_str()) <= usize::from(w), "{w}: {row:?}");
         }
@@ -188,7 +120,7 @@ fn draw_never_writes_outside_the_area() {
 #[test]
 fn below_the_floor_only_the_notice() {
     let app = sample_app();
-    let p = parts(filled('L', 59, 30), true, None);
+    let p = parts(filled('L', 59, 30), true);
     let rows = render(&app, &p, 59, 20);
     assert_eq!(rows[0], "Terminal too small: 59x20, needs 60x15");
     assert_eq!(rows[1], "Ctrl+C quits");
@@ -199,27 +131,21 @@ fn below_the_floor_only_the_notice() {
 fn hidden_live_rows_when_scrolled() {
     let mut app = sample_app();
     app.on_event(&tool("c1", Role::Worker, Some("T1"), "edit", "src/live_only.rs"));
-    let following = render(&app, &parts(Vec::new(), true, None), 80, 24);
+    let following = render(&app, &parts(Vec::new(), true), 80, 24);
     assert!(following.iter().any(|r| r.contains("src/live_only.rs")), "a running call is drawn: {following:?}");
-    let scrolled = render(&app, &parts(Vec::new(), false, None), 80, 24);
+    let scrolled = render(&app, &parts(Vec::new(), false), 80, 24);
     assert!(!scrolled.iter().any(|r| r.contains("src/live_only.rs")), "and hidden while scrolled: {scrolled:?}");
 }
 
 #[test]
-fn sidebar_overlay_clears_what_is_under_it() {
+fn rows_below_show_in_the_status_row_while_scrolled() {
     let app = sample_app();
-    let area = Rect::new(0, 0, 100, 30);
-    let side = geometry(area, SidebarMode::Overlay).and_then(|g| g.sidebar).expect("an overlay rect");
-    let rows = vec![RLine::from("sidebar row one"), RLine::from("sidebar row two")];
-    let p = parts(filled('T', 100, 30), true, Some((SidebarMode::Overlay, rows)));
-    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
-    terminal.draw(|f| frame::draw(f, &app, &p, Instant::now())).unwrap();
-    let buf = terminal.backend().buffer();
-    assert_eq!(buf[(0, 1)].symbol(), "T", "the transcript is drawn outside the sidebar");
-    for y in side.top()..side.bottom() {
-        for x in side.left()..side.right() {
-            assert_ne!(buf[(x, y)].symbol(), "T", "({x}, {y}) shows the transcript through the overlay");
-        }
-    }
-    assert!(region(buf, side).iter().any(|r| r.contains("sidebar row one")), "the overlay's rows are drawn");
+    let mut p = parts(filled('L', 40, 5), false);
+    p.below = 7;
+    let rows = render(&app, &p, 80, 24);
+    assert!(rows.iter().any(|r| r.contains("7 rows below")), "the status row counts the rows below: {rows:?}");
+    p.following = true;
+    p.scrolled = false;
+    let rows = render(&app, &p, 80, 24);
+    assert!(!rows.iter().any(|r| r.contains("rows below")), "{rows:?}");
 }
