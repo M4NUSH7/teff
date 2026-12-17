@@ -1,0 +1,21 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo accept -p teff --bin teff notes_in_place",
+    "cargo accept -p teff --bin teff f53_05_screen_states",
+    "cargo accept -p teff --bin teff f53_01_conversation",
+    "cargo accept -p teff --bin teff w50_notices",
+    "cargo accept -p teff --bin teff f43_",
+    "cargo accept -p teff --bin teff f50_0",
+    "cargo accept -p teff --bin teff full_",
+    "cargo accept -p teff-core --lib agent::",
+    "cargo accept -p teff-core --lib lifecycle::",
+    "cargo accept -p teff-core --test 52_03_errors_and_refusals --test 52_04_handoff_rename_times --test 42_21_review_fixes"
+  ],
+  "shards": 4,
+  "windows": false
+}
