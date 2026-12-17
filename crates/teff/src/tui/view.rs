@@ -751,11 +751,6 @@ impl Plan {
         Self::build(app, width, rows, now, Kind::Full { reserved, scrolled })
     }
 
-    /// Drops the live rows of the stream: the running tool calls and the open text.
-    pub fn hide_live(&mut self) {
-        self.live.clear();
-    }
-
     fn build(app: &App, width: u16, rows: u16, now: Instant, kind: Kind) -> Self {
         let w = usize::from(width);
         let (box_h, mode_row, full, scrolled) = match kind {

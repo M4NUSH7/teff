@@ -79,7 +79,7 @@ fn dim() -> Option<ratatui::style::Color> {
     palette::style(Style::Dim).fg
 }
 
-fn inked(spans: &[RSpan<'static>]) -> Vec<&RSpan<'static>> {
+fn inked<'a>(spans: &'a [RSpan<'static>]) -> Vec<&'a RSpan<'static>> {
     spans.iter().filter(|s| !s.content.trim().is_empty()).collect()
 }
 

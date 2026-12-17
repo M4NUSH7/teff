@@ -52,6 +52,8 @@ pub struct FullState {
     pub activity: ActivityState,
     /// A terminal hand-over was asked for; the loop runs it.
     terminal: bool,
+    /// The folder a handed-over terminal starts in.
+    root: PathBuf,
 }
 
 /// What a key came to at the screen.
@@ -98,7 +100,7 @@ fn opens_panel(app: &App, op: &Op) -> bool {
 
 impl FullState {
     pub fn new() -> FullState {
-        FullState::default()
+        FullState { root: PathBuf::from("."), ..FullState::default() }
     }
 
     /// Takes one engine event into the app and the store; `replay` joins the store after the first `SessionStarted`, once.
@@ -490,7 +492,7 @@ pub async fn drive_full<B: Backend>(
     replay: Vec<Block>,
 ) -> io::Result<()> {
     let keys = Keys::from_channel(keys);
-    drive_state(screen, &mut FullState::new(), front, info, keys, welcome, replay, PathBuf::from(".")).await
+    drive_state(screen, &mut FullState::new(), front, info, keys, welcome, replay).await
 }
 
 /// `drive_full` over a state the caller keeps, so the transcript outlives the loop.
@@ -502,7 +504,6 @@ async fn drive_state<B: Backend>(
     mut keys: Keys,
     welcome: Option<Welcome>,
     mut replay: Vec<Block>,
-    root: PathBuf,
 ) -> io::Result<()> {
     let mut app = App::new(&info);
     app.full = true;
@@ -589,7 +590,7 @@ async fn drive_state<B: Backend>(
             }
         }
         if state.take_terminal() {
-            hand_over(screen, state, &mut keys, &root)?;
+            hand_over(screen, state, &mut keys)?;
             redraw = true;
         }
         if !app.ended && (redraw || resized) {
@@ -610,12 +611,12 @@ async fn drive_state<B: Backend>(
     Ok(())
 }
 
-/// Gives the terminal to a shell started in `root`, takes it back, and has the next frame drawn whole.
-fn hand_over<B: Backend>(screen: &mut FullScreen<B>, state: &mut FullState, keys: &mut Keys, root: &Path) -> io::Result<()> {
+/// Gives the terminal to a shell started in the state's `root`, takes it back, and has the next frame drawn whole.
+fn hand_over<B: Backend>(screen: &mut FullScreen<B>, state: &mut FullState, keys: &mut Keys) -> io::Result<()> {
     let mut out = io::stdout();
     // the wheel reports must be off while a shell has the terminal
     let _ = alt::mouse_off_to(&mut out);
-    let result = handover::run(keys, &mut out, root, |mut command| command.status().map(|_| ()));
+    let result = handover::run(keys, &mut out, &state.root, |mut command| command.status().map(|_| ()));
     let _ = alt::mouse_on(&mut out);
     if let Err(why) = result {
         state.dialogs.push(Dialog::Notice { title: "Terminal".to_owned(), rows: vec![why] });
@@ -650,8 +651,8 @@ pub async fn run(front: FrontEnd, info: ShellInfo, dir: &Path, clear_scrollback:
     crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste)?;
     let mut screen = FullScreen::new_with(CrosstermBackend::new(Output::new(io::stdout())), SizeSource::Backend)?;
     let keys = Keys::spawn();
-    let mut state = FullState::new();
-    let result = drive_state(&mut screen, &mut state, front, info, keys, Some(welcome), replay, dir.to_path_buf()).await;
+    let mut state = FullState { root: dir.to_path_buf(), ..FullState::new() };
+    let result = drive_state(&mut screen, &mut state, front, info, keys, Some(welcome), replay).await;
     let _ = screen.finish();
     let color = !matches!(theme::depth(), theme::Depth::None);
     // the wheel reports go off before the screen is left
