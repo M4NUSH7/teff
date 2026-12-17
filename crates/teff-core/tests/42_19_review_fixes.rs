@@ -57,6 +57,7 @@ async fn search_keeps_at_most_max_hits_per_file_and_the_exact_more_count() {
         cancel: cancelled,
         harness: HarnessCell::default(),
         access: None,
+        jobs: None,
     };
     let provider = BuiltinTools::new(home.clone(), home.join("no-such-rtk"), Vec::new());
     let agent = AgentInfo { role: Role::Orchestrator, depth: 0, writes: true, mcp: Vec::new(), skills: None };

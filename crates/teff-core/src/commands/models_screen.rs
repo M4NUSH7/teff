@@ -1,35 +1,30 @@
-//! The `/model` screen: Main, Orchestrator, Implementor, Worker, Reviewer, Utility and the
-//! Decision row, where Enter saves with a scope and `s` applies to this session only.
+//! The `/model` screen: the model list of one role under six role tabs; Enter saves, `s` picks for the session.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde_json::Value;
-use teff_provider::Effort;
 use teff_provider::fallback::ModelKey;
 
 use super::agent_config::{files_setting, role_rows, scope_menu};
 use super::confirm::{self, Scope};
 use super::menu::{applied, close_menu, complain, menu_key, menu_row, open_menu, say};
 use super::model::{DEFAULT_ROLE, choice_columns, choice_rows, next_effort, parse_key, parse_role, write_role};
-use super::registry::Registry;
 use crate::config::{self, Settings, Target, TeffHome};
 use crate::engine::CommandCx;
 use crate::judge_source::SourceState;
-use crate::protocol::{Menu, MenuAct, MenuPrompt, MenuRow};
+use crate::protocol::{Menu, MenuAct, MenuRow, MenuTab, Role, RowMark};
 
 const SCREEN: &str = "models";
-const PICK: &str = "models.pick";
 const SCOPE: &str = "models.scope";
-const DECISION_MENU: &str = "models.decision";
 
 /// The row of the pseudo-role `workflow.roles.default`.
 pub(crate) const MAIN: &str = "main";
 /// The row of the decision (judge) model.
 pub(crate) const DECISION: &str = "decision";
 
-/// The picker row that clears a role so it follows Main.
+/// The list row that clears a role so it follows Main.
 const SAME_AS_MAIN: &str = "-";
 
 const ROWS: [(&str, &str); 7] = [
@@ -40,6 +35,16 @@ const ROWS: [(&str, &str); 7] = [
     ("reviewer", "Reviewer"),
     ("utility", "Utility"),
     (DECISION, "Decision"),
+];
+
+/// The six tabs of the list in screen order: the role each opens and its name.
+const TABS: [(&str, &str); 6] = [
+    (MAIN, "Lead"),
+    ("worker", "Worker"),
+    ("orchestrator", "Planner"),
+    ("implementor", "Writer"),
+    ("reviewer", "Reviewer"),
+    ("utility", "Helper"),
 ];
 
 /// `main` is `workflow.roles.default`; every other row names its own role.
@@ -69,21 +74,17 @@ struct State {
     flow: Option<Flow>,
 }
 
-/// A pick in progress: the row, whether it is session-only, and the model once chosen.
+/// The list in view: its role, and the model Enter chose while the scope is asked.
 #[derive(Clone)]
 struct Flow {
     row: String,
-    session: bool,
     chosen: Option<Option<ModelKey>>,
 }
 
 struct RowData {
     key: &'static str,
-    label: &'static str,
     /// The row's own model: a session pick or the first model a file sets.
     own: Option<String>,
-    set_in: String,
-    effort: Option<Effort>,
     /// `own`, else Main's.
     effective: Option<String>,
 }
@@ -115,29 +116,19 @@ impl Screen {
     fn data(&self, cx: &CommandCx<'_>) -> Result<Vec<RowData>, String> {
         let roles = role_rows(&self.home, cx, &self.launch).map_err(|e| format!("cannot read the workflow files: {e}"))?;
         let sessions = self.lock().sessions.clone();
-        let project_dir = cx.project().root.join(".teff");
-        let own = |key: &str| -> Option<(String, String)> {
+        let own = |key: &str| -> Option<String> {
             if let Some(model) = sessions.get(key) {
-                return Some((model.clone(), "session".into()));
+                return Some(model.clone());
             }
-            let row = roles.iter().find(|r| r.role == file_role(key))?;
-            let first = row.models.first()?;
-            Some((first.clone(), classify(&row.source, &project_dir)))
+            roles.iter().find(|r| r.role == file_role(key))?.models.first().cloned()
         };
-        let main = own(MAIN).map(|(model, _)| model);
+        let main = own(MAIN);
         Ok(ROWS[..6]
             .iter()
-            .map(|(key, label)| {
+            .map(|(key, _)| {
                 let found = own(key);
-                let effective = found.as_ref().map(|(m, _)| m.clone()).or_else(|| main.clone());
-                RowData {
-                    key,
-                    label,
-                    set_in: found.as_ref().map_or_else(|| "-".to_string(), |(_, from)| from.clone()),
-                    own: found.map(|(model, _)| model),
-                    effort: parse_role(key).and_then(|r| cx.models().effort(r)),
-                    effective,
-                }
+                let effective = found.clone().or_else(|| main.clone());
+                RowData { key: *key, own: found, effective }
             })
             .collect())
     }
@@ -153,63 +144,31 @@ impl Screen {
             .map_err(|e| format!("cannot read the settings: {e}"))
     }
 
-    /// Draws the screen with `selected` highlighted.
+    /// The model the role uses now: its own pick or file, else what the session runs it on when that is not the lead's.
+    fn in_use(&self, cx: &CommandCx<'_>, row: &str, data: &[RowData]) -> Option<String> {
+        let mine = data.iter().find(|r| r.key == row)?;
+        if mine.own.is_some() {
+            return mine.own.clone();
+        }
+        let now = cx.models().current(parse_role(row).unwrap_or(Role::Orchestrator)).map(|k| k.to_string());
+        if row == MAIN {
+            return now;
+        }
+        let lead = data.iter().find(|r| r.key == MAIN).and_then(|r| r.own.clone());
+        now.filter(|model| Some(model) != lead.as_ref())
+    }
+
+    /// Opens the list of a role: the lead's when no role is named.
     pub(super) fn open(&self, cx: &CommandCx<'_>, selected: Option<&str>) {
-        let data = match self.data(cx) {
-            Ok(d) => d,
-            Err(e) => return complain(cx, &e),
-        };
-        let mut rows: Vec<MenuRow> = data
-            .iter()
-            .map(|r| {
-                let model = match (&r.own, r.key) {
-                    (Some(m), _) => match r.effort {
-                        Some(e) => format!("{m} · {}", e.as_str()),
-                        None => m.clone(),
-                    },
-                    (None, MAIN) => "not set".to_string(),
-                    (None, _) => "inherits Main".to_string(),
-                };
-                let mut row = menu_row(r.key, vec![r.label.to_string(), model, r.set_in.clone()]);
-                row.dim = r.own.is_none();
-                row
-            })
-            .collect();
-        let cells = match self.settings(cx) {
-            Ok(settings) => decision_cells(cx, &settings, Self::reviewer_model(&data).as_deref()),
-            Err(e) => return complain(cx, &e),
-        };
-        rows.push(menu_row(DECISION, cells));
-        open_menu(
-            cx,
-            "model",
-            Menu {
-                menu: SCREEN.into(),
-                title: "Models".into(),
-                columns: vec!["role".into(), "model".into(), "set in".into()],
-                rows,
-                keys: vec![
-                    menu_key("enter", "change"),
-                    menu_key("s", "this session"),
-                    menu_key("f", "effort"),
-                    menu_key("esc", "close"),
-                ],
-                footer: Some("Enter saves to the file you choose; s applies to this session only".into()),
-                selected: selected.map(String::from),
-                ..Menu::default()
-            },
-        );
+        match selected {
+            Some(DECISION) => say(cx, "The decision settings are in /settings; search for decisions"),
+            Some(row) => self.open_list(cx, row, None),
+            None => self.open_list(cx, MAIN, None),
+        }
     }
 
-    /// The Decision line `/model list` prints.
-    pub(super) fn decision_line(&self, cx: &CommandCx<'_>) -> Option<String> {
-        let data = self.data(cx).ok()?;
-        let settings = self.settings(cx).ok()?;
-        Some(decision_cells(cx, &settings, Self::reviewer_model(&data).as_deref()).join("  "))
-    }
-
-    /// The model picker of a row; `session` applies the pick without saving.
-    fn open_picker(&self, cx: &CommandCx<'_>, row: &str, session: bool) {
+    /// Draws the model list of `row` on its tab, opening on `on` or the model in use.
+    fn open_list(&self, cx: &CommandCx<'_>, row: &str, on: Option<&str>) {
         let choices = cx.models().picker_choices();
         for notice in cx.models().take_picker_notices() {
             say(cx, &notice);
@@ -221,36 +180,70 @@ impl Screen {
             Ok(d) => d,
             Err(e) => return complain(cx, &e),
         };
-        let current = data.iter().find(|r| r.key == row).and_then(|r| r.own.clone());
+        let used = self.in_use(cx, row, &data);
         let effort = parse_role(row).and_then(|r| cx.models().effort(r));
+        let mut listed: Vec<(String, MenuRow)> = choices
+            .iter()
+            .zip(choice_rows(&choices, effort))
+            .map(|(choice, mut model)| {
+                model.group = Some(choice.key.provider.clone());
+                model.hint = model.cells.last().cloned();
+                if used.as_deref() == Some(model.key.as_str()) {
+                    model.mark = RowMark::On;
+                }
+                (choice.key.provider.clone(), model)
+            })
+            .collect();
+        // one block per provider, in the order the providers first appear
+        let mut order: Vec<String> = Vec::new();
+        for (provider, _) in &listed {
+            if !order.contains(provider) {
+                order.push(provider.clone());
+            }
+        }
+        listed.sort_by_key(|(provider, _)| order.iter().position(|p| p == provider));
         let mut rows = Vec::new();
         if row != MAIN {
             let mut cells = vec!["Use same as Main".to_string()];
             cells.resize(choice_columns().len(), String::new());
             rows.push(menu_row(SAME_AS_MAIN, cells));
         }
-        rows.extend(choice_rows(&choices, effort));
-        let name = label(row);
-        let (title, footer) = if session {
-            (format!("{name} model, this session only"), "Applies to this session only; dim: no key")
-        } else {
-            (format!("{name} model"), "Enter picks the model, then asks where to save it; dim: no key")
-        };
-        self.set_flow(Some(Flow { row: row.to_string(), session, chosen: None }));
+        rows.extend(listed.into_iter().map(|(_, model)| model));
+        let selected = on
+            .map(str::to_string)
+            .or(used)
+            .filter(|k| rows.iter().any(|r| &r.key == k))
+            .or_else(|| (row != MAIN).then(|| SAME_AS_MAIN.to_string()));
+        let at = TABS.iter().position(|(role, _)| *role == row).unwrap_or(0);
+        self.set_flow(Some(Flow { row: row.to_string(), chosen: None }));
         open_menu(
             cx,
             "model",
             Menu {
-                menu: PICK.into(),
-                title,
+                menu: SCREEN.into(),
+                title: format!("{} model", TABS[at].1),
                 columns: choice_columns(),
                 rows,
-                keys: vec![menu_key("enter", "choose"), menu_key("esc", "back")],
-                footer: Some(footer.into()),
-                selected: current.or_else(|| (row != MAIN).then(|| SAME_AS_MAIN.to_string())),
+                keys: vec![
+                    menu_key("enter", "save"),
+                    menu_key("s", "this session"),
+                    menu_key("f", "effort"),
+                    menu_key("esc", "close"),
+                ],
+                footer: Some("Enter saves to the file you choose; s picks for this session; f sets the effort".into()),
+                selected,
+                tabs: TABS.iter().map(|(role, name)| MenuTab { label: (*name).into(), run: format!("model {role}") }).collect(),
+                tab: at,
                 ..Menu::default()
             },
         );
+    }
+
+    /// The Decision line `/model list` prints.
+    pub(super) fn decision_line(&self, cx: &CommandCx<'_>) -> Option<String> {
+        let data = self.data(cx).ok()?;
+        let settings = self.settings(cx).ok()?;
+        Some(decision_cells(cx, &settings, Self::reviewer_model(&data).as_deref()).join("  "))
     }
 
     fn open_scope(&self, cx: &CommandCx<'_>, row: &str) {
@@ -318,21 +311,36 @@ impl Screen {
     pub(super) async fn on_menu(&self, act: &MenuAct, cx: &mut CommandCx<'_>) {
         match act.menu.as_str() {
             SCREEN => self.on_screen(act, cx),
-            PICK => self.on_pick(act, cx),
             SCOPE => self.on_scope(act, cx),
-            DECISION_MENU => self.on_decision(act, cx).await,
             _ => {}
         }
     }
 
+    /// The model the pressed row stands for: `Some(None)` for the row that clears the role.
+    fn picked(act: &MenuAct, row: &str) -> Option<Option<ModelKey>> {
+        match act.row.as_deref()? {
+            SAME_AS_MAIN if row != MAIN => Some(None),
+            text => parse_key(text).map(Some),
+        }
+    }
+
     fn on_screen(&self, act: &MenuAct, cx: &mut CommandCx<'_>) {
-        let Some(row) = act.row.as_deref().and_then(row_for) else { return };
-        match (act.key.as_str(), row) {
-            ("enter", DECISION) => self.open_decision(cx, None),
-            ("enter", row) => self.open_picker(cx, row, false),
-            ("s", DECISION) => say(cx, "Decision settings are always saved; there is no session-only form"),
-            ("s", row) => self.open_picker(cx, row, true),
-            ("f", row) => self.cycle_effort(cx, row),
+        let row = self.flow().map_or_else(|| MAIN.to_string(), |f| f.row);
+        match act.key.as_str() {
+            "enter" => {
+                let Some(key) = Self::picked(act, &row) else { return };
+                self.set_flow(Some(Flow { row: row.clone(), chosen: Some(key) }));
+                self.open_scope(cx, &row);
+            }
+            "s" => {
+                let Some(key) = Self::picked(act, &row) else { return };
+                match self.apply_session(cx, &row, key) {
+                    Ok(sentence) => say(cx, &sentence),
+                    Err(e) => complain(cx, &e),
+                }
+                self.open_list(cx, &row, None);
+            }
+            "f" => self.cycle_effort(cx, &row),
             _ => {}
         }
     }
@@ -359,43 +367,9 @@ impl Screen {
             Ok(()) => {
                 self.lock().sessions.insert(row.to_string(), key.to_string());
                 say(cx, &confirm::set(&format!("{name} effort"), effort.as_str(), Scope::Session));
-                self.open(cx, Some(row));
+                self.open_list(cx, row, Some(&key.to_string()));
             }
             Err(e) => complain(cx, &e),
-        }
-    }
-
-    fn on_pick(&self, act: &MenuAct, cx: &mut CommandCx<'_>) {
-        let Some(mut flow) = self.flow() else { return };
-        match act.key.as_str() {
-            "esc" => {
-                self.set_flow(None);
-                close_menu(cx, PICK);
-                self.open(cx, Some(&flow.row));
-            }
-            "enter" => {
-                let key = match act.row.as_deref() {
-                    Some(SAME_AS_MAIN) if flow.row != MAIN => None,
-                    Some(text) => match parse_key(text) {
-                        Some(k) => Some(k),
-                        None => return,
-                    },
-                    None => return,
-                };
-                close_menu(cx, PICK);
-                if flow.session {
-                    self.set_flow(None);
-                    match self.apply_session(cx, &flow.row, key) {
-                        Ok(sentence) => say(cx, &sentence),
-                        Err(e) => complain(cx, &e),
-                    }
-                    return self.open(cx, Some(&flow.row));
-                }
-                flow.chosen = Some(key);
-                self.set_flow(Some(flow.clone()));
-                self.open_scope(cx, &flow.row);
-            }
-            _ => {}
         }
     }
 
@@ -404,15 +378,14 @@ impl Screen {
         match (act.key.as_str(), act.row.as_deref()) {
             ("esc", _) => {
                 close_menu(cx, SCOPE);
-                self.open_picker(cx, &flow.row, false);
+                self.open_list(cx, &flow.row, None);
             }
             ("enter", Some(scope @ ("project" | "user" | "global"))) => {
                 let Some(chosen) = flow.chosen.clone() else { return };
                 let target = if scope == "project" { Target::Project } else { Target::Global };
-                self.set_flow(None);
                 close_menu(cx, SCOPE);
                 self.save(cx, &flow.row, chosen, target);
-                self.open(cx, Some(&flow.row));
+                self.open_list(cx, &flow.row, None);
             }
             _ => {}
         }
@@ -465,106 +438,6 @@ impl Screen {
             _ => {}
         }
         applied(cx);
-    }
-
-    // [SOT:models:decision] The Decision submenu: mode, cascade and the source.
-    fn open_decision(&self, cx: &CommandCx<'_>, selected: Option<&str>) {
-        let settings = match self.settings(cx) {
-            Ok(s) => s,
-            Err(e) => return complain(cx, &e),
-        };
-        let judge = &settings.config.judge;
-        let choice_row = |key: &str, name: &str, now: &str, prompt: &str, choices: &[&str]| {
-            let mut row = menu_row(key, vec![name.to_string(), now.to_string()]);
-            row.prompt = Some(MenuPrompt {
-                label: prompt.into(),
-                initial: now.into(),
-                secret: false,
-                choices: choices.iter().map(|c| (*c).to_string()).collect(),
-            });
-            row
-        };
-        let yes = |on: bool, a: &'static str, b: &'static str| if on { a } else { b };
-        let in_use = source_label(cx, &settings).unwrap_or_else(|| "none in use".into());
-        let rows = vec![
-            choice_row("mode", "Mode", judge.mode.as_str(), "Decision mode", &["auto", "remote", "off"]),
-            choice_row(
-                "cascade",
-                "Reviewer cascade",
-                yes(judge.cascade, "on", "off"),
-                "Reviewer cascade",
-                &["on", "off"],
-            ),
-            menu_row("source", vec!["Gateway".into(), format!("{} ({in_use})", judge.jev_gateway)]),
-        ];
-        open_menu(
-            cx,
-            "model",
-            Menu {
-                menu: DECISION_MENU.into(),
-                title: "Decision model".into(),
-                columns: vec!["setting".into(), "now".into()],
-                rows,
-                keys: vec![menu_key("enter", "change"), menu_key("esc", "back")],
-                footer: Some("Decision settings are saved to the user file".into()),
-                selected: selected.map(String::from),
-                ..Menu::default()
-            },
-        );
-    }
-
-    async fn on_decision(&self, act: &MenuAct, cx: &mut CommandCx<'_>) {
-        match (act.key.as_str(), act.row.as_deref()) {
-            ("esc", _) => {
-                close_menu(cx, DECISION_MENU);
-                self.open(cx, Some(DECISION));
-            }
-            ("enter", Some("source")) => {
-                close_menu(cx, DECISION_MENU);
-                let command = cx.get::<Registry>().and_then(|r| r.find("providers-decisions"));
-                match command {
-                    Some(command) => command.run("", cx).await,
-                    None => say(cx, "Choose the source with: teff config judge.jev_gateway <id>"),
-                }
-            }
-            ("enter", Some(row @ ("mode" | "cascade"))) => {
-                let Some(input) = act.input.as_deref().map(str::trim) else { return };
-                let (key, value, sentence): (&str, &str, String) = match (row, input) {
-                    ("mode", v @ ("auto" | "remote" | "off")) => (
-                        "judge.mode",
-                        v,
-                        confirm::set("Decision mode", v, Scope::User),
-                    ),
-                    ("cascade", v @ ("on" | "off")) => (
-                        "judge.cascade",
-                        if v == "on" { "true" } else { "false" },
-                        format!("Turned the reviewer cascade {v} ({})", confirm::scope_phrase(Scope::User)),
-                    ),
-                    _ => return complain(cx, &format!("`{input}` is not one of the choices for {row}")),
-                };
-                let written = Target::Global.set_all(&self.home, cx.project(), &[(key, value)]);
-                match written {
-                    Ok(_) => {
-                        say(cx, &sentence);
-                        applied(cx);
-                    }
-                    Err(e) => complain(cx, &e.to_string()),
-                }
-                self.open_decision(cx, Some(row));
-            }
-            _ => {}
-        }
-    }
-}
-
-/// `project` for a file under `<project>/.teff`, `default` for a built-in, else `user`.
-fn classify(source: &str, project_dir: &Path) -> String {
-    if source == "default" {
-        "default".into()
-    } else if Path::new(source).starts_with(project_dir) {
-        "project".into()
-    } else {
-        "user".into()
     }
 }
 

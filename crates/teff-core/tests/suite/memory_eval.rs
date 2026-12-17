@@ -119,7 +119,7 @@ fn agentic_setup() -> (tempfile::TempDir, teff_core::memory::tools::MemoryTools,
         session: SessionId("eval-test".into()), turn: 1, call: CallId("eval-call".into()),
         role: Role::Orchestrator, agent: None, root, folder: prepared.folder, db,
         harness: teff_core::config::HarnessCell::new(settings.config.harness), settings,
-        index: None, write_set: None, cancel, access: None,
+        index: None, write_set: None, cancel, access: None, jobs: None,
     };
     (tmp, tools, cx)
 }

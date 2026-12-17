@@ -60,6 +60,12 @@ impl AgentList {
         self.lines.is_empty()
     }
 
+    /// Every agent of the run, in the order they started.
+    #[allow(dead_code, reason = "the activity panel lists the agents")]
+    pub fn items(&self) -> &[AgentLine] {
+        &self.lines
+    }
+
     pub fn get(&self, agent: &AgentId) -> Option<&AgentLine> {
         self.lines.iter().find(|l| l.agent == *agent)
     }
