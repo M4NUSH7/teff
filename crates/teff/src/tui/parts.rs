@@ -427,7 +427,9 @@ pub fn bar_rows_at(
                 Span::styled(" ".repeat(gap), with_bg(Style::default(), bg)),
             ];
             for s in content {
-                spans.push(Span::styled(s.content, with_bg(s.style, bg)));
+                // a span with a ground of its own, like a button, keeps it
+                let style = if s.style.bg.is_some() { s.style } else { with_bg(s.style, bg) };
+                spans.push(Span::styled(s.content, style));
             }
             let used = spans_width(&spans);
             if bg.is_some() && used < width {

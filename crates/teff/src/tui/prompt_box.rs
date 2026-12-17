@@ -482,8 +482,8 @@ fn foot_row_at(app: &App, width: u16, depth: Depth) -> RLine<'static> {
     let mut right: Row = Vec::new();
     if !counts.is_empty() {
         right.push(RSpan::styled(counts, dim));
-        right.push(RSpan::raw("  ctrl+t"));
-        right.push(RSpan::raw("  "));
+        right.push(RSpan::styled(" ctrl+t", dim));
+        right.push(RSpan::raw("   "));
     }
     right.push(RSpan::raw("/"));
     right.push(RSpan::styled(" commands", dim));
