@@ -104,7 +104,7 @@ pub fn shell() -> Command {
 pub type CtrlGuard = (Option<tokio::signal::windows::CtrlC>, Option<tokio::signal::windows::CtrlBreak>);
 /// Nothing to hold off Windows.
 #[cfg(not(windows))]
-pub type CtrlGuard = ();
+pub struct CtrlGuard;
 
 // [SOT:tui:ctrl_c] on Windows the console sends Ctrl+C to every process on it, so teff listens while the shell runs
 /// Holds the Ctrl+C and Ctrl+Break listeners of the library; the guard answers the event while it lives.
@@ -115,7 +115,9 @@ pub fn hold_ctrl_c() -> CtrlGuard {
 
 /// On Unix the shell has its own process group.
 #[cfg(not(windows))]
-pub fn hold_ctrl_c() -> CtrlGuard {}
+pub fn hold_ctrl_c() -> CtrlGuard {
+    CtrlGuard
+}
 
 // [SOT:tui:handover] the reader ends, the screen is left, `start` runs, the screen and the reader come back on every path
 /// Gives the terminal to `start` (a shell started in `root`) and takes it back; the error is a notice.
