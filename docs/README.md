@@ -14,4 +14,8 @@
 | [`adr/`](adr/) | Architecture decision records that describe product behaviour |
 | [`history/README.md`](history/README.md) | How teff evolved, release by release |
 
+## The first screen
+
+teff opens on a full screen: the conversation above, the prompt below it and, under the prompt, a foot row with the folder, the branch and `/ commands`. Type `/` for the commands, `ctrl+t` for the panel of agents and shell commands, and `/settings` for the controls. The pages that describe it are [`commands.md`](commands.md) (commands, keys and shell forms), [`settings.md`](settings.md) (the settings screen and where a change is written) and [`agents.md`](agents.md) (the panel). A terminal that cannot take escape sequences, or `general.screen = "inline"`, gets the inline screen instead; it has no panel, find, copy mode or command palette.
+
 These documents describe the product. They never name an agent tool, and they name a provider or a model only as data. How teff itself is built is not documented here: see `CONTRIBUTING.md`.

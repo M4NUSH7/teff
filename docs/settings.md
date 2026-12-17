@@ -9,6 +9,48 @@ Regenerate with `teff config schema --md` and paste each table between its marke
 
 Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, lowest first: built-in defaults, chosen preset, global file, project file, session. The `file` column of each row names the file the key belongs to.
 
+## The settings screen
+
+`/settings` (also `/config`) opens one screen with seven tabs: six groups and a Changed tab. Move between tabs with `Tab` and `shift+tab`.
+
+| Tab | What it holds |
+|---|---|
+| Essentials | The few settings most people change: lead and worker model, effort, model mix, process, commit, run budget, memory, decisions, output style |
+| Models | The model of each role, effort, model mix, how many subagents run at once, decisions |
+| Work | Process, planning, waves, reviews, security scan and the test, lint and type check commands |
+| Git | Whether teff uses git, commit, push, base branch, branches, unsaved changes, merging finished work |
+| Context | Memory, notes per turn, compacting, the prompt cache, shell output shortening and trimming |
+| Screen | Output style, which screen runs, clearing on start, update check |
+| Changed | Every setting that differs from its default |
+
+Every other setting is found by typing. The search row at the top of the screen takes whatever you type and lists the settings that match, from every tab. `Esc` clears the text.
+
+### Toggles and sliders
+
+A setting with two states is a toggle. `Enter`, `Space`, `Left` and `Right` flip it, and the new value is saved at once.
+
+A setting with a few ordered values is a slider, drawn as a row of stops with a dot on the current one. `Left` and `Right` move along it; nothing is saved yet. `Enter` saves the stop, and `Esc` puts an unsaved move back. A stop marked with a diamond is the recommended one, and the line under the slider names it while you are not on it. When a slider can also take a value of your own, `Enter` on the stop you started on opens a field to type it. A value that is not on any stop shows as `custom`.
+
+A setting with fixed options that is neither opens a picker on `Enter`. A text or number setting opens a field to type in.
+
+### Where a change is written
+
+A change is written to `config.toml` or `workflow.toml`, whichever file the key belongs to (the `file` column of the tables below). The file is edited in place: its comments, order and layout stay as they were.
+
+`ctrl+g` chooses where the change goes: for you (`~/.teff/`, every project) or for this project (`.teff/`). The footer names the current choice, `saved for you` or `saved for this project`. Unless you pin it, a setting is written to the layer that already sets it, and to your own file when no layer does. The pin lasts until the screen closes.
+
+### Settings only a file sets
+
+The screen does not edit these. Change them in the file itself:
+
+- `workflow.version`
+- the extra stages, `workflow.stage.*`
+- hooks, `hooks.*`
+- the per-role effort keys, `workflow.effort.*`, which the Effort slider writes together; a single role's value is set in the file
+- text, model and model-list settings that belong to the file tier
+
+The tables below list every key with its file.
+
 ## workflow.toml
 
 <!-- schema:begin -->
