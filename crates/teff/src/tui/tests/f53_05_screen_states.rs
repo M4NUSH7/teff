@@ -287,6 +287,25 @@ fn a_repeated_note_counts() {
     assert_eq!(notes(&h), vec![said(NoteTone::Warn, "Not run: rm a", "You said no.", "tell teff what to do in its place", 3)]);
 }
 
+/// The engine sends the bare target and a reason without a next step; the screen adds the words of the state table.
+#[test]
+fn a_bare_refusal_gets_its_words() {
+    let refusals = [
+        ("rm gone.txt", "Your rule \"shell(rm *)\" never allows this.", "Not run: rm gone.txt", "/permissions shows the rule"),
+        ("a.txt", "teff asks for a plan before it changes a file.", "Not changed: a.txt", "nothing to do; the model was told to write the plan first"),
+        ("git push", "You said no.", "Not run: git push", "tell teff what to do in its place"),
+        ("cargo test", "The hook \"audit\" refused this.", "Not run: cargo test", ""),
+    ];
+    for (action, why, what, next) in refusals {
+        let mut h = screen();
+        h.event(&turn_started());
+        h.event(&Event::Denied { action: action.into(), reason: why.into() });
+        h.event(&text(TextKind::Finding, "Went on without it", true));
+        h.event(&turn_ended());
+        assert_eq!(notes(&h), vec![said(NoteTone::Warn, what, why, next, 1)], "{action}");
+    }
+}
+
 #[test]
 fn empty_answer_is_said_once() {
     let empty = said(NoteTone::Warn, EMPTY_WHAT, EMPTY_WHY, EMPTY_NEXT, 1);

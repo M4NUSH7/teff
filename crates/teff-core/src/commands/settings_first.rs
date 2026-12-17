@@ -133,7 +133,7 @@ pub fn setting_row(name: &str, leaf: &Leaf, hint: bool) -> MenuRow {
     row.prompt = row_prompt(key, name, &leaf.value);
     let custom = row.control.as_ref().is_some_and(|c| c.kind == ControlKind::Slider && c.current.is_none());
     row.help = Some(match custom_file(leaf).filter(|_| custom) {
-        Some(file) => format!("{} - set in {file}", help_line(base.as_slice(), key)),
+        Some(file) => format!("{} - your own value, set in {file}", help_line(base.as_slice(), key)),
         None => help_line(base.as_slice(), key),
     });
     row

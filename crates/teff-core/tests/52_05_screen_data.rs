@@ -220,8 +220,8 @@ async fn no_menu_shows_a_raw_key() {
     for menu in &menus {
         let id = &menu.menu;
         for row in &menu.rows {
-            // a list of file patterns is the user's own value, not a key
-            for cell in row.cells.iter().filter(|c| !c.starts_with('[')) {
+            // a list of file patterns and a branch name with `${...}` are the user's own values, not keys
+            for cell in row.cells.iter().filter(|c| !c.starts_with('[') && !c.contains("${")) {
                 assert!(!raw.is_match(cell) && !range.is_match(cell), "{id}: `{cell}` is a raw key or a raw range in {row:?}");
             }
         }
