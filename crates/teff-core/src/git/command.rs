@@ -64,9 +64,7 @@ impl Command for GitCommand {
                     text,
                     done: true,
                 },
-                Err(e) => Event::Error {
-                    message: e.to_string(),
-                },
+                Err(e) => Event::Error { message: e.trouble() },
             };
             let _ = cx.events().send(event).await;
         })

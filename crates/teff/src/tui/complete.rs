@@ -515,6 +515,12 @@ pub fn lines(
     lines_fit(commands, input, selected, visible, FIT)
 }
 
+/// The commands of the full-screen `/` list, one row per command, no agent or skill rows.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn commands_only(commands: &[CommandInfo], input: &str) -> Vec<Hit> {
+    matches(commands, input)
+}
+
 /// The list for the full screen on `Panel`, `width` columns wide, on a terminal of `rows` rows:
 /// ten rows at most, then `+N more`, with a blank row above and below from `FULL_PAD_FROM` rows.
 pub fn lines_full(commands: &[CommandInfo], input: &str, selected: usize, width: u16, rows: u16) -> Vec<RLine<'static>> {

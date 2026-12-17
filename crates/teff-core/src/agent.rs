@@ -34,6 +34,7 @@ use crate::protocol::{
 };
 use crate::session::Approvals;
 use crate::tool::{ActionError, AgentInfo, Method, Tool, ToolCx, ToolOutput, WriteSet};
+use crate::trouble;
 
 /// Model calls allowed in one `run`; the next one is an error.
 pub const MAX_MODEL_CALLS: u32 = 60;
@@ -456,7 +457,7 @@ impl Agent {
         let stream = match sent {
             Ok(s) => s,
             Err(e) => {
-                let _ = self.provider_failure(io, &picked.key, used.as_deref(), &e, (0, started)).await;
+                let _ = self.provider_failure(io, &picked.key, &picked.entry, used.as_deref(), &e, (0, started, None)).await;
                 return Err(e.into());
             }
         };
@@ -472,8 +473,8 @@ impl Agent {
                 Ok(reply.text)
             }
             Consumed::Cancelled(_) => Err(EngineError::Cancelled),
-            Consumed::Error(e) => {
-                let _ = self.provider_failure(io, &picked.key, used.as_deref(), &e, (0, started)).await;
+            Consumed::Error(e, arrived) => {
+                let _ = self.provider_failure(io, &picked.key, &picked.entry, used.as_deref(), &e, (0, started, Some(arrived))).await;
                 Err(e.into())
             }
         }
@@ -640,6 +641,14 @@ impl Agent {
                         target: "reply reached the output cap".into(),
                         reason: None,
                     }).await;
+                }
+                if outcome.text.trim().is_empty() && !outcome.cancelled && self.spec.agent.is_none() && self.spec.info.depth == 0 {
+                    let message = trouble::build(
+                        "The model sent an empty answer",
+                        "It ended without text and without a tool.",
+                        "send the message again, or /model to use another one",
+                    );
+                    io.emit(Event::Error { message }).await;
                 }
                 break;
             }
@@ -983,7 +992,11 @@ impl Agent {
                 }
                 Err(PickError::Exhausted { until }) => {
                     io.emit(Event::Paused {
-                        reason: "every model is rate limited".into(),
+                        reason: trouble::build(
+                            "Paused by a limit",
+                            "No model allows more requests before then. teff goes on by itself.",
+                            "wait, or /model to use another model",
+                        ),
                         until: Some(rfc3339(until)),
                     })
                     .await;
@@ -1074,7 +1087,7 @@ impl Agent {
                         Some(Recovery::Pause) => return Next::Paused(PauseReason::ContextTooLong),
                         None => {}
                     }
-                    match self.provider_failure(io, &picked.key, used.as_deref(), &e, (retries, started)).await {
+                    match self.provider_failure(io, &picked.key, &picked.entry, used.as_deref(), &e, (retries, started, None)).await {
                         Failure::Retry => {
                             retries += 1;
                             self.phase(io, ActivityPhase::Retrying, None).await;
@@ -1086,6 +1099,9 @@ impl Agent {
             };
             match self.consume(io, stream, started).await {
                 Consumed::Done(mut reply) => {
+                    for text in picked.provider.take_notices() {
+                        io.emit(Event::Text { kind: TextKind::Finding, text, done: true }).await;
+                    }
                     self.recover.on_success();
                     self.loop_reminder = None;
                     reply.key = picked.key;
@@ -1105,13 +1121,13 @@ impl Agent {
                         Next::Reply(Box::new(reply))
                     };
                 }
-                Consumed::Error(e) => {
+                Consumed::Error(e, arrived) => {
                     match self.recover_overflow(io, &picked.key, &e).await {
                         Some(Recovery::Retry) => continue,
                         Some(Recovery::Pause) => return Next::Paused(PauseReason::ContextTooLong),
                         None => {}
                     }
-                    match self.provider_failure(io, &picked.key, used.as_deref(), &e, (retries, started)).await {
+                    match self.provider_failure(io, &picked.key, &picked.entry, used.as_deref(), &e, (retries, started, Some(arrived))).await {
                         Failure::Retry => {
                             retries += 1;
                             self.phase(io, ActivityPhase::Retrying, None).await;
@@ -1155,9 +1171,10 @@ impl Agent {
         &self,
         io: &TurnIo,
         key: &ModelKey,
+        entry: &ModelEntry,
         used: Option<&str>,
         e: &ProviderError,
-        (retries, started): (u32, Instant),
+        (retries, started, arrived): (u32, Instant, Option<bool>),
     ) -> Failure {
         if matches!(e, ProviderError::RateLimited { .. } | ProviderError::QuotaExhausted { .. }) {
             self.shared.models.report_used(key, used, e);
@@ -1191,8 +1208,14 @@ impl Agent {
             ..rows::Usage::default()
         };
         self.shared.db.submit(move |tx| rows::insert_usage(tx, &row));
-        self.report_error(io, "provider", Some(code), &format!("{key}: {e}"), json!({"model": key.to_string()}))
-            .await;
+        let tried = retries + if e.is_transient() && arrived.is_none() { teff_provider::http::RetryPolicy::default().retries + 1 } else { 1 };
+        let held = matches!(e, ProviderError::ContextTooLong).then(|| {
+            let sent: u64 = self.context.breakdown().rows.iter().map(|(_, n)| n).sum();
+            (sent, window::effective_for(&self.shared, key, entry))
+        });
+        let tail = self.shared.models.key_tail(key);
+        let message = provider_words(&provider_name(&key.provider), e, tried, arrived, held, tail.as_deref());
+        self.report_error(io, "provider", Some(code), &message, json!({"model": key.to_string()})).await;
         Failure::End
     }
 
@@ -1280,7 +1303,7 @@ impl Agent {
         asm.close(io).await;
         let latency_ms = started.elapsed().as_millis() as u64;
         match outcome {
-            Ending::Error(e) => Consumed::Error(e),
+            Ending::Error(e) => Consumed::Error(e, !asm.text.is_empty() || !asm.calls.is_empty()),
             Ending::Done => Consumed::Done(asm.into_reply(false, latency_ms, ttft)),
             Ending::Cancelled => Consumed::Cancelled(asm.into_reply(true, latency_ms, ttft)),
         }
@@ -1346,7 +1369,7 @@ impl Agent {
                 cache_write: u.cache_write,
                 reasoning: u.reasoning,
                 cost_usd: cost,
-                context_used: self.context_used,
+                context_used: if window > 0 { self.context_used } else { -1.0 },
                 model: reply.key.model.clone(),
             })
             .await;
@@ -1528,6 +1551,11 @@ impl Agent {
         self.shared.db.submit(move |tx| rows::insert_tool_call(tx, &row));
     }
 
+    /// The refusal as the person reads it; the model reads its own text.
+    async fn refused(&self, io: &TurnIo, action: &str, reason: &str) {
+        io.emit(Event::Denied { action: action.to_string(), reason: plain_reason(reason) }).await;
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn denied(
         &self,
@@ -1541,11 +1569,33 @@ impl Agent {
         reason: String,
         ctx: Vec<String>,
     ) -> CallDone {
-        io.emit(Event::Denied {
-            action: target.to_string(),
-            reason: reason.clone(),
-        })
-        .await;
+        let shown = plain_reason(&reason);
+        self.denied_shown(io, msg_id, id, name, target, input, started, reason, &shown, ctx).await
+    }
+
+    /// The person's words for the rule the override gate refused one of `actions` by, if it holds one.
+    fn rule_words(&self, actions: &[crate::tool::Action]) -> Option<String> {
+        let gate = self.shared.get::<crate::overrides::OverrideGate>()?;
+        let held = gate.pending().into_iter().find(|p| actions.iter().any(|a| a.display == p.action))?;
+        rule_sentence(&held.rule)
+    }
+
+    /// [`Self::denied`] with the person's words given: the model still reads `denied: {reason}`.
+    #[allow(clippy::too_many_arguments)]
+    async fn denied_shown(
+        &self,
+        io: &TurnIo,
+        msg_id: &str,
+        id: &str,
+        name: &str,
+        target: &str,
+        input: &Value,
+        started: Instant,
+        reason: String,
+        shown: &str,
+        ctx: Vec<String>,
+    ) -> CallDone {
+        io.emit(Event::Denied { action: target.to_string(), reason: shown.to_string() }).await;
         let text = format!("denied: {reason}");
         self.log_call(io.turn(), msg_id, name, input, None, ToolStatus::Denied, Some("deny"), started.elapsed(), &text);
         CallDone {
@@ -1582,12 +1632,14 @@ impl Agent {
 
         // 1. Unknown tool, or input that is not an object.
         let Some(tool) = self.tools.iter().find(|t| t.def().name == name).cloned() else {
+            self.refused(io, &name, &format!("there is no tool called {name}")).await;
             return fail(
                 format!("unknown tool `{name}`; next: call one of the tools you were given"),
                 ToolStatus::Failed,
             );
         };
         if !input.is_object() {
+            self.refused(io, &name, "the input was not a JSON object").await;
             return fail(
                 "tool input must be a JSON object; next: pass the arguments as one JSON object".into(),
                 ToolStatus::Failed,
@@ -1619,13 +1671,20 @@ impl Agent {
         let said = said_of(&input);
         let target = tool.target(&input);
         if pre.decision == Some(HookDecision::Deny) {
+            let given = pre.reason.clone();
             let mut reason = pre.reason.unwrap_or_else(|| "denied by a hook".into());
             if !reason.contains("next:") {
                 reason.push_str("; next: change the action the hook named, or ask the user");
             }
-            return self.denied(io, msg_id, &id, &name, &target, &input, started, reason, ctx).await;
+            let shown = match (&pre.by, &given) {
+                (Some(by), Some(own)) => format!("The hook \"{by}\" refused this. {own}"),
+                (Some(by), None) => format!("The hook \"{by}\" refused this."),
+                _ => reason.clone(),
+            };
+            return self.denied_shown(io, msg_id, &id, &name, &target, &input, started, reason, &shown, ctx).await;
         }
         if !input.is_object() {
+            self.refused(io, &name, "the input was not a JSON object").await;
             return fail(
                 "tool input must be a JSON object; next: pass the arguments as one JSON object".into(),
                 ToolStatus::Failed,
@@ -1662,6 +1721,7 @@ impl Agent {
                         && let Some(gate) = self.shared.get::<crate::gate::GateBridge>()
                         && let Err(reason) = crate::engine::WriteCheck::check(&*gate, &name, &input, &[], &cx).await
                     {
+                        self.refused(io, &target, &reason).await;
                         return fail(format!("gate: {reason}"), ToolStatus::Failed);
                     }
                     return self.denied(io, msg_id, &id, &name, &target, &input, started, reason, ctx).await;
@@ -1699,8 +1759,14 @@ impl Agent {
         };
         let verdict = self.shared.permissions.check_in(&self.spec.session.0, &req).await;
         if let Verdict::Deny { reason } = &verdict {
+            // The gate's text names no rule; the rule is found among its pending refusals.
+            let shown = reason
+                .starts_with("override unavailable (no user)")
+                .then(|| self.rule_words(&actions))
+                .flatten()
+                .unwrap_or_else(|| plain_reason(reason));
             return self
-                .denied(io, msg_id, &id, &name, &target, &input, started, reason.clone(), ctx)
+                .denied_shown(io, msg_id, &id, &name, &target, &input, started, reason.clone(), &shown, ctx)
                 .await;
         }
 
@@ -1708,6 +1774,7 @@ impl Agent {
         if !tool.def().read_only {
             for check in &self.shared.write_checks {
                 if let Err(reason) = check.check(&name, &input, &actions, &cx).await {
+                    self.refused(io, &target, &reason).await;
                     return fail(format!("gate: {reason}"), ToolStatus::Failed);
                 }
             }
@@ -1795,6 +1862,20 @@ impl Agent {
         for event in &out.events {
             io.emit(event.clone()).await;
         }
+        if let Some(ms) = out.over_time {
+            let span = plain_span(ms);
+            let command = input["command"].as_str().unwrap_or(&name).split_whitespace().collect::<Vec<_>>().join(" ");
+            let command: String = command.chars().take(120).collect();
+            let message = trouble::build(
+                &format!("Stopped after {span}: {command}"),
+                &format!("A command may run for {span}."),
+                "raise timeout_ms for the command, or end it with & to run it in the background",
+            );
+            io.emit(Event::Error { message }).await;
+        }
+        if let Some(text) = tail_of(&name, &out) {
+            io.emit(Event::ToolTail { call: call.clone(), text }).await;
+        }
         io.emit(Event::ToolFinished {
             call: call.clone(),
             status: out.status,
@@ -1873,10 +1954,144 @@ enum Ending {
     Error(ProviderError),
 }
 
+// [SOT:help:trouble] What went wrong with the provider, in the form what, why, next.
+fn provider_words(provider: &str, e: &ProviderError, tried: u32, arrived: Option<bool>, held: Option<(u64, u64)>, key_tail: Option<&str>) -> String {
+    let times = |n: u32| if n == 1 { "1 time".to_string() } else { format!("{n} times") };
+    let said = |message: &str| if message.is_empty() { "It gave no reason.".to_string() } else { format!("It said: \"{message}\"") };
+    let thousands = |n: u64| if n >= 1000 { format!("{}k", n / 1000) } else { n.to_string() };
+    match e {
+        ProviderError::Auth => {
+            let why = match key_tail {
+                Some(tail) => format!("The key that ends in {tail} is not valid (401 or 403)."),
+                None => "The key is not valid (401 or 403).".to_string(),
+            };
+            trouble::build(&format!("{provider} refused the key"), &why, "/providers to enter a new one")
+        }
+        ProviderError::RateLimited { .. } => trouble::build(
+            &format!("{provider} allows no more requests for now"),
+            "It asked teff to wait.",
+            "wait a little, or /model to use another model",
+        ),
+        ProviderError::QuotaExhausted { .. } => {
+            trouble::build(&format!("Your {provider} allowance is used up"), "The account has no allowance left.", "/model to use another model")
+        }
+        ProviderError::ContextTooLong => {
+            let why = match held {
+                Some((sent, window)) if window > 0 => format!("It holds {} tokens and the model takes {}.", thousands(sent), thousands(window)),
+                _ => "The model could not take all of it.".to_string(),
+            };
+            trouble::build("The conversation is too long for this model", &why, "/compact to shrink it, or /new to start again")
+        }
+        ProviderError::BadRequest { message } => trouble::build(&format!("{provider} refused the request"), &said(message), "/model to use another model"),
+        ProviderError::Server { status } => trouble::build(
+            &format!("{provider} has a problem"),
+            &format!("Its server answered {status}. teff tried {}.", times(tried)),
+            "try again in a minute, or /model to use another model",
+        ),
+        ProviderError::Network { .. } => match arrived {
+            Some(text) => trouble::build(
+                "The connection broke while the answer came in",
+                &format!("{} teff tried {}.", if text { "The text above is what arrived." } else { "Nothing arrived." }, times(tried)),
+                "check the network, then send \"go on\"",
+            ),
+            None => trouble::build(
+                &format!("{provider} could not be reached"),
+                &format!("No answer came in. teff tried {}.", times(tried)),
+                "check the network, then send the message again",
+            ),
+        },
+        ProviderError::Decode { detail } => trouble::build(
+            &format!("{provider} sent an answer teff cannot read"),
+            &format!("The detail: {detail}"),
+            "send the message again, or /model to use another model",
+        ),
+    }
+}
+
+/// The name a provider shows under: its catalogue name, else its id.
+fn provider_name(id: &str) -> String {
+    teff_provider::catalogue::embedded().providers.iter().find(|p| p.id == id).map_or_else(|| id.to_string(), |p| p.name.clone())
+}
+
+/// A refusal in words for the person; a rule is named, the user and the plan gate say so.
+fn plain_reason(reason: &str) -> String {
+    let head = reason.split("; next: ").next().unwrap_or(reason);
+    if reason == "denied by user" {
+        "You said no.".into()
+    } else if let Some(rule) = head.strip_prefix("deny rule ") {
+        deny_sentence(rule)
+    } else if reason.starts_with("plan first:") {
+        "teff asks for a plan before it changes a file.".into()
+    } else {
+        reason.to_string()
+    }
+}
+
+fn deny_sentence(pattern: &str) -> String {
+    format!("Your rule \"{pattern}\" never allows this.")
+}
+
+/// The sentence for a refused rule by its `RuleId::as_str`; `None` for an id not known.
+fn rule_sentence(rule: &str) -> Option<String> {
+    use crate::overrides::RuleId;
+    let id = match rule {
+        "git.push.kind" => RuleId::GitPushKind,
+        "git.push.never" => RuleId::GitPushNever,
+        "git.protect_default" => RuleId::GitProtectDefault,
+        other => return other.strip_prefix("deny:").map(deny_sentence),
+    };
+    Some(format!("Not allowed: {}.", id.label()))
+}
+
+/// A span of milliseconds as `1 second`, `2 minutes` or `1m 30s`.
+fn plain_span(ms: u64) -> String {
+    let secs = ms.div_ceil(1000);
+    let unit = |n: u64, word: &str| if n == 1 { format!("{n} {word}") } else { format!("{n} {word}s") };
+    match (secs / 60, secs % 60) {
+        (0, s) => unit(s, "second"),
+        (m, 0) => unit(m, "minute"),
+        (m, s) => format!("{m}m {s}s"),
+    }
+}
+
+/// `text` without escape sequences and control characters, cut to 400 characters.
+fn clean_row(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.clone().next() == Some('[') {
+                chars.next();
+                for n in chars.by_ref() {
+                    if ('@'..='~').contains(&n) {
+                        break;
+                    }
+                }
+            }
+        } else if c == '\t' {
+            out.push(' ');
+        } else if !c.is_control() {
+            out.push(c);
+        }
+    }
+    out.trim_end().chars().take(400).collect()
+}
+
+// [SOT:protocol:tool-tail] The last 5 rows of a failed tool; none for a success or a command that ended without an exit code (stopped, timed out).
+fn tail_of(tool: &str, out: &ToolOutput) -> Option<String> {
+    if out.status != ToolStatus::Failed || (tool == "shell" && out.exit_code.is_none()) {
+        return None;
+    }
+    let body = if tool == "shell" { out.content.split_once('\n').map_or("", |(_, rest)| rest) } else { out.content.as_str() };
+    let rows: Vec<String> = body.lines().filter(|l| !l.starts_with("[full output: blob ")).map(clean_row).filter(|l| !l.trim().is_empty()).collect();
+    let from = rows.len().saturating_sub(5);
+    (!rows.is_empty()).then(|| rows[from..].join("\n"))
+}
+
 enum Consumed {
     Done(Reply),
     Cancelled(Reply),
-    Error(ProviderError),
+    Error(ProviderError, bool),
 }
 
 #[derive(Default)]

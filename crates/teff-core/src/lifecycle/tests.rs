@@ -286,7 +286,7 @@ async fn summaries_stubs_pairing_and_thinking() {
             assert!(content.len() > 1000);
         }
         assert!(
-            matches!(events.try_recv().unwrap(), Event::Status { verb, .. } if verb == "compacted")
+            std::iter::from_fn(|| events.try_recv().ok()).any(|e| matches!(e, Event::Status { verb, .. } if verb == "compacted"))
         );
         let facts = f
             .shared

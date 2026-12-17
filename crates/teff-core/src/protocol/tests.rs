@@ -403,6 +403,8 @@ fn all_events() -> Vec<(Event, &'static str)> {
         (Event::StatusNote { key: "wave".into(), text: "wave W2 3/5".into() }, "status_note"),
         (Event::Job { job: sample_job() }, "job"),
         (Event::JobOutput { job: JobId(3), text: "done\n".into(), end: true }, "job_output"),
+        (Event::ToolTail { call: "c1".into(), text: "error: no such file".into() }, "tool_tail"),
+        (Event::ReplyDeadline { id: "3".into(), until_ms: 120_000 }, "reply_deadline"),
     ]
 }
 
@@ -507,9 +509,11 @@ fn event_index(event: &Event) -> usize {
         Event::StatusNote { .. } => 33,
         Event::Job { .. } => 34,
         Event::JobOutput { .. } => 35,
+        Event::ToolTail { .. } => 36,
+        Event::ReplyDeadline { .. } => 37,
     }
 }
-const EVENT_VARIANTS: usize = 36;
+const EVENT_VARIANTS: usize = 38;
 
 fn sample_context_report() -> ContextReport {
     ContextReport {
@@ -801,6 +805,7 @@ fn activity_phases_round_trip_in_snake_case() {
         (ActivityPhase::Editing, "editing"),
         (ActivityPhase::Orchestrating, "orchestrating"),
         (ActivityPhase::Compacting, "compacting"),
+        (ActivityPhase::HandingOff, "handing_off"),
         (ActivityPhase::Waiting, "waiting"),
         (ActivityPhase::Retrying, "retrying"),
         (ActivityPhase::Paused, "paused"),

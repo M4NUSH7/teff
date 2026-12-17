@@ -11,7 +11,7 @@ use super::menu::{applied, close_menu, complain, menu_key, menu_row, open_menu, 
 use super::registry::{Command, CommandSpec};
 use crate::engine::CommandCx;
 use crate::hookrun::HookRunner;
-use crate::protocol::{Menu, MenuAct, MenuEmpty, MenuPrompt, MenuRow};
+use crate::protocol::{Menu, MenuAct, MenuEmpty, MenuPrompt, MenuRow, RowMark};
 
 const HOOKS_MENU: &str = "hooks";
 const TEMPLATE_MENU: &str = "hooks.template";
@@ -111,13 +111,14 @@ impl Hooks {
             .iter()
             .enumerate()
             .map(|(i, h)| {
-                let last = if h.at == 0 {
-                    "not run yet".to_string()
+                let mut row = menu_row(&i.to_string(), vec![h.event.as_str().to_string(), h.name.clone()]);
+                if h.at != 0 {
+                    row.mark = if h.ok { RowMark::On } else { RowMark::Fail };
+                    row.hint = Some(format!("{} ms {}", h.ms, h.detail.as_deref().unwrap_or("")).trim_end().to_string());
                 } else {
-                    let verdict = if h.ok { "ok" } else { "fail" };
-                    format!("{verdict}  {}ms  {}", h.ms, h.detail.as_deref().unwrap_or("")).trim_end().to_string()
-                };
-                menu_row(&i.to_string(), vec![h.event.as_str().to_string(), h.name.clone(), last])
+                    row.hint = Some("not run yet".to_string());
+                }
+                row
             })
             .collect();
         let empty = rows.is_empty().then(|| MenuEmpty {
@@ -132,7 +133,7 @@ impl Hooks {
             Menu {
                 menu: HOOKS_MENU.into(),
                 title: "Hooks".into(),
-                columns: vec!["event".into(), "hook".into(), "last result".into()],
+                columns: vec!["event".into(), "hook".into()],
                 rows,
                 keys: vec![menu_key("a", "add from a template"), menu_key("esc", "close")],
                 empty,

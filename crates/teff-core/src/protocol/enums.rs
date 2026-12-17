@@ -77,6 +77,7 @@ pub enum ActivityPhase {
     Editing,
     Orchestrating,
     Compacting,
+    HandingOff,
     Waiting,
     Retrying,
     Paused,

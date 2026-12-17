@@ -4,7 +4,8 @@ use crate::config;
 use crate::git::branch_kind::head_branch;
 use crate::tool::{Action, ActionKind};
 
-use super::parse::{ShellKind, parse};
+use super::parse::ShellKind;
+use super::seen::segments;
 
 const GUARDED: [&str; 6] = ["commit", "merge", "cherry-pick", "revert", "am", "pull"];
 
@@ -14,7 +15,7 @@ pub(super) fn refuse(a: &Action, shell: ShellKind, root: &Path, cfg: &config::Gi
         return None;
     }
     let mut switched = false;
-    for segment in parse(a.command.as_deref()?, shell).ok()? {
+    for segment in segments(a.command.as_deref()?, shell).ok()? {
         let program = segment.program.to_ascii_lowercase();
         if program != "git" && program != "git.exe" {
             continue;

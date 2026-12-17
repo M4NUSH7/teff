@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use super::PlanGate;
-use crate::policy::{Class, PathCx, ShellKind, classify_command, parse};
+use crate::policy::{Class, PathCx, ShellKind, classify_command, seen_judged};
 use crate::tool::{Action, ActionKind, ToolDef};
 
 impl PlanGate {
@@ -50,7 +50,8 @@ pub fn read_only_command(
     home: &Path,
     checks: &[String],
 ) -> bool {
-    let Ok(segments) = parse(command, shell) else {
+    // The segments that run: `rtk` and its wrappers are opened, a shell wrapper stays and so is never read-only.
+    let Ok(segments) = seen_judged(command, shell) else {
         return false;
     };
     // The policy parser strips `env` as a wrapper, including bare `env`. In that one
@@ -77,15 +78,6 @@ pub fn read_only_command(
         }
         let mut words = vec![s.program.to_ascii_lowercase()];
         words.extend(s.args.iter().cloned());
-        if words.first().is_some_and(|w| w == "rtk") {
-            words.remove(0);
-            if words.first().is_some_and(|w| w == "proxy") {
-                words.remove(0);
-            }
-            if words.first().is_some_and(|w| w == "read") {
-                words[0] = "cat".into();
-            }
-        }
         let Some(program) = words.first() else {
             return false;
         };

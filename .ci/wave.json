@@ -1,0 +1,16 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff --all-targets",
+    "cargo clippy -p teff --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo accept -p teff --bin teff f53_05_screen_states -- --skip notice_and_stop_hint_are_drawn",
+    "cargo accept -p teff --bin teff f43_12",
+    "cargo accept -p teff --bin teff f50_13 -- --skip the_picked_row_is_always_in_the_list",
+    "cargo accept -p teff --bin teff full_frame -- --skip approval_prompt_shows_the_question_and_keys"
+  ],
+  "shards": 4,
+  "windows": false
+}

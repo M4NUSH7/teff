@@ -138,7 +138,8 @@ impl Tool for ShellTool {
             self.core.log_rtk_problem(cx, why);
         }
         self.core.stash_rewrite(cx, p.command, &r.command);
-        let mut action = Action::new(ActionKind::Shell, format!("run {}", short(&r.command)));
+        // The question shows what the model wrote; the rewrite is what runs and is judged as well.
+        let mut action = Action::new(ActionKind::Shell, format!("run {}", short(p.command)));
         action.command = Some(r.command);
         action.source_command = Some(p.command.to_string());
         action.paths.push(p.cwd);
@@ -329,6 +330,7 @@ async fn capture(
 
 fn finish(run: Run, rewritten: bool, timeout: Duration, cx: &ToolCx) -> ToolOutput {
     let Run { end, output } = run;
+    let over_time = matches!(end, End::Timeout).then(|| u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX));
     let (header, status, exit_code, failure) = match &end {
         End::Done(s) => {
             let code = s.code().unwrap_or(-1);
@@ -400,5 +402,6 @@ fn finish(run: Run, rewritten: bool, timeout: Duration, cx: &ToolCx) -> ToolOutp
         events: Vec::new(),
         compression,
         end_run: false,
+        over_time,
     }
 }

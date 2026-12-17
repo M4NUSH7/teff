@@ -25,6 +25,7 @@ use serde::Serialize;
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
+use crate::cache::{self, Lifetimes};
 use crate::error::{ProviderError, classify, is_context_error};
 use crate::http::{self, KeyHeader, RetryPolicy};
 use crate::keys::Secret;
@@ -57,6 +58,8 @@ pub struct Messages {
     /// Things the adapter changed on the way out (dropped breakpoints, a downgraded tool
     /// choice), one per kind and model. Also written to stderr the first time.
     notices: Mutex<BTreeMap<String, String>>,
+    /// Lifetimes the models refused, and what the user was told about them.
+    lifetimes: Lifetimes,
 }
 
 impl Messages {
@@ -72,6 +75,7 @@ impl Messages {
             retry: RetryPolicy::default(),
             fallback_session: http::fallback_session(),
             notices: Mutex::new(BTreeMap::new()),
+            lifetimes: Lifetimes::default(),
         }
     }
 
@@ -82,10 +86,13 @@ impl Messages {
 
     /// The notices recorded so far, one line per kind and model.
     pub fn notices(&self) -> Vec<String> {
-        self.notices
+        let mut all: Vec<String> = self
+            .notices
             .lock()
             .map(|n| n.values().cloned().collect())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        all.extend(self.lifetimes.said());
+        all
     }
 
     /// Records `text` under `kind` for `model`; only the first of each is logged.
@@ -119,10 +126,8 @@ impl Messages {
         }
 
         let (mut marks, dropped) = Marks::from(req);
-        // A model that refused the 1-hour ttl once gets the default from then on.
-        if self.notices.lock().is_ok_and(|n| n.contains_key(&format!("cache-ttl:{}", model.id))) {
-            marks.ttl = CacheTtl::FiveMinutes;
-        }
+        // The lifetime the provider takes, and never one this model refused.
+        marks.ttl = self.lifetimes.resolve(&model, &self.entry, req.cache_ttl);
         if dropped > 0 {
             self.notice(
                 "cache-boundaries",
@@ -301,23 +306,31 @@ impl Provider for Messages {
                 )
                 .await
             };
-            let body = self.body(req)?;
-            let one_hour = body.contains(r#""ttl":"1h""#);
-            let resp = match send(body).await {
-                // A 400 naming `ttl`: the endpoint does not take the 1-hour cache. Once more
-                // without it; `body` sees the notice and leaves it out from now on.
-                Err(ProviderError::BadRequest { message }) if one_hour && message.contains("ttl") => {
-                    self.notice(
-                        "cache-ttl",
-                        &req.model,
-                        format!("{}: 1h cache ttl refused; using 5m", req.model),
-                    );
-                    send(self.body(req)?).await?
+            let model = self.entry.model_or_default(&req.model);
+            let mut resends = 0;
+            let resp = loop {
+                let body = self.body(req)?;
+                let sent = self.lifetimes.resolve(&model, &self.entry, req.cache_ttl);
+                let named = cache::wire_word(sent)
+                    .is_some_and(|word| body.contains(&format!(r#""ttl":"{word}""#)));
+                match send(body).await {
+                    // A 400 naming `ttl` for a lifetime the body names: sent again with the next fit, twice at most.
+                    Err(ProviderError::BadRequest { message })
+                        if named && resends < 2 && message.contains("ttl") =>
+                    {
+                        resends += 1;
+                        self.lifetimes.refuse(&model, &self.entry, req.cache_ttl, sent);
+                    }
+                    other => break other?,
                 }
-                other => other?,
             };
+            self.lifetimes.note_fit(&model, &self.entry, req.cache_ttl);
             Ok(events(http::sse_data(resp)))
         })
+    }
+
+    fn take_notices(&self) -> Vec<String> {
+        self.lifetimes.take()
     }
 
     fn list_models(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>> {
@@ -548,11 +561,11 @@ fn texts(parts: &[Part]) -> Vec<String> {
         .collect()
 }
 
-/// A cache mark; the 1-hour ttl is named, the 5-minute default is not.
+/// A cache mark; any lifetime but the 5-minute default is named.
 fn ephemeral(ttl: CacheTtl) -> Value {
-    match ttl {
-        CacheTtl::FiveMinutes => json!({"type": "ephemeral"}),
-        CacheTtl::OneHour => json!({"type": "ephemeral", "ttl": "1h"}),
+    match cache::wire_word(ttl) {
+        Some(word) => json!({"type": "ephemeral", "ttl": word}),
+        None => json!({"type": "ephemeral"}),
     }
 }
 

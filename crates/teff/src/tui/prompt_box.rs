@@ -4,6 +4,7 @@
 
 use std::time::Instant;
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style as RStyle};
@@ -34,6 +35,51 @@ const CHOICE_KEYS: &str = "y  a  n";
 const SHORT_ROWS: u16 = 20;
 /// Columns of the foot row between its left and right parts at least.
 const GAP: usize = 2;
+
+// [SOT:tui:question] a question with buttons in place of the prompt
+/// A question that stands where the prompt is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Question {
+    pub title: String,
+    /// What is asked about: a command, a folder.
+    pub subject: String,
+    /// Why, in plain words; one row for each line.
+    pub reason: String,
+    /// The key and the word of each answer.
+    pub buttons: Vec<(char, String)>,
+    /// Until when an answer counts.
+    pub due: Option<Instant>,
+    pub accent: Token,
+}
+
+/// What a key does to a question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuestionKey {
+    /// The button with this key is pressed.
+    Press(char),
+    /// The choice moved to this button.
+    Move(usize),
+    /// The key means nothing to the question.
+    Ignored,
+}
+
+/// What `key` does to `question`; `choice` is the chosen button, `since` is when the question came up (`None`: long ago).
+pub fn question_key(question: &Question, choice: Option<usize>, _since: Option<Instant>, key: KeyEvent, _now: Instant) -> QuestionKey {
+    if question.buttons.is_empty() || key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+        return QuestionKey::Ignored;
+    }
+    let last = question.buttons.len() - 1;
+    match key.code {
+        KeyCode::Char(c) => {
+            let c = c.to_ascii_lowercase();
+            if question.buttons.iter().any(|(k, _)| *k == c) { QuestionKey::Press(c) } else { QuestionKey::Ignored }
+        }
+        KeyCode::Left => QuestionKey::Move(choice.map_or(last, |i| if i == 0 { last } else { i - 1 })),
+        KeyCode::Right => QuestionKey::Move(choice.map_or(0, |i| if i >= last { 0 } else { i + 1 })),
+        KeyCode::Enter => choice.and_then(|i| question.buttons.get(i)).map_or(QuestionKey::Ignored, |(k, _)| QuestionKey::Press(*k)),
+        _ => QuestionKey::Ignored,
+    }
+}
 
 /// The padding at each side of the text.
 fn pad(width: u16) -> u16 {
