@@ -103,6 +103,8 @@ pub enum CacheTtl {
     #[default]
     FiveMinutes,
     OneHour,
+    /// Any other lifetime, in seconds.
+    Other(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

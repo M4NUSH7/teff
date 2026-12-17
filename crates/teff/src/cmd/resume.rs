@@ -1,6 +1,7 @@
 //! `teff resume [id]`: reopen the project's latest session, or the one named.
 
-use teff_core::commands::{format_time, recent_sessions, resolve_session};
+use teff_core::commands::{recent_sessions, resolve_session};
+use teff_core::when;
 use teff_core::protocol::SessionId;
 use teff_core::session::Prepared;
 use teff_store::Db;
@@ -48,7 +49,7 @@ pub fn pick_in(db: &Db, which: &Which) -> Result<SessionId, String> {
             }
             let mut message = format!("{e}; the most recent sessions:");
             for s in recent {
-                message.push_str(&format!("\n  {}  {}  {}", s.id, format_time(s.started), s.title));
+                message.push_str(&format!("\n  {}  {}  {}", s.id, when::local_now(s.started), s.title));
             }
             message
         }),

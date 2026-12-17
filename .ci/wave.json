@@ -1,0 +1,18 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff-core --all-targets",
+    "cargo clippy -p teff-core --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo build -p teff-provider --examples",
+    "cargo accept -p teff-core --test 52_07_review_fixes --test 52_01_permission_through_rtk --test 52_03_errors_and_refusals --test 45_16a_refusals_policy_gate",
+    "cargo accept -p teff-core --lib policy::seen",
+    "cargo accept -p teff-provider --lib error",
+    "cargo accept -p teff --test 52_02_rtk_current"
+  ],
+  "shards": 4,
+  "windows": false
+}

@@ -88,8 +88,10 @@ fn post_stores_every_kind_and_sets_a_deadline_only_for_blocking_rows() {
             assert_eq!((row.decided_by, row.decision), (Some(DecidedBy::Orchestrator), None));
         }
     }
-    let events = k.events.0.lock().unwrap();
-    assert_eq!(events.len(), KINDS.len(), "one event per post");
+    let sent = k.events.0.lock().unwrap();
+    let (deadlines, events): (Vec<&Event>, Vec<&Event>) = sent.iter().partition(|e| matches!(e, Event::ReplyDeadline { .. }));
+    assert_eq!(deadlines.len(), 3, "one deadline per blocking post");
+    assert_eq!(events.len(), KINDS.len(), "one message event per post");
     for (event, kind) in events.iter().zip(KINDS) {
         let Event::AgentMessage { message } = event else { panic!("{event:?}") };
         assert_eq!((message.kind, message.to.as_str()), (kind, "orchestrator"));

@@ -108,7 +108,7 @@ async fn loop_exhausted_models_pause_then_resume() {
     finish(front, handle).await;
     let paused = events
         .iter()
-        .position(|e| matches!(e, Event::Paused { until: Some(u), .. } if u.ends_with('Z') && u.contains('T')))
+        .position(|e| matches!(e, Event::Paused { until: Some(u), .. } if chrono::DateTime::parse_from_rfc3339(u).is_ok()))
         .expect("Paused with an RFC 3339 time");
     let resumed = events.iter().position(|e| matches!(e, Event::Resumed)).expect("Resumed");
     let text = events
@@ -131,7 +131,7 @@ async fn loop_a_role_without_a_model_ends_the_turn_with_the_hint() {
     finish(front, handle).await;
     assert!(events
         .iter()
-        .any(|e| matches!(e, Event::Error { message } if message.contains("no model is set for the orchestrator"))));
+        .any(|e| matches!(e, Event::Error { message } if message.to_lowercase().contains("no model is set for the orchestrator"))));
 }
 
 #[tokio::test]
@@ -144,7 +144,7 @@ async fn loop_other_provider_errors_end_the_turn_and_are_stored() {
     started(&mut front).await;
     let events = run_turn(&mut front, "go").await;
     finish(front, handle).await;
-    assert!(events.iter().any(|e| matches!(e, Event::Error { message } if message.contains("authentication"))));
+    assert!(events.iter().any(|e| matches!(e, Event::Error { message } if message.contains("refused the key"))));
     let errors = env.db().read(|c| teff_store::rows::errors(c, 10)).unwrap();
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].kind, "provider");

@@ -280,6 +280,8 @@ pub trait Hook: Send + Sync {
 pub struct HookOutcome {
     pub decision: Option<HookDecision>,
     pub reason: Option<String>,
+    /// The name of the hook whose decision counts.
+    pub by: Option<String>,
     /// The input after every rewrite (`PreTool` only).
     pub input: Option<Value>,
     pub context: Vec<String>,
@@ -324,6 +326,7 @@ impl HookBus {
             {
                 out.decision = Some(d);
                 out.reason = reply.reason;
+                out.by = Some(hook.name().to_string());
             }
             if let Some(input) = reply.input {
                 match &mut current {

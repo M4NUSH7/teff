@@ -1,4 +1,4 @@
-//! The sixteen listed commands: the rows, the old forms, the options, the text screens and their tabs.
+//! The seventeen listed commands: the rows, the old forms, the options, the text screens and their tabs.
 
 #[path = "suite/commands_common/mod.rs"]
 mod commands_common;
@@ -78,14 +78,15 @@ fn pair(name: &str, args: &str) -> (String, String) {
     (name.to_string(), args.to_string())
 }
 
-const PRIMARIES: [&str; 16] = [
-    "new", "resume", "model", "settings", "compact", "providers", "agents", "context", "permissions", "memory",
+const PRIMARIES: [&str; 17] = [
+    "new", "resume", "rename", "model", "settings", "compact", "providers", "agents", "context", "permissions", "memory",
     "skills", "mcp", "workflow", "handoff", "help", "quit",
 ];
 
-const SUMMARIES: [&str; 16] = [
+const SUMMARIES: [&str; 17] = [
     "Start a fresh session",
     "Open an earlier session",
+    "Give this session a name",
     "Choose the models",
     "Change how teff works",
     "Shrink the context now",
@@ -102,10 +103,11 @@ const SUMMARIES: [&str; 16] = [
     "End teff",
 ];
 
-/// The children each of the 16 lists, in order.
-const CHILDREN: [(&str, &[&str]); 16] = [
+/// The children each of the 17 lists, in order.
+const CHILDREN: [(&str, &[&str]); 17] = [
     ("new", &[]),
     ("resume", &[]),
+    ("rename", &[]),
     ("model", &[]),
     ("settings", &[]),
     ("compact", &[]),
@@ -299,7 +301,7 @@ async fn sixteen_commands_in_order() {
     let rows = list(&mut front).await;
     let listed: Vec<&CommandInfo> = rows.iter().filter(|r| r.kind == CommandKind::Command && !r.hidden).collect();
     let names: Vec<&str> = listed.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(names, PRIMARIES, "a bare / lists the sixteen commands and nothing else");
+    assert_eq!(names, PRIMARIES, "a bare / lists the seventeen commands and nothing else");
     let summaries: Vec<&str> = listed.iter().map(|r| r.summary.as_str()).collect();
     assert_eq!(summaries, SUMMARIES);
     finish(front, handle).await;
@@ -317,7 +319,7 @@ async fn only_listed_children_are_rows() {
         assert_eq!(got, expected, "/{primary}: one row per listed child, in order, and no other");
     }
     let total: usize = CHILDREN.iter().map(|(_, c)| c.len()).sum();
-    assert_eq!(children.len(), total, "no child row belongs to a command outside the sixteen: {children:?}");
+    assert_eq!(children.len(), total, "no child row belongs to a command outside the seventeen: {children:?}");
     finish(front, handle).await;
 }
 

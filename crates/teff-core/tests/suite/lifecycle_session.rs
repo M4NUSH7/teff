@@ -326,7 +326,9 @@ async fn every_model_quota_pauses_until_reset_and_retries() {
             Event::Paused {
                 until: Some(until), ..
             } => {
-                assert_eq!(until, teff_core::context::rfc3339(reset));
+                let parsed = chrono::DateTime::parse_from_rfc3339(&until).unwrap_or_else(|e| panic!("{until}: {e}"));
+                let wanted = i64::try_from(reset.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs()).unwrap();
+                assert!((parsed.timestamp() - wanted).abs() <= 1, "{until}");
                 paused = true;
             }
             Event::Resumed => {
@@ -372,10 +374,12 @@ async fn handoff_command_prints_the_library_file() {
     loop {
         match next(&mut front).await {
             Event::Error { message } => panic!("{message}"),
-            Event::Text { text, .. } if text.starts_with("handoff  ") => {
-                let file = std::path::PathBuf::from(text.trim().strip_prefix("handoff  ").unwrap());
-                assert!(file.is_file(), "{}", file.display());
-                assert_eq!(file.parent().unwrap(), folder.join("handoffs"));
+            Event::Text { text, .. } if text.starts_with("The notes for the next session are written") => {
+                let files: Vec<_> = std::fs::read_dir(folder.join("handoffs")).unwrap().map(|f| f.unwrap().path()).collect();
+                assert_eq!(files.len(), 1, "{files:?}");
+                let file = &files[0];
+                let name = file.file_name().unwrap().to_string_lossy().into_owned();
+                assert!(text.contains(&name), "the result names the file {name}: {text}");
                 assert!(
                     std::fs::read_to_string(file)
                         .unwrap()

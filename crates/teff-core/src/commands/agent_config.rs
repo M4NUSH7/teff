@@ -127,7 +127,7 @@ pub(crate) fn scope_menu(menu: &str, title: String, file: &str) -> Menu {
     Menu {
         menu: menu.into(),
         title,
-        columns: vec!["scope".into(), "file".into()],
+        columns: Vec::new(),
         rows: vec![
             menu_row("project", vec!["project".into(), format!("<project>/.teff/{file}")]),
             menu_row("global", vec!["global".into(), format!("~/.teff/{file}")]),
