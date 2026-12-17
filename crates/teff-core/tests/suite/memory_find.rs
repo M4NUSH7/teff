@@ -34,6 +34,7 @@ fn setup() -> (tempfile::TempDir, MemoryTools, ToolCx) {
         write_set: None,
         cancel,
         access: None,
+        jobs: None,
     };
     (tmp, memory, cx)
 }

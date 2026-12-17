@@ -10,6 +10,7 @@ use teff_store::{Db, StoreError, new_id, now_ms};
 
 use super::hash::norm_sha;
 use super::keywords::fts_query;
+use super::ledger::Writer;
 use super::{MAX_CONTENT, MemoryError, Result};
 use crate::engine::enum_str;
 use crate::protocol::Role;
@@ -220,6 +221,8 @@ pub struct NewMemory {
     pub verify: VerifyState,
     pub why: Option<String>,
     pub file_sha: Option<String>,
+    /// Who wrote it; recorded in the ledger.
+    pub writer: Writer,
 }
 
 impl NewMemory {
@@ -241,7 +244,14 @@ impl NewMemory {
             verify: VerifyState::default(),
             why: None,
             file_sha: None,
+            writer: Writer::default(),
         }
+    }
+
+    /// Names who writes this memory.
+    pub fn by(mut self, writer: Writer) -> Self {
+        self.writer = writer;
+        self
     }
 }
 

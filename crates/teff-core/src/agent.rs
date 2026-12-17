@@ -654,7 +654,7 @@ impl Agent {
             let mut cancelled = reply.cancelled;
             let mut plan_end = None;
             let mut halted: Option<crate::contract::Halt> = None;
-            let mut batch: Vec<(String, Value)> = Vec::new();
+            let mut batch: Vec<crate::kernel::loop_guard::BatchCall> = Vec::new();
             // [SOT:kernel:parallel-reads] Calls run range by range; a range runs together and is handled in call order.
             let kernel = &self.shared.settings.workflow.kernel;
             let cap = if kernel.enabled { kernel.parallel_reads as usize } else { 1 };
@@ -686,7 +686,7 @@ impl Agent {
                 let mut running = Vec::with_capacity(range.len());
                 for (id, name, input) in members {
                     if self.loop_guard.is_some() {
-                        batch.push((name.clone(), input.clone()));
+                        batch.push(crate::kernel::loop_guard::BatchCall { id: CallId(id.clone()), tool: name.clone(), args: input.clone() });
                     }
                     names.push(name.clone());
                     running.push(self.exec_call(io, &msg_id, id, name, input));
@@ -1371,6 +1371,7 @@ impl Agent {
             cancel: io.cancel_rx(),
             harness: self.shared.harness.clone(),
             access: self.access.clone(),
+            jobs: self.shared.get::<crate::jobs::Jobs>(),
         }
         .rooted()
     }

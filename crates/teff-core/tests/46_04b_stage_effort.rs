@@ -7,13 +7,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use commands_common::{Env, OverrideModels, command, errors, finish, menu_action, menu_event, menu_rows, override_session, start};
+use commands_common::{Env, OverrideModels, command, errors, finish, menu_action, menu_event, override_session, start};
 use serde_json::json;
 use teff_core::config::{Config, Instructions, Settings, TrustState, Workflow, rules};
 use teff_core::kernel::stage_effort::{for_stage, raise, role_of};
 use teff_core::kernel::types::Stage;
 use teff_core::models::{AgentModels, Models, RoleModels};
-use teff_core::protocol::Role;
+use teff_core::protocol::{Event, Role};
 use teff_core::providers::registry;
 use teff_core::testing::{ScriptedProvider, StaticModels};
 use teff_provider::{Effort, Provider, Secret};
@@ -43,8 +43,7 @@ fn role_models(workflow: serde_json::Value) -> RoleModels {
 /// `/model worker` with a session pick of the one model that takes an effort, so `f` has a row to cycle.
 async fn worker_on_scripted(front: &mut teff_core::protocol::FrontEnd) {
     command(front, "model", "worker").await;
-    menu_action(front, "models", Some("worker"), "s", None).await;
-    menu_action(front, "models.pick", Some("scripted/scripted-1"), "enter", None).await;
+    menu_action(front, "models", Some("scripted/scripted-1"), "s", None).await;
 }
 
 #[test]
@@ -68,13 +67,9 @@ async fn effort_cell_shows_none() {
     worker_on_scripted(&mut front).await;
     models.set_effort(Role::Worker, Some(Effort::None)).unwrap();
     let opened = command(&mut front, "model", "worker").await;
-    let rows = menu_rows(menu_event(&opened, "models").expect("the screen"));
-    let worker = rows.iter().find(|r| r.0 == "worker").expect("the worker row");
-    assert_eq!(worker.1[1], "scripted/scripted-1 · none");
-    let picker = menu_action(&mut front, "models", Some("worker"), "enter", None).await;
-    let rows = menu_rows(menu_event(&picker, "models.pick").expect("the picker"));
-    let model = rows.iter().find(|r| r.0 == "scripted/scripted-1").expect("the model row");
-    assert_eq!(model.1[5], "none", "the picker's effort column");
+    let Some(Event::Menu { rows, .. }) = menu_event(&opened, "models") else { panic!("the list: {opened:?}") };
+    let model = rows.iter().find(|r| r.key == "scripted/scripted-1").expect("the model row");
+    assert!(format!("{model:?}").contains("none"), "the list shows the effort of the model in use: {model:?}");
     finish(front, handle).await;
 }
 
@@ -86,7 +81,7 @@ async fn cycle_is_unchanged() {
     worker_on_scripted(&mut front).await;
     for (from, to) in [(Effort::Low, Effort::Medium), (Effort::Medium, Effort::High), (Effort::High, Effort::Low), (Effort::None, Effort::Low)] {
         models.set_effort(Role::Worker, Some(from)).unwrap();
-        let pressed = menu_action(&mut front, "models", Some("worker"), "f", None).await;
+        let pressed = menu_action(&mut front, "models", Some("scripted/scripted-1"), "f", None).await;
         assert!(errors(&pressed).is_empty(), "{pressed:?}");
         assert_eq!(models.effort(Role::Worker), Some(to), "f from {from:?}");
     }

@@ -163,6 +163,8 @@ fn exactly_the_core_tables_exist() {
         "kernel_state",
         "judge_requests",
         "kernel_lease",
+        "failure_registry",
+        "memory_ledger",
     ]
     .into_iter()
     .map(String::from)

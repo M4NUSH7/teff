@@ -260,6 +260,22 @@ fn prose_variables_operators_and_punctuation_are_never_coloured() {
     uncoloured(field, at + 3, " = n;");
 }
 
+/// The tokens only the full screen draws: its surfaces, its rule and the welcome logo.
+const SCREEN_TOKENS: [Token; 12] = [
+    Token::Ground,
+    Token::Panel,
+    Token::Raised,
+    Token::Select,
+    Token::Line,
+    Token::LogoShade,
+    Token::Logo1,
+    Token::Logo2,
+    Token::Logo3,
+    Token::Logo4,
+    Token::Logo5,
+    Token::Logo6,
+];
+
 #[test]
 fn the_walk_sees_every_token() {
     let lines = transcript();
@@ -275,6 +291,10 @@ fn the_walk_sees_every_token() {
     for token in theme::ALL {
         // the agent message shade is drawn by the view (`agent_message_text_sits_on_its_shade`)
         if token == Token::Text || token == Token::MsgAgentBg {
+            continue;
+        }
+        // the surfaces, the line and the logo are drawn by the screen, not by the transcript
+        if SCREEN_TOKENS.contains(&token) {
             continue;
         }
         assert!(

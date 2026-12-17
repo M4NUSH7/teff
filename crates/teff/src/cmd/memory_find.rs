@@ -114,6 +114,7 @@ pub fn eval_agentic(
         write_set: None,
         cancel,
         access: None,
+        jobs: None,
     };
     let report = crate::block_on(score_agentic(
         &set,
