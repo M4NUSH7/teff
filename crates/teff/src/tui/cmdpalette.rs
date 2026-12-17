@@ -7,11 +7,16 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::{Line as RLine, Span as RSpan};
+use ratatui::widgets::Paragraph;
 use teff_core::protocol::{CommandInfo, CommandKind};
 
 use super::block::Action;
+use super::complete;
 use super::dialog::Dialog;
-use super::select::{pad, put};
+use super::parts::{self, Cell, Grid, Value};
+use super::select::put;
+use super::space::{self, Panel, Size};
+use super::view::width_of;
 use super::{overlay, palette};
 use crate::transcript::Style;
 
@@ -41,6 +46,10 @@ pub struct PaletteState {
     pub rows: Vec<Item>,
     pub shown: Vec<usize>,
     pub selected: usize,
+    /// The items the palette was opened with; `rows` is these and, when nothing matches, the hint row.
+    pub base: Vec<Item>,
+    /// The commands the palette was opened with, for the hint row of a word of a setting.
+    pub commands: Vec<CommandInfo>,
 }
 
 /// The palette as a dialog over the commands the engine listed.
@@ -94,7 +103,7 @@ fn in_order(haystack: &str, needle: &str) -> bool {
     needle.chars().all(|want| chars.any(|have| have == want))
 }
 
-/// Whether every word of `query` starts a word of the label or the hint, or the query runs in order.
+/// Whether every word of `query` starts a word of the label or the hint, or runs in order (not in a skill or setting).
 fn hits(item: &Item, query: &str) -> bool {
     if query.trim().is_empty() {
         return true;
@@ -103,7 +112,7 @@ fn hits(item: &Item, query: &str) -> bool {
     words.extend(item.hint.split_whitespace().map(str::to_lowercase));
     let q = query.to_lowercase();
     q.split_whitespace().all(|w| words.iter().any(|word| word.starts_with(w)))
-        || in_order(&item.label.to_lowercase(), &q)
+        || (!gated(item) && in_order(&item.label.to_lowercase(), &q))
 }
 
 /// `text` cut to `width` columns, ending in `…` when anything was cut.
@@ -160,15 +169,21 @@ fn footer_row(shown: usize, total: usize, width: usize) -> RLine<'static> {
 
 impl PaletteState {
     pub fn new(commands: &[CommandInfo]) -> PaletteState {
-        let mut rows = actions();
-        rows.extend(commands.iter().filter(|c| c.kind == CommandKind::Command && !c.hidden).map(item_of));
+        let mut rows: Vec<Item> =
+            commands.iter().filter(|c| c.kind == CommandKind::Command && !c.hidden).map(item_of).collect();
         rows.extend(
             commands
                 .iter()
                 .filter(|c| matches!(c.kind, CommandKind::Skill | CommandKind::Setting) && !c.hidden)
                 .map(extra_of),
         );
-        let mut state = PaletteState { rows, ..PaletteState::default() };
+        rows.extend(actions());
+        let mut state = PaletteState {
+            rows: rows.clone(),
+            base: rows,
+            commands: commands.to_vec(),
+            ..PaletteState::default()
+        };
         state.refresh();
         state
     }
@@ -212,14 +227,30 @@ impl PaletteState {
 
     /// The matches for the query, skills and settings only past the gate; `selected` stays in range.
     fn refresh(&mut self) {
+        let own = !(self.base.is_empty() && self.commands.is_empty());
+        if own {
+            self.rows.clone_from(&self.base);
+        }
         let gate = self.query.chars().count() >= GATE;
-        let shown: Vec<usize> = self
+        let mut shown: Vec<usize> = self
             .rows
             .iter()
             .enumerate()
             .filter(|(_, item)| (gate || !gated(item)) && hits(item, &self.query))
             .map(|(i, _)| i)
             .collect();
+        // a word of a setting that nothing else matches gives the row of the command that holds it
+        let word = self.query.trim().to_lowercase();
+        if own
+            && shown.is_empty()
+            && word.chars().count() >= GATE
+            && !word.contains(char::is_whitespace)
+            && let Some(hit) = complete::setting_hint(&self.commands, &word)
+        {
+            let run = hit.run.trim_start_matches('/').to_owned();
+            self.rows.push(Item { label: hit.label, hint: hit.summary, action: Action::Slash(run) });
+            shown.push(self.rows.len() - 1);
+        }
         self.shown = shown;
         if self.selected >= self.shown.len() {
             self.selected = self.shown.len().saturating_sub(1);
@@ -267,36 +298,72 @@ fn group_of(item: &Item) -> &'static str {
     }
 }
 
+/// The cells of an item's row: its label in the label column, then its description or key.
+fn cells_of(item: &Item, label_col: usize) -> Vec<Cell> {
+    let mut cells = vec![Cell::plain(item.label.clone()).padded(label_col)];
+    if !item.hint.is_empty() {
+        cells.push(Cell::dim(item.hint.clone()));
+    }
+    cells
+}
+
+/// One row of the panel, `width` columns from `x`, at row `y` of `inner`.
+fn put_row(frame: &mut Frame, inner: Rect, x: u16, width: u16, y: usize, line: RLine<'static>) {
+    if y >= usize::from(inner.height) {
+        return;
+    }
+    let row = inner.y + u16::try_from(y).unwrap_or(0);
+    frame.render_widget(Paragraph::new(line), Rect::new(x, row, width, 1));
+}
+
 /// Draws the palette on the overlay surface in `area`: the search row, the groups and the count.
+/// As wide as its longest row and as tall as its list needs; the chosen row is read whole under the list.
 pub fn draw(frame: &mut Frame, area: Rect, state: &PaletteState) {
     if area.width < 24 || area.height < 8 {
         return;
     }
-    let gap = usize::from(area.height >= 22);
-    let width = area.width.saturating_sub(4).min(64);
-    let inner = overlay::surface(frame, area, "Commands", width, area.height.saturating_sub(2));
-    let text_w = usize::from(inner.width);
-    put(frame, inner, 0, 0, overlay::field(&state.query, "type to search", inner.width));
-    let list_h = usize::from(inner.height).saturating_sub(2 + gap).max(1);
+    let size = Size::of(area.width, area.height);
+    let gap = usize::from(size.menu_gap());
+    let items: Vec<&Item> = state.shown.iter().filter_map(|i| state.rows.get(*i)).collect();
+    let longest_label = items.iter().map(|i| width_of(&i.label)).max().unwrap_or(0);
+    let longest_hint = items.iter().map(|i| width_of(&i.hint)).max().unwrap_or(0);
+    let longest = if longest_hint > 0 { longest_label + usize::from(space::CELL) + longest_hint } else { longest_label };
+    let panel_w = size.panel_grown(Panel::WideList, longest);
+    let grid = Grid::new(usize::from(panel_w));
+    let label_col = parts::first_col(longest_label, grid.tw());
 
     let mut slots = Vec::new();
     let mut last: Option<&str> = None;
-    for (pos, &i) in state.shown.iter().enumerate() {
-        if let Some(item) = state.rows.get(i) {
-            if state.query.is_empty() {
-                let group = group_of(item);
-                if last != Some(group) {
-                    if !slots.is_empty() {
-                        slots.push(Slot::Blank);
-                    }
-                    slots.push(Slot::Head(group));
-                    last = Some(group);
+    for (pos, item) in items.iter().enumerate() {
+        if state.query.is_empty() {
+            let group = group_of(item);
+            if last != Some(group) {
+                if !slots.is_empty() {
+                    slots.push(Slot::Blank);
                 }
+                slots.push(Slot::Head(group));
+                last = Some(group);
             }
-            slots.push(Slot::Item(pos));
         }
+        slots.push(Slot::Item(pos));
     }
-    let at = slots.iter().position(|s| matches!(s, Slot::Item(pos) if *pos == state.selected)).unwrap_or(0);
+    let chosen = state.selected.min(items.len().saturating_sub(1));
+    let reading: Vec<RLine<'static>> = match items.get(chosen) {
+        Some(item) if parts::list_row(&cells_of(item, label_col), None, Value::Empty, None, true, grid).shortened => {
+            let text = format!("{}  {}", item.label, item.hint);
+            parts::reading_box(text.trim_end(), usize::from(panel_w), size)
+        }
+        _ => Vec::new(),
+    };
+    let chrome = 4 + 1 + gap + 1;
+    let want = u16::try_from(chrome + slots.len() + reading.len()).unwrap_or(u16::MAX);
+    let height = size.panel_h(want);
+    let inner = overlay::surface(frame, area, "Commands", panel_w, height);
+    let left = inner.x.saturating_sub(space::IN);
+    let list_h = usize::from(inner.height).saturating_sub(1 + gap + 1 + reading.len()).max(1);
+    put(frame, inner, 0, 0, overlay::field(&state.query, "type to search", inner.width));
+
+    let at = slots.iter().position(|s| matches!(s, Slot::Item(pos) if *pos == chosen)).unwrap_or(0);
     let top = if at < list_h { 0 } else { at + 1 - list_h };
     let dim = palette::style(Style::Dim);
     for (n, slot) in slots.iter().skip(top).take(list_h).enumerate() {
@@ -305,18 +372,21 @@ pub fn draw(frame: &mut Frame, area: Rect, state: &PaletteState) {
             Slot::Blank => {}
             Slot::Head(name) => {
                 let head = RSpan::styled((*name).to_owned(), dim.add_modifier(Modifier::BOLD));
-                put(frame, inner, y, 0, RLine::from(head));
+                put_row(frame, inner, inner.x, inner.width, y, RLine::from(head));
             }
             Slot::Item(pos) => {
-                let Some(item) = state.shown.get(*pos).and_then(|i| state.rows.get(*i)) else {
+                let Some(item) = items.get(*pos) else {
                     continue;
                 };
-                let right = vec![RSpan::styled(pad(&item.hint, 18), dim)];
-                let line = overlay::row(vec![RSpan::raw(item.label.clone())], right, inner.width + 2, *pos == state.selected);
-                put(frame, inner, y, 2, line);
+                let shown = parts::list_row(&cells_of(item, label_col), None, Value::Empty, None, *pos == chosen, grid);
+                put_row(frame, inner, left, panel_w, y, shown.line);
             }
         }
     }
-    let count = footer_row(state.shown.len(), state.rows.len(), text_w);
-    put(frame, inner, 1 + gap + list_h, 0, count);
+    let below = 1 + gap + list_h;
+    for (k, line) in reading.into_iter().enumerate() {
+        put_row(frame, inner, left, panel_w, below + k, line);
+    }
+    let count = footer_row(state.shown.len(), state.rows.len(), usize::from(inner.width));
+    put_row(frame, inner, inner.x, inner.width, usize::from(inner.height).saturating_sub(1), count);
 }

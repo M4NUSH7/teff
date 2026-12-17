@@ -226,21 +226,22 @@ impl Screen {
             .or_else(|| (row != MAIN).then(|| SAME_AS_MAIN.to_string()));
         let at = TABS.iter().position(|(role, _)| *role == row).unwrap_or(0);
         self.set_flow(Some(Flow { row: row.to_string(), chosen: None }));
+        // the full screen names the list, the tabs name the role; the inline list names the role
+        let title = if cx.screens() { "Models".to_string() } else { format!("{} model", TABS[at].1) };
         open_menu(
             cx,
             "model",
             Menu {
                 menu: SCREEN.into(),
-                title: format!("{} model", TABS[at].1),
+                title,
                 columns: Vec::new(),
                 rows,
                 keys: vec![
-                    menu_key("enter", "save"),
+                    menu_key("enter", "use"),
                     menu_key("ctrl+s", "this session"),
                     menu_key("ctrl+e", "effort"),
                     menu_key("esc", "close"),
                 ],
-                footer: Some("Enter saves to the file you choose".into()),
                 selected,
                 search: Some(MenuSearch { query, hint: "Search models".into() }),
                 tabs: TABS.iter().map(|(role, name)| MenuTab { label: (*name).into(), run: format!("model {role}") }).collect(),
