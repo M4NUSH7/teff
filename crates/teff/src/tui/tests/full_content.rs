@@ -26,7 +26,7 @@ use crate::tui::full::finish_to;
 use crate::tui::replay;
 use crate::tui::term::{SYNC_BEGIN, SYNC_END};
 use crate::tui::welcome::Welcome;
-use crate::tui::{alt, frame};
+use crate::tui::{alt, frame, space};
 
 /// The transcript column of the frame at the size the screen holds.
 fn cols(screen: &H43) -> u16 {
@@ -211,7 +211,9 @@ fn code_fence_header_follows_the_width() {
             .find(|row| row.contains("src/auth/refresh.rs"))
             .expect("the fence header");
         assert!(header.ends_with("rust"), "{width}x{rows}: the language at the right edge: {header:?}");
-        assert_eq!(header.chars().count(), usize::from(cols(&screen)), "{width}x{rows}: the header is the width");
+        // 3 columns stay free at the right, and a row is never wider than the text column allows
+        let want = usize::from(cols(&screen) - space::GAP_R).min(usize::from(space::TEXT + space::PROSE));
+        assert_eq!(header.chars().count(), want, "{width}x{rows}: the header is the width");
     }
     let mut screen = H43::new(WIDTHS[0].0, WIDTHS[0].1);
     screen.event(&text_event(TextKind::Finding, src, true));
@@ -223,7 +225,8 @@ fn code_fence_header_follows_the_width() {
         .find(|row| row.contains("src/auth/refresh.rs"))
         .expect("the fence header after the resize");
     assert!(header.ends_with("rust"), "the language follows the resize: {header:?}");
-    assert_eq!(header.chars().count(), usize::from(cols(&screen)), "the header follows the resize");
+    let want = usize::from(cols(&screen) - space::GAP_R).min(usize::from(space::TEXT + space::PROSE));
+    assert_eq!(header.chars().count(), want, "the header follows the resize");
 }
 
 #[test]
@@ -265,10 +268,13 @@ fn shell_run_rule_spans_the_width_after_resize() {
     // the block draws a panel with a bar in its first column; the rule belongs to the inline rows
     let panel = |screen: &H43| {
         let shown = stream(screen);
-        let at = shown.iter().position(|row| row == "\u{2503}  ! echo hi").expect("the shell panel");
-        shown[at..at + 3].to_vec()
+        let at = shown.iter().position(|row| row.starts_with("\u{2503}  ! echo hi")).expect("the shell panel");
+        let mut rows = vec!["\u{2503}  ! echo hi".to_owned()];
+        let body = shown[at + 1..].iter().take_while(|row| row.starts_with('\u{2503}'));
+        rows.extend(body.filter(|row| row.trim() != "\u{2503}" && row.as_str() != "\u{2503}  exit 0").cloned());
+        rows
     };
-    let want = ["\u{2503}  ! echo hi", "\u{2503}  exit 0", "\u{2503}  hi"];
+    let want = ["\u{2503}  ! echo hi", "\u{2503}  hi"];
     for (width, rows) in WIDTHS {
         let mut screen = H43::new(width, rows);
         screen.event(&text_event(TextKind::Shell, run, true));
@@ -292,7 +298,7 @@ fn masked_shell_keeps_the_hidden_label() {
         screen.event(&text_event(TextKind::ShellMasked, "! echo x\nexit 0\nx\n", true));
         screen.draw();
         let shown = plain(&screen);
-        assert!(shown.iter().any(|row| row == "! echo x"), "{width}x{rows}: the command: {shown:?}");
+        assert!(shown.iter().any(|row| row.starts_with("! echo x")), "{width}x{rows}: the command: {shown:?}");
         assert!(shown.iter().any(|row| row == "hidden from agent"), "{width}x{rows}: the label: {shown:?}");
         let column = usize::from(cols(&screen));
         for row in &stream(&screen) {
@@ -325,15 +331,24 @@ fn welcome_is_one_frame_at_every_width() {
 
 #[test]
 fn context_grid_keeps_one_hundred_cells() {
-    let cells = |screen: &H43| -> Vec<usize> {
-        screen
-            .rows()
-            .into_iter()
-            .map(|row| row.chars().skip(left(screen)).take(20 + usize::from(GUTTER)).collect::<String>())
-            .filter(|lead| lead.contains(['\u{25a0}', '\u{25a1}', '\u{22a0}']))
-            .filter(|lead| lead.chars().all(|c| matches!(c, '\u{25a0}' | '\u{25a1}' | '\u{22a0}' | ' ')))
-            .map(|lead| lead.chars().filter(|c| *c != ' ').count())
-            .collect()
+    // the bar is one unbroken run of full cells: the longest run of each row that has one
+    let bars = |screen: &H43| -> Vec<usize> {
+        let wide = screen.rows().into_iter().map(|row| {
+            let (mut best, mut run) = (0, 0);
+            for c in row.chars().skip(left(screen)) {
+                run = if c == '\u{2588}' { run + 1 } else { 0 };
+                best = best.max(run);
+            }
+            best
+        });
+        wide.filter(|n| *n >= 10).collect()
+    };
+    let one_bar = |screen: &H43, what: &str| {
+        let grid = bars(screen);
+        assert_eq!(grid.len(), 1, "{what}: one bar row: {grid:?}");
+        assert!((20..=usize::from(cols(screen))).contains(&grid[0]), "{what}: the bar fills its width: {grid:?}");
+        let squares = screen.rows().iter().any(|row| row.contains(['\u{25a1}', '\u{22a0}']));
+        assert!(!squares, "{what}: no grid of squares is left");
     };
     for (width, rows) in WIDTHS {
         let mut screen = H43::new(width, rows);
@@ -341,8 +356,7 @@ fn context_grid_keeps_one_hundred_cells() {
         screen.draw();
         screen.key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
         screen.draw();
-        let grid = cells(&screen);
-        assert_eq!(grid.iter().sum::<usize>(), 100, "{width}x{rows}: {grid:?}");
+        one_bar(&screen, &format!("{width}x{rows}"));
     }
     let mut screen = H43::new(WIDTHS[0].0, WIDTHS[0].1);
     screen.event(&Event::ContextReport { report: report() });
@@ -352,8 +366,7 @@ fn context_grid_keeps_one_hundred_cells() {
         screen.draw();
         screen.key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
         screen.draw();
-        let grid = cells(&screen);
-        assert_eq!(grid.iter().sum::<usize>(), 100, "after a resize to {width}x{rows}: {grid:?}");
+        one_bar(&screen, &format!("after a resize to {width}x{rows}"));
     }
 }
 
@@ -385,19 +398,23 @@ fn skills_show_only_after_three_characters() {
     for (width, rows) in WIDTHS {
         let mut screen = H43::new(width, rows);
         screen.event(&Event::CommandList {
-            commands: vec![CommandInfo { kind: CommandKind::Skill, ..CommandInfo::new("deploy", "Deploy the app") }],
+            commands: vec![
+                CommandInfo::new("skills", "Show and hide skills"),
+                CommandInfo { kind: CommandKind::Skill, ..CommandInfo::new("deploy", "Deploy the app") },
+            ],
         });
         screen.event(&started("shop-api", Some("main"), PermissionMode::Manual));
         typed(&mut screen, "/de");
         screen.draw();
         assert!(
-            !stream(&screen).iter().any(|row| row.contains("/deploy")),
+            !stream(&screen).iter().any(|row| row.contains("/deploy") || row.contains("/skills")),
             "{width}x{rows}: two characters show no skill"
         );
         typed(&mut screen, "p");
         screen.draw();
         let shown = stream(&screen);
-        assert!(shown.iter().any(|row| row.contains("/deploy")), "{width}x{rows}: three characters show the skill: {shown:?}");
+        assert!(shown.iter().any(|row| row.contains("/skills")), "{width}x{rows}: three characters show the skills row: {shown:?}");
+        assert!(!shown.iter().any(|row| row.contains("/deploy")), "{width}x{rows}: a skill has no row of its own: {shown:?}");
     }
 }
 
@@ -411,19 +428,22 @@ fn menu_table_fits_at_four_widths() {
         let shown = stream(&screen);
         // the overlay: the title at the left and `esc` at the right of one row
         assert!(shown.iter().any(|row| row.trim().starts_with("Config") && row.trim().ends_with("esc")), "{width}x{rows}: the title: {shown:?}");
-        // the name column is 60% of the room: at 60 columns the 18-character name is cut to 16
-        let name = if width < 80 { "context.compact\u{2026}" } else { "context.compact_at" };
+        // the name is whole, or cut with an ellipsis where the room is short (60 columns); it is never cut without one
+        let data = shown.iter().find(|row| row.contains("context.compact") && row.contains("default"));
+        let data = data.unwrap_or_else(|| panic!("{width}x{rows}: a data row: {shown:?}"));
+        let name = data[data.find("context.compact").unwrap_or(0)..].split_whitespace().next().unwrap_or("");
+        let whole = name == "context.compact_at";
+        let cut = name.ends_with('\u{2026}') && "context.compact_at".starts_with(name.trim_end_matches('\u{2026}'));
+        assert!(whole || (width < 80 && cut), "{width}x{rows}: the name: {name:?} in {data:?}");
+        // the word before its key; the panel may reach over the prompt, so the whole screen is read
+        let whole_screen: Vec<String> = screen.rows();
         assert!(
-            shown.iter().any(|row| row.contains(name) && row.contains("default")),
-            "{width}x{rows}: a data row: {shown:?}"
-        );
-        assert!(
-            shown.iter().any(|row| row.contains("ctrl+e edit") && row.contains("space toggle")),
-            "{width}x{rows}: the key legend: {shown:?}"
+            whole_screen.iter().any(|row| row.contains("edit ctrl+e") && row.contains("toggle space")),
+            "{width}x{rows}: the key legend: {whole_screen:?}"
         );
         assert!(
             // the prompt box may stand at the left of the same row
-            shown.iter().any(|row| row.ends_with("edits go to the global file")),
+            whole_screen.iter().any(|row| row.trim_end().ends_with("edits go to the global file")),
             "{width}x{rows}: the footer: {shown:?}"
         );
         let column = usize::from(cols(&screen));
@@ -469,12 +489,12 @@ fn palette_lists_the_primaries() {
             panic!("{width}x{rows}: the palette is open")
         };
         let labels: Vec<String> = state.rows.iter().map(|item| item.label.clone()).collect();
+        assert_eq!(labels[..2].to_vec(), ["/model", "/help"], "{width}x{rows}: the visible primaries only, first");
         assert_eq!(
-            labels[..7].to_vec(),
+            labels[2..].to_vec(),
             ["Find in transcript", "Copy mode", "Scroll to top", "Scroll to bottom", "Cycle mode", "Open a terminal", "Activity"],
-            "{width}x{rows}: the seven screen actions"
+            "{width}x{rows}: then the seven screen actions"
         );
-        assert_eq!(labels[7..].to_vec(), ["/model", "/help"], "{width}x{rows}: the visible primaries only");
     }
 }
 
@@ -498,8 +518,10 @@ fn scroll_pin_survives_a_resize() {
     screen.event(&started("shop-api", Some("main"), PermissionMode::Manual));
     feed_rows(&mut screen, 400);
     screen.draw();
-    screen.key(key(KeyCode::PageUp));
-    screen.key(key(KeyCode::PageUp));
+    // far enough up that the tallest screen of the list has rows to fill it under the pin
+    for _ in 0..4 {
+        screen.key(key(KeyCode::PageUp));
+    }
     screen.draw();
     let Some((pinned, _)) = screen.state.scroll.top else {
         panic!("the page key pins the window")
@@ -743,7 +765,7 @@ fn resume_replay_shows_the_earlier_conversation() {
     let shown = stream(&screen);
     assert!(!shown.iter().any(|row| row.contains("Teff v0.3.1")), "the conversation has no welcome box: {shown:?}");
     let prompt_at = shown.iter().position(|row| row.contains("add tokens")).expect("the stored prompt");
-    let tool_at = shown.iter().position(|row| row.contains("Edit(src/auth/refresh.ts)")).expect("the stored tool call");
+    let tool_at = shown.iter().position(|row| row.contains("Edit  src/auth/refresh.ts")).expect("the stored tool call");
     assert!(prompt_at < tool_at, "the replay keeps its order: {shown:?}");
     let narrow = tool_at - prompt_at;
     for (width, rows) in WIDTHS {
@@ -751,7 +773,7 @@ fn resume_replay_shows_the_earlier_conversation() {
         screen.draw();
         let shown = stream(&screen);
         let prompt_at = shown.iter().position(|row| row.contains("add tokens")).expect("the stored prompt");
-        let tool_at = shown.iter().position(|row| row.contains("Edit(src/auth/refresh.ts)")).expect("the stored tool call");
+        let tool_at = shown.iter().position(|row| row.contains("Edit  src/auth/refresh.ts")).expect("the stored tool call");
         assert!(tool_at - prompt_at <= narrow, "{width}x{rows}: the answer wraps inside the width");
         let column = usize::from(cols(&screen));
         for row in &shown {

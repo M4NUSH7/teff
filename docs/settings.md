@@ -29,7 +29,7 @@ Every other setting is found by typing. The search row at the top of the screen 
 
 A setting with two states is a toggle. `Enter`, `Space`, `Left` and `Right` flip it, and the new value is saved at once.
 
-A setting with a few ordered values is a slider, drawn as a row of stops with a dot on the current one. `Left` and `Right` move along it; nothing is saved yet. `Enter` saves the stop, and `Esc` puts an unsaved move back. A stop marked with a diamond is the recommended one, and the line under the slider names it while you are not on it. When a slider can also take a value of your own, `Enter` on the stop you started on opens a field to type it. A value that is not on any stop shows as `custom`.
+A setting with a few ordered values is a slider, drawn as a row of stops with a dot on the current one. `Left` and `Right` move along it; nothing is saved yet. `Enter` saves the stop, and `Esc` puts an unsaved move back. A stop marked with a diamond is the recommended one, and the line under the slider names it while you are not on it. A slider never opens a field to type in. A value that is not on any stop shows as `custom`; see [Your own value](#your-own-value).
 
 A setting with fixed options that is neither opens a picker on `Enter`. A text or number setting opens a field to type in.
 
@@ -50,6 +50,32 @@ The screen does not edit these. Change them in the file itself:
 - text, model and model-list settings that belong to the file tier
 
 The tables below list every key with its file.
+
+### Your own value
+
+The screen offers the stops that teff ships. Any other value in the range of the setting can be written in the file, and the screen shows it as it is, with a yellow mark and the line `your own value, set in` and the name of the file. No stop is chosen then. `Left` and `Right` pick a shipped stop; the file keeps your value until you do.
+
+### The cache lifetime
+
+`cache.ttl` takes any value from 1 minute to 24 hours. The screen offers `5m` and `1h`. Providers do not all accept the same lifetimes. When a provider does not accept the one you set, teff uses the next longer one that provider accepts, or its longest. It says so once in the conversation and on the row, and it leaves your file alone. A longer lifetime can cost more to write into the cache.
+
+### Keep RTK current
+
+RTK is the program that shortens the output of shell commands for teff. teff installs RTK 1.4.0 and, with `harness.rtk_update` on (the default), keeps it current for every project on the machine. The setting reads `Keep RTK current` on the screen.
+
+- What is downloaded: a newer release of RTK, only the build of the Apache-2.0 edition for your machine, and only from the same major version as the one teff ships. A new major version comes with a teff release.
+- From where: `rtk-ai/rtk` on GitHub, the releases of the upstream project (`https://api.github.com/repos/rtk-ai/rtk/releases/latest`). Nothing about you is sent.
+- How often: when teff starts an interactive session and the last check is more than 24 hours old (1 hour after a failed check). It runs in the background and the session never waits for it. A run with `--print` never checks.
+- What is checked: the download must match the checksum that GitHub publishes for it and the checksums file of the release. The new program is first tried in a separate folder: it must report its version and rewrite `git status`. If it does not, it is thrown away and not tried again. The swap happens at the next start, and the old program stays as `rtk.prev` so teff can go back.
+- It is silent when it works and when you are offline. `/help health` shows the version, whose RTK it is, and the time of the last check.
+
+To switch it off, do one of these:
+
+- Set `rtk_update = false` under `[harness]` in `config.toml`, or turn off `Keep RTK current` in `/settings`.
+- Set the environment variable `TEFF_NO_RTK_UPDATE` to any value but `0`.
+- Set `rtk = false` under `[harness]` to stop using RTK at all.
+
+An `rtk` that is installed by you is never changed and never removed. teff only takes over an `rtk` that it installed itself, or one that is exactly a build teff shipped before. `/help health` says `installed by you, not updated` for yours. A version of yours that is newer than the one teff ships is not a fault.
 
 ## workflow.toml
 

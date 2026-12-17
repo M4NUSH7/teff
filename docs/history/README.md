@@ -12,6 +12,7 @@ teff is a terminal coding assistant with an interactive interface and a headless
 | [0.2.2](v0.2.2.md) | 2026-11-12 | Windows x64, Linux x64 and arm64 | Terminal screen overhaul |
 | [0.3.0](v0.3.0.md) | 2026-12-13 | Windows x64, Linux x64 and arm64, macOS arm64 | Full-frame screen, two decision sources, run kernel |
 | [0.3.1](v0.3.1.md) | 2026-12-17 | Windows x64, Linux x64 and arm64, macOS arm64 | New first screen, one settings screen, activity panel, background commands |
+| [0.3.2](v0.3.2.md) | 2026-12-18 | Windows x64, Linux x64 and arm64, macOS arm64 | Permission fix for RTK, the new look, words for every state, RTK 1.4.0 kept current |
 
 Versions 0.1.0 to 0.2.2 were published from an earlier repository. Those builds are not provided here.
 
@@ -86,15 +87,15 @@ Versions 0.1.0 to 0.2.2 were published from an earlier repository. Those builds 
 - **Why:** the earlier history held raw logs and machine-specific details and had never been scanned for secrets as a whole, so it was not carried over.
 - **Landed:** 0.3.0.
 
-## Deferred to 0.3.2
+## Planned for 0.3.3
 
 - The live benchmark, including the measured benchmark arm in the release figures.
 - The live long-running test of the run kernel, which has not yet been run against a real model.
 - The live evaluation of memory (stage S3).
 
-These need a provider key that was not available when 0.3.0 was cut.
+These need a provider key that was not available when 0.3.0 was cut. The benchmark is planned for 0.3.3.
 
 ## More detail
 
-- [0.1.0](v0.1.0.md), [0.2.0](v0.2.0.md), [0.2.1](v0.2.1.md), [0.2.2](v0.2.2.md), [0.3.0](v0.3.0.md)
+- [0.1.0](v0.1.0.md), [0.2.0](v0.2.0.md), [0.2.1](v0.2.1.md), [0.2.2](v0.2.2.md), [0.3.0](v0.3.0.md), [0.3.1](v0.3.1.md), [0.3.2](v0.3.2.md)
 - [Architecture decision records](../adr/README.md)

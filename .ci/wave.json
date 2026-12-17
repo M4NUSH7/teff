@@ -1,0 +1,10 @@
+{
+  "lint": [
+    "cargo --version"
+  ],
+  "tests": [
+    "cargo test -p teff --bin teff --no-fail-fast f53_rules"
+  ],
+  "shards": 4,
+  "windows": false
+}
