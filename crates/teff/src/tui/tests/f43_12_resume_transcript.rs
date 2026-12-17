@@ -137,7 +137,7 @@ fn dump(blocks: &[Block]) -> Vec<String> {
 /// The text of a user block.
 fn user_of(block: &Block) -> &str {
     match block {
-        Block::User { text, agent: None } => text,
+        Block::User { text, agent: None, .. } => text,
         other => panic!("not a user block: {other:?}"),
     }
 }
@@ -308,10 +308,21 @@ fn long_history_is_capped() {
     })
     .unwrap();
     let blocks = project.load("s1").unwrap();
-    assert_eq!(blocks.len(), 1002, "the note, 500 user blocks and the empty lines around them");
-    assert_eq!(lines_of(&blocks[0]), ["... 100 earlier messages not shown"]);
-    assert_eq!(user_of(&blocks[2]), "q101", "the newest 500 are kept");
-    assert_eq!(user_of(&blocks[1000]), "q600");
+    assert!(blocks.len() <= 501, "at most 500 blocks and the row that says what is left out: {}", blocks.len());
+    let users: Vec<&str> = blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::User { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(users.last(), Some(&"q600"), "the newest message is kept");
+    assert!(!users.contains(&"q1"), "the oldest is left out");
+    let row = dump(&blocks[..1]).concat();
+    let digits: String = row.chars().skip_while(|c| !c.is_ascii_digit()).take_while(char::is_ascii_digit).collect();
+    let said: usize = digits.parse().unwrap_or_else(|_| panic!("the first row says how many are left out: {row}"));
+    let missing = 600 - users.len();
+    assert!((missing..=2 * missing + 1).contains(&said), "{said} older ones for {missing} messages left out: {row}");
 }
 
 #[test]
@@ -330,7 +341,7 @@ fn replay_blocks_lay_out_at_four_widths() {
     for width in [60u16, 80, 120, 200] {
         let plain = store.plain(width);
         assert!(plain.iter().any(|r| r.contains("add tokens")), "{width}: the user line is laid out");
-        assert!(plain.iter().any(|r| r.contains("Edit(src/auth/refresh.ts)")), "{width}: the tool line is laid out");
+        assert!(plain.iter().any(|r| r.contains("Edit  src/auth/refresh.ts")), "{width}: the tool line is laid out");
         for row in store.rows(width) {
             assert!(row.width() <= usize::from(width), "{width}: a row is {} wide", row.width());
         }

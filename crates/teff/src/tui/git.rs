@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 /// How long the whole read may take.
 pub const TIMEOUT: Duration = Duration::from_secs(2);
+/// Characters of the commit shown in place of a branch.
+const COMMIT_SHOWN: usize = 7;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GitState {
@@ -35,7 +37,18 @@ pub fn read(dir: &Path) -> Option<GitState> {
             state.ahead_behind = Some(pair);
         }
     }
+    // no branch: the first characters of the commit stand in its place
+    if state.branch == "HEAD"
+        && let Some(oid) = commit_of(&status)
+    {
+        state.branch = oid.chars().take(COMMIT_SHOWN).collect();
+    }
     Some(state)
+}
+
+/// The commit `git status --porcelain=v2 --branch` names, `None` before the first commit.
+fn commit_of(out: &str) -> Option<&str> {
+    out.lines().find_map(|line| line.strip_prefix("# branch.oid ")).filter(|oid| *oid != "(initial)")
 }
 
 /// The branch, the upstream's `+a -b` and the changed-file count of `git status --porcelain=v2
