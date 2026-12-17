@@ -504,7 +504,8 @@ pub fn layout(block: &Block, width: u16) -> Vec<RLine<'static>> {
             trim_blank_lines(&mut lines);
             wrapped_block_rows(&lines, Gutter::None, content, depth)
         }
-        Block::User { text: said, agent } => user_rows_at(said, agent.as_deref(), width, depth),
+        Block::Note { .. } => Vec::new(),
+        Block::User { text: said, agent, .. } => user_rows_at(said, agent.as_deref(), width, depth),
     }
 }
 

@@ -25,6 +25,7 @@ mod parse;
 pub(crate) mod paths;
 mod refusal;
 mod rules;
+mod seen;
 mod store;
 
 pub use classify::{Cell, Class, PathCx, cell, classify_command};

@@ -551,7 +551,7 @@ fn texts(parts: &[Part]) -> Vec<String> {
 /// A cache mark; the 1-hour ttl is named, the 5-minute default is not.
 fn ephemeral(ttl: CacheTtl) -> Value {
     match ttl {
-        CacheTtl::FiveMinutes => json!({"type": "ephemeral"}),
+        CacheTtl::FiveMinutes | CacheTtl::Other(_) => json!({"type": "ephemeral"}),
         CacheTtl::OneHour => json!({"type": "ephemeral", "ttl": "1h"}),
     }
 }

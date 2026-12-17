@@ -682,7 +682,7 @@ example = 'cache.enabled = false'
 
 [[key]]
 path = "cache.ttl"
-tier = "advanced"
+tier = "file"
 help = "How long cached prompt text stays available"
 why = "Choose the longer one if you pause for more than a few minutes between turns."
 example = 'cache.ttl = "1h"'
@@ -1400,6 +1400,13 @@ tier = "advanced"
 help = "Shorten shell command output by rewriting the command"
 why = "Turn it off if you need the raw output of commands."
 example = 'harness.rtk = false'
+
+[[key]]
+path = "harness.rtk_update"
+tier = "advanced"
+help = "Once a day, download a newer RTK from its project on GitHub"
+why = "Turn it off if this machine must not download programs by itself."
+example = 'harness.rtk_update = false'
 
 [[key]]
 path = "harness.cut"

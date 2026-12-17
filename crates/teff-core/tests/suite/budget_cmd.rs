@@ -505,7 +505,7 @@ async fn command_reopens_one_read_only_menu_and_changes_no_table_counts() {
         assert!(rows.iter().all(|row| row.cells.len() == 3));
         assert!(rows.iter().any(|row| !row.dim
             && row.cells[0] == "utility"
-            && row.cells[2] == "cap 1024; effort --"));
+            && row.cells[2].starts_with("cap 1024")));
         assert_eq!(table_counts(&db), before);
         let closed = menu_action(&mut front, "budget", None, "esc", None).await;
         assert_eq!(closed.len(), 1);

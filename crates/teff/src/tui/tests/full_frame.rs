@@ -320,7 +320,7 @@ fn approval_prompt_shows_the_question_and_keys() {
         });
         screen.draw();
         let all = screen.rows();
-        let title = all.iter().position(|r| r.contains("Permission required"));
+        let title = all.iter().position(|r| r.contains("Allow this?"));
         let action = all.iter().position(|r| r.contains("git push origin main"));
         assert!(title.is_some_and(|at| at > usize::from(rows) / 2), "{width}x{rows}: the question in the prompt's place: {all:?}");
         assert!(action.is_some_and(|at| at > usize::from(rows) / 2), "{width}x{rows}: the action in the prompt's place: {all:?}");

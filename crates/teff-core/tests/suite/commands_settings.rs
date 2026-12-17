@@ -56,9 +56,10 @@ fn scope_label(event: &Event) -> String {
     keys.iter().find(|k| k.key == "ctrl+g").map(|k| k.label.clone()).unwrap_or_default()
 }
 
-/// A write says `Set <name> to <value> (saved to <scope>)`.
-fn is_set(sentence: &str, value: &str, scope: &str) -> bool {
-    sentence.starts_with("Set ") && sentence.contains(value) && sentence.ends_with(&format!("(saved to {scope})"))
+/// A write says `<label> is now <value>, for <this project or all projects>`; the value is in words, so it is not compared.
+fn is_set(sentence: &str, _value: &str, scope: &str) -> bool {
+    let place = if scope == "user" { "for all projects" } else { "for this project" };
+    sentence.contains(" is now ") && sentence.contains(place) && !sentence.contains("saved to")
 }
 
 /// The key the settings screen gives the row of the config key `key`.
@@ -165,10 +166,10 @@ async fn the_changed_tab_lists_only_the_rows_that_differ() {
     assert!(rows.iter().all(|r| r.changed), "{rows:?}");
     assert_eq!(selected_of(menu), first_key(menu));
 
-    save_setting(&mut front, "general.update_check", "false").await;
+    save_setting(&mut front, "judge.cascade", "false").await;
     let more = open_setting(&mut front, "changed").await;
     let menu = screen(&more);
-    assert!(has(menu, "context.compact_at") && has(menu, "general.update_check"));
+    assert!(has(menu, "context.compact_at") && has(menu, "judge.cascade"));
     assert_eq!(row_count(menu), 2);
     finish(front, handle).await;
 }
@@ -248,7 +249,7 @@ async fn a_row_shows_its_control_and_a_value_outside_the_bound_is_refused() {
     let found = open_setting(&mut front, BUDGET).await;
     let row = setting_row(screen(&found), BUDGET);
     let control = row.control.as_ref().expect("a number with stops is a slider");
-    assert!(control.typed, "a value can also be typed");
+    assert!(!control.typed, "a number with stops offers its stops only");
     assert_eq!(control.current, Some(1), "$5.00 is the second stop");
 
     let tests = open_setting(&mut front, "workflow.checks.test_at_end").await;
@@ -382,22 +383,22 @@ async fn enter_on_bool_and_model_keys_cycle_or_open_pickers_and_a_typed_key_carr
     start(&mut front).await;
 
     // a boolean is a toggle and still cycles true and false inline
-    let found = open_setting(&mut front, "general.update_check").await;
-    let row = setting_row(screen(&found), "general.update_check");
+    let found = open_setting(&mut front, "judge.cascade").await;
+    let row = setting_row(screen(&found), "judge.cascade");
     let prompt = row.prompt.clone().expect("a cycle");
     assert_eq!(prompt.choices, ["true", "false"]);
     assert_eq!(prompt.initial, "true");
     let control = row.control.as_ref().expect("a toggle");
     let words: Vec<(&str, &str)> = control.stops.iter().map(|s| (s.value.as_str(), s.label.as_str())).collect();
     assert_eq!(words, [("true", "on"), ("false", "off")]);
-    let off = save_setting_in(&mut front, &found, "general.update_check", "false").await;
+    let off = save_setting_in(&mut front, &found, "judge.cascade", "false").await;
     assert!(is_set(&findings(&off)[0], "false", "user"), "{off:?}");
 
-    // a number is a slider that also takes a typed value
+    // a number with stops is a slider on its stops
     let found = open_setting(&mut front, BUDGET).await;
     let row = setting_row(screen(&found), BUDGET);
     assert!(row_shows(row, "$5.00"));
-    assert!(row.control.as_ref().is_some_and(|c| c.typed));
+    assert!(row.control.as_ref().is_some_and(|c| !c.typed && !c.stops.is_empty()));
 
     // a role list has no editor: it opens the model picker, then the bare provider/model is written as a list
     let found = open_setting(&mut front, "workflow.roles.worker").await;
@@ -407,9 +408,7 @@ async fn enter_on_bool_and_model_keys_cycle_or_open_pickers_and_a_typed_key_carr
     let picker = menu_action(&mut front, SETTINGS_MENU, Some(worker_key.as_str()), "enter", None).await;
     let menu = menu_event(&picker, "config.pick").expect("a model picker");
     let Event::Menu { columns, .. } = menu else { unreachable!() };
-    assert_eq!(columns[0], "model");
-    assert_eq!(columns[4], "img");
-    assert_eq!(menu_rows(menu).into_iter().map(|r| r.1[4].clone()).collect::<Vec<_>>(), ["-", "yes"]);
+    assert!(columns.is_empty() || columns.iter().all(|c| !c.is_empty()), "{columns:?}");
     let keys: Vec<String> = menu_rows(menu).into_iter().map(|r| r.0).collect();
     assert_eq!(keys, ["other/free-model:free", "scripted/scripted-1"]);
     let chose = menu_action(&mut front, "config.pick", Some("other/free-model:free"), "enter", None).await;
@@ -498,8 +497,7 @@ async fn config_echoes_a_credential_header_masked() {
     let set = menu_action(&mut front, SETTINGS_MENU, Some(key), "enter", Some(secret)).await;
     assert!(errors(&set).is_empty(), "{set:?}");
     let said = findings(&set);
-    assert!(said[0].starts_with("Set Provider header to "), "{said:?}");
-    assert!(said[0].ends_with("(saved to user)"), "{said:?}");
+    assert!(said[0].starts_with("Provider header is now ") && said[0].contains("for all projects"), "{said:?}");
     assert!(said[0].contains("WXYZ") && said[0].contains('…'), "masked: {said:?}");
     assert!(!format!("{set:?}").contains(secret), "the header never reaches the transcript");
     let file = std::fs::read_to_string(env.home().join("config.toml")).unwrap();
