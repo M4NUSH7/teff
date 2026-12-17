@@ -278,6 +278,10 @@ async fn ask_engine() -> Engine {
             break;
         }
     }
+    // the full screen asks for panels right after the start; without it the engine answers with the inline form
+    if front.ops.send(Op::Screens { on: true }).await.is_err() {
+        return out;
+    }
     for line in COMMANDS {
         if SKIPPED.contains(&line) || out.commands.is_none() {
             continue;

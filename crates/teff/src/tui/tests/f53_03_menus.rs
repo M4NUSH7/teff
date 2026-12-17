@@ -350,8 +350,10 @@ fn mark_of(row: &MenuRow) -> Option<Mark> {
     if row.changed {
         return Some(Mark::Changed);
     }
+    // a toggle says on or off itself: no tick beside it
+    let toggled = row.control.as_ref().is_some_and(|c| c.kind == ControlKind::Toggle);
     match row.mark {
-        RowMark::On => Some(Mark::Chosen),
+        RowMark::On if !toggled => Some(Mark::Chosen),
         RowMark::Warn => Some(Mark::Refused),
         RowMark::Fail => Some(Mark::Failed),
         _ => None,

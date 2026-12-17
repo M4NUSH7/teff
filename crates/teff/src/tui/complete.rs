@@ -105,6 +105,9 @@ pub fn enter_full(commands: &[CommandInfo], input: &str, selected: usize) -> Ent
 }
 
 fn enter_in(commands: &[CommandInfo], found: &[Hit], input: &str, selected: usize) -> Enter {
+    if commands.is_empty() {
+        return Enter::Send(input.to_owned());
+    }
     let rows: Vec<&Hit> = found.iter().filter(|h| h.selectable()).collect();
     let chosen = |at: usize| rows.get(at.min(rows.len().saturating_sub(1))).map(|h| h.run.clone());
     if selected > 0
@@ -698,6 +701,9 @@ fn description_rows(summary: &str, room: usize, width: usize) -> Vec<String> {
     parts::wrap_at(summary, parts::text_width(width))
 }
 
+/// Rows of a tiny screen that do not stand above the prompt: the first row, the prompt text, the model line and the foot row.
+const TINY_NOT_ABOVE: usize = 4;
+
 /// The full-screen list as wide as the prompt: ten rows at most, `+N more`, the chosen description whole.
 pub fn lines_full(commands: &[CommandInfo], input: &str, selected: usize, width: u16, rows: u16) -> Vec<RLine<'static>> {
     let hits = commands_only(commands, input);
@@ -716,7 +722,8 @@ pub fn lines_full(commands: &[CommandInfo], input: &str, selected: usize, width:
     let describe = description_rows(&hits[at].summary, chosen_room, wide);
     let most = usize::from(space::SLASH_MAX);
     let cap = if size.tiny() {
-        (usize::from(rows) / 2).saturating_sub(1 + describe.len()).max(usize::from(space::MIN_LIST)).min(most)
+        // the rows above the prompt, less the `+N more` row and the description of the chosen one
+        usize::from(rows).saturating_sub(TINY_NOT_ABOVE + 1 + describe.len()).max(usize::from(space::MIN_LIST)).min(most)
     } else {
         most
     };

@@ -36,17 +36,18 @@ fn tone(t: StatsTone) -> RStyle {
     })
 }
 
-/// A line that Up, Down and Enter can land on: a label with a value, not a title.
-fn selectable(l: &StatsViewLine) -> bool {
-    !l.section && !l.label.is_empty()
+/// A line that Up, Down and Enter can land on: a label with a value, not a title; the parts of
+/// the context are in the bar and its legend when the view has a bar, so they are not lines.
+fn selectable(v: &StatsView, l: &StatsViewLine) -> bool {
+    !l.section && !l.label.is_empty() && !(!v.bar.is_empty() && l.key.starts_with("context."))
 }
 
 /// The index in `v.lines` of the selected line: the named one, else the first selectable.
 fn selected_index(v: &StatsView) -> Option<usize> {
     v.selected
         .as_ref()
-        .and_then(|key| v.lines.iter().position(|l| selectable(l) && &l.key == key))
-        .or_else(|| v.lines.iter().position(selectable))
+        .and_then(|key| v.lines.iter().position(|l| selectable(v, l) && &l.key == key))
+        .or_else(|| v.lines.iter().position(|l| selectable(v, l)))
 }
 
 /// `text` cut into pieces of at most `cols` columns, keeping each piece's tone.
@@ -146,14 +147,30 @@ fn legend_rows(v: &StatsView, cols: usize, ctx: Ctx) -> Vec<Vec<RSpan<'static>>>
                 let (glyph, token) = marks::mark(Mark::Legend(token), ctx.plain);
                 RSpan::styled(glyph, parts::style_at(token, ctx.depth))
             };
-            let left = vec![square, RSpan::raw(" "), RSpan::styled(p.label.clone(), palette::style(Style::Plain))];
+            // the part that is still free is dim, as the numbers of it
+            let text = palette::style(if matches!(p.tone, StatsTone::Line) { Style::Dim } else { Style::Plain });
+            let left = vec![square, RSpan::raw(" "), RSpan::styled(p.label.clone(), text)];
             let mut right = format!("{:>TOKEN_COLS$}", tokens_word(p.tokens));
             if known {
                 right.push_str(&format!("  {:>4}", percent_word(p)));
             }
-            parts::spread(left, vec![RSpan::styled(right, palette::style(Style::Plain))], cols)
+            parts::spread(left, vec![RSpan::styled(right, text)], cols)
         })
         .collect()
+}
+
+/// The title of a section next to the bar: the context section is the window, the others start with a capital.
+fn bar_title(l: &StatsViewLine) -> String {
+    if l.key == "context" {
+        return "Context window".to_owned();
+    }
+    capital(&l.label)
+}
+
+/// `text` with a capital first letter.
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
 /// The body drawn at one colour depth, for the context bar without colour.
@@ -188,8 +205,12 @@ pub fn body_at(v: &StatsView, cols: u16, in_overlay: bool, depth: Depth) -> (Vec
             if i > 0 {
                 out.push(RLine::default());
             }
-            let title = palette::style(Style::Primary).add_modifier(Modifier::BOLD);
-            out.push(plain(vec![RSpan::styled(l.label.clone(), title)]));
+            if barred {
+                out.push(plain(vec![RSpan::styled(bar_title(l), dim)]));
+            } else {
+                let title = palette::style(Style::Primary).add_modifier(Modifier::BOLD);
+                out.push(plain(vec![RSpan::styled(l.label.clone(), title)]));
+            }
             if !bar_done {
                 out.push(plain(bar_row(v, cols, ctx)));
                 bar_done = true;
@@ -199,6 +220,15 @@ pub fn body_at(v: &StatsView, cols: u16, in_overlay: bool, depth: Depth) -> (Vec
         if !bar_done {
             out.push(plain(bar_row(v, cols, ctx)));
             bar_done = true;
+        }
+        // the bar and its legend show the parts: only the sentence under the bar is a row, dim
+        if barred && l.key.starts_with("context.") {
+            if l.key == "context.total" {
+                let text: String = l.value.iter().map(|s| s.text.as_str()).collect();
+                let spans = [StatsSpan { text, tone: StatsTone::Dim }];
+                out.extend(wrap(&spans, cols).into_iter().map(|piece| plain(value_spans(&piece))));
+            }
+            continue;
         }
         let is_picked = picked == Some(i);
         if is_picked {
@@ -213,7 +243,9 @@ pub fn body_at(v: &StatsView, cols: u16, in_overlay: bool, depth: Depth) -> (Vec
         }
         let label_cols = if width(&l.label) < LABEL_COLS { LABEL_COLS } else { width(&l.label) + 2 };
         let value: usize = l.value.iter().map(|s| width(&s.text)).sum();
-        let label = |pad: usize| RSpan::styled(format!("{}{}", l.label, " ".repeat(pad)), dim);
+        // next to the bar a label starts with a capital and is plain
+        let (name, name_style) = if barred { (capital(&l.label), palette::style(Style::Plain)) } else { (l.label.clone(), dim) };
+        let label = |pad: usize| RSpan::styled(format!("{name}{}", " ".repeat(pad)), name_style);
         if label_cols + value <= cols {
             if in_overlay {
                 // the value stands flush right, in one column with the bar and the legend
@@ -328,9 +360,9 @@ pub fn on_key(v: &mut StatsView, key: KeyEvent) -> Option<Op> {
     let step = |v: &mut StatsView, down: bool| {
         let Some(at) = selected_index(v) else { return };
         let next = if down {
-            (at + 1..v.lines.len()).find(|&i| selectable(&v.lines[i]))
+            (at + 1..v.lines.len()).find(|&i| selectable(v, &v.lines[i]))
         } else {
-            (0..at).rev().find(|&i| selectable(&v.lines[i]))
+            (0..at).rev().find(|&i| selectable(v, &v.lines[i]))
         };
         if let Some(i) = next {
             v.selected = Some(v.lines[i].key.clone());
