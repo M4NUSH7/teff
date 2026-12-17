@@ -233,7 +233,7 @@ fn fire(state: &mut SelectState, menu: &mut MenuState, name: &str, armed: Option
         return Reaction::default();
     }
     let both = |k: &MenuKey| k.key == "left/right" && (name == "left" || name == "right");
-    let Some(listed) = menu.keys.iter().find(|k| k.key == name || both(*k)).cloned() else {
+    let Some(listed) = menu.keys.iter().find(|k| k.key == name || both(k)).cloned() else {
         return Reaction::default();
     };
     if let Some(prompt) = listed.prompt {
@@ -447,11 +447,7 @@ fn handle(state: &mut SelectState, menu: &mut MenuState, key: KeyEvent) -> React
             state.query.push(c);
             first_slot(state, menu);
         }
-        KeyCode::Backspace => {
-            if state.query.pop().is_some() {
-                first_slot(state, menu);
-            }
-        }
+        KeyCode::Backspace if state.query.pop().is_some() => first_slot(state, menu),
         _ => {}
     }
     Reaction::default()

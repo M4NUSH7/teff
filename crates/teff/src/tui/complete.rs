@@ -3,11 +3,14 @@
 //! three characters); after a primary and a separator, its children; after the name and a space, a
 //! command's first-argument options.
 
+use ratatui::style::{Color, Style as RStyle};
 use ratatui::text::{Line as RLine, Span as RSpan};
 use teff_core::commands::settings_index;
 use teff_core::protocol::{CommandInfo, CommandKind};
 
+use super::overlay;
 use super::palette;
+use super::theme::Token;
 use crate::transcript::Style;
 
 /// Typed characters before skills, agents and settings join the list, and the rows each group may take.
@@ -15,6 +18,10 @@ const GATE: usize = 3;
 const GROUP_MAX: usize = 10;
 /// The width `lines` cuts a summary to when the caller gives none.
 const FIT: usize = 100;
+/// The rows the full-screen list shows before the `+N more` row.
+const FULL_MAX: usize = 10;
+/// The terminal rows from which the full-screen list has a blank row above and below.
+const FULL_PAD_FROM: u16 = 24;
 
 /// Which part of the list a row belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,7 +87,7 @@ pub enum Enter {
 }
 
 // [SOT:popup:enter] a highlighted row runs (row 0 too); an exact name, or text after one, is sent
-// as typed; with no list the typed text is sent.
+// as typed; a trailing space leaves it off; with no list the typed text is sent.
 pub fn enter(commands: &[CommandInfo], input: &str, selected: usize) -> Enter {
     let found = matches(commands, input);
     let rows: Vec<&Hit> = found.iter().filter(|h| h.selectable()).collect();
@@ -93,6 +100,10 @@ pub fn enter(commands: &[CommandInfo], input: &str, selected: usize) -> Enter {
     let Some(typed) = input.strip_prefix('/') else {
         return Enter::Send(input.to_owned());
     };
+    let bare = typed.trim_end();
+    if bare.len() != typed.len() && complete_name(commands, bare) {
+        return Enter::Send(format!("/{bare}"));
+    }
     if complete_name(commands, typed) {
         return Enter::Send(input.to_owned());
     }
@@ -209,7 +220,15 @@ fn command_cands(commands: &[CommandInfo]) -> Vec<Cand> {
                     fuzzy: vec![name],
                 }
             }
-            CommandKind::Child if c.parent.is_some() => child_cand(c, c.parent.as_deref().unwrap_or_default()),
+            CommandKind::Child if c.parent.is_some() => {
+                // a child is a row only for an old name that maps to it
+                let mut cand = child_cand(c, c.parent.as_deref().unwrap_or_default());
+                cand.words.clear();
+                cand.keywords.clear();
+                cand.summary.clear();
+                cand.fuzzy.clear();
+                cand
+            }
             _ => continue,
         };
         by_label.push(cand.hit.label.trim_start_matches('/').to_owned());
@@ -330,8 +349,8 @@ fn select(cands: Vec<Cand>, typed: &str, fuzzy_on: bool) -> Vec<Hit> {
 }
 
 // [SOT:popup:match] the list for the typed text: bare `/` is the visible primaries, text is
-// matched in tiers, a primary and a separator list its children, a command and a space its
-// first-argument options.
+// matched in tiers, a primary and a separator list its children and arguments, a command and a
+// space its first-argument options.
 pub fn matches(commands: &[CommandInfo], input: &str) -> Vec<Hit> {
     let Some(typed) = input.strip_prefix('/') else {
         return Vec::new();
@@ -359,6 +378,19 @@ pub fn matches(commands: &[CommandInfo], input: &str) -> Vec<Hit> {
         return Vec::new();
     }
     let mut found = select(command_cands(commands), &typed, true);
+    // a whole old name of a listed command shows itself, under that command's summary
+    let whole = commands
+        .iter()
+        .find(|c| c.kind == CommandKind::Command && c.hidden && c.name.to_lowercase() == typed)
+        .and_then(|c| {
+            let canon = c.canonical.as_deref()?;
+            let named =
+                commands.iter().find(|p| p.kind == CommandKind::Command && !p.hidden && p.name == canon)?;
+            Some(command_hit(format!("/{}", c.name), &named.summary))
+        });
+    if let Some(row) = whole {
+        found.insert(0, row);
+    }
     // [SOT:popup:gate] skills, agents and settings only after three typed characters, ten rows each
     if typed.chars().count() >= GATE {
         for (title, kind) in [
@@ -378,12 +410,13 @@ pub fn matches(commands: &[CommandInfo], input: &str) -> Vec<Hit> {
     found
 }
 
-/// The children of the primary the text starts with (`session `, `session-`, `session:`), filtered
-/// by the text after the separator. `None` when no primary with children starts the text.
+/// The children of the primary the text starts with (`session `, `session-`, `session:`) followed by
+/// its arguments, or the arguments of the child the text names; filtered by the text after the
+/// separator. `None` when no command with children starts the text.
 fn children(commands: &[CommandInfo], typed: &str) -> Option<Vec<Hit>> {
     let primary = commands
         .iter()
-        .filter(|c| c.kind == CommandKind::Command && !c.hidden)
+        .filter(|c| c.kind == CommandKind::Command)
         .filter(|c| {
             let name = c.name.to_lowercase();
             typed.strip_prefix(&name).is_some_and(|r| r.starts_with([' ', '-', ':']))
@@ -391,15 +424,28 @@ fn children(commands: &[CommandInfo], typed: &str) -> Option<Vec<Hit>> {
         })
         .max_by_key(|c| c.name.len())?;
     let rest = &typed[primary.name.len() + 1..];
-    if rest.contains(char::is_whitespace) {
-        return Some(Vec::new());
+    if let Some((child, after)) = rest.split_once(char::is_whitespace) {
+        let kid = commands.iter().find(|c| {
+            c.kind == CommandKind::Child
+                && c.parent.as_deref() == Some(&primary.name)
+                && c.name.to_lowercase() == child
+        });
+        return Some(match kid {
+            Some(k) => {
+                let head = format!("/{} {}", primary.name, k.name);
+                arguments_of(k, &head, after)
+            }
+            None => Vec::new(),
+        });
     }
     let cands: Vec<Cand> = commands
         .iter()
         .filter(|c| c.kind == CommandKind::Child && c.parent.as_deref() == Some(&primary.name))
         .map(|c| Cand { names: vec![c.name.to_lowercase()], ..child_cand(c, &primary.name) })
         .collect();
-    Some(select(cands, rest, true))
+    let mut rows = select(cands, rest, true);
+    rows.extend(arguments_of(primary, &format!("/{}", primary.name), rest));
+    Some(rows)
 }
 
 /// The first-argument options of the command `name` names that start with `rest`.
@@ -407,12 +453,18 @@ fn arguments(commands: &[CommandInfo], name: &str, rest: &str) -> Vec<Hit> {
     let Some(c) = command(commands, name) else {
         return Vec::new();
     };
+    arguments_of(c, &format!("/{}", c.name), rest)
+}
+
+/// The first-argument rows of `c` that start with `rest`, each with its note and `head` in front.
+fn arguments_of(c: &CommandInfo, head: &str, rest: &str) -> Vec<Hit> {
     c.args
         .iter()
-        .filter(|a| a.to_lowercase().starts_with(rest))
-        .map(|a| {
-            let label = format!("/{} {a}", c.name);
-            Hit { summary: String::new(), ..command_hit(label, "") }
+        .enumerate()
+        .filter(|(_, a)| a.to_lowercase().starts_with(rest))
+        .map(|(i, a)| {
+            let note = c.arg_notes.get(i).map_or("", String::as_str);
+            command_hit(format!("{head} {a}"), note)
         })
         .collect()
 }
@@ -463,9 +515,77 @@ pub fn lines(
     lines_fit(commands, input, selected, visible, FIT)
 }
 
-/// The list for the full screen on `Panel`, `width` columns wide, on a terminal of `rows` rows.
-pub fn lines_full(_commands: &[CommandInfo], _input: &str, _selected: usize, _width: u16, _rows: u16) -> Vec<RLine<'static>> {
-    Vec::new()
+/// The list for the full screen on `Panel`, `width` columns wide, on a terminal of `rows` rows:
+/// ten rows at most, then `+N more`, with a blank row above and below from `FULL_PAD_FROM` rows.
+pub fn lines_full(commands: &[CommandInfo], input: &str, selected: usize, width: u16, rows: u16) -> Vec<RLine<'static>> {
+    let found = matches(commands, input);
+    let hits: Vec<&Hit> = found.iter().filter(|h| h.selectable()).collect();
+    if hits.is_empty() {
+        return Vec::new();
+    }
+    let at = selected.min(hits.len() - 1);
+    let bg = palette::surface(Token::Panel);
+    let mut lines: Vec<RLine<'static>> = hits
+        .iter()
+        .take(FULL_MAX)
+        .enumerate()
+        .map(|(i, hit)| {
+            let chosen = i == at;
+            let text = if chosen && more_below(commands, hit) {
+                "space: more".to_owned()
+            } else {
+                hit.summary.clone()
+            };
+            let right = if text.is_empty() {
+                Vec::new()
+            } else {
+                vec![RSpan::styled(text, palette::style(Style::Dim))]
+            };
+            let mut line = overlay::row(vec![RSpan::raw(hit.label.clone())], right, width, chosen);
+            for span in &mut line.spans {
+                if let Some(bg) = bg {
+                    span.style = span.style.bg(bg);
+                }
+            }
+            if chosen {
+                let pick = palette::selected();
+                for span in &mut line.spans {
+                    span.style = span.style.patch(pick);
+                }
+            }
+            line
+        })
+        .collect();
+    let more = hits.len().saturating_sub(FULL_MAX);
+    if more > 0 {
+        lines.push(panel_row(format!(" +{more} more"), bg));
+    }
+    if rows >= FULL_PAD_FROM {
+        lines.insert(0, panel_row(" ".repeat(usize::from(width)), bg));
+        lines.push(panel_row(" ".repeat(usize::from(width)), bg));
+    }
+    lines
+}
+
+/// One row of the panel's own background.
+fn panel_row(text: String, bg: Option<Color>) -> RLine<'static> {
+    let style = match bg {
+        Some(bg) => RStyle::default().bg(bg),
+        None => RStyle::default(),
+    };
+    RLine::from(RSpan::styled(text, style))
+}
+
+/// True for the row of a command that takes an argument or has children: a space lists more.
+fn more_below(commands: &[CommandInfo], hit: &Hit) -> bool {
+    let name = hit.label.trim_start_matches('/');
+    commands.iter().any(|c| {
+        c.kind == CommandKind::Command
+            && !c.hidden
+            && c.name == name
+            && (!c.args.is_empty()
+                || commands.iter().any(|k| k.kind == CommandKind::Child && k.parent.as_deref() == Some(&c.name)))
+    })
 }
 
 /// [`lines`] with every row cut to `width` columns (a summary ends in `…`).

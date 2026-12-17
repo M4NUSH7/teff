@@ -330,7 +330,9 @@ fn an_ambiguous_prefix_lists_every_row_it_fits() {
 
 #[test]
 fn a_primary_and_a_separator_list_its_children() {
-    let list = catalogue();
+    let mut list = catalogue();
+    // the children of a listed command; `session` itself is hidden in the catalogue
+    list.iter_mut().filter(|c| c.name == "session").for_each(|c| c.hidden = false);
     let kids = ["/session new", "/session resume", "/session compact", "/session handoff", "/session quit"];
     for input in ["/session ", "/session-", "/session:"] {
         assert_eq!(labels(&list, input), kids, "{input}");
