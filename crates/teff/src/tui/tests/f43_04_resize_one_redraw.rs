@@ -85,7 +85,7 @@ fn resized_rows_equal_a_fresh_draw() {
             let mut fresh = H43::new(width2, rows2);
             play(&mut fresh);
             fresh.draw();
-            assert!(fresh.rows().iter().any(|r| r.contains("Edit(src/auth/refresh.ts)")), "{label}: the sample is on screen");
+            assert!(fresh.rows().iter().any(|r| r.contains("Edit  src/auth/refresh.ts")), "{label}: the sample is on screen");
             assert_eq!(moved.rows(), fresh.rows(), "{label}");
         }
     }
@@ -130,14 +130,17 @@ fn events_become_blocks_in_order() {
     play(&mut h);
     let rows = h.state.store.plain(80);
     // the gutter holds the tool dot, so the plain rows carry none; one blank row stands between two blocks except two tool calls
-    let want: Vec<&str> = SAMPLE[2..]
+    // the sample is the inline screen's; here two blank columns stand between the name of a tool and its target
+    let want: Vec<String> = SAMPLE[2..]
         .iter()
         .enumerate()
         .flat_map(|(i, row)| {
             let tool = row.starts_with('\u{25cf}');
             let after_tool = i > 0 && SAMPLE[1 + i].starts_with('\u{25cf}');
-            let blank = (i > 0 && !(tool && after_tool)).then_some("");
-            blank.into_iter().chain([row.trim_start_matches('\u{25cf}').trim_start()])
+            let blank = (i > 0 && !(tool && after_tool)).then(String::new);
+            let text = row.trim_start_matches('\u{25cf}').trim_start();
+            let text = if tool { text.replacen('(', "  ", 1).trim_end_matches(')').to_owned() } else { text.to_owned() };
+            blank.into_iter().chain([text])
         })
         .collect();
     assert_eq!(rows, want, "the blocks in order");
@@ -224,7 +227,7 @@ fn replay_follows_the_welcome() {
     let rows = h.state.store.plain(80);
     let at = |needle: &str| rows.iter().position(|r| r.contains(needle)).unwrap_or_else(|| panic!("{needle:?} is not in {rows:?}"));
     assert!(at("replayed one") < at("replayed two"), "the replay keeps its order");
-    assert!(at("replayed two") < at("Edit(src/live.rs)"), "the replay is before the first live line");
+    assert!(at("replayed two") < at("Edit  src/live.rs"), "the replay is before the first live line");
     assert!(h.replay.is_empty(), "the replay was pushed once");
 }
 
@@ -253,8 +256,8 @@ fn below_the_floor_draws_the_notice() {
     h.resize(60, 15);
     h.draw();
     let rows = h.rows();
-    // the first screen at 60x15: a 4-row logo, 1 gap, a 2-row prompt and the foot row, centred (3 rows above)
-    assert!(rows[10].contains("/ commands"), "the foot row is drawn under the prompt: {rows:?}");
+    // the first screen at 60x15: the logo, a 2-row prompt, a blank row and the foot row, one row above the edge
+    assert!(rows[13].contains("/ commands"), "the foot row is drawn under the prompt: {rows:?}");
     assert!(!rows.iter().any(|r| r.contains("Terminal too small")), "{rows:?}");
 }
 

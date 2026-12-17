@@ -13,7 +13,7 @@ use teff_core::protocol::PermissionMode;
 
 use super::app::App;
 use super::menu::MAX_MENU;
-use super::{complete, menu_editor, orb, palette, phrases, prompt, shell_mode, stats_view, strip, theme};
+use super::{blocks, complete, menu_editor, orb, palette, phrases, prompt, shell_mode, stats_view, strip, theme};
 use crate::transcript::{Line, Span, Style, diff_spans, role_label};
 
 /// Rows the live area may take.
@@ -597,7 +597,8 @@ fn popup_rows(app: &App, width: usize, room: u16, density: Density, now: Instant
         rows.push(vec![Span::new(keys, Style::Primary)]);
         return Some(rows.iter().map(|r| to_rline(r)).collect());
     }
-    if let Some(notice) = notice(app, now) {
+    // the full screen shows the notice in the place of the foot row
+    if let Some(notice) = notice(app, now).filter(|_| !full) {
         return Some(vec![RLine::from(RSpan::styled(
             notice,
             palette::style(Style::Dim),
@@ -779,7 +780,11 @@ impl Plan {
             p.truncate(usize::from(live_cap(app, room, density, now, full)));
         }
         if plan.popup.is_none() {
-            plan.live = stream_live(app, w, now);
+            plan.live = if full {
+                blocks::live_rows(app, width, now, usize::from(MAX_LIVE))
+            } else {
+                stream_live(app, w, now)
+            };
         }
         plan
     }

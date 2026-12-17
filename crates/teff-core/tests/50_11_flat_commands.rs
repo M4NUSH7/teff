@@ -620,7 +620,7 @@ async fn tabs_by_menu() {
         ("sot", "", "sot", &memory, "Keywords"),
         ("help", "keys", "screen-help-keys", &help, "Keys"),
         ("doctor", "", "screen-doctor", &help, "Health"),
-        ("help", "", "screen-help", &help, ""),
+        ("help", "", "screen-help-keys", &help, "Keys"),
     ];
     for (name, args, id, want, current) in cases {
         let events = command(&mut front, name, args).await;

@@ -23,6 +23,7 @@ use crate::transcript::Style;
 use crate::tui::complete::{self, Enter};
 use crate::tui::controls::{self, ControlKey};
 use crate::tui::palette;
+use crate::tui::space;
 use crate::tui::theme::Token;
 
 // ---- controls ----
@@ -465,16 +466,18 @@ fn slash_list_is_capped_at_ten() {
     let padded = complete::lines_full(&list, "/", 0, 60, 30);
     let rows: Vec<String> = padded.iter().map(line_text).collect();
     assert_eq!(rows.iter().filter(|r| r.contains("/cmd")).count(), 10, "ten rows: {rows:#?}");
-    assert_eq!(rows.iter().filter(|r| r.trim() == "+30 more").count(), 1, "then how many more: {rows:#?}");
+    let more = format!("{}+30 more", " ".repeat(usize::from(space::TEXT)));
+    assert_eq!(rows.iter().filter(|r| r.trim_end() == more).count(), 1, "then how many more, in the text column: {rows:#?}");
     assert!(!rows.iter().any(|r| r.contains("matches")), "no count of matches: {rows:#?}");
     assert!(rows.iter().all(|r| UnicodeWidthStr::width(r.as_str()) <= 60), "no row is wider than the prompt: {rows:#?}");
     let tight = complete::lines_full(&list, "/", 0, 60, 20);
-    assert_eq!(tight.len(), 11, "ten rows and the more row, no padding under 24 rows");
-    assert_eq!(padded.len(), tight.len() + 2, "one padding row above and below from 24 rows");
+    assert_eq!(tight.len(), usize::from(space::SLASH_MAX) + 1, "the rows of the table and the more row, no padding under 24 rows");
+    assert_eq!(padded.len(), tight.len() + 2 * usize::from(space::PAD), "one padding row above and below from 24 rows");
     assert!(rows.first().is_some_and(|r| r.trim().is_empty()) && rows.last().is_some_and(|r| r.trim().is_empty()), "the padding is blank: {rows:#?}");
     let chosen = padded.iter().find(|l| line_text(l).contains("/cmd00")).expect("the selected row");
-    assert!(chosen.spans.iter().any(|s| s.content.contains('\u{2503}')), "the selected row has the bar");
-    assert!(chosen.spans.iter().any(|s| s.style.bg == palette::surface(Token::Select)), "and the Select background");
+    assert_eq!(line_text(chosen).chars().nth(usize::from(space::ROW_BAR)), Some('\u{2503}'), "the selected row has the bar in the first column");
+    assert!(chosen.spans.iter().all(|s| s.style.bg == palette::surface(Token::Select)), "and the Select background over the whole row");
+    assert_eq!(UnicodeWidthStr::width(line_text(chosen).as_str()), 60, "the tint runs to the last column");
     let other = padded.iter().find(|l| line_text(l).contains("/cmd01")).expect("another row");
     assert!(!other.spans.iter().any(|s| s.content.contains('\u{2503}')), "only the selected row has the bar");
     assert!(other.spans.iter().any(|s| s.style.bg == palette::surface(Token::Panel)), "the list stands on the panel");

@@ -584,13 +584,16 @@ async fn help_keys_prints_the_keys_one_per_line() {
     let (mut front, handle) = session_with(&env, &BIN, ScriptedProvider::new(vec![]));
     start(&mut front).await;
     let lines = findings(&command(&mut front, "help", "keys").await);
+    for heading in ["Writing", "Screen", "Control", "In every menu"] {
+        assert!(lines.iter().any(|l| l == heading), "no heading {heading}: {lines:?}");
+    }
     for key in [
-        "Enter", "Tab", "Up and Down", "Esc", "shift+tab", "!", "ctrl+c", "ctrl+d", "alt+enter", "ctrl+t", "ctrl+p",
-        "ctrl+f", "ctrl+y", "ctrl+o", "PageUp and PageDown", "Home and End", "mouse wheel", "shift + mouse", "/", "! ... &",
+        "enter", "alt+enter", "/", "!", "\u{2191} \u{2193}", "ctrl+p", "ctrl+t", "ctrl+f", "ctrl+y", "pageup pagedown", "shift+tab",
+        "ctrl+c", "alt+1 to alt+9", "type", "\u{2190} \u{2192}", "ctrl+d", "tab",
     ] {
         assert!(lines.iter().any(|l| l.starts_with(&format!("{key}  "))), "no line for {key}: {lines:?}");
     }
-    assert_eq!(lines.len(), 20, "{lines:?}");
+    assert_eq!(lines.len(), 22, "four headings and 18 keys: {lines:?}");
     assert!(lines.iter().all(|l| !l.contains("wipe-credentials")));
     finish(front, handle).await;
 }
