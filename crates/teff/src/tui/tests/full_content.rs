@@ -422,7 +422,8 @@ fn menu_table_fits_at_four_widths() {
             "{width}x{rows}: the key legend: {shown:?}"
         );
         assert!(
-            shown.iter().any(|row| row.trim() == "edits go to the global file"),
+            // the prompt box may stand at the left of the same row
+            shown.iter().any(|row| row.ends_with("edits go to the global file")),
             "{width}x{rows}: the footer: {shown:?}"
         );
         let column = usize::from(cols(&screen));

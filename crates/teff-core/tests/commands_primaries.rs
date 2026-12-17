@@ -584,7 +584,7 @@ async fn help_keys_prints_the_keys_one_per_line() {
     let lines = findings(&command(&mut front, "help", "keys").await);
     for key in [
         "Enter", "Tab", "Up and Down", "Esc", "shift+tab", "!", "ctrl+c", "ctrl+d", "alt+enter", "ctrl+t", "ctrl+p",
-        "ctrl+f", "ctrl+y", "/", "&",
+        "ctrl+f", "ctrl+y", "/", "! ... &",
     ] {
         assert!(lines.iter().any(|l| l.starts_with(&format!("{key}  "))), "no line for {key}: {lines:?}");
     }
