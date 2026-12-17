@@ -297,7 +297,7 @@ The tables below list every key with its file.
 | hooks.timeout_ms | duration | 5000 | 1-600000 ms | config.toml | no | no | Milliseconds before the hook is stopped |
 | hooks.fail_closed | bool | false | true\|false | config.toml | yes (true) | no | On pre_tool and pre_git, a timeout, crash or bad exit denies instead of allowing |
 | cache.enabled | bool |  | true\|false | config.toml | no | no | Use prompt caching; unset falls through to the provider default |
-| cache.ttl | enum |  | 5m\|1h | config.toml | no | no | How long a cached prefix lives |
+| cache.ttl | duration |  | 60000-86400000 ms | config.toml | no | no | How long a cached prefix lives |
 | cache.breakpoints | enum |  | auto\|tools\|tools+system\|off | config.toml | no | no | Where cache breakpoints are placed |
 | cache.min_prefix_tokens | int |  | 0-1000000 | config.toml | no | no | Smallest prefix worth caching, in tokens |
 | memory.unfiltered_max | int | 5 | 0-20 | config.toml | no | no | Memories injected unfiltered when no judge answers |
@@ -328,6 +328,7 @@ The tables below list every key with its file.
 | memory.exhaustive_max_cards | int | 1000 | 0-100000 | config.toml | no | no | Stores of at most this many records are read whole by memory ask |
 | memory.compile.at_checkpoint | bool | true | true\|false | config.toml | no | no | Write memory from the span at each checkpoint |
 | harness.rtk | bool | true | true\|false | config.toml | no | no | Rewrite shell commands to reduce output |
+| harness.rtk_update | bool | true | true\|false | config.toml | no | no | Check once a day for a newer RTK and install it |
 | harness.cut | bool | true | true\|false | config.toml | no | no | Shape long tool and shell output within hard caps |
 | harness.read_trim | bool | true | true\|false | config.toml | no | no | Outline and point to unchanged file reads |
 | harness.search_shape | bool | true | true\|false | config.toml | no | no | Collapse search results |

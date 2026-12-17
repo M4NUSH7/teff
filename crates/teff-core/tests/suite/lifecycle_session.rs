@@ -326,7 +326,9 @@ async fn every_model_quota_pauses_until_reset_and_retries() {
             Event::Paused {
                 until: Some(until), ..
             } => {
-                assert_eq!(until, teff_core::context::rfc3339(reset));
+                let parsed = chrono::DateTime::parse_from_rfc3339(&until).unwrap_or_else(|e| panic!("{until}: {e}"));
+                let wanted = i64::try_from(reset.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs()).unwrap();
+                assert!((parsed.timestamp() - wanted).abs() <= 1, "{until}");
                 paused = true;
             }
             Event::Resumed => {

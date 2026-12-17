@@ -35,6 +35,7 @@ fn lifetime(ttl: CacheTtl) -> Duration {
     match ttl {
         CacheTtl::FiveMinutes => Duration::from_secs(300),
         CacheTtl::OneHour => Duration::from_secs(3600),
+        CacheTtl::Other(secs) => Duration::from_secs(u64::from(secs)),
     }
 }
 

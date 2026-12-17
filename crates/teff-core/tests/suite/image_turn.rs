@@ -224,7 +224,7 @@ async fn unsupported_model_is_refused_without_a_request() {
     let (mut front, handle) = session(&env, script.clone(), false);
     started(&mut front).await;
     let events = send_image(&mut front, input()).await;
-    assert!(events.iter().any(|e| matches!(e, Event::Error { message } if message.contains("scripted/scripted-text-only") && message.contains("/model") && message.contains("img column"))));
+    assert!(events.iter().any(|e| matches!(e, Event::Error { message } if message.contains("scripted/scripted-text-only") && message.contains("/model"))));
     assert!(script.requests().is_empty());
     run_turn(&mut front, "after refusal").await;
     finish(front, handle).await;

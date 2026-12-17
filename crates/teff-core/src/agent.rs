@@ -1086,6 +1086,9 @@ impl Agent {
             };
             match self.consume(io, stream, started).await {
                 Consumed::Done(mut reply) => {
+                    for text in picked.provider.take_notices() {
+                        io.emit(Event::Text { kind: TextKind::Finding, text, done: true }).await;
+                    }
                     self.recover.on_success();
                     self.loop_reminder = None;
                     reply.key = picked.key;
