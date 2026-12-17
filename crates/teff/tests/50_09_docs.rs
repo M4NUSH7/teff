@@ -3,8 +3,6 @@
 use std::fs;
 use std::path::Path;
 
-use teff_core::commands::primaries;
-
 fn read(rel: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel);
     fs::read_to_string(&path).unwrap_or_else(|e| panic!("{rel}: {e}"))
@@ -17,6 +15,20 @@ fn bound_keys() -> Vec<String> {
     let (_, rows) = rest.split_once("= [").expect("the table starts");
     let (rows, _) = rows.split_once("];").expect("the table ends");
     rows.split("(\"").skip(1).filter_map(|row| row.split_once('"')).map(|(key, _)| key.to_owned()).collect()
+}
+
+/// The commands the `/` list shows, read from the source: each row starts with its name and whether it is listed.
+fn listed_commands() -> Vec<String> {
+    let source = read("crates/teff-core/src/commands/primaries.rs");
+    source
+        .split("    Primary {\n        name: \"")
+        .skip(1)
+        .filter_map(|row| {
+            let (name, rest) = row.split_once('"')?;
+            let (_, listed) = rest.split_once("listed: ")?;
+            listed.starts_with("true").then(|| format!("/{name}"))
+        })
+        .collect()
 }
 
 /// The words that are missing from `text`, ignoring case.
@@ -56,7 +68,7 @@ fn agents_page_names_the_three_tabs() {
 
 #[test]
 fn commands_page_lists_the_sixteen() {
-    let listed: Vec<String> = primaries::table().iter().filter(|p| p.listed).map(|p| format!("/{}", p.name)).collect();
+    let listed = listed_commands();
     assert_eq!(listed.len(), 16, "{listed:?}");
     let listed: Vec<&str> = listed.iter().map(String::as_str).collect();
     let absent = missing(&read("docs/commands.md"), &listed);
