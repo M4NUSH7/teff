@@ -113,6 +113,8 @@ pub struct ToolCx {
     pub harness: config::HarnessCell,
     /// The agent entry's access; `None` when no entry applies.
     pub access: Option<Arc<crate::agents::Access>>,
+    /// The session's shell jobs; `None` where no registry is wired.
+    pub jobs: Option<Arc<crate::jobs::Jobs>>,
 }
 
 impl ToolCx {

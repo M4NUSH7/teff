@@ -63,6 +63,9 @@ fn all_ops() -> Vec<(Op, &'static str)> {
         (Op::SwitchOrchestrator { agent: "orchestrator-1".into() }, "switch_orchestrator"),
         (Op::KillOrchestrator { agent: "orchestrator-1".into() }, "kill_orchestrator"),
         (Op::AgentReply { id: 7, decision: Decision::Approve, text: "go ahead".into() }, "agent_reply"),
+        (Op::Screens { on: true }, "screens"),
+        (Op::JobKill { job: JobId(3) }, "job_kill"),
+        (Op::JobOutput { job: JobId(3) }, "job_output"),
     ]
 }
 
@@ -83,9 +86,12 @@ fn op_index(op: &Op) -> usize {
         Op::SwitchOrchestrator { .. } => 12,
         Op::KillOrchestrator { .. } => 13,
         Op::AgentReply { .. } => 14,
+        Op::Screens { .. } => 15,
+        Op::JobKill { .. } => 16,
+        Op::JobOutput { .. } => 17,
     }
 }
-const OP_VARIANTS: usize = 15;
+const OP_VARIANTS: usize = 18;
 
 fn all_events() -> Vec<(Event, &'static str)> {
     vec![
@@ -266,6 +272,7 @@ fn all_events() -> Vec<(Event, &'static str)> {
                     keywords: vec!["fresh".into(), "clear".into()],
                     canonical: Some("new".into()),
                     hidden: true,
+                    arg_notes: vec!["a note".into()],
                 }],
             },
             "command_list",
@@ -302,6 +309,8 @@ fn all_events() -> Vec<(Event, &'static str)> {
                 selected: Some("context.compact_at".into()),
                 search: None,
                 empty: None,
+                tabs: vec![],
+                tab: 0,
             },
             "menu",
         ),
@@ -320,6 +329,7 @@ fn all_events() -> Vec<(Event, &'static str)> {
                         secret: false,
                         choices: vec!["true".into(), "false".into()],
                     }),
+                    ..MenuRow::default()
                 }],
                 keys: Vec::new(),
                 footer: None,
@@ -331,6 +341,8 @@ fn all_events() -> Vec<(Event, &'static str)> {
                     action: Some("add one".into()),
                     cli: Some("teff mcp add <name> --command <cmd>".into()),
                 }),
+                tabs: vec![MenuTab { label: "Essentials".into(), run: "settings essentials".into() }],
+                tab: 0,
             },
             "menu",
         ),
@@ -389,6 +401,8 @@ fn all_events() -> Vec<(Event, &'static str)> {
         (Event::FocusAgent { agent: "worker-1".into() }, "focus_agent"),
         (Event::AgentMessage { message: sample_message() }, "agent_message"),
         (Event::StatusNote { key: "wave".into(), text: "wave W2 3/5".into() }, "status_note"),
+        (Event::Job { job: sample_job() }, "job"),
+        (Event::JobOutput { job: JobId(3), text: "done\n".into(), end: true }, "job_output"),
     ]
 }
 
@@ -438,6 +452,20 @@ fn sample_stats_view() -> StatsView {
         ],
         footer: "s scope".into(),
         selected: Some("spend.total".into()),
+        ..StatsView::default()
+    }
+}
+
+fn sample_job() -> JobInfo {
+    JobInfo {
+        id: JobId(3),
+        origin: JobOrigin::Agent(Some("worker-1".into())),
+        command: "cargo test".into(),
+        masked: false,
+        background: true,
+        state: JobState::Done { exit: 101 },
+        started_ms: 1_000,
+        ended_ms: Some(2_500),
     }
 }
 
@@ -477,9 +505,11 @@ fn event_index(event: &Event) -> usize {
         Event::FocusAgent { .. } => 31,
         Event::AgentMessage { .. } => 32,
         Event::StatusNote { .. } => 33,
+        Event::Job { .. } => 34,
+        Event::JobOutput { .. } => 35,
     }
 }
-const EVENT_VARIANTS: usize = 34;
+const EVENT_VARIANTS: usize = 36;
 
 fn sample_context_report() -> ContextReport {
     ContextReport {
@@ -839,4 +869,134 @@ async fn channel_carries_ops_and_events() {
 
     engine.events.send(Event::Resumed).await.unwrap();
     assert_eq!(front.events.recv().await, Some(Event::Resumed));
+}
+
+fn slider() -> Control {
+    let stop = |value: &str, label: &str| ControlStop { value: value.into(), label: label.into() };
+    Control {
+        kind: ControlKind::Slider,
+        stops: vec![stop("0.45", "45%"), stop("0.65", "65%"), stop("0.85", "85%")],
+        current: Some(1),
+        recommended: Some(1),
+        typed: true,
+        key: "enter".into(),
+    }
+}
+
+#[test]
+fn control_rows_and_tabs_round_trip() {
+    let row = MenuRow {
+        key: "context.compact_at".into(),
+        cells: vec!["Compact at".into(), "65%".into()],
+        group: Some("Context".into()),
+        hint: Some("65%".into()),
+        mark: RowMark::On,
+        control: Some(slider()),
+        changed: true,
+        help: Some("When the context is this full, it is compacted.".into()),
+        ..MenuRow::default()
+    };
+    let menu = Event::Menu {
+        menu: "settings".into(),
+        title: "Settings".into(),
+        columns: vec![],
+        rows: vec![row],
+        keys: vec![],
+        footer: None,
+        selected: None,
+        search: None,
+        empty: None,
+        tabs: vec![
+            MenuTab { label: "Essentials".into(), run: "settings essentials".into() },
+            MenuTab { label: "Changed".into(), run: "settings changed".into() },
+        ],
+        tab: 1,
+    };
+    let wire = serde_json::to_value(&menu).unwrap();
+    assert_eq!(wire["rows"][0]["control"]["kind"], "slider");
+    assert_eq!(wire["rows"][0]["mark"], "on");
+    assert_eq!(wire["tabs"][1]["run"], "settings changed");
+    assert_eq!(wire["tab"], 1);
+    assert_eq!(serde_json::from_value::<Event>(wire).unwrap(), menu);
+    let toggle = Control { kind: ControlKind::Toggle, ..slider() };
+    assert_eq!(serde_json::to_value(&toggle).unwrap()["kind"], "toggle");
+}
+
+#[test]
+fn a_plain_row_leaves_the_new_fields_off_the_wire() {
+    let wire = serde_json::to_value(MenuRow { key: "k".into(), ..MenuRow::default() }).unwrap();
+    assert_eq!(wire, json!({"key": "k", "cells": [], "dim": false, "prompt": null}));
+    let back: MenuRow = serde_json::from_value(wire).unwrap();
+    assert_eq!(back, MenuRow { key: "k".into(), ..MenuRow::default() });
+    assert_eq!(RowMark::default(), RowMark::None);
+}
+
+#[test]
+fn a_v030_menu_without_the_new_fields_still_parses() {
+    let menu: Event = serde_json::from_value(json!({
+        "type": "menu", "menu": "m", "title": "t", "columns": ["a"],
+        "rows": [{"key": "k", "cells": ["x"], "dim": false}],
+        "keys": [], "footer": null, "selected": null, "search": null, "empty": null
+    }))
+    .unwrap();
+    let Event::Menu { rows, tabs, tab, .. } = menu else { panic!("not a menu") };
+    assert!(tabs.is_empty() && tab == 0);
+    let row = &rows[0];
+    assert!(row.group.is_none() && row.hint.is_none() && row.control.is_none() && row.help.is_none());
+    assert!(!row.changed && row.mark == RowMark::None);
+    let stats: Event = serde_json::from_value(json!({
+        "type": "stats_view",
+        "view": {"menu": "stats", "title": "t", "keys": [], "lines": [], "footer": "", "selected": null}
+    }))
+    .unwrap();
+    let Event::StatsView { view } = stats else { panic!("not a stats view") };
+    assert!(view.tabs.is_empty() && view.tab == 0 && view.period.is_none());
+}
+
+#[test]
+fn stats_view_carries_tabs_and_a_period() {
+    let view = StatsView {
+        menu: "stats".into(),
+        tabs: vec![MenuTab { label: "Session".into(), run: "stats".into() }],
+        period: Some(slider()),
+        ..StatsView::default()
+    };
+    let wire = serde_json::to_value(Event::StatsView { view: view.clone() }).unwrap();
+    assert_eq!(wire["view"]["period"]["stops"][1]["label"], "65%");
+    assert_eq!(serde_json::from_value::<Event>(wire).unwrap(), Event::StatsView { view });
+}
+
+#[test]
+fn command_info_arg_notes_default_to_empty_and_stay_off_the_wire() {
+    let bare = CommandInfo::new("model", "pick a model");
+    assert!(serde_json::to_value(&bare).unwrap().get("arg_notes").is_none());
+    let noted = CommandInfo { args: vec!["main".into()], arg_notes: vec!["the lead model".into()], ..bare };
+    let wire = serde_json::to_value(&noted).unwrap();
+    assert_eq!(wire["arg_notes"], json!(["the lead model"]));
+    assert_eq!(serde_json::from_value::<CommandInfo>(wire).unwrap(), noted);
+}
+
+#[test]
+fn job_events_and_ops_have_their_wire_shapes() {
+    let wire = serde_json::to_value(Event::Job { job: sample_job() }).unwrap();
+    assert_eq!(wire["type"], "job");
+    assert_eq!(wire["job"]["id"], 3);
+    assert_eq!(wire["job"]["origin"], json!({"agent": "worker-1"}));
+    assert_eq!(wire["job"]["state"], json!({"done": {"exit": 101}}));
+    assert_eq!(serde_json::from_value::<Event>(wire).unwrap(), Event::Job { job: sample_job() });
+    let lead = JobInfo { origin: JobOrigin::Agent(None), state: JobState::TimedOut, ..sample_job() };
+    let wire = serde_json::to_value(&lead).unwrap();
+    assert_eq!(wire["origin"], json!({"agent": null}));
+    assert_eq!(wire["state"], "timed_out");
+    assert_eq!(serde_json::from_value::<JobInfo>(wire).unwrap(), lead);
+    let user = JobInfo { origin: JobOrigin::User, state: JobState::Failed { reason: "no shell".into() }, ..sample_job() };
+    assert_eq!(serde_json::from_value::<JobInfo>(serde_json::to_value(&user).unwrap()).unwrap(), user);
+    for state in [JobState::Running, JobState::Killed] {
+        let wire = serde_json::to_value(&state).unwrap();
+        assert_eq!(serde_json::from_value::<JobState>(wire).unwrap(), state);
+    }
+    assert_eq!(serde_json::to_value(Op::JobKill { job: JobId(3) }).unwrap(), json!({"type": "job_kill", "job": 3}));
+    assert_eq!(serde_json::to_value(Op::Screens { on: true }).unwrap(), json!({"type": "screens", "on": true}));
+    let output = serde_json::to_value(Event::JobOutput { job: JobId(3), text: "x".into(), end: false }).unwrap();
+    assert_eq!(output, json!({"type": "job_output", "job": 3, "text": "x", "end": false}));
 }

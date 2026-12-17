@@ -456,7 +456,7 @@ pub fn rest_from(spans: &[Span], from: usize, indent: usize) -> Vec<Span> {
     out
 }
 
-fn to_rline(spans: &[Span]) -> RLine<'static> {
+pub(super) fn to_rline(spans: &[Span]) -> RLine<'static> {
     RLine::from(
         spans
             .iter()
@@ -581,8 +581,12 @@ fn completion(app: &App, room: u16) -> Vec<RLine<'static>> {
     complete::lines(&app.commands, &app.input.text(), app.complete_sel, usize::from(room))
 }
 
-/// The popup above the input: an approval, a notice, a menu, stats, a diff or the `/` list.
-fn popup_rows(app: &App, width: usize, room: u16, density: Density, now: Instant) -> Option<Vec<RLine<'static>>> {
+/// The popup above the input: an approval, a notice, a menu, stats, a diff or the `/` list. The full
+/// screen draws a question, a menu and the stats screen elsewhere, so `full` leaves them out.
+fn popup_rows(app: &App, width: usize, room: u16, density: Density, now: Instant, full: bool) -> Option<Vec<RLine<'static>>> {
+    if full && !app.approvals.is_empty() {
+        return None;
+    }
     if let Some(a) = app.approvals.front() {
         let mut rows = wrap(
             &[Span::plain(prompt::ask_text(&a.action, &a.reason))],
@@ -599,10 +603,10 @@ fn popup_rows(app: &App, width: usize, room: u16, density: Density, now: Instant
             palette::style(Style::Dim),
         ))]);
     }
-    if let Some(menu) = &app.menu {
+    if let Some(menu) = app.menu.as_ref().filter(|_| !full) {
         return Some(menu.lines(width, usize::from(room.min(MAX_MENU))));
     }
-    if let Some(stats) = &app.stats {
+    if let Some(stats) = app.stats.as_ref().filter(|_| !full) {
         return Some(stats_view::window(stats, width as u16, usize::from(room)));
     }
     if let Some(diff) = app.diff.as_ref().filter(|_| app.input.is_empty()) {
@@ -613,6 +617,10 @@ fn popup_rows(app: &App, width: usize, room: u16, density: Density, now: Instant
                 .map(|row| to_rline(&diff_spans(row)))
                 .collect(),
         );
+    }
+    // the full screen draws the `/` list over its rows (`complete::lines_full`)
+    if full {
+        return None;
     }
     let hits = completion(app, list_room(room, density));
     (!hits.is_empty()).then_some(hits)
@@ -655,14 +663,15 @@ fn attachment_lines(app: &App) -> Vec<String> {
 
 /// Rows the live area may take: more for a menu, and for the `/` list what the terminal has
 /// room for.
-fn live_cap(app: &App, room: u16, density: Density, now: Instant) -> u16 {
-    if app.menu.is_some() {
+fn live_cap(app: &App, room: u16, density: Density, now: Instant, full: bool) -> u16 {
+    if app.menu.is_some() && !full {
         MAX_MENU
-    } else if app.stats.is_some() {
+    } else if app.stats.is_some() && !full {
         room
     } else if app.diff.is_some() && app.input.is_empty() {
         MAX_DIFF
-    } else if app.approvals.is_empty()
+    } else if !full
+        && app.approvals.is_empty()
         && notice(app, now).is_none()
         && !complete::matches(&app.commands, &app.input.text()).is_empty()
     {
@@ -708,43 +717,55 @@ pub const MIN_CHROME: u16 = FRAME + 1 + 1;
 /// screen's spill: the popup, then the chrome (indicator, strip, input box, mode line, agents)
 /// under the stream area, and the live rows of the stream.
 pub struct Plan {
-    popup: Option<Vec<RLine<'static>>>,
-    indicator: Option<Vec<Span>>,
-    strip: Option<RLine<'static>>,
+    pub(super) popup: Option<Vec<RLine<'static>>>,
+    pub(super) indicator: Option<Vec<Span>>,
+    pub(super) strip: Option<RLine<'static>>,
+    /// The status row shows: the indicator, or the rows below a scrolled-up window.
+    status: bool,
     box_h: u16,
-    agents: Vec<Vec<Span>>,
+    pub(super) agents: Vec<Vec<Span>>,
     /// The live rows of the stream: none while a popup is open.
-    live: Vec<RLine<'static>>,
+    pub(super) live: Vec<RLine<'static>>,
     rows: u16,
     /// The mode line under the input; the full frame moves its figures elsewhere.
     mode_row: bool,
 }
 
+/// Which screen a plan is made for.
+#[derive(Clone, Copy)]
+enum Kind {
+    Inline,
+    /// The full screen: `reserved` rows are the prompt or panel, the foot row and the blank row.
+    Full { reserved: u16, scrolled: bool },
+}
+
 impl Plan {
     pub fn new(app: &App, width: u16, rows: u16, now: Instant) -> Self {
-        Self::build(app, width, rows, now, true)
+        Self::build(app, width, rows, now, Kind::Inline)
     }
 
-    /// The chrome of the full-frame screen for a transcript area of `height` rows: the popup, indicator,
-    /// strip, input box and agent rows of `new`, without the mode line.
-    #[allow(dead_code, reason = "the full frame of phase 43 builds it")]
-    pub fn new_full(app: &App, width: u16, height: u16, now: Instant) -> Self {
-        Self::build(app, width, height, now, false)
+    /// The chrome of the full screen for a body of `rows` rows: the notice or diff band, the status row,
+    /// the strip and the agent rows; `reserved` rows are held for the prompt or panel, the foot row and
+    /// the blank row, and a scrolled-up window keeps its status row. No menu, stats or question here.
+    pub fn new_full(app: &App, width: u16, rows: u16, reserved: u16, scrolled: bool, now: Instant) -> Self {
+        Self::build(app, width, rows, now, Kind::Full { reserved, scrolled })
     }
 
-    /// Drops the live rows of the stream: the running tool calls and the open text.
-    #[allow(dead_code, reason = "the full frame of phase 43 calls it while scrolled")]
-    pub fn hide_live(&mut self) {
-        self.live.clear();
-    }
-
-    fn build(app: &App, width: u16, rows: u16, now: Instant, mode_row: bool) -> Self {
+    fn build(app: &App, width: u16, rows: u16, now: Instant, kind: Kind) -> Self {
         let w = usize::from(width);
+        let (box_h, mode_row, full, scrolled) = match kind {
+            Kind::Inline => (input_rows(app, width, rows) + FRAME, true, false, false),
+            Kind::Full { reserved, scrolled } => (reserved, false, true, scrolled),
+        };
+        // a question takes the status row's place in the full screen
+        let asking = full && !app.approvals.is_empty();
+        let indicator = if asking { None } else { indicator(app, w, now) };
         let mut plan = Plan {
             popup: None,
-            indicator: indicator(app, w, now),
+            status: indicator.is_some() || (scrolled && !asking),
+            indicator,
             strip: strip_row(app, width),
-            box_h: input_rows(app, width, rows) + FRAME,
+            box_h,
             agents: agent_rows(app, w, now),
             live: Vec::new(),
             rows,
@@ -752,9 +773,9 @@ impl Plan {
         };
         let room = room_for(plan.chrome_height(), rows);
         let density = Density::of(width, rows);
-        plan.popup = popup_rows(app, w, room, density, now);
+        plan.popup = popup_rows(app, w, room, density, now, full);
         if let Some(p) = &mut plan.popup {
-            p.truncate(usize::from(live_cap(app, room, density, now)));
+            p.truncate(usize::from(live_cap(app, room, density, now, full)));
         }
         if plan.popup.is_none() {
             plan.live = stream_live(app, w, now);
@@ -765,11 +786,31 @@ impl Plan {
     /// Every row the chrome takes but the popup: indicator, strip, input box, mode line, agents.
     pub fn chrome_height(&self) -> u16 {
         let rows = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
-        u16::from(self.indicator.is_some())
+        u16::from(self.status)
             + u16::from(self.strip.is_some())
             + self.box_h
             + u16::from(self.mode_row)
             + rows(self.agents.len())
+    }
+
+    /// Rows of the agent list.
+    pub fn agents_len(&self) -> u16 {
+        u16::try_from(self.agents.len()).unwrap_or(u16::MAX)
+    }
+
+    /// One row when the session strip shows, else none.
+    pub fn strip_len(&self) -> u16 {
+        u16::from(self.strip.is_some())
+    }
+
+    /// One row when the status row shows, else none.
+    pub fn status_len(&self) -> u16 {
+        u16::from(self.status)
+    }
+
+    /// Rows of the notice, diff or `/` list band.
+    pub fn band_len(&self) -> u16 {
+        u16::try_from(self.popup.as_ref().map_or(0, Vec::len)).unwrap_or(u16::MAX)
     }
 
     /// Rows the stream area has at its largest (no popup open): the terminal's rows less the chrome.

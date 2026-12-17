@@ -142,7 +142,42 @@ pub fn look(style: Style) -> Look {
             mono: Modifier::REVERSED,
             ..Look::default()
         },
+        Style::LogoA => fg(Token::Logo1),
+        Style::LogoB => fg(Token::Logo4),
+        Style::LogoC => fg(Token::Logo6),
     }
+}
+
+/// The background colour of a surface token at `depth`: the colour at truecolor and 256 colours,
+/// black for `Ground` at 16 colours, nothing for the other surfaces there and at no colour.
+#[allow(dead_code, reason = "the screens of the refresh read the surfaces")]
+pub fn surface_at(token: Token, depth: Depth) -> Option<Color> {
+    match depth {
+        Depth::TrueColor | Depth::Ansi256 => theme::color_at(token, depth, false),
+        Depth::Ansi16 if token == Token::Ground => Some(Color::Black),
+        Depth::Ansi16 | Depth::None => None,
+    }
+}
+
+/// The background colour of a surface token at this terminal's depth.
+#[allow(dead_code, reason = "the screens of the refresh read the surfaces")]
+pub fn surface(token: Token) -> Option<Color> {
+    surface_at(token, theme::depth())
+}
+
+/// The style of a selected row at `depth`: the `Select` background, else reversed.
+#[allow(dead_code, reason = "the screens of the refresh read the surfaces")]
+pub fn selected_at(depth: Depth) -> RStyle {
+    match surface_at(Token::Select, depth) {
+        Some(bg) => RStyle::default().bg(bg),
+        None => RStyle::default().add_modifier(Modifier::REVERSED),
+    }
+}
+
+/// The style of a selected row at this terminal's depth.
+#[allow(dead_code, reason = "the screens of the refresh read the surfaces")]
+pub fn selected() -> RStyle {
+    selected_at(theme::depth())
 }
 
 /// True for the styles that may carry a colour at some depth.

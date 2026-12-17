@@ -1,4 +1,4 @@
-//! `/stats`: the sectioned view, `s` scope, `w` window, Enter on a line for its calls, `x` export.
+//! `/stats`: the sectioned view; `s` scope and `w` window (tabs and a slider in the full screen), Enter on a line for its calls, `x` export.
 
 use std::sync::Mutex;
 use std::time::SystemTime;
@@ -6,10 +6,15 @@ use std::time::SystemTime;
 use chrono::{DateTime, Local};
 use futures_util::future::BoxFuture;
 
+use super::context_cmd;
 use super::menu::{close_menu, complain, menu_key, menu_row};
+use super::primaries;
 use super::registry::{Command, CommandSpec, Registry};
 use crate::engine::CommandCx;
-use crate::protocol::{Event, Menu, MenuAct, StatsSpan, StatsTone, StatsView, StatsViewLine};
+use crate::protocol::{
+    ContextCategory, ContextReport, Control, ControlKind, ControlStop, Event, Menu, MenuAct, MenuKey, StatsSpan,
+    StatsTone, StatsView, StatsViewLine,
+};
 use crate::stats::{self, CallFilter, CallRow, Query, Report, Scope, Tone, Window};
 use teff_store::TeffHome;
 
@@ -18,6 +23,7 @@ const CALLS_MENU: &str = "stats.calls";
 /// Calls the drill-down lists.
 const CALL_LIMIT: usize = 200;
 const FOOTER: &str = "s scope · w window · x export · enter on a line for its calls";
+const SCREEN_FOOTER: &str = "x export · enter on a line for its calls";
 const EXPORT_FOOTER: &str = "esc back · teff stats --json does the same without the TUI";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -25,6 +31,25 @@ enum Level {
     Session,
     Project,
     All,
+}
+
+impl Level {
+    /// The tab of the scope on the screen.
+    fn index(self) -> usize {
+        match self {
+            Level::Session => 0,
+            Level::Project => 1,
+            Level::All => 2,
+        }
+    }
+}
+
+/// How the numbers are laid out: the tabs and the slider of the full screen, the context section.
+struct Look {
+    screens: bool,
+    level: Level,
+    window: Window,
+    context: Option<ContextReport>,
 }
 
 struct State {
@@ -107,6 +132,13 @@ impl StatsCommand {
     /// The numbers for the current scope and window.
     async fn show(&self, cx: &mut CommandCx<'_>) {
         let q = self.query(cx);
+        let (level, window) = {
+            let state = self.state();
+            (state.level, state.window)
+        };
+        let screens = cx.screens();
+        let context = (screens && level == Level::Session).then(|| context_cmd::report(cx));
+        let look = Look { screens, level, window, context };
         match self.read(cx, q, stats::report).await {
             Ok(report) => {
                 let selected = {
@@ -115,7 +147,7 @@ impl StatsCommand {
                     state.report = Some(report.clone());
                     selected
                 };
-                self.emit(cx, numbers(&report, selected)).await;
+                self.emit(cx, numbers(&report, selected, &look)).await;
             }
             Err(e) => complain(cx, &e),
         }
@@ -187,12 +219,60 @@ fn span(text: impl Into<String>, t: StatsTone) -> StatsSpan {
     StatsSpan { text: text.into(), tone: t }
 }
 
-fn keys() -> Vec<crate::protocol::MenuKey> {
-    vec![menu_key("s", "scope"), menu_key("w", "window"), menu_key("x", "export")]
+fn keys(screens: bool) -> Vec<MenuKey> {
+    if screens {
+        vec![menu_key("x", "export")]
+    } else {
+        vec![menu_key("s", "scope"), menu_key("w", "window"), menu_key("x", "export")]
+    }
 }
 
-fn numbers(r: &Report, selected: Option<String>) -> StatsView {
+/// The period of the numbers as a slider over the windows; a save sends the key `period`.
+fn period(window: Window) -> Control {
+    Control {
+        kind: ControlKind::Slider,
+        stops: Window::ALL.iter().map(|w| ControlStop { value: w.slug().into(), label: w.label().into() }).collect(),
+        current: Window::ALL.iter().position(|w| *w == window),
+        recommended: None,
+        typed: false,
+        key: "period".into(),
+    }
+}
+
+fn category_name(category: ContextCategory) -> &'static str {
+    match category {
+        ContextCategory::System => "system",
+        ContextCategory::Tools => "tools",
+        ContextCategory::Instructions => "instructions",
+        ContextCategory::Vocabulary => "vocabulary",
+        ContextCategory::Memory => "memory",
+        ContextCategory::Messages => "messages",
+        ContextCategory::ToolResults => "tool results",
+    }
+}
+
+/// The section `context`: each category with its tokens and share, then the total.
+fn context_lines(c: &ContextReport) -> Vec<StatsViewLine> {
+    let line = |key: String, label: &str, value: Vec<StatsSpan>| StatsViewLine { key, section: false, label: label.into(), value };
+    let mut lines = vec![StatsViewLine { key: "context".into(), section: true, label: "context".into(), value: Vec::new() }];
+    for row in &c.rows {
+        let share = if c.used == 0 { 0.0 } else { row.tokens as f64 * 100.0 / c.used as f64 };
+        let mut value = vec![span(row.tokens.to_string(), StatsTone::Plain), span(format!("  {share:.0}%"), StatsTone::Dim)];
+        if let Some(note) = &row.note {
+            value.push(span(format!("  {note}"), StatsTone::Dim));
+        }
+        lines.push(line(format!("context.{}", category_name(row.category).replace(' ', "_")), category_name(row.category), value));
+    }
+    let of = if c.model.is_empty() { format!(" of {}", c.window) } else { format!(" of {} · {}", c.window, c.model) };
+    lines.push(line("context.total".into(), "total", vec![span(c.used.to_string(), StatsTone::Plain), span(of, StatsTone::Dim)]));
+    lines
+}
+
+fn numbers(r: &Report, selected: Option<String>, look: &Look) -> StatsView {
     let mut lines = Vec::new();
+    if let Some(context) = &look.context {
+        lines.extend(context_lines(context));
+    }
     for section in &r.sections {
         lines.push(StatsViewLine {
             key: section.name.replace(' ', "_"),
@@ -209,7 +289,15 @@ fn numbers(r: &Report, selected: Option<String>) -> StatsView {
             });
         }
     }
-    StatsView { menu: MENU.into(), title: r.title.clone(), keys: keys(), lines, footer: FOOTER.into(), selected }
+    let footer = if look.screens { SCREEN_FOOTER } else { FOOTER };
+    let mut view =
+        StatsView { menu: MENU.into(), title: r.title.clone(), keys: keys(look.screens), lines, footer: footer.into(), selected, ..StatsView::default() };
+    if look.screens {
+        view.tabs = primaries::context_tabs();
+        view.tab = look.level.index();
+        view.period = Some(period(look.window));
+    }
+    view
 }
 
 fn export_screen(title: &str, calls: usize, paths: &[std::path::PathBuf; 2]) -> StatsView {
@@ -237,6 +325,7 @@ fn export_screen(title: &str, calls: usize, paths: &[std::path::PathBuf; 2]) -> 
         lines,
         footer: EXPORT_FOOTER.into(),
         selected: None,
+        ..StatsView::default()
     }
 }
 
@@ -272,12 +361,20 @@ impl Command for StatsCommand {
         &self.spec
     }
 
-    fn run<'a>(&'a self, _args: &'a str, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
+    fn run<'a>(&'a self, args: &'a str, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             {
                 let mut state = self.state();
-                state.level = Level::Session;
-                state.window = Window::Today;
+                // A scope word (a tab) keeps the window; a bare `/stats` starts again.
+                match args.split_whitespace().next() {
+                    Some("session") => state.level = Level::Session,
+                    Some("project") => state.level = Level::Project,
+                    Some("everything" | "all") => state.level = Level::All,
+                    _ => {
+                        state.level = Level::Session;
+                        state.window = Window::Today;
+                    }
+                }
                 state.export = false;
                 state.selected = None;
             }
@@ -309,6 +406,12 @@ impl Command for StatsCommand {
                             Level::Project => Level::All,
                             Level::All => Level::Session,
                         };
+                    }
+                    self.show(cx).await;
+                }
+                "period" => {
+                    if let Some(window) = act.input.as_deref().and_then(Window::parse) {
+                        self.state().window = window;
                     }
                     self.show(cx).await;
                 }
