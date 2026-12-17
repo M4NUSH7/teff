@@ -99,16 +99,16 @@ fn fifty() -> Vec<CommandInfo> {
 fn empty_query_lists_actions_then_primaries() {
     let p = PaletteState::new(&everything());
     let items = shown(&p);
-    assert_eq!(items.len(), 7 + 12, "7 actions and 12 primaries");
-    for (item, (label, hint, action)) in items.iter().zip(actions()) {
-        assert_eq!(item.label, label);
-        assert_eq!(item.hint, hint, "{label}");
-        assert_eq!(item.action, action, "{label}");
-    }
-    for (item, command) in items[7..].iter().zip(primaries()) {
+    assert_eq!(items.len(), 12 + 7, "12 primaries and 7 actions");
+    for (item, command) in items[..12].iter().zip(primaries()) {
         assert_eq!(item.label, format!("/{}", command.name));
         assert_eq!(item.hint, command.summary, "{}", command.name);
         assert_eq!(item.action, slash(&command.name));
+    }
+    for (item, (label, hint, action)) in items[12..].iter().zip(actions()) {
+        assert_eq!(item.label, label);
+        assert_eq!(item.hint, hint, "{label}");
+        assert_eq!(item.action, action, "{label}");
     }
 }
 
@@ -162,6 +162,12 @@ fn enter_runs_the_selected_action() {
     p.on_key(key(KeyCode::Down));
     p.on_key(key(KeyCode::Down));
     assert_eq!(p.selected, 2);
+    assert_eq!(p.clone().on_key(key(KeyCode::Enter)), PaletteKey::Run(slash("new")), "the third command");
+    // the actions stand after the twelve commands
+    for _ in 0..12 {
+        p.on_key(key(KeyCode::Down));
+    }
+    assert_eq!(p.selected, 14);
     assert_eq!(p.on_key(key(KeyCode::Enter)), PaletteKey::Run(Action::Top));
 }
 

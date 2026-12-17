@@ -4,8 +4,40 @@
 
 use teff_core::protocol::TextKind;
 
-use super::{Builder, Line, LineKind, text_index};
+use super::{Builder, Line, LineKind, Span, Style, text_index};
 use crate::tui::block::Block;
+
+/// A `!` run taken apart for the layout: the command, the line that ends it (none while it runs) and the output rows.
+pub struct ShellRun {
+    pub command: Option<String>,
+    pub end: Option<String>,
+    pub output: Vec<Line>,
+}
+
+// [SOT:tui:shell-run] a `!` run as command, end and output, so the layout puts the code on the first row
+/// The parts of a `!` run (`hidden` for a masked one).
+pub fn shell_run(text: &str, hidden: bool) -> ShellRun {
+    let body: Vec<&str> = text.trim_end().lines().collect();
+    let command = body.first().is_some_and(|l| l.starts_with("! "));
+    let end = command && body.get(1).is_some_and(|l| l.starts_with("exit ") || l.starts_with("timed out"));
+    let skip = usize::from(command) + usize::from(end);
+    let mut output: Vec<Line> = body
+        .iter()
+        .skip(skip)
+        .map(|row| Line::new(LineKind::Finding, vec![Span::plain(*row)]))
+        .collect();
+    if hidden {
+        output.push(Line::new(
+            LineKind::Finding,
+            vec![Span::new(teff_core::user_shell::HIDDEN, Style::Shell)],
+        ));
+    }
+    ShellRun {
+        command: if command { Some(body[0][2..].to_owned()) } else { None },
+        end: if end { Some(body[1].to_owned()) } else { None },
+        output,
+    }
+}
 
 /// A `!` run (`hidden` for a masked one) as rows ruled to `width`.
 pub fn shell_rows(text: &str, hidden: bool, width: u16) -> Vec<Line> {
