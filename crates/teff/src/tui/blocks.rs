@@ -21,9 +21,6 @@ const MAX_WIDTHS: usize = 4;
 /// Columns before every text of the conversation; the markers stand in them.
 pub const GUTTER: u16 = space::TEXT;
 
-/// The widest prose, agent and tool row, the gutter included.
-const MAX_TEXT: usize = 104;
-
 /// The words at the right of a message that waits for its turn.
 const QUEUED: &str = "queued, sent when this answer ends";
 
@@ -86,7 +83,7 @@ fn strip_gutter(text: &str) -> &str {
 
 /// The columns of text in a block of `frame` columns: the gap at the right, the limit of the prose.
 fn text_cols(frame: usize) -> usize {
-    parts::prose_width(frame).min(MAX_TEXT.saturating_sub(u(space::TEXT)))
+    parts::prose_width(frame)
 }
 
 fn mark_span(mark: Mark, ctx: Ctx) -> RSpan<'static> {
@@ -452,9 +449,13 @@ fn shell_block(text: &str, hidden: bool, width: u16, ctx: Ctx) -> Vec<RLine<'sta
     }
     let mut rows: Vec<Vec<RSpan<'static>>> = Vec::new();
     if let Some(command) = &run.command {
-        let code = run.end.as_deref().filter(|e| e.trim() != "exit 0");
-        let right = code
-            .map(|e| vec![RSpan::styled(e.to_owned(), parts::style_at(Token::Err, ctx.depth))])
+        let right = run
+            .end
+            .as_deref()
+            .map(|e| {
+                let token = if e.trim() == "exit 0" { Token::Dim } else { Token::Err };
+                vec![RSpan::styled(e.to_owned(), parts::style_at(token, ctx.depth))]
+            })
             .unwrap_or_default();
         let room = if right.is_empty() { tw } else { tw.saturating_sub(parts::spans_width(&right) + 2) };
         let left = vec![

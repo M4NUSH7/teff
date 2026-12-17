@@ -9,7 +9,7 @@
     "cargo accept -p teff --bin teff f53_01_conversation",
     "cargo accept -p teff --bin teff f50_01_home",
     "cargo accept -p teff --bin teff f43_10",
-    "cargo accept -p teff --bin teff -- shell_run_rule_spans_the_width_after_resize context_grid_keeps_one_hundred_cells"
+    "cargo accept -p teff --bin teff -- shell_run_rule_spans_the_width_after_resize masked_shell_keeps_the_hidden_label context_grid_keeps_one_hundred_cells"
   ],
   "shards": 4,
   "windows": false

@@ -371,6 +371,10 @@ fn shell_is_one_block() {
     assert_eq!(col_of(&done[pad], "!"), Some(col(space::TEXT)), "{done:?}");
     assert!(from_col(&done[pad], col(space::TEXT)).starts_with("! ls"), "the command on the first row: {done:?}");
     assert!(done.iter().all(|r| r.trim_matches(|c| c == ' ' || c == '\u{2503}') != "exit 0"), "no row of its own for the code: {done:?}");
+    assert!(done[pad].trim_end().ends_with("exit 0"), "the code at the right of the first row, as in the picture: {done:?}");
+    assert_eq!(text_end(&done[pad]), limit(width), "the code ends at the right gap");
+    let code = col_of(&done[pad], "exit 0").expect("the code") as u16;
+    assert_eq!(buf[(code, pad as u16)].fg, fg_of(Token::Dim), "a code of 0 is dim");
     let (one, two) = (done.iter().position(|r| r.contains("file_one")), done.iter().position(|r| r.contains("file_two")));
     assert!(one.is_some_and(|o| o > pad) && two > one, "the output follows the command: {done:?}");
     for y in 0..buf.area.height {
