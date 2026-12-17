@@ -12,7 +12,7 @@ use loop_common::{Env, finish, started};
 use teff_core::engine::EngineBuilder;
 use teff_core::jobs::{Jobs, NewJob};
 use teff_core::models::{Models, PickError, Picked};
-use teff_core::protocol::{Event, FrontEnd, JobOrigin, JobState, Op, Role, SessionId};
+use teff_core::protocol::{Event, FrontEnd, JobOrigin, JobState, MenuRow, Op, Role, RowMark, SessionId};
 use teff_core::session::{Approvals, SessionHandle, SessionOptions, open, prepare_in};
 use teff_core::testing::{EchoTools, ScriptedProvider, StaticModels, Step, engine_with, text_reply};
 use teff_core::trouble;
@@ -190,7 +190,11 @@ async fn a_file_that_cannot_be_written() {
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![text_reply("Next.")]));
     started(&mut front).await;
     let folder = env.db_path().parent().expect("the project folder").to_path_buf();
-    std::fs::write(folder.join("handoffs"), "in the way").unwrap();
+    let target = folder.join("handoffs");
+    if target.is_dir() {
+        std::fs::remove_dir_all(&target).unwrap();
+    }
+    std::fs::write(&target, "in the way").unwrap();
     slash(&mut front, "handoff", "").await;
     let events = wait_for(&mut front, 20, is_result).await;
     finish(front, handle).await;
@@ -327,6 +331,31 @@ async fn rename_cleans_the_name() {
     wait_for(&mut front, 5, name_note("")).await;
     finish(front, handle).await;
     assert!(stored_title(&env, &id).unwrap_or_default().is_empty());
+}
+
+async fn style_rows(front: &mut FrontEnd) -> Vec<MenuRow> {
+    slash(front, "output-style", "").await;
+    let events = wait_for(front, 5, |e| matches!(e, Event::Menu { .. })).await;
+    let Some(Event::Menu { rows, .. }) = events.last() else { unreachable!() };
+    rows.clone()
+}
+
+#[tokio::test]
+async fn output_style_rows_have_a_mark_and_a_sentence() {
+    let env = Env::new();
+    let (mut front, handle) = session(&env, ScriptedProvider::new(Vec::new()));
+    started(&mut front).await;
+    let before = style_rows(&mut front).await;
+    slash(&mut front, "output-style-descriptive", "").await;
+    let after = style_rows(&mut front).await;
+    finish(front, handle).await;
+    let row = |rows: &[MenuRow], key: &str| rows.iter().find(|r| r.key == key).cloned().expect("a row per style");
+    let (efficient, descriptive) = (row(&before, "efficient"), row(&before, "descriptive"));
+    assert!(efficient.hint.as_deref().is_some_and(|h| h.contains("findings")), "the sentence is the hint: {efficient:?}");
+    assert!(descriptive.hint.as_deref().is_some_and(|h| h.contains("reasoning")), "{descriptive:?}");
+    assert_eq!((efficient.mark, descriptive.mark), (RowMark::On, RowMark::None), "the style in use is marked");
+    assert!(before.iter().all(|r| !r.cells.iter().any(|c| c.trim() == "*")), "no star cell: {before:?}");
+    assert_eq!((row(&after, "efficient").mark, row(&after, "descriptive").mark), (RowMark::None, RowMark::On));
 }
 
 #[tokio::test]

@@ -243,7 +243,8 @@ fn shown(row: &Row) -> Vec<[String; 3]> {
             ]
         }
         "controls off" => {
-            let names: Vec<String> = row.value.split(", ").map(super::settings_first::plain_name).collect();
+            let names: Vec<String> =
+                row.value.split(", ").map(|n| super::harness_cmd::row_label(&format!("harness.{n}"))).collect();
             vec![[row.item.clone(), names.join(", "), row.note.clone()]]
         }
         _ => vec![[row.item.clone(), row.value.clone(), row.note.clone()]],

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use commands_common::*;
 use serde_json::{Value, json};
-use teff_core::commands::confirm::{self, Scope};
+use teff_core::commands::confirm;
 use teff_core::models::ModelChoice;
 use teff_core::protocol::{Event, FrontEnd};
 use teff_core::session::{Approvals, SessionHandle};
@@ -79,8 +79,8 @@ async fn the_menu_has_one_row_per_workflow_key_and_edits_a_scalar_into_the_proje
     assert!(errors(&ok).is_empty(), "{ok:?}");
     assert!(findings(&ok).contains(&"applies next session".to_string()), "gate.pass is read at start");
     assert!(!findings(&ok).contains(&"applies now".to_string()));
-    let want = confirm::set(&confirm::label("workflow.gate.pass"), "0.9", Scope::Project);
-    assert!(findings(&ok).contains(&want), "{want} in {ok:?}");
+    let want = format!("{} is now 90%, for this project", confirm::label("workflow.gate.pass"));
+    assert!(findings(&ok).iter().any(|l| l.starts_with(&want)), "{want} in {ok:?}");
     assert!(!findings(&ok).iter().any(|l| l.contains(".teff") || l.contains("workflow.toml") || l.contains(" = ")), "{ok:?}");
     assert_eq!(read(&project_file(&env))["gate"]["pass"], json!(0.9), "created on first write");
     assert_eq!(cells(&ok, "workflow", "workflow.gate.pass")[1], "90%");

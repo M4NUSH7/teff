@@ -81,14 +81,6 @@ impl WorkflowCommand {
         Ok((settings, leaves))
     }
 
-    fn file(&self, cx: &CommandCx<'_>) -> PathBuf {
-        let dir = match self.target {
-            Target::Global => self.home.root().to_path_buf(),
-            Target::Project => cx.project().root.join(".teff"),
-        };
-        config::layers::workflow_path(&dir).0
-    }
-
     fn open_main(&self, cx: &CommandCx<'_>, selected: Option<String>, note: Option<String>) {
         let (_, leaves) = match self.leaves(cx) {
             Ok(loaded) => loaded,

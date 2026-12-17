@@ -340,7 +340,7 @@ async fn session_and_unsaved_values_are_said() {
 }
 
 #[tokio::test]
-async fn cache_output_hooks_rows() {
+async fn cache_hooks_rows() {
     let env = Env::new();
     global_file(&env, "config.toml", "[cache]\nttl = \"36m\"\n\n[[hooks]]\nevent = \"turn_end\"\nrun = \"echo hi\"\n\n[[hooks]]\nevent = \"turn_end\"\nrun = \"exit 1\"\n");
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![text_reply("done")]));
@@ -353,18 +353,6 @@ async fn cache_output_hooks_rows() {
     let key_label = |key: &str| cache.keys.iter().find(|k| k.key == key).map(|k| k.label.clone());
     assert_eq!(key_label("c").as_deref(), Some("customize"));
     assert_eq!(key_label("d").as_deref(), Some("back to default"));
-
-    let style = menu_at(&command(&mut front, "output-style", "").await, "output-style");
-    let efficient = row_for(&style, "efficient");
-    assert!(efficient.hint.as_deref().is_some_and(|h| h.contains("findings")), "the sentence is the hint: {efficient:?}");
-    assert!(row_for(&style, "descriptive").hint.as_deref().is_some_and(|h| h.contains("reasoning")));
-    assert_eq!(efficient.mark, RowMark::On, "the style in use is marked: {efficient:?}");
-    assert_ne!(row_for(&style, "descriptive").mark, RowMark::On);
-    assert!(style.rows.iter().all(|r| !r.cells.iter().any(|c| c.trim() == "*")), "no star cell: {:?}", style.rows);
-    command(&mut front, "output-style-descriptive", "").await;
-    let style = menu_at(&command(&mut front, "output-style", "").await, "output-style");
-    assert_eq!(row_for(&style, "descriptive").mark, RowMark::On, "{style:?}");
-    assert_ne!(row_for(&style, "efficient").mark, RowMark::On);
 
     turn(&mut front, "go").await;
     let mut hooks = menu_at(&command(&mut front, "hooks", "").await, "hooks");
@@ -618,12 +606,12 @@ async fn custom_value_names_its_file() {
     start(&mut front).await;
     let key = "context.compact_at";
 
-    set(&env, key, "0.6", Target::Global);
+    set(&env, key, "0.65", Target::Global);
     let menu = menu_at(&command(&mut front, "settings", key).await, "settings");
     let row = row_for(&menu, key);
     let control = row.control.as_ref().expect("a ratio with stops has a control");
     assert_eq!((control.kind, control.current, control.typed), (ControlKind::Slider, None, false), "{control:?}");
-    assert_eq!(value_of(row), "60%");
+    assert_eq!(value_of(row), "65%");
     let help = help_of(row).replace('\\', "/");
     assert!(help.ends_with("config.toml"), "the help line ends with the file: {help}");
     assert!(help.contains("teff-home") || help.contains("~/.teff"), "the user file: {help}");

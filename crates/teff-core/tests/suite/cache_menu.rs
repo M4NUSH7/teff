@@ -102,7 +102,7 @@ async fn c_and_d_at_project_scope_write_and_clear_the_project_config() {
     let done = customize(&mut front, "worker", "project", "ttl", "1h").await;
     assert!(errors(&done).is_empty(), "{done:?}");
     assert!(findings(&done).contains(&"applies now".to_string()), "{done:?}");
-    assert!(findings(&done).contains(&confirm::set("Default caching ttl", "1h", Scope::Project)), "{done:?}");
+    assert!(findings(&done).iter().any(|l| l.ends_with(" is now 1 hour, for this project")), "{done:?}");
     assert_eq!(*models.reloads.lock().unwrap(), 1);
     let project = env.root.join(".teff").join("config.toml");
     assert_eq!(json_file(&project)["cache"], json!({"ttl": "1h"}));

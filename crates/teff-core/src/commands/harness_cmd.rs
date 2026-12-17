@@ -221,7 +221,7 @@ fn label(key: &str) -> String {
 }
 
 /// What a row is called on the screen.
-fn row_label(key: &str) -> String {
+pub(super) fn row_label(key: &str) -> String {
     match key.strip_prefix("plan.roles.") {
         Some(role) => format!("{} plans first", confirm::role(role)),
         None if key.starts_with("harness.") => label(key),

@@ -8,7 +8,7 @@
   "tests": [
     "cargo build -p teff-core --examples",
     "cargo accept -p teff-core --test 52_05_screen_data -- --skip cache_lifetime_says_what_is_used",
-    "cargo accept -p teff-core --test suite -- harness_menu:: cache_menu:: workflow_menu:: gate_view:: budget_cmd:: commands_confirm:: commands_hooks:: commands_settings:: commands_agent_config:: memory_commands:: models_screen::",
+    "cargo accept -p teff-core --test suite -- harness_menu:: cache_menu:: workflow_menu:: gate_view:: budget_cmd:: commands_confirm:: commands_hooks:: commands_settings:: commands_agent_config:: memory_commands:: models_screen:: commands_model::model_opens_a_list_of_the_choices_for_a_role",
     "cargo accept -p teff-core --test 50_05_settings_controls --test 46_02_settings_first_view"
   ],
   "shards": 4,

@@ -194,6 +194,14 @@ impl Screen {
                 let mut model = model_row(choice);
                 if used.as_deref() == Some(model.key.as_str()) {
                     model.mark = RowMark::On;
+                    let effort = parse_role(row).and_then(|role| cx.models().effort(role));
+                    if let Some(effort) = effort.filter(|e| e.as_str() != "none") {
+                        let said = format!("{} effort", effort.as_str());
+                        model.hint = Some(match model.hint.take() {
+                            Some(notes) => format!("{said}, {notes}"),
+                            None => said,
+                        });
+                    }
                 }
                 (choice.key.provider.clone(), model)
             })

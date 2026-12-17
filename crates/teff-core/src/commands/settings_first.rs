@@ -113,7 +113,10 @@ pub fn setting_row(name: &str, leaf: &Leaf, hint: bool) -> MenuRow {
     row.hint = hint.then(|| settings_index::category_of(key).to_string());
     let base = found.map(help_of).filter(|h| !h.is_empty());
     if let Some(file) = file_only(key) {
-        row.cells[1] = format!("set in {}", file.file.name());
+        row.cells[1] = match file.file {
+            crate::config::schema::ConfigFile::Workflow => "set in the file".to_string(),
+            crate::config::schema::ConfigFile::Config => format!("set in {}", file.file.name()),
+        };
         row.dim = true;
         row.help = Some(help_line(base.as_slice(), key));
         return row;
