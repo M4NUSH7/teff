@@ -24,8 +24,6 @@ use crate::transcript::Style;
 const MAX_LIST: usize = 10;
 /// The most rows the help of a row takes under the list.
 const HELP_MAX: usize = 4;
-/// A terminal with fewer rows than this gives the help under a list one row.
-const SHORT_SCREEN: u16 = 20;
 /// Rows the editor takes under the list: the label and the value.
 const EDIT_ROWS: usize = 2;
 /// A column that would get fewer columns than this is left out of the rows and stands in the reading box.
@@ -1213,8 +1211,7 @@ pub fn draw(frame: &mut Frame, area: Rect, menu: &MenuState, state: &SelectState
     };
     // the list is as high as the open tab needs, and at least `MAX_LIST` rows with tabs
     let list_want = (if has_tabs { want.max(MAX_LIST) } else { want }).max(1);
-    // a short terminal gives the help one row; a longer help is cut
-    let help_rows = if area.height < SHORT_SCREEN { 1 } else { help_height(menu, tw) };
+    let help_rows = help_height(menu, tw);
     let read_rows = if plan.cut { usize::from(size.read_box()) } else { 0 };
     let edit_rows = if editable(menu) && !has_tabs { EDIT_ROWS } else { 0 };
     let note = note_lines(state, tw);

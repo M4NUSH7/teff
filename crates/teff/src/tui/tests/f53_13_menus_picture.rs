@@ -1,4 +1,4 @@
-//! Tests of the menus as in the picture: the keys of help, the context panel, the model key row, the settings help row.
+//! Tests of the menus as in the picture: the keys of help, the context panel, the model key row.
 
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -216,27 +216,4 @@ fn the_model_key_row_starts_with_use_enter_and_role_tab() {
     assert!(row.trim_start().starts_with("use enter   role tab"), "{row:?}");
     assert!(row.contains("this session ctrl+s"), "the other keys follow: {row:?}");
     assert!(shown.iter().all(|r| !r.contains("saves to the file")), "no sentence row under the list: {shown:#?}");
-}
-
-// ---- behaviour 5: the settings list at 60x15 ----
-
-fn settings_menu() -> MenuState {
-    let helps = [
-        "Pick a ready-made workflow to start from",
-        "A much longer help that needs three rows of forty-eight columns to be read whole, and is cut under a short screen",
-    ];
-    let rows: Vec<MenuRow> = (0..10)
-        .map(|i| MenuRow { help: Some(helps[usize::from(i == 3)].to_owned()), ..menu_row(&format!("s{i}"), &[format!("row {i:02}").as_str(), "x"]) })
-        .collect();
-    menu_of("settings", "Settings", rows, vec![plain_key("enter", "change")], &["Essentials", "Models", "Work"])
-}
-
-#[test]
-fn the_settings_list_at_60x15_keeps_seven_rows_and_one_help_row() {
-    let rows = draw_menu(&settings_menu(), 60, 15);
-    let listed = rows.iter().filter(|r| r.contains("row ")).count();
-    assert_eq!(listed, 7, "7 list rows: {rows:#?}");
-    assert!(rows.iter().any(|r| r.trim() == "+3 more"), "+3 more: {rows:#?}");
-    let help = at(&rows, "Pick a ready-made");
-    assert!(rows[help + 1].contains("group tab"), "the key row follows the help row, no blank row between: {rows:#?}");
 }
