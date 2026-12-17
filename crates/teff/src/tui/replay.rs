@@ -145,7 +145,7 @@ pub(crate) fn note(text: impl Into<String>) -> Block {
 /// One empty line between two blocks, never two and never at the top: the spacing of a running conversation.
 fn gap(blocks: &mut Vec<Block>) {
     let spaced = match blocks.last() {
-        Some(Block::Lines(lines)) => lines.last().is_some_and(|l| l.text().trim().is_empty()),
+        Some(Block::Lines(lines)) => lines.last().is_some_and(|l| l.spans.iter().all(|s| s.text.trim().is_empty())),
         Some(_) => false,
         None => true,
     };
