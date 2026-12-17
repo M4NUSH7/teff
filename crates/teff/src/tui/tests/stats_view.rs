@@ -64,6 +64,7 @@ fn sample() -> StatsView {
         ],
         footer: "s scope · w window · x export · enter on a line for its calls".into(),
         selected: None,
+        ..StatsView::default()
     }
 }
 
@@ -83,6 +84,7 @@ fn export_screen() -> StatsView {
         ],
         footer: "esc back · teff stats --json does the same without the TUI".into(),
         selected: None,
+        ..StatsView::default()
     }
 }
 
@@ -338,7 +340,7 @@ fn a_menu_over_the_view_takes_the_keys_and_the_view_returns_under_it() {
         keys: vec![MenuKey { key: "esc".into(), label: "back".into(), prompt: None }],
         footer: Some("1 of 1 calls".into()),
         selected: None,
-        search: None, empty: None,
+        search: None, empty: None, tabs: vec![], tab: 0,
     });
     assert!(live(&app)[0].contains("calls · failed"));
     let esc = app.on_key(plain_key(KeyCode::Esc), Instant::now());
