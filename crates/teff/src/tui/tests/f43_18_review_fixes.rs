@@ -95,7 +95,7 @@ async fn the_initial_prompt_follows_the_replayed_history() {
     tokio::time::timeout(Duration::from_secs(10), drive).await.expect("the loop ended").unwrap();
     let rows = h.rows();
     let at = |needle: &str| rows.iter().position(|r| r.contains(needle)).unwrap_or_else(|| panic!("{needle:?} is not in {rows:?}"));
-    assert!(at("9.8.7") < at("replayed history"), "the welcome comes first: {rows:?}");
+    assert!(!rows.iter().any(|r| r.contains("9.8.7")), "the full screen draws no welcome box: {rows:?}");
     assert!(at("replayed history") < at("the newest ask"), "the prompt comes after the history: {rows:?}");
 }
 

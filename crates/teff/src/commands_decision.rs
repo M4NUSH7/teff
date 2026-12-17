@@ -13,7 +13,7 @@ use teff_core::gate::view::judge::{LaneState, source_rows};
 use teff_core::judge_source::{
     self, Chosen, Deps, DepsFn, Outcome, Resolution, SourceState, unix_now,
 };
-use teff_core::protocol::{Menu, MenuAct, MenuPrompt};
+use teff_core::protocol::{Menu, MenuAct, MenuPrompt, RowMark};
 use teff_provider::keys::{self, KeySource, KeyVault, Secret};
 use teff_provider::{ProviderEntry, Registry as ProviderRegistry};
 
@@ -378,7 +378,11 @@ impl DecisionSource {
                         _ => "not probed".into(),
                     }
                 };
-                menu_row(id, vec![label(id, entry), key_cell, state_cell])
+                let mut row = menu_row(id, vec![label(id, entry), key_cell, state_cell]);
+                if !explicit && in_use.as_ref().is_some_and(|c| c.provider == *id) {
+                    row.mark = RowMark::On;
+                }
+                row
             })
             .collect();
         let footer = if explicit {

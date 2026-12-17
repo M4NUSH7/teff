@@ -128,7 +128,9 @@ pub fn open(p: Prepared, o: SessionOptions) -> Result<(FrontEnd, SessionHandle),
     let db = Arc::new(Db::open(&p.folder.join("teff.db"))?);
     let facts = Arc::new(Facts::new(db.clone()));
 
+    let (front, engine) = protocol::channel(256);
     let mut b = EngineBuilder::new();
+    b.put(Arc::new(crate::jobs::Jobs::new(engine.events.clone())));
     b.db = Some(db.clone());
     b.facts = Some(facts.clone());
     let cfg = &p.settings.config.index;
@@ -217,7 +219,6 @@ pub fn open(p: Prepared, o: SessionOptions) -> Result<(FrontEnd, SessionHandle),
         branch,
         requested_mode: o.mode,
     };
-    let (front, engine) = protocol::channel(256);
     if let Some(text) = index_note {
         let _ = engine.events.try_send(protocol::Event::StatusNote { key: "index".into(), text });
     }

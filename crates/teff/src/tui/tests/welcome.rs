@@ -47,13 +47,15 @@ fn the_logo_rows_are_the_text_rows() {
     assert!(out[0].starts_with('╭') && out[0].ends_with('╮'));
     assert!(out[7].starts_with('╰') && out[7].ends_with('╯'));
     assert_eq!(out[8], "");
-    // a 9 by 4 block with a 5 by 2 hole
-    let logo: Vec<String> = out[2..6]
+    // the wordmark: 3 rows, 19 columns, beside the first three text rows
+    let logo: Vec<String> = out[2..5]
         .iter()
-        .map(|r| r.chars().skip(3).take(9).collect())
+        .map(|r| r.chars().skip(3).take(19).collect())
         .collect();
     assert_eq!(logo, LOGO);
-    assert_eq!(LOGO[1].chars().filter(|c| *c == ' ').count(), 5);
+    assert!(LOGO.iter().all(|r| r.width() == 19));
+    // the fourth text row has 19 spaces where a logo row would be
+    assert_eq!(out[5].chars().skip(3).take(19).collect::<String>(), " ".repeat(19));
     // each text line sits on a logo line
     assert!(out[2].contains("Teff v0.3.1"));
     assert!(out[3].contains("sonnet-5-5 · thinking · effort high"));
@@ -76,7 +78,9 @@ fn the_box_is_primary_teff_bold_and_the_details_in_their_tokens() {
             .style
     };
     assert_eq!(style_of("╭"), Style::Primary);
-    assert_eq!(style_of(LOGO[0]), Style::Primary);
+    assert_eq!(style_of(LOGO[0]), Style::LogoA);
+    assert_eq!(style_of(LOGO[1]), Style::LogoB);
+    assert_eq!(style_of(LOGO[2]), Style::LogoC);
     assert_eq!(style_of("Teff"), Style::Bold);
     assert_eq!(style_of("v0.3.1"), Style::Dim);
     assert_eq!(style_of("sonnet-5-5"), Style::Plain);
@@ -88,8 +92,8 @@ fn the_box_is_primary_teff_bold_and_the_details_in_their_tokens() {
 
 #[test]
 fn a_narrow_terminal_stacks_the_text_under_the_logo_then_cuts_it() {
-    // side by side needs the frame (6), the logo and its gap (12) and the longest text line
-    let need = 6 + 12 + r"E:\Builds\shop-api on feat/refresh-tokens ↑2 ↓0 · 3 changed".width();
+    // side by side needs the frame (6), the logo and its gap (22) and the longest text line
+    let need = 6 + 22 + r"E:\Builds\shop-api on feat/refresh-tokens ↑2 ↓0 · 3 changed".width();
     assert!(
         rows(&info(), need as u16)[2].contains("Teff"),
         "side by side at {need}"
@@ -321,7 +325,8 @@ async fn the_box_is_printed_once_at_session_start() {
     let top = rows.iter().position(|r| r.starts_with('╭')).unwrap();
     assert_eq!(top, 0, "the welcome box is the first block of the stream, on row 1: {rows:?}");
     assert!(
-        rows[8..last - 4].iter().all(String::is_empty),
+        // at 80 columns the box is stacked: 12 rows and the blank line, rows 0 to 12
+        rows[12..last - 4].iter().all(String::is_empty),
         "the gap sits between the box and the input: {rows:?}"
     );
     assert!(
