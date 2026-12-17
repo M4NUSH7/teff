@@ -314,7 +314,7 @@ fn doctor(items: &[Item]) -> Menu {
         row.group = group.clone();
         rows.push(row);
     }
-    screen("screen-doctor", "Health", rows)
+    screen("screen-doctor", "Help", rows)
 }
 
 /// The list of commands (lines that start with `/`) or the list of keys.
@@ -335,11 +335,11 @@ fn help(items: &[Item]) -> Menu {
         rows.push(row);
     }
     if commands {
-        let mut menu = screen("screen-help", "Commands", rows);
+        let mut menu = screen("screen-help", "Help", rows);
         menu.search = Some(MenuSearch { query: String::new(), hint: "Search commands".into() });
         menu
     } else {
-        screen("screen-help-keys", "Keys", rows)
+        screen("screen-help-keys", "Help", rows)
     }
 }
 

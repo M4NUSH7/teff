@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{Event as CtEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
@@ -18,17 +19,18 @@ use tokio::sync::mpsc;
 
 use super::activity::{ActivityKey, ActivityState, Tab};
 use super::app::App;
-use super::block::{Action, Block, FooterState, Keyed};
+use super::block::{Action, Block, FooterState, Keyed, UserState};
 use super::blocks::{self, Store};
 use super::dialog::{self, Dialog, DialogStack};
 use super::find::{self, Find};
 use super::frame::{self, FrameParts, Geometry, Rows};
 use super::handover::{self, Keys};
-use super::prompt::{self, AskKey};
+use super::prompt_box::{self, Question, QuestionKey};
 use super::scroll::{self, ScrollState};
 use super::term::{self, SizeState};
+use super::theme::Token;
 use super::welcome::Welcome;
-use super::{Guard, Output, Shared, ShellInfo, SizeSource, alt, cmdpalette, complete, copy, home, io_err, select, stats_view, theme};
+use super::{Guard, Output, Shared, ShellInfo, SizeSource, alt, cmdpalette, complete, copy, home, io_err, replay, select, stats_view, theme};
 use crate::transcript::Line;
 
 /// What `run` returns on a terminal that cannot switch to the alternate screen.
@@ -54,6 +56,27 @@ pub struct FullState {
     terminal: bool,
     /// The folder a handed-over terminal starts in.
     root: PathBuf,
+    /// Where the conversation of a resumed session is read; `None` in a run without a store.
+    pub history: Option<History>,
+    /// The id of the session on the screen, to tell a resume from the first start.
+    session: Option<String>,
+    /// The loop writes the title of the terminal window.
+    titled: bool,
+}
+
+/// The place of the stored conversations, set by the launch before the screen runs.
+static HISTORY: OnceLock<History> = OnceLock::new();
+
+/// Tells the screen where the conversations are stored; the first call counts.
+pub fn use_history(history: History) {
+    let _ = HISTORY.set(history);
+}
+
+/// The place of the stored conversations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct History {
+    pub db: PathBuf,
+    pub folder: PathBuf,
 }
 
 /// What a key came to at the screen.
@@ -87,13 +110,10 @@ struct Laid {
     scrolled: bool,
 }
 
-/// Whether `op` is `/agents` with no argument, which the full screen shows as the activity panel.
+/// Whether `op` is `/agents` with no argument, which the full screen shows as the activity panel once the engine has announced the command.
 fn opens_panel(app: &App, op: &Op) -> bool {
     match op {
-        Op::SlashCommand { name, args } => {
-            args.trim().is_empty()
-                && (name.as_str() == "agents" || complete::target(&app.commands, name, "").as_deref() == Some("agents"))
-        }
+        Op::SlashCommand { name, args } => args.trim().is_empty() && complete::target(&app.commands, name, "").as_deref() == Some("agents"),
         _ => false,
     }
 }
@@ -107,11 +127,34 @@ impl FullState {
     pub fn event(&mut self, app: &mut App, ev: &Event, replay: &mut Vec<Block>) {
         let lines = app.on_event(ev);
         self.take_lines(app, lines);
-        if matches!(ev, Event::SessionStarted { .. }) {
+        if let Event::SessionStarted { session, .. } = ev {
             for block in replay.drain(..) {
                 self.store.push(block);
             }
+            // another id than the one on the screen: a resume inside teff
+            if self.session.replace(session.0.clone()).is_some_and(|shown| shown != session.0) {
+                self.resume_history(&session.0);
+            }
         }
+    }
+
+    // [SOT:tui:resume-history] a session that starts after the first one brings its stored conversation, then a faint `resumed` row
+    /// Draws the stored conversation of session `id` in place of what the screen shows; nothing happens for a session with none.
+    fn resume_history(&mut self, id: &str) {
+        let Some(history) = self.history.clone() else { return };
+        let blocks = match replay::load(&history.db, id, &history.folder) {
+            Ok(blocks) => blocks,
+            Err(e) => vec![replay::note(format!("could not read the earlier transcript: {e}"))],
+        };
+        if blocks.is_empty() {
+            return;
+        }
+        self.store.clear();
+        self.scroll = ScrollState::default();
+        for block in blocks {
+            self.store.push(block);
+        }
+        self.store.push(replay::resumed());
     }
 
     /// The layout for a terminal of `size`: the rects, the window of the conversation, and whether the
@@ -163,6 +206,10 @@ impl FullState {
                 out.ops
             }
         };
+        // a message or a command that was sent shows at the end of the conversation
+        if ops.iter().any(|op| matches!(op, Op::UserPrompt { .. } | Op::SlashCommand { .. } | Op::AgentPrompt { .. })) {
+            self.scroll.top = None;
+        }
         self.route_ops(app, ops)
     }
 
@@ -247,16 +294,19 @@ impl FullState {
         if self.copy.is_open() {
             return self.copy.on_key(key, &mut self.store, width, height, &mut self.scroll, &mut copy::system_clip).into();
         }
-        if let Some(front) = app.approvals.front() {
+        if let Some(question) = app.question() {
             let mut ops = Vec::new();
-            match prompt::ask_key(app.ask_choice, key) {
-                AskKey::Decide(decision) => {
-                    ops.push(Op::Approval { request: front.request.clone(), decision });
-                    app.approvals.pop_front();
-                    app.ask_choice = None;
+            // esc answers the question of the screen itself with its last button: Not now, Stay
+            if key.code == KeyCode::Esc && key.modifiers.is_empty() && app.asking.is_some() {
+                if let Some((last, _)) = question.buttons.last() {
+                    ops = app.answer(*last);
                 }
-                AskKey::Move(choice) => app.ask_choice = Some(choice),
-                AskKey::Ignored => {}
+                return Routed::Ops(ops);
+            }
+            match prompt_box::question_key(&question, app.ask_choice, app.ask_since, key, Instant::now()) {
+                QuestionKey::Press(button) => ops = app.answer(button),
+                QuestionKey::Move(choice) => app.ask_choice = Some(choice),
+                QuestionKey::Ignored => {}
             }
             return Routed::Ops(ops);
         }
@@ -345,7 +395,7 @@ impl FullState {
             }
             Action::Bottom => self.scroll.top = None,
             Action::Activity => self.open_activity(app),
-            Action::Terminal => self.terminal = true,
+            Action::Terminal => self.terminal = !app.refuse_terminal(),
         }
         Vec::new()
     }
@@ -398,6 +448,16 @@ impl FullState {
         }
         if self.copy.is_open() {
             self.copy.mark(&mut tail, laid.first);
+        }
+        // messages that wait for their turn stand under the answer, until their turn makes them blocks
+        if laid.following {
+            for text in &app.queued {
+                let waiting = Block::User { text: text.clone(), agent: None, state: UserState::Queued };
+                if !tail.is_empty() {
+                    tail.push(Default::default());
+                }
+                tail.extend(blocks::layout(&waiting, width));
+            }
         }
         let below = self.store.count(width).saturating_sub(laid.first + usize::from(height));
         let footer = if self.find.is_open() {
@@ -532,6 +592,8 @@ async fn drive_state<B: Backend>(
     screen.draw_at(seen, &app, state, Instant::now())?;
     // the text screens are asked for once, after the first session starts
     let mut screens_asked = false;
+    // the title the terminal window shows now
+    let mut shown_title = String::new();
     while !app.ended {
         let mut event = None;
         let mut pressed = None;
@@ -591,6 +653,9 @@ async fn drive_state<B: Backend>(
                 app.ended = true;
             }
         }
+        if state.titled {
+            set_title(&mut shown_title, &app.title());
+        }
         if state.take_terminal() {
             hand_over(screen, state, &mut keys)?;
             redraw = true;
@@ -611,6 +676,18 @@ async fn drive_state<B: Backend>(
         screen.draw(&app, state, Instant::now())?;
     }
     Ok(())
+}
+
+/// Writes `title` as the title of the terminal window when it differs from the one shown.
+fn set_title(shown: &mut String, title: &str) {
+    if shown.as_str() == title {
+        return;
+    }
+    let clean: String = title.chars().filter(|c| !c.is_control()).collect();
+    let mut out = io::stdout();
+    let _ = write!(out, "\x1b]0;{clean}\x07");
+    let _ = out.flush();
+    title.clone_into(shown);
 }
 
 /// Gives the terminal to a shell started in the state's `root`, takes it back, and has the next frame drawn whole.
@@ -653,7 +730,7 @@ pub async fn run(front: FrontEnd, info: ShellInfo, dir: &Path, clear_scrollback:
     crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste)?;
     let mut screen = FullScreen::new_with(CrosstermBackend::new(Output::new(io::stdout())), SizeSource::Backend)?;
     let keys = Keys::spawn();
-    let mut state = FullState { root: dir.to_path_buf(), ..FullState::new() };
+    let mut state = FullState { root: dir.to_path_buf(), history: HISTORY.get().cloned(), titled: true, ..FullState::new() };
     let result = drive_state(&mut screen, &mut state, front, info, keys, Some(welcome), replay).await;
     let _ = screen.finish();
     let color = !matches!(theme::depth(), theme::Depth::None);
@@ -665,6 +742,66 @@ pub async fn run(front: FrontEnd, info: ShellInfo, dir: &Path, clear_scrollback:
     }
     term::restore();
     result
+}
+
+/// Asks whether to trust the project's `.teff/` on a first screen of its own, before the session starts; `esc` and Not now are no.
+pub async fn ask_trust(summary: &[String], dir: &Path, clear_on_start: bool) -> io::Result<bool> {
+    term::arm();
+    // the guard comes first, so every early return leaves the alternate screen and raw mode
+    let _guard = Guard::new(|| {
+        alt::restore();
+        term::restore();
+    });
+    if !launch_prelude(&mut io::stdout(), clear_on_start, false, term::ansi())? {
+        return Err(io::Error::other(NEEDS_ANSI));
+    }
+    enable_raw_mode()?;
+    let mut screen = FullScreen::new_with(CrosstermBackend::new(Output::new(io::stdout())), SizeSource::Backend)?;
+    let mut keys = Keys::spawn();
+    let info = ShellInfo { subagents_max: 0, style: teff_core::protocol::OutputStyle::Efficient, initial_prompt: None, clear_on_start, resize_settle_ms: 0 };
+    let mut state = FullState { root: dir.to_path_buf(), ..FullState::new() };
+    let mut app = App::new(&info);
+    app.full = true;
+    app.builder.enable_sink();
+    app.asking = Some(trust_question(summary, dir));
+    let mut tick = tokio::time::interval(Duration::from_millis(100));
+    while app.trust_answer().is_none() {
+        let size = screen.read_size();
+        app.set_width(size.width);
+        screen.draw_at(size, &app, &mut state, Instant::now())?;
+        tokio::select! {
+            ct = keys.recv() => match ct {
+                Some(CtEvent::Key(key)) => {
+                    // a second ctrl+c or ctrl+d is a no, not an end of teff
+                    if state.key(&mut app, key, size, Instant::now()).contains(&Op::Shutdown) {
+                        return Ok(false);
+                    }
+                }
+                Some(_) => {}
+                None => return Ok(false),
+            },
+            _ = tick.tick() => {}
+        }
+    }
+    let _ = screen.finish();
+    Ok(app.trust_answer() == Some(true))
+}
+
+/// The question of the first screen: what the project adds and the two answers.
+fn trust_question(summary: &[String], dir: &Path) -> Question {
+    let reason = match summary {
+        [] => "adds files that can run commands".to_owned(),
+        [one] => format!("adds {one}, which can run commands"),
+        [first, rest @ ..] => format!("adds {first} and {} more that can run commands", rest.len()),
+    };
+    Question {
+        title: "Trust this project?".to_owned(),
+        subject: dir.join(".teff").display().to_string(),
+        reason,
+        buttons: vec![('y', "Trust".to_owned()), ('n', "Not now".to_owned())],
+        due: None,
+        accent: Token::Warn,
+    }
 }
 
 /// Writes `alt::LEAVE` itself (not through the process-wide mark), then every row of the store at `size.width`, as `run` does on exit.

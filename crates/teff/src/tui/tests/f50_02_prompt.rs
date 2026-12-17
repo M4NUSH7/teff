@@ -135,8 +135,7 @@ fn box_is_a_raised_panel_with_a_foot() {
     let area = Rect::new(4, 2, 60, 6);
     let buf = render(&a, 80, 12, area);
     for y in area.top()..area.bottom() {
-        let want = if y + 1 == area.bottom() { "\u{2579}" } else { "\u{2503}" };
-        assert_eq!(buf[(area.x, y)].symbol(), want, "the bar of row {y}: {:?}", cells(&buf, y));
+        assert_eq!(buf[(area.x, y)].symbol(), "\u{2503}", "the bar of row {y} is one sign: {:?}", cells(&buf, y));
         assert_eq!(buf[(area.x, y)].fg, fg_of(Token::Ok), "the bar of row {y} follows the mode");
         for x in area.left()..area.right() {
             assert_eq!(buf[(x, y)].bg, bg_of(Token::Raised), "({x}, {y})");
@@ -149,10 +148,13 @@ fn box_is_a_raised_panel_with_a_foot() {
 fn height_grows_and_stops() {
     let one = typed_rows(1);
     let many = typed_rows(30);
-    assert_eq!(prompt_box::height(&one, 80, 45), 4, "one row of text");
-    assert_eq!(prompt_box::height(&typed_rows(3), 80, 45), 6, "three rows of text");
-    assert_eq!(prompt_box::height(&many, 80, 45), 18, "at most a third of 45 rows, 15, plus 3");
-    assert_eq!(prompt_box::height(&many, 80, 24), 11, "8 rows of text plus 3");
+    assert_eq!(prompt_box::height(&one, 80, 45), 5, "one row of text, the blank row before the model line, two padding rows");
+    assert_eq!(prompt_box::height(&one, 80, 22), 5, "the same from 22 rows");
+    assert_eq!(prompt_box::height(&one, 80, 20), 4, "one padding row less under 22 rows");
+    assert_eq!(prompt_box::height(&typed_rows(3), 80, 45), 7, "three rows of text");
+    assert_eq!(prompt_box::height(&many, 80, 45), 19, "at most a third of 45 rows, 15, plus 4");
+    assert_eq!(prompt_box::height(&many, 80, 24), 12, "8 rows of text plus 4");
+    assert_eq!(prompt_box::height(&many, 80, 22), 11, "7 rows of text plus 4");
     assert_eq!(prompt_box::height(&many, 80, 20), 9, "6 rows of text plus 3");
     assert_eq!(prompt_box::height(&many, 80, 19), 3, "2 rows of text plus 1 under 20 rows");
     assert_eq!(prompt_box::height(&many, 80, 16), 3, "2 rows of text plus 1 at 16 rows");
@@ -163,13 +165,13 @@ fn height_grows_and_stops() {
 fn meta_row_drops_parts_in_order() {
     let before = welcomed("~/shop-api");
     let row = line_text(&prompt_box::meta_row(&before, 100));
-    assert!(row.contains("Manual \u{b7} model-large1 \u{b7} very-high"), "{row:?}");
+    assert!(row.contains("Manual  model-large1  very-high"), "{row:?}");
     assert!(!row.contains("context") && !row.contains('$'), "no share and no cost before the first turn: {row:?}");
 
     let ran = after_a_turn(0.05);
     let full = prompt_box::meta_row(&ran, 100);
     let text = line_text(&full);
-    assert!(text.contains("Manual \u{b7} model-large1 \u{b7} very-high"), "{text:?}");
+    assert!(text.contains("Manual  model-large1  very-high"), "{text:?}");
     assert!(text.trim_end().ends_with("5% context \u{b7} $0.18"), "the share and the cost at the right: {text:?}");
     assert!(!text.contains("acme"), "the provider is not shown: {text:?}");
     assert!(width_of(&text) <= 100, "{text:?}");
@@ -179,12 +181,12 @@ fn meta_row_drops_parts_in_order() {
     assert_eq!(span_with(&full, "$0.18").style.fg, Some(fg_of(Token::Dim)), "the cost is dim");
 
     let no_cost = line_text(&prompt_box::meta_row(&ran, 50));
-    assert!(no_cost.contains("Manual \u{b7} model-large1 \u{b7} very-high"), "{no_cost:?}");
+    assert!(no_cost.contains("Manual  model-large1  very-high"), "{no_cost:?}");
     assert!(no_cost.contains("5% context") && !no_cost.contains("$0.18"), "the cost goes first: {no_cost:?}");
     assert!(width_of(&no_cost) <= 50, "{no_cost:?}");
 
     let no_effort = line_text(&prompt_box::meta_row(&ran, 34));
-    assert!(no_effort.contains("Manual \u{b7} model-large1") && !no_effort.contains("very-high"), "the effort goes second: {no_effort:?}");
+    assert!(no_effort.contains("Manual  model-large1") && !no_effort.contains("very-high"), "the effort goes second: {no_effort:?}");
     assert!(no_effort.contains("5% context") && !no_effort.contains("$0.18"), "{no_effort:?}");
     assert!(width_of(&no_effort) <= 34, "{no_effort:?}");
 
@@ -255,10 +257,12 @@ fn foot_row_drops_parts_in_order() {
     assert_eq!(span_with(&prompt_box::foot_row(&idle, 140), ":main").style.fg, Some(fg_of(Token::Dim)), "the folder is dim");
     assert_eq!(span_with(&prompt_box::foot_row(&idle, 140), "commands").style.fg, Some(fg_of(Token::Dim)), "the label is dim");
     let text = line_text(&prompt_box::foot_row(&idle, 60));
-    assert!(text.contains(&left) && !text.contains("/ commands"), "the label goes first: {text:?}");
+    assert!(text.contains("/ commands"), "the label is never dropped: {text:?}");
+    assert!(text.contains("\u{2026}/") && text.contains(":main"), "the folder loses its front parts, the branch stays: {text:?}");
+    assert!(!text.contains("~/work/clients"), "the folder is cut from its start: {text:?}");
     assert!(width_of(&text) <= 60, "{text:?}");
     let text = line_text(&prompt_box::foot_row(&idle, 40));
-    assert!(text.contains(":main") && !text.contains("/ commands"), "{text:?}");
+    assert!(text.contains(":main") && text.contains("/ commands"), "{text:?}");
     assert!(!text.contains("~/work/clients"), "the folder is cut from its start: {text:?}");
     assert!(width_of(&text) <= 40, "{text:?}");
 
@@ -267,14 +271,16 @@ fn foot_row_drops_parts_in_order() {
     let text = line_text(&prompt_box::foot_row(&busy, 140));
     assert!(text.contains(&left) && text.contains("/ commands"), "{text:?}");
     if !counts.is_empty() {
-        assert!(text.contains(&format!("{counts}  ctrl+t")), "the count and its key: {text:?}");
+        assert!(text.contains(&format!("{counts} ctrl+t")), "the count and its key: {text:?}");
         for width in [60u16, 40] {
             let text = line_text(&prompt_box::foot_row(&busy, width));
-            assert!(text.contains(&format!("{counts}  ctrl+t")), "the count stays at {width}: {text:?}");
-            assert!(!text.contains("/ commands"), "{width}: {text:?}");
-            assert!(text.contains(":main") && !text.contains("~/work/clients"), "the folder is cut from its start at {width}: {text:?}");
+            assert!(text.contains(&format!("{counts} ctrl+t")), "the count stays at {width}: {text:?}");
+            assert!(text.contains("/ commands"), "the label stays at {width}: {text:?}");
+            assert!(!text.contains("~/work/clients"), "the folder is cut from its start at {width}: {text:?}");
             assert!(width_of(&text) <= usize::from(width), "{width}: {text:?}");
         }
+        let text = line_text(&prompt_box::foot_row(&busy, 60));
+        assert!(text.contains(":main"), "the branch stays at 60: {text:?}");
     }
 }
 
@@ -286,19 +292,18 @@ fn question_replaces_the_input() {
     let buf = render(&a, 80, 14, Rect::new(0, 0, 80, 10));
     let rows = rows_of(&buf);
     let text = rows.join("\n");
-    for want in ["Permission required", "edit src/a.rs", "writes outside the project", "Allow once", "Always allow", "Deny", "y  a  n"] {
+    for want in ["Allow this?", "edit src/a.rs", "writes outside the project", " Once y ", " Always a ", " No n"] {
         assert!(text.contains(want), "{want:?} in {rows:?}");
     }
     assert!(!text.contains("my draft text"), "the draft is not drawn under a question: {rows:?}");
     assert_eq!(buf[(0, 0)].symbol(), "\u{2503}");
     assert_eq!(buf[(0, 0)].fg, fg_of(Token::Warn), "the bar is yellow");
-    let title = rows.iter().position(|r| r.contains("Permission required")).unwrap();
-    let sign = cells(&buf, title as u16).chars().position(|c| c == '\u{25b3}').expect("the warning sign");
-    assert_eq!(buf[(sign as u16, title as u16)].fg, fg_of(Token::Warn), "the sign is yellow");
-    let choices = rows.iter().position(|r| r.contains("Allow once")).unwrap();
+    let title = rows.iter().position(|r| r.contains("Allow this?")).unwrap();
+    assert!(!rows[title].contains('\u{25b3}'), "the bar warns, the title has no sign: {rows:?}");
+    let choices = rows.iter().position(|r| r.contains(" Once y ")).unwrap();
     let at = |word: &str| cells(&buf, choices as u16).find(word).map(|b| width_of(&cells(&buf, choices as u16)[..b]) as u16).unwrap_or(0);
-    assert_eq!(buf[(at("Always allow"), choices as u16)].bg, bg_of(Token::Select), "the chosen one");
-    assert_ne!(buf[(at("Allow once"), choices as u16)].bg, bg_of(Token::Select), "the others are not chosen");
+    assert_eq!(buf[(at("Always a"), choices as u16)].bg, bg_of(Token::Select), "the chosen one");
+    assert_ne!(buf[(at("Once y"), choices as u16)].bg, bg_of(Token::Select), "the others are not chosen");
     assert!(!text.contains("waiting"), "{rows:?}");
 
     a.on_event(&Event::ApprovalRequested {
@@ -308,24 +313,24 @@ fn question_replaces_the_input() {
         reason: "writes".into(),
     });
     let rows = rows_of(&render(&a, 80, 14, Rect::new(0, 0, 80, 10)));
-    assert!(rows.iter().any(|r| r.contains("Permission required") && r.contains("(+1 waiting)")), "{rows:?}");
+    assert!(rows.iter().any(|r| r.contains("Allow this?   +1 waiting")), "{rows:?}");
 }
 
 #[test]
 fn long_question_is_cut_with_a_count() {
     let reason = (0..40).map(|i| format!("reason line {i:02} with some more words")).collect::<Vec<_>>().join("\n");
     let a = asking("edit src/a.rs", &reason);
-    let rows = rows_of(&render(&a, 80, 30, Rect::new(0, 0, 80, 20)));
-    let title = rows.iter().position(|r| r.contains("Permission required")).expect("the title");
-    let choices = rows.iter().position(|r| r.contains("Allow once")).expect("the choices");
-    let cut = rows.iter().position(|r| r.contains("\u{2026} +")).unwrap_or_else(|| panic!("no row counts the cut rows: {rows:?}"));
-    let count: String = rows[cut].split("\u{2026} +").nth(1).unwrap_or("").chars().take_while(char::is_ascii_digit).collect();
-    assert!(count.parse::<u32>().is_ok_and(|n| n >= 1), "a number of rows in {:?}", rows[cut]);
-    assert!(rows[cut].trim_end().ends_with(" rows"), "{:?}", rows[cut]);
-    assert!(title < cut && cut < choices, "the count is the last text row: {rows:?}");
-    assert!(rows[cut + 1..choices].iter().all(String::is_empty), "{rows:?}");
-    let shown = rows[title + 1..choices].iter().filter(|r| !r.is_empty()).count();
-    assert!(shown <= 10, "at most a third of 30 rows: {rows:?}");
+    let height = prompt_box::height(&a, 80, 30);
+    let rows = rows_of(&render(&a, 80, 30, Rect::new(0, 0, 80, height)));
+    let title = rows.iter().position(|r| r.contains("Allow this?")).expect("the title");
+    let choices = rows.iter().position(|r| r.contains(" Once y ")).expect("the buttons");
+    let cut = rows.iter().position(|r| r.contains("ctrl+o read all")).unwrap_or_else(|| panic!("no row ends in the key to read all: {rows:?}"));
+    assert!(rows[cut].trim_end().ends_with("ctrl+o read all"), "{:?}", rows[cut]);
+    assert!(!rows.iter().any(|r| r.contains('\u{2026}')), "nothing is cut with a sign: {rows:?}");
+    assert!(title < cut && cut < choices, "the key is on the last text row: {rows:?}");
+    assert_eq!(cut - title, 6, "six rows of text: {rows:?}");
+    assert_eq!(choices, cut + 2, "one blank row before the buttons: {rows:?}");
+    assert!(rows[cut + 1].trim_start_matches('\u{2503}').is_empty(), "{rows:?}");
 }
 
 #[test]
@@ -423,7 +428,7 @@ fn no_colour_box_is_readable() {
     let buf = terminal.backend().buffer().clone();
     let rows = rows_of(&buf);
     assert_eq!(buf[(0, 0)].symbol(), "\u{2503}", "the bar marks the box: {rows:?}");
-    assert_eq!(buf[(0, 5)].symbol(), "\u{2579}", "{rows:?}");
+    assert_eq!(buf[(0, 5)].symbol(), "\u{2503}", "the bar is one sign on the last row too: {rows:?}");
     assert!(rows.iter().any(|r| r.contains("hello")), "{rows:?}");
     assert!(rows.iter().any(|r| r.contains("Manual")), "the metadata row: {rows:?}");
     for y in 0..buf.area.height {

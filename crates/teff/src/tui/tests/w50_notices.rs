@@ -42,23 +42,23 @@ fn the_first_screen_shows_the_quit_notice_under_the_foot() {
         let foot = at(&screen, "/ commands").expect("the foot row");
         screen.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
         screen.draw();
-        assert_eq!(at(&screen, QUIT), Some(foot + 1), "{width}x{rows}: {:?}", screen.rows());
-        assert_eq!(at(&screen, "/ commands"), Some(foot), "{width}x{rows}: nothing moves");
+        // the notice takes the place of the foot row while it shows
+        assert_eq!(at(&screen, QUIT), Some(foot), "{width}x{rows}: {:?}", screen.rows());
+        assert_eq!(at(&screen, "/ commands"), None, "{width}x{rows}: one row, one thing");
     }
 }
 
 #[test]
 fn the_first_screen_says_why_an_image_was_not_attached() {
     let mut screen = opened(120, 40);
-    let before = screen.rows();
+    let foot = at(&screen, "/ commands").expect("the foot row");
     let dir = tempfile::tempdir().unwrap();
     let fake = dir.path().join("fake.png");
     std::fs::write(&fake, "not an image").unwrap();
     screen.app.on_paste(&fake.display().to_string());
     screen.draw();
-    let foot = at(&screen, "/ commands").expect("the foot row");
-    assert!(before[foot + 1].trim().is_empty(), "{before:?}");
-    assert!(!screen.rows()[foot + 1].trim().is_empty(), "{:?}", screen.rows());
+    let row = screen.rows()[foot].trim().to_owned();
+    assert!(!row.is_empty() && !row.contains("/ commands"), "the notice stands in the foot row: {:?}", screen.rows());
 }
 
 #[test]

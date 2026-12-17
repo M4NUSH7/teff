@@ -47,6 +47,8 @@ pub mod handover;
 pub mod highlight;
 pub mod home;
 pub mod input;
+#[allow(dead_code, reason = "the screens of the interface refresh call the marks; the units remove this")]
+pub mod marks;
 pub mod markdown;
 pub mod menu;
 pub mod menu_editor;
@@ -55,6 +57,8 @@ pub mod menu_search;
 pub mod mode;
 pub mod orb;
 pub mod overlay;
+#[allow(dead_code, reason = "the screens of the interface refresh call the parts; the units remove this")]
+pub mod parts;
 pub mod palette;
 pub mod phrases;
 pub mod theme;
@@ -64,6 +68,8 @@ pub mod replay;
 pub mod scroll;
 pub mod select;
 pub mod shell_mode;
+#[allow(dead_code, reason = "the screens of the interface refresh read the spacing table; the units remove this")]
+pub mod space;
 pub mod stats_view;
 pub mod strip;
 pub mod term;
