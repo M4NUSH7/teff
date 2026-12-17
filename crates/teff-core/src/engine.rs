@@ -79,9 +79,20 @@ pub struct Shared {
     loaded: Mutex<Arc<Settings>>,
     slots: HashMap<TypeId, Arc<dyn Any + Send + Sync>>,
     mode: Mutex<PermissionMode>,
+    /// Whether the front end shows text screens as menus (`Op::Screens`); off at start.
+    screens: AtomicBool,
 }
 
 impl Shared {
+    /// Whether a screen command prints as a menu.
+    pub(crate) fn screens_on(&self) -> bool {
+        self.screens.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn set_screens(&self, on: bool) {
+        self.screens.store(on, Ordering::SeqCst);
+    }
+
     pub fn mode(&self) -> PermissionMode {
         *self.mode.lock().unwrap_or_else(|p| p.into_inner())
     }
@@ -589,6 +600,11 @@ impl<'s> CommandCx<'s> {
         self.shared
     }
 
+    /// Whether the front end has asked for text screens (`Op::Screens { on: true }`).
+    pub fn screens(&self) -> bool {
+        self.shared.screens_on()
+    }
+
     pub fn session(&self) -> &SessionId {
         &self.state.session
     }
@@ -903,6 +919,7 @@ impl EngineBuilder {
             index: self.index,
             slots: self.slots,
             mode: Mutex::new(PermissionMode::Manual),
+            screens: AtomicBool::new(false),
         });
         shared.store_mode(shared.permissions.initial_mode());
         // The bus is held weakly: the store sits in the slots of the engine that owns the bus.
@@ -1033,6 +1050,12 @@ pub(crate) struct Runtime {
 pub(crate) type TurnTask = JoinHandle<SessionState>;
 
 const MAX_DEFERRED: usize = 8;
+
+/// Places of the private channel a captured screen command prints to.
+const CAPTURE_EVENTS: usize = 4096;
+
+/// The id prefix of a menu built from a captured screen.
+const SCREEN_MENU: &str = "screen-";
 
 /// The engine task: reads `Op`s, runs turns as their own tasks, ends on `Shutdown`. The
 /// orchestrator sessions of the run live in a [`Host`]; ops go to its current slot.
@@ -1229,6 +1252,17 @@ pub(crate) async fn run(launch: Launch, mut ops: Receiver<Op>, events: Sender<Ev
                     _ => rt.emit(Event::Error { message: format!("no running agent {}", agent.0) }).await,
                 },
                 Some(Op::SetMode { mode }) => rt.request_mode(mode).await,
+                Some(Op::Screens { on }) => rt.shared().set_screens(on),
+                Some(Op::JobKill { job }) => {
+                    if let Some(jobs) = rt.shared().get::<crate::jobs::Jobs>() {
+                        jobs.kill(job);
+                    }
+                }
+                Some(Op::JobOutput { job }) => {
+                    let found = rt.shared().get::<crate::jobs::Jobs>().and_then(|jobs| jobs.output(job));
+                    let (text, end) = found.unwrap_or_else(|| (String::new(), true));
+                    rt.emit(Event::JobOutput { job, text, end }).await;
+                }
                 Some(Op::HandoffNext { note }) => rt.start_handoff(&mut host, note).await,
                 Some(Op::SwitchOrchestrator { agent }) => {
                     if rt.switch_to(&mut host, &agent).await {
@@ -1272,6 +1306,9 @@ pub(crate) async fn run(launch: Launch, mut ops: Receiver<Op>, events: Sender<Ev
     }
     if let Some(manager) = rt.shared().get::<crate::subagents::Manager>() {
         manager.stop_all().await;
+    }
+    if let Some(jobs) = rt.shared().get::<crate::jobs::Jobs>() {
+        jobs.end_all().await;
     }
     let live: Vec<SessionId> = host
         .slots
@@ -1488,6 +1525,9 @@ impl Runtime {
                     return false;
                 };
                 let shared = self.built.shared.clone();
+                if shared.screens_on() && crate::commands::screens::wants(&name, &args) {
+                    return self.capture(&commands, st, &name, &args, None, link).await;
+                }
                 let mut cx = CommandCx::new(&self.events, st, &shared);
                 commands.run(&name, &args, &mut cx).await;
                 let effects = cx.effects;
@@ -1499,6 +1539,9 @@ impl Runtime {
                 };
                 let esc = key == "esc";
                 let act = MenuAct { menu: menu.clone(), row, key, input };
+                if menu.starts_with(SCREEN_MENU) && !esc {
+                    return self.screen_action(&commands, st, act, link).await;
+                }
                 let shared = self.built.shared.clone();
                 let mut cx = CommandCx::new(&self.events, st, &shared);
                 commands.menu(&act, &mut cx).await;
@@ -1511,6 +1554,94 @@ impl Runtime {
             _ => {}
         }
         false
+    }
+
+    /// A key on a captured screen: the command line `screens::act` gives runs as a typed command,
+    /// then the screen's own command is captured again with the same row selected. True: shut down.
+    async fn screen_action(&mut self, commands: &Arc<dyn Commands>, st: &mut SessionState, act: MenuAct, link: &SlotIo) -> bool {
+        let Some(line) = crate::commands::screens::act(&act) else {
+            return false;
+        };
+        let line = line.trim().trim_start_matches('/');
+        let (word, rest) = line.split_once(char::is_whitespace).map_or((line, ""), |(w, r)| (w, r.trim_start()));
+        let (name, args) = commands.route(word, rest);
+        let shared = self.built.shared.clone();
+        let mut cx = CommandCx::new(&self.events, st, &shared);
+        commands.run(&name, &args, &mut cx).await;
+        let effects = cx.effects;
+        if self.apply_effects(st, effects, link).await {
+            return true;
+        }
+        let screen = act.menu.strip_prefix(SCREEN_MENU).unwrap_or_default();
+        let (name, args) = commands.route(screen, "");
+        self.capture(commands, st, &name, &args, act.row, link).await
+    }
+
+    /// Runs a screen command on a private channel: its `Text` events are kept, every other event goes
+    /// out at once. When it has ended and its effects are applied, `screens::menu` turns the kept text
+    /// into one menu (with the tabs of `primaries::tabs`); without one, or after an error, the kept events
+    /// go out unchanged. True: shut down.
+    async fn capture(
+        &mut self,
+        commands: &Arc<dyn Commands>,
+        st: &mut SessionState,
+        name: &str,
+        args: &str,
+        selected: Option<String>,
+        link: &SlotIo,
+    ) -> bool {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Event>(CAPTURE_EVENTS);
+        let shared = self.built.shared.clone();
+        let mut kept: Vec<Event> = Vec::new();
+        let mut failed = false;
+        let mut cx = CommandCx::new(&tx, st, &shared);
+        {
+            let run = commands.run(name, args, &mut cx);
+            tokio::pin!(run);
+            loop {
+                tokio::select! {
+                    () = &mut run => break,
+                    Some(event) = rx.recv() => self.keep_or_send(event, &mut kept, &mut failed).await,
+                }
+            }
+        }
+        let effects = cx.effects;
+        while let Ok(event) = rx.try_recv() {
+            self.keep_or_send(event, &mut kept, &mut failed).await;
+        }
+        let quit = self.apply_effects(st, effects, link).await;
+        let menu = if failed { None } else { crate::commands::screens::menu(name, &kept) };
+        match menu {
+            Some(mut menu) => {
+                if menu.tabs.is_empty() {
+                    menu.tabs = crate::commands::primaries::tabs(&menu.menu);
+                }
+                if let Some(row) = selected
+                    && menu.rows.iter().any(|r| r.key == row)
+                {
+                    menu.selected = Some(row);
+                }
+                self.emit(menu.into()).await;
+            }
+            None => {
+                for event in kept {
+                    self.emit(event).await;
+                }
+            }
+        }
+        quit
+    }
+
+    /// Keeps a `Text` event of a captured command; sends any other at once.
+    async fn keep_or_send(&self, event: Event, kept: &mut Vec<Event>, failed: &mut bool) {
+        if matches!(event, Event::Text { .. }) {
+            kept.push(event);
+            return;
+        }
+        if matches!(event, Event::Error { .. }) {
+            *failed = true;
+        }
+        self.emit(event).await;
     }
 
     async fn apply_effects(&mut self, st: &mut SessionState, fx: CommandEffects, link: &SlotIo) -> bool {

@@ -10,6 +10,7 @@ use teff_store::{Db, StoreError, new_id, now_ms};
 
 use super::hash::norm_sha;
 use super::keywords::fts_query;
+use super::ledger::{self, Known, Writer};
 use super::{MAX_CONTENT, MemoryError, Result};
 use crate::engine::enum_str;
 use crate::protocol::Role;
@@ -220,6 +221,8 @@ pub struct NewMemory {
     pub verify: VerifyState,
     pub why: Option<String>,
     pub file_sha: Option<String>,
+    /// Who wrote it; recorded in the ledger.
+    pub writer: Writer,
 }
 
 impl NewMemory {
@@ -241,7 +244,14 @@ impl NewMemory {
             verify: VerifyState::default(),
             why: None,
             file_sha: None,
+            writer: Writer::default(),
         }
+    }
+
+    /// Names who writes this memory.
+    pub fn by(mut self, writer: Writer) -> Self {
+        self.writer = writer;
+        self
     }
 }
 
@@ -425,6 +435,7 @@ pub(super) fn insert_in(tx: &rusqlite::Transaction, n: &NewMemory) -> teff_store
             n.file_sha,
         ],
     )?;
+    ledger::record(tx, &id, "insert", n.writer, &n.content, &n.sources, n.why.as_deref())?;
     if let Some(old) = &n.supersedes {
         // The old row closes where the new one opens; nothing is deleted.
         tx.execute(
@@ -768,16 +779,20 @@ impl MemoryStore {
         })?)
     }
 
-    /// The user accepts an imported memory: its trust becomes `user`. False when it was not imported.
+    /// The user accepts a memory: an imported one gets `user` trust, a refused one a ledger row; false when it was neither.
     pub fn accept(&self, id: &str) -> Result<bool> {
         let id = id.to_string();
         Ok(self.db.write(move |tx| {
-            need(tx, &id)?;
+            let m = need(tx, &id)?;
             let changed = tx.execute(
                 "UPDATE memories SET trust = 'user', updated_at = ?1 WHERE id = ?2 AND trust = 'imported'",
                 params![now_ms(), id],
             )?;
-            Ok(changed > 0)
+            let refused = ledger::known_in(tx, &id)? != Some(Known::Yes);
+            if refused {
+                ledger::record(tx, &id, "update", Writer::User, &m.content, &[], None)?;
+            }
+            Ok(changed > 0 || refused)
         })?)
     }
 
@@ -842,6 +857,7 @@ impl MemoryStore {
                 "UPDATE memories SET content = ?1, norm_sha = ?2, updated_at = ?3 WHERE id = ?4",
                 params![content, norm_sha(&content), now_ms(), id],
             )?;
+            ledger::record(tx, &id, "update", Writer::User, &content, &[], None)?;
             Ok(())
         })?)
     }

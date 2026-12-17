@@ -24,6 +24,8 @@ pub enum Block {
     Diff { input: DiffInput },
     Welcome(Welcome),
     Context(ContextReport),
+    /// A message the user sent; `agent` names the agent it went to.
+    User { text: String, agent: Option<String> },
 }
 
 /// How the first columns of an agent message are drawn.
@@ -98,19 +100,10 @@ impl Sink {
     }
 }
 
-/// How the sidebar is shown: not at all, beside the transcript, or over it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SidebarMode {
-    Hidden,
-    Column,
-    Overlay,
-}
-
-/// What the footer row shows.
+/// What the foot row shows: the prompt's own keys, or a bar that takes its place (find, copy).
 #[derive(Clone, Debug, PartialEq)]
 pub enum FooterState {
     Keys,
-    Scrolled,
     Custom(RLine<'static>),
 }
 
@@ -128,13 +121,16 @@ pub enum Action {
     Slash(String),
     Find,
     CopyMode,
-    ToggleSidebar,
     Top,
     Bottom,
     Mode,
+    /// Opens the activity panel.
+    Activity,
+    /// Hands the screen to a terminal.
+    Terminal,
 }
 
-/// The plan the agent last stated, for the sidebar.
+/// The plan the agent last stated.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlanNote {
     pub understanding: String,

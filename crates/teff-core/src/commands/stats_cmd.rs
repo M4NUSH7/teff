@@ -209,7 +209,7 @@ fn numbers(r: &Report, selected: Option<String>) -> StatsView {
             });
         }
     }
-    StatsView { menu: MENU.into(), title: r.title.clone(), keys: keys(), lines, footer: FOOTER.into(), selected }
+    StatsView { menu: MENU.into(), title: r.title.clone(), keys: keys(), lines, footer: FOOTER.into(), selected, ..StatsView::default() }
 }
 
 fn export_screen(title: &str, calls: usize, paths: &[std::path::PathBuf; 2]) -> StatsView {
@@ -237,6 +237,7 @@ fn export_screen(title: &str, calls: usize, paths: &[std::path::PathBuf; 2]) -> 
         lines,
         footer: EXPORT_FOOTER.into(),
         selected: None,
+        ..StatsView::default()
     }
 }
 

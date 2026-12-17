@@ -499,6 +499,7 @@ async fn plan_gate_tasks_extension_and_agent_isolation_and_write_set() {
         cancel: tokio::sync::watch::channel(false).1,
         harness: teff_core::config::HarnessCell::default(),
         access: None,
+        jobs: None,
     };
     let actions = [Action::new(ActionKind::Write, "write a.txt")];
     assert!(

@@ -4,10 +4,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
+use rusqlite::params;
+use teff_store::now_ms;
 
 use super::compile::Compiler;
 use super::dedupe::InsertOutcome;
 use super::ids::mem_display;
+use super::ledger::{Known, known_many};
 use super::snapshot::{ImportContext, export_jsonl, export_markdown, import_jsonl};
 use super::store::{
     Filter, Hit, HitKind, Memory, MemoryStore, MemoryType, NewMemory, Staleness, Trust, check_content, short_id,
@@ -26,8 +29,10 @@ pub const MEMORY_MENU: &str = "memory";
 const SEARCH_LIMIT: usize = 20;
 /// Characters of a prompt in a one-line view.
 const LINE_CHARS: usize = 100;
+/// Milliseconds in a day, for `/memory expire`.
+const DAY_MS: i64 = 86_400_000;
 const USAGE: &str = "/memory [list [--type T] [--tag K] [--stale] | remember TEXT | search QUERY | show ID | \
-merge KEEP DROP | rename ID TEXT | accept ID | delete ID [--purge] | export [PATH] [--md] | import PATH | \
+merge KEEP DROP | rename ID TEXT | accept ID | expire ID DAYS|never | delete ID [--purge] | export [PATH] [--md] | import PATH | \
 agent ROLE [clear]]";
 
 pub struct CompileCommand {
@@ -111,10 +116,11 @@ fn tags_cell(m: &Memory) -> String {
     if m.sot_tags.is_empty() { "-".into() } else { m.sot_tags.join(",") }
 }
 
-fn line(m: &Memory) -> String {
+fn line(m: &Memory, marks: &str) -> String {
     let stale = if m.staleness == Staleness::Fresh { String::new() } else { format!(" ({})", m.staleness.as_str()) };
+    let marks = if marks.is_empty() { String::new() } else { format!(" ({marks})") };
     format!(
-        "[{}] {} {} {}/{}{stale}  {}",
+        "[{}] {} {} {}/{}{stale}{marks}  {}",
         m.short_id(),
         m.kind.as_str(),
         tags_cell(m),
@@ -148,7 +154,7 @@ impl MemoryCommand {
                 "Browse and edit the project's compiled memories",
                 USAGE,
             )
-            .with_args(&["list", "remember", "search", "show", "merge", "rename", "accept", "delete", "export", "import", "agent"]),
+            .with_args(&["list", "remember", "search", "show", "merge", "rename", "accept", "expire", "delete", "export", "import", "agent"]),
             store,
             sot,
             models,
@@ -177,9 +183,12 @@ impl MemoryCommand {
             Ok(m) => m,
             Err(e) => return complain(cx, &e.to_string()),
         };
+        let marks = self.marks(&memories);
         let rows: Vec<_> = memories
             .iter()
-            .map(|m| {
+            .zip(&marks)
+            .map(|(m, marks)| {
+                let staleness = if marks.is_empty() { m.staleness.as_str().to_string() } else { format!("{} ({marks})", m.staleness.as_str()) };
                 let mut row = menu_row(
                     &m.id,
                     vec![
@@ -188,11 +197,11 @@ impl MemoryCommand {
                         tags_cell(m),
                         m.trust.as_str().into(),
                         m.verify.as_str().into(),
-                        m.staleness.as_str().into(),
+                        staleness,
                         m.content.clone(),
                     ],
                 );
-                row.dim = m.staleness != Staleness::Fresh || m.trust == Trust::Imported;
+                row.dim = m.staleness != Staleness::Fresh || m.trust == Trust::Imported || !marks.is_empty();
                 row
             })
             .collect();
@@ -279,6 +288,27 @@ impl MemoryCommand {
     // -----------------------------------------------------------------------------------
     // The text forms
 
+    /// Why the model does not see each of `list`, one text per memory: the ledger's word and the end of its life; empty when it does.
+    fn marks(&self, list: &[Memory]) -> Vec<String> {
+        let ids: Vec<&str> = list.iter().map(|m| m.id.as_str()).collect();
+        let answers = known_many(self.store.db(), &ids);
+        let now = now_ms();
+        list.iter()
+            .map(|m| {
+                let mut parts = Vec::new();
+                match answers.get(&m.id) {
+                    Some(Known::Yes) => {}
+                    Some(Known::Changed) => parts.push("changed outside teff"),
+                    Some(Known::No) | None => parts.push("unsigned"),
+                }
+                if m.valid_to.is_some_and(|t| t <= now) {
+                    parts.push("ended");
+                }
+                parts.join(", ")
+            })
+            .collect()
+    }
+
     fn show_lines(&self, key: &str) -> Result<Vec<String>, MemoryError> {
         let m = self.store.resolve(key)?;
         let mut lines = vec![
@@ -302,6 +332,9 @@ impl MemoryCommand {
             for source in &m.sources {
                 lines.push(format!("  {}", self.provenance(source)));
             }
+        }
+        if let Some(why) = self.marks(std::slice::from_ref(&m)).pop().filter(|w| !w.is_empty()) {
+            lines.push(format!("not given to the model: {why}"));
         }
         let links = self.store.links(&m.id)?;
         if !links.is_empty() {
@@ -364,7 +397,8 @@ impl MemoryCommand {
         let outcome: Result<Vec<String>, String> = match sub {
             "list" => Self::parse_list(rest).and_then(|f| {
                 let found = self.store.list(&f).map_err(|e| e.to_string())?;
-                Ok(if found.is_empty() { vec!["no memories".to_string()] } else { found.iter().map(line).collect() })
+                let marks = self.marks(&found);
+                Ok(if found.is_empty() { vec!["no memories".to_string()] } else { found.iter().zip(&marks).map(|(m, marks)| line(m, marks)).collect() })
             }),
             "remember" if !rest.is_empty() => self.remember(rest),
             "search" if !rest.is_empty() => self
@@ -376,6 +410,7 @@ impl MemoryCommand {
             "merge" => self.merge(rest),
             "rename" => self.rename(rest),
             "accept" => self.accept(rest),
+            "expire" => self.expire(rest),
             "delete" => self.delete(rest),
             "export" => self.export(cx, rest),
             "import" if !rest.is_empty() => self.import(cx, rest),
@@ -400,7 +435,7 @@ impl MemoryCommand {
     fn remember(&self, rest: &str) -> Result<Vec<String>, String> {
         let content = rest.trim();
         check_content(content)?;
-        let mut n = NewMemory::new(content, MemoryType::Fact);
+        let mut n = NewMemory::new(content, MemoryType::Fact).by(super::ledger::Writer::User);
         n.trust = Trust::User;
         n.sources = vec!["user".to_string()];
         let (id, reply) = match self.store.insert_unique(n).map_err(|e| e.to_string())? {
@@ -426,6 +461,43 @@ impl MemoryCommand {
         } else {
             Err(format!("{} is not an imported memory", m.short_id()))
         }
+    }
+
+    /// `expire ID DAYS|never`: sets or clears `valid_to`; the row is kept and the model stops seeing it once the date passes.
+    fn expire(&self, rest: &str) -> Result<Vec<String>, String> {
+        const EXPIRE_USAGE: &str = "usage: /memory expire ID DAYS|never";
+        let [key, when] = rest.split_whitespace().collect::<Vec<_>>()[..] else { return Err(EXPIRE_USAGE.into()) };
+        let days = if when == "never" { None } else { Some(when.parse::<u32>().map_err(|_| EXPIRE_USAGE.to_string())?) };
+        let m = self.store.resolve(key).map_err(|e| e.to_string())?;
+        if days != Some(0) && self.replaced(&m)? {
+            return Err(format!("{} was replaced or is stale; add a new memory instead", m.short_id()));
+        }
+        let until = days.map(|d| now_ms() + i64::from(d) * DAY_MS);
+        let id = m.id.clone();
+        self.store
+            .db()
+            .write(move |tx| {
+                tx.execute("UPDATE memories SET valid_to = ?1, updated_at = ?2 WHERE id = ?3", params![until, now_ms(), id])?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(vec![match days {
+            None => format!("{} no longer ends", m.short_id()),
+            Some(0) => format!("{} ended", m.short_id()),
+            Some(d) => format!("{} ends in {d} days", m.short_id()),
+        }])
+    }
+
+    /// Whether another memory supersedes `m`, or `m` is stale: its end is not an expiry to take back.
+    fn replaced(&self, m: &Memory) -> Result<bool, String> {
+        if m.staleness == Staleness::Stale {
+            return Ok(true);
+        }
+        let id = m.id.clone();
+        self.store
+            .db()
+            .read(move |c| Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM memories WHERE supersedes = ?1)", [&id], |r| r.get::<_, bool>(0))?))
+            .map_err(|e| e.to_string())
     }
 
     fn delete(&self, rest: &str) -> Result<Vec<String>, String> {

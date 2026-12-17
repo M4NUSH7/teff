@@ -181,7 +181,7 @@ pub fn import_jsonl(store: &MemoryStore, text: &str, cx: &ImportContext) -> Resu
             report.duplicates += 1;
             continue;
         }
-        let mut new = NewMemory::new(&content, kind);
+        let mut new = NewMemory::new(&content, kind).by(super::ledger::Writer::Import);
         new.confidence = line.confidence.unwrap_or(1.0).clamp(0.0, 1.0);
         for tag in line.sot_tags {
             if (cx.is_active)(&tag) {

@@ -5,18 +5,19 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use teff_core::protocol::{
-    ActivityPhase, AgentId, ApprovalDecision, CallId, CommandInfo, Event, ImageInput, Op, OrchestratorInfo,
-    Decision, MessageKind, OutputStyle, PermissionMode, RequestId, Role, StatsView,
+    ActivityPhase, AgentId, ApprovalDecision, CallId, CommandInfo, Event, ImageInput, JobId, JobInfo, MenuTab, Op,
+    OrchestratorInfo, Decision, MessageKind, OutputStyle, PermissionMode, RequestId, Role, StatsView,
 };
 
 use super::ShellInfo;
-use super::agents::AgentList;
+use super::agents::{AgentList, Pending};
 use super::attach::{self, AttachError, ClipboardFn};
-use super::block::PlanNote;
+use super::block::{Block, PlanNote};
 use super::complete;
 use super::focus::{self, Focus};
 use super::input::Input;
-use super::menu::MenuState;
+use super::menu::{MenuState, Reaction};
+use super::select::SelectState;
 use super::shell_mode::{self, ShellSubmit};
 use super::stats_view;
 use super::view::MARKER;
@@ -146,18 +147,41 @@ pub struct App {
     pub current_orchestrator: Option<AgentId>,
     /// Lines of an orchestrator's buffer already shown, so a switch replays only what is new.
     replayed: HashMap<String, usize>,
-    /// Turns started in this shell (`Event::TurnStarted`), for the header.
-    #[allow(dead_code, reason = "the header of the full frame reads it")]
+    /// Turns started in this shell (`Event::TurnStarted`).
+    #[allow(dead_code, reason = "kept for the screens that show the count")]
     pub turns: u32,
-    /// When the app was created, for the sidebar's elapsed time.
-    #[allow(dead_code, reason = "the sidebar of the full frame reads it")]
+    /// When the app was created.
+    #[allow(dead_code, reason = "kept for the screens that show the elapsed time")]
     pub since: Instant,
-    /// The plan the agent last stated (`Event::Plan`), for the sidebar.
-    #[allow(dead_code, reason = "the sidebar of the full frame reads it")]
+    /// The plan the agent last stated (`Event::Plan`).
+    #[allow(dead_code, reason = "kept for the screens that show the plan")]
     pub plan: Option<PlanNote>,
-    /// The paths changed so far, in first-change order (`Event::Diff`), for the sidebar.
-    #[allow(dead_code, reason = "the sidebar of the full frame reads it")]
+    /// The paths changed so far, in first-change order (`Event::Diff`).
+    #[allow(dead_code, reason = "kept for the screens that list the changed files")]
     pub changed: Vec<String>,
+    /// The welcome box of the session, kept after it is printed, for the first screen.
+    #[allow(dead_code, reason = "the first screen reads it")]
+    pub welcome_info: Option<Welcome>,
+    /// The shell commands of the run, from `Event::Job`, one entry per id.
+    #[allow(dead_code, reason = "the activity panel reads it")]
+    pub jobs: Vec<JobInfo>,
+    /// The output of one job as last sent: its id, the text and whether it ended.
+    #[allow(dead_code, reason = "the activity panel reads it")]
+    pub job_text: Option<(JobId, String, bool)>,
+    /// The choice made with the arrow keys on the first waiting question.
+    #[allow(dead_code, reason = "the prompt box reads it")]
+    pub ask_choice: Option<usize>,
+    /// The state of the menu overlay.
+    #[allow(dead_code, reason = "the select overlay reads it")]
+    pub select: SelectState,
+    /// The tabs of the last menu that opened, to tell a change of tab from a new menu.
+    select_tabs: Vec<MenuTab>,
+    /// The answer to a save while an overlay is open, and when it came.
+    #[allow(dead_code, reason = "the select overlay reads it")]
+    pub menu_note: Option<(String, Instant)>,
+    /// The app runs in the full screen.
+    #[allow(dead_code, reason = "the full screen sets it")]
+    pub full: bool,
 }
 
 impl App {
@@ -208,17 +232,25 @@ impl App {
             since: Instant::now(),
             plan: None,
             changed: Vec::new(),
+            welcome_info: None,
+            jobs: Vec::new(),
+            job_text: None,
+            ask_choice: None,
+            select: SelectState::default(),
+            select_tabs: Vec::new(),
+            menu_note: None,
+            full: false,
         }
     }
 
     /// The project's name, empty until `SessionStarted`.
-    #[allow(dead_code, reason = "the header of the full frame reads it")]
+    #[allow(dead_code, reason = "read by the prompt box")]
     pub fn project(&self) -> &str {
         &self.project
     }
 
     /// The git branch, when one is known.
-    #[allow(dead_code, reason = "the header of the full frame reads it")]
+    #[allow(dead_code, reason = "read by the prompt box")]
     pub fn branch(&self) -> Option<&str> {
         self.branch.as_deref()
     }
@@ -337,6 +369,7 @@ impl App {
         self.agents.clear();
         self.focus = None;
         self.approvals.clear();
+        self.ask_choice = None;
         self.calls.clear();
         self.diff = None;
         self.turn = None;
@@ -388,7 +421,7 @@ impl App {
 
     /// The screen follows `agent`: a rule, then what it did so far; its events print live
     /// from here and the orchestrator's are held.
-    fn focus_on(&mut self, agent: &AgentId) -> Vec<Line> {
+    pub(super) fn focus_on(&mut self, agent: &AgentId) -> Vec<Line> {
         let role = self
             .agents
             .get(agent)
@@ -434,6 +467,19 @@ impl App {
     fn apply(&mut self, ev: &Event) -> Vec<Line> {
         let mut head = Vec::new();
         self.agents.on_event(ev);
+        let asking = self.approvals.front().map(|a| a.request.clone());
+        // the answer to a save, while an overlay is open, shows in the overlay and not in the transcript
+        if let Event::Text { text, .. } = ev
+            && self.full
+            && !self.turn_running
+            && (self.menu.is_some() || self.stats.is_some())
+        {
+            if let Some(last) = text.lines().map(str::trim).rfind(|l| !l.is_empty()) {
+                self.menu_note = Some((last.to_owned(), Instant::now()));
+                self.select.note = Some(last.to_owned());
+            }
+            return head;
+        }
         match ev {
             Event::SessionStarted {
                 project,
@@ -457,6 +503,7 @@ impl App {
                 if let Some(mut info) = self.welcome.take() {
                     info.model.clone_from(model);
                     info.effort.clone_from(effort);
+                    self.welcome_info = Some(info.clone());
                     head = if self.builder.has_sink() {
                         self.builder.welcome_slot(&info)
                     } else {
@@ -562,7 +609,15 @@ impl App {
                         Some(open) if open.id == newer.id => {
                             open.replace_with(newer, selected.is_some());
                         }
-                        _ => self.menu = Some(newer),
+                        _ => {
+                            // only a change of tab keeps the search and the cursors of the overlay
+                            if newer.tabs.is_empty() || newer.tabs != self.select_tabs {
+                                let note = self.select.note.take();
+                                self.select = SelectState { note, ..SelectState::default() };
+                            }
+                            self.select_tabs.clone_from(&newer.tabs);
+                            self.menu = Some(newer);
+                        }
                     }
                 }
             }
@@ -597,11 +652,19 @@ impl App {
                     self.changed.push(path.clone());
                 }
             }
+            Event::Job { job } => match self.jobs.iter_mut().find(|j| j.id == job.id) {
+                Some(known) => known.clone_from(job),
+                None => self.jobs.push(job.clone()),
+            },
+            Event::JobOutput { job, text, end } => self.job_text = Some((*job, text.clone(), *end)),
             Event::SessionEnded => {
                 self.ended = true;
                 self.agents.clear();
             }
             _ => {}
+        }
+        if self.approvals.front().map(|a| &a.request) != asking.as_ref() {
+            self.ask_choice = None;
         }
         let mut pushed = self.builder.push(ev);
         if let Some(focus) = self.focus.as_mut()
@@ -660,6 +723,15 @@ impl App {
             .is_some_and(|(_, t)| now.duration_since(*t) > NOTICE_WINDOW)
         {
             self.attach_notice = None;
+            changed = true;
+        }
+        if self
+            .menu_note
+            .as_ref()
+            .is_some_and(|(_, t)| now.duration_since(*t) > NOTICE_WINDOW)
+        {
+            self.menu_note = None;
+            self.select.note = None;
             changed = true;
         }
         self.ticks = self.ticks.wrapping_add(1);
@@ -743,7 +815,18 @@ impl App {
         }
         out.lines = self.commit_diff();
         let gap = !out.lines.is_empty() || !self.last_blank;
-        out.lines.extend(echo(&text, gap));
+        if self.full {
+            // the full screen keeps the message as a block; the inline screen keeps its echo
+            let agent = self.focus.as_ref().filter(|_| !text.starts_with('/')).map(|f| f.agent.0.clone());
+            let sink = self.builder.enable_sink();
+            if gap {
+                out.lines.push(Line::new(LineKind::Status, Vec::new()));
+            }
+            out.lines.push(sink.borrow_mut().put(LineKind::Status, Block::User { text: text.clone(), agent }));
+            out.lines.push(Line::new(LineKind::Status, Vec::new()));
+        } else {
+            out.lines.extend(echo(&text, gap));
+        }
         out.lines.extend(notice);
         if let Some(ShellSubmit::Run(op)) = shell_mode::submit(&text) {
             out.ops.push(op);
@@ -777,6 +860,40 @@ impl App {
             }
         });
         out
+    }
+
+    /// A key on the question of an agent: `r` starts the reply in the input, `y` and `n` answer a
+    /// deviation (any other message takes no answer). The agent list and the activity panel share it.
+    pub(super) fn pending_key(&mut self, pending: &Pending, key: char) -> Option<Op> {
+        match key {
+            'r' => {
+                self.agents.deselect();
+                self.input.clear();
+                self.input.insert_str(&format!("/reply {} ", pending.id));
+                None
+            }
+            'y' | 'n' if pending.kind == MessageKind::Deviation => {
+                let decision = if key == 'y' { Decision::Approve } else { Decision::Deny };
+                self.builder.reply_sent(pending.id);
+                Some(Op::AgentReply { id: pending.id, decision, text: String::new() })
+            }
+            _ => None,
+        }
+    }
+
+    /// What a menu's answer to a key does to the app: choosing `new` from the `/session` menu starts a
+    /// fresh screen like the typed command, `esc` closes the menu, and the op goes on.
+    pub(super) fn menu_reaction(&mut self, reaction: Reaction) -> Vec<Op> {
+        if let Some(Op::MenuAction { menu: id, row: Some(row), key, .. }) = &reaction.op
+            && key == "enter"
+            && matches!(complete::target(&self.commands, id, row).as_deref(), Some("new" | "clear"))
+        {
+            self.fresh_pending = true;
+        }
+        if reaction.close {
+            self.menu = None;
+        }
+        reaction.op.into_iter().collect()
     }
 
     /// Whether the input is a command name with matches to offer.
@@ -830,23 +947,14 @@ impl App {
                     decision,
                 });
                 self.approvals.pop_front();
+                self.ask_choice = None;
             }
             return out;
         }
 
         if let Some(menu) = self.menu.as_mut() {
             let reaction = menu.on_key(key);
-            // choosing `new` from the `/session` menu starts a fresh screen like the typed command
-            if let Some(Op::MenuAction { menu: id, row: Some(row), key, .. }) = &reaction.op
-                && key == "enter"
-                && matches!(complete::target(&self.commands, id, row).as_deref(), Some("new" | "clear"))
-            {
-                self.fresh_pending = true;
-            }
-            if reaction.close {
-                self.menu = None;
-            }
-            out.ops.extend(reaction.op);
+            out.ops.extend(self.menu_reaction(reaction));
             return out;
         }
 
@@ -878,20 +986,9 @@ impl App {
 
         if self.agents.is_selected() && !ctrl && !alt && !shift {
             match key.code {
-                KeyCode::Char('r') if self.agents.pending_of_selected().is_some() => {
-                    let id = self.agents.pending_of_selected().unwrap().id;
-                    self.agents.deselect();
-                    self.input.clear();
-                    self.input.insert_str(&format!("/reply {id} "));
-                    return out;
-                }
-                KeyCode::Char(c @ ('y' | 'n')) if self.agents.pending_of_selected().is_some() => {
-                    let pending = self.agents.pending_of_selected().unwrap();
-                    if pending.kind == MessageKind::Deviation {
-                        let id = pending.id;
-                        let decision = if c == 'y' { Decision::Approve } else { Decision::Deny };
-                        self.builder.reply_sent(id);
-                        out.ops.push(Op::AgentReply { id, decision, text: String::new() });
+                KeyCode::Char(c @ ('r' | 'y' | 'n')) if self.agents.pending_of_selected().is_some() => {
+                    if let Some(pending) = self.agents.pending_of_selected().cloned() {
+                        out.ops.extend(self.pending_key(&pending, c));
                     }
                     return out;
                 }
