@@ -25,7 +25,35 @@ pub enum Block {
     Welcome(Welcome),
     Context(ContextReport),
     /// A message the user sent; `agent` names the agent it went to.
-    User { text: String, agent: Option<String> },
+    User { text: String, agent: Option<String>, state: UserState },
+    /// What happened, why, and the next step; `count` is how often it was said in the same turn.
+    Note { tone: NoteTone, what: String, why: String, next: String, count: u32 },
+}
+
+/// Whether a message of the user has its turn already.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UserState {
+    #[default]
+    Sent,
+    /// It waits until the running answer ends.
+    Queued,
+}
+
+/// What a note tells by its mark and colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteTone {
+    /// It worked.
+    Ok,
+    /// Refused, empty or stopped.
+    Warn,
+    /// Paused, and goes on by itself or after a step.
+    Wait,
+    /// It failed.
+    Err,
+    /// It runs.
+    Run,
+    /// Good to know.
+    Info,
 }
 
 /// How the first columns of an agent message are drawn.

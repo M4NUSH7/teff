@@ -314,7 +314,7 @@ fn doctor(items: &[Item]) -> Menu {
         row.group = group.clone();
         rows.push(row);
     }
-    screen("screen-doctor", "Health", rows)
+    screen("screen-doctor", "Help", rows)
 }
 
 /// The list of commands (lines that start with `/`) or the list of keys.
@@ -327,6 +327,12 @@ fn help(items: &[Item]) -> Menu {
         let row = match line.trim_start().split_once("  ") {
             Some((what, rest)) => menu_row(what, vec![format!("{}{what}", " ".repeat(indent)), rest.trim().to_string()]),
             None => {
+                // a heading of the keys stands after a blank row, but the first
+                if !commands && !rows.is_empty() {
+                    let mut blank = menu_row(&format!("l{}", rows.len()), vec![String::new()]);
+                    blank.dim = true;
+                    rows.push(blank);
+                }
                 let mut row = menu_row(&format!("l{}", rows.len()), vec![line.to_string()]);
                 row.dim = true;
                 row
@@ -335,11 +341,11 @@ fn help(items: &[Item]) -> Menu {
         rows.push(row);
     }
     if commands {
-        let mut menu = screen("screen-help", "Commands", rows);
+        let mut menu = screen("screen-help", "Help", rows);
         menu.search = Some(MenuSearch { query: String::new(), hint: "Search commands".into() });
         menu
     } else {
-        screen("screen-help-keys", "Keys", rows)
+        screen("screen-help-keys", "Help", rows)
     }
 }
 

@@ -29,6 +29,8 @@ pub struct MenuState {
     pub editor: Option<Editor>,
     /// The search query of the menu's search box; `None` when it has none.
     pub search: Option<String>,
+    /// The words of the menu's search box when it is empty (`search.hint`); empty when it has none.
+    pub search_hint: String,
     /// The queries sent as `search` actions that the command has not echoed yet, oldest first.
     pub pending: Vec<String>,
     #[allow(dead_code)]
@@ -81,6 +83,7 @@ impl MenuState {
             selected,
             editor: None,
             search: search.as_ref().map(|s| s.query.clone()),
+            search_hint: search.as_ref().map(|s| s.hint.clone()).unwrap_or_default(),
             pending: Vec::new(),
             empty: empty.clone(),
             tabs: tabs.clone(),

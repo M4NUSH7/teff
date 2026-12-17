@@ -140,7 +140,7 @@ impl StatsCommand {
         };
         let screens = cx.screens();
         let context = (screens && level == Level::Session).then(|| context_cmd::report(cx));
-        let spend = if context.is_some() { context_cmd::spend(cx).map(|(spent, limit)| spend_lines(spent, limit)).unwrap_or_default() } else { Vec::new() };
+        let spend = if context.is_some() { context_cmd::spend(cx).map(|(spent, limit)| spend_lines(spent, limit, &cache_share(cx))).unwrap_or_default() } else { Vec::new() };
         let look = Look { screens, level, window, context, spend };
         match self.read(cx, q, stats::report).await {
             Ok(report) => {
@@ -320,18 +320,24 @@ fn context_lines(c: &ContextReport) -> Vec<StatsViewLine> {
     let total = if c.window == 0 {
         vec![span(format!("{} tokens", tokens_text(c.used)), StatsTone::Plain), span("   the size of this model's window is not known", StatsTone::Dim)]
     } else {
-        let model = if c.model.is_empty() { String::new() } else { format!("   {}", c.model) };
         vec![
             span(format!("{} of {} tokens", tokens_text(c.used), tokens_text(c.window)), StatsTone::Plain),
-            span(format!("   {:.0}%{model}", c.used as f64 * 100.0 / c.window as f64), StatsTone::Dim),
+            span(format!("   shrinks by itself at {:.0}%", f64::from(c.compact_at) * 100.0), StatsTone::Dim),
         ]
     };
     lines.push(line("context.total".into(), "total", total));
     lines
 }
 
-/// The spend under the context: this session and the budget of a run, `no limit` when there is none.
-fn spend_lines(spent: f64, limit: Option<f64>) -> Vec<StatsViewLine> {
+/// The share of this session's input tokens that were read from the cache, `0%` when no call was sent.
+fn cache_share(cx: &CommandCx<'_>) -> String {
+    let report = super::budget_cmd::report(cx.db(), cx.session(), cx.settings(), cx.models().as_ref()).ok();
+    let hit = report.as_ref().and_then(|r| r.sections.iter().find(|s| s.title == "Cache")).and_then(|s| s.rows.iter().find(|r| r.item == "hit"));
+    hit.map_or_else(|| "0%".to_string(), |row| row.value.clone())
+}
+
+/// The spend under the context: this session, the budget of a run (`no limit` when there is none) and the share read from the cache.
+fn spend_lines(spent: f64, limit: Option<f64>, cache: &str) -> Vec<StatsViewLine> {
     let line = |key: &str, label: &str, text: String| StatsViewLine {
         key: key.into(),
         section: false,
@@ -346,6 +352,7 @@ fn spend_lines(spent: f64, limit: Option<f64>) -> Vec<StatsViewLine> {
         StatsViewLine { key: "spend".into(), section: true, label: "spend".into(), value: Vec::new() },
         line("spend.session", "this session", super::budget_cmd::money(spent)),
         line("spend.budget", "budget of a run", budget),
+        line("spend.cache", "read from the cache", cache.to_string()),
     ]
 }
 
@@ -527,5 +534,39 @@ impl Command for StatsCommand {
                 _ => {}
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn context_report(window: u64, used: u64) -> ContextReport {
+        ContextReport { model: "p/m".into(), window, used, rows: Vec::new(), cached_prefix: 0, prefix: 0, compact_at: 0.6 }
+    }
+
+    fn text(line: &StatsViewLine) -> String {
+        line.value.iter().map(|s| s.text.as_str()).collect()
+    }
+
+    #[test]
+    fn the_row_under_the_bar_says_when_the_context_shrinks() {
+        let lines = context_lines(&context_report(200_000, 124_000));
+        let total = lines.iter().find(|l| l.key == "context.total").expect("a total row");
+        assert_eq!(text(total), "124k of 200k tokens   shrinks by itself at 60%");
+        assert_eq!(total.value[0].tone, StatsTone::Plain);
+        assert_eq!(total.value[1].tone, StatsTone::Dim);
+        let unknown = context_lines(&context_report(0, 2_400));
+        let total = unknown.iter().find(|l| l.key == "context.total").expect("a total row");
+        assert_eq!(text(total), "2.4k tokens   the size of this model's window is not known");
+    }
+
+    #[test]
+    fn the_spend_ends_with_the_share_read_from_the_cache() {
+        let lines = spend_lines(0.18, Some(5.0), "0%");
+        let keys: Vec<&str> = lines.iter().map(|l| l.key.as_str()).collect();
+        assert_eq!(keys, ["spend", "spend.session", "spend.budget", "spend.cache"]);
+        let cache = lines.last().expect("a cache row");
+        assert_eq!((cache.label.as_str(), text(cache).as_str()), ("read from the cache", "0%"));
     }
 }
