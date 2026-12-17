@@ -650,6 +650,11 @@ fn is_text_menu(menu: &MenuState) -> bool {
     menu.id.starts_with("screen-") && menu.rows.iter().all(|r| r.control.is_none())
 }
 
+/// Blank columns kept after the longest key of the keys of help, on top of the gap between cells.
+fn key_room(menu: &MenuState) -> usize {
+    usize::from(scrolls(menu))
+}
+
 /// A row of a text menu: its sentences wrap and are never cut.
 fn wraps(menu: &MenuState, row: &MenuRow) -> bool {
     is_text_menu(menu) && row.control.is_none()
@@ -688,10 +693,53 @@ fn mark_of(row: &MenuRow) -> Option<Mark> {
 }
 
 /// The whole text of a row, as the reading box and the reader show it.
-fn whole_text(row: &MenuRow, query_active: bool) -> String {
+fn whole_text(menu: &MenuState, row: &MenuRow, query_active: bool) -> String {
+    if is_model_row(menu, row) {
+        if row.cells[1].is_empty() && row.cells[2].is_empty() {
+            return row.cells[0].clone();
+        }
+        let hint = row.hint.as_deref().filter(|h| !h.is_empty()).map(|h| format!("   {h}")).unwrap_or_default();
+        return format!("{}\n  {}   {:>2}{hint}", row.cells[0], row.cells[1], row.cells[2]);
+    }
     let mut all = row.cells.clone();
     all.extend(row.hint.clone().or_else(|| row.group.clone().filter(|_| query_active)).filter(|h| !h.is_empty()));
     all.join(" ".repeat(usize::from(space::CELL)).as_str())
+}
+
+/// A row of the list of models: a name, a window and a price, and no control.
+fn is_model_row(menu: &MenuState, row: &MenuRow) -> bool {
+    menu.id == "models" && row.control.is_none() && row.cells.len() == 3
+}
+
+/// The widths of the name, the window and the price of the list of models: the window and the price keep their room at the right edge, the name takes the rest.
+fn model_table(menu: &MenuState, shown: &[usize], tw: usize) -> Option<(usize, usize, usize)> {
+    if menu.id != "models" {
+        return None;
+    }
+    let rows: Vec<&MenuRow> = shown.iter().map(|&i| &menu.rows[i]).filter(|r| is_model_row(menu, r)).collect();
+    if rows.is_empty() {
+        return None;
+    }
+    let window = rows.iter().map(|r| width_of(&r.cells[1])).max().unwrap_or(0);
+    let price = rows.iter().map(|r| width_of(&r.cells[2])).max().unwrap_or(0).max(2);
+    let gap = usize::from(space::CELL);
+    Some((tw.saturating_sub(2 * gap + window + price).max(1), window, price))
+}
+
+/// `text` right-aligned in `cols` columns.
+fn right_aligned(text: &str, cols: usize) -> String {
+    format!("{}{text}", " ".repeat(cols.saturating_sub(width_of(text))))
+}
+
+/// The cells of a row of the list of models; true when the name was cut.
+fn model_cells(row: &MenuRow, (name, window, price): (usize, usize, usize), chosen: bool) -> (Vec<PCell>, bool) {
+    let fit = parts::cut_middle(&row.cells[0], name);
+    let cells = vec![
+        name_cell(row, &fit.text, chosen).padded(name),
+        PCell::dim(right_aligned(&row.cells[1], window)),
+        PCell::dim(right_aligned(&row.cells[2], price)),
+    ];
+    (cells, fit.shortened)
 }
 
 /// The columns the rows of a list share.
@@ -704,10 +752,15 @@ struct Cols {
     longest: usize,
     /// The list has no controls and a value is wider than its column: the last cell stands flush right.
     flush: bool,
+    /// The list of models: the widths of the name, the window and the price, which stand at the right edge.
+    table: Option<(usize, usize, usize)>,
 }
 
 /// The columns of the rows: the label is whole before any other cell gets room, then the value, then the rest.
 fn columns(menu: &MenuState, shown: &[usize], query_active: bool, tw: usize) -> Cols {
+    if let Some(table) = model_table(menu, shown, tw) {
+        return Cols { first: table.0, mids: Vec::new(), longest: 0, flush: false, table: Some(table) };
+    }
     let has_controls = menu.rows.iter().any(|r| r.control.is_some());
     let gap = usize::from(space::CELL);
     let mut first = 0;
@@ -718,7 +771,7 @@ fn columns(menu: &MenuState, shown: &[usize], query_active: bool, tw: usize) -> 
         let row = &menu.rows[i];
         if wraps(menu, row) {
             if row.cells.len() > 1 {
-                first = first.max(row.cells.first().map_or(0, |c| width_of(c)));
+                first = first.max(row.cells.first().map_or(0, |c| width_of(c)) + key_room(menu));
             }
             continue;
         }
@@ -770,7 +823,7 @@ fn columns(menu: &MenuState, shown: &[usize], query_active: bool, tw: usize) -> 
         };
         longest = longest.max(width);
     }
-    Cols { first, mids: kept, longest, flush }
+    Cols { first, mids: kept, longest, flush, table: None }
 }
 
 /// The first cell of a row: plain, or dim for a row that only reads.
@@ -896,6 +949,11 @@ fn listing(menu: &MenuState, state: &SelectState, cols: &Cols, width: usize) -> 
                 let cut = if wraps(menu, row) {
                     out.lines.extend(text_lines(row, cols, grid, chosen, mark));
                     false
+                } else if let Some(table) = cols.table.filter(|_| is_model_row(menu, row)) {
+                    // the model in use is the cursor's place and carries no tick
+                    let (cells, name_cut) = model_cells(row, table, chosen);
+                    out.lines.push(parts::list_row(&cells, None, Value::Empty, mark.filter(|m| !matches!(m, Mark::Chosen)), chosen, grid).line);
+                    name_cut
                 } else {
                     let (label, right) = split_row(row, query_active);
                     let right = match right {
@@ -920,7 +978,7 @@ fn listing(menu: &MenuState, state: &SelectState, cols: &Cols, width: usize) -> 
                 if chosen {
                     out.chosen = Some((start, out.lines.len()));
                     out.cut_chosen = cut;
-                    out.text = Some(whole_text(row, query_active));
+                    out.text = Some(whole_text(menu, row, query_active));
                 }
             }
         }
@@ -1146,10 +1204,24 @@ fn foot_lines(menu: &MenuState, state: &SelectState, list: &Listing, note: &[Str
     wrapped.into_iter().map(|l| indented(vec![RSpan::styled(l, parts::style(Token::Dim))])).collect()
 }
 
+/// The rows kept for the reading box: all of them when a row is shortened; in the list of models only the rows the chosen name needs.
+fn read_rows(menu: &MenuState, plan: &Listing, size: Size, tw: usize) -> usize {
+    let most = usize::from(size.read_box());
+    if !plan.cut {
+        return 0;
+    }
+    if !menu.rows.iter().any(|row| is_model_row(menu, row)) {
+        return most;
+    }
+    let wrap_w = if size.tiny() { tw } else { tw.saturating_sub(2) };
+    plan.text.as_deref().filter(|_| plan.cut_chosen).map_or(0, |text| parts::wrap_at(text, wrap_w).len().min(most))
+}
+
 /// The rows the longest help of any row needs at `tw` columns: one in most menus.
 fn help_height(menu: &MenuState, tw: usize) -> usize {
     let calm = SelectState::default();
-    let mut most = 1;
+    // the keys of help have no help line: they reserve no row for one
+    let mut most = usize::from(!scrolls(menu));
     for row in &menu.rows {
         let own = row.help.as_deref().and_then(|h| plain_help(h, &row.key));
         for text in [row_help(menu, row, &calm), own].into_iter().flatten() {
@@ -1212,7 +1284,7 @@ pub fn draw(frame: &mut Frame, area: Rect, menu: &MenuState, state: &SelectState
     // the list is as high as the open tab needs, and at least `MAX_LIST` rows with tabs
     let list_want = (if has_tabs { want.max(MAX_LIST) } else { want }).max(1);
     let help_rows = help_height(menu, tw);
-    let read_rows = if plan.cut { usize::from(size.read_box()) } else { 0 };
+    let read_rows = read_rows(menu, &plan, size, tw);
     let edit_rows = if editable(menu) && !has_tabs { EDIT_ROWS } else { 0 };
     let note = note_lines(state, tw);
     let foot_rows = help_rows.max(read_rows).max(edit_rows).max(note.len());
@@ -1286,7 +1358,7 @@ fn draw_reader(frame: &mut Frame, area: Rect, menu: &MenuState, state: &SelectSt
     let top = head(size);
     let view = keys_at.saturating_sub(top + gap).max(1);
     let query_active = !query_of(state, menu).is_empty();
-    let text = menu.selected_row().map(|row| whole_text(row, query_active)).unwrap_or_default();
+    let text = menu.selected_row().map(|row| whole_text(menu, row, query_active)).unwrap_or_default();
     let lines = parts::reader(&text, usize::from(panel_w));
     let max = lines.len().saturating_sub(view);
     state.reader_max.set(max);

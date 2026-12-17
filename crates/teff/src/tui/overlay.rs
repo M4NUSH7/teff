@@ -103,7 +103,6 @@ pub fn compact(size: Size) -> bool {
 }
 
 // [SOT:tui:menu-panel] the panel of a menu: as wide as asked, as high as the table allows, centred on the whole screen
-/// Draws the panel `width` columns wide and `height` rows high at most, placed as `Size` says, and returns its rect.
 pub fn panel(frame: &mut Frame, area: Rect, title: &str, width: u16, height: u16) -> Rect {
     dim_behind(frame, area);
     let size = Size::of(area.width, area.height);

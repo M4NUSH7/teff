@@ -115,7 +115,6 @@ fn percent_word(part: &BarPart) -> String {
 }
 
 // [SOT:tui:context-bar-draw] the context bar, the note under it and the legend with its columns
-/// The bar and, flush right, the percent of the window or the tokens.
 fn bar_row(v: &StatsView, cols: usize, ctx: Ctx) -> Vec<RSpan<'static>> {
     let known = v.bar.iter().any(|p| matches!(p.tone, StatsTone::Line));
     let used: u64 = v.bar.iter().filter(|p| !matches!(p.tone, StatsTone::Line)).map(|p| p.tokens).sum();
@@ -336,32 +335,38 @@ pub fn window(v: &StatsView, cols: u16, cap: usize) -> Vec<RLine<'static>> {
     out
 }
 
-fn act_with(v: &StatsView, key: &str, input: Option<String>) -> Op {
-    let row = selected_index(v, true).map(|i| v.lines[i].key.clone());
+fn act_with(v: &StatsView, key: &str, input: Option<String>, in_overlay: bool) -> Op {
+    let row = selected_index(v, in_overlay).map(|i| v.lines[i].key.clone());
     Op::MenuAction { menu: v.menu.clone(), row, key: key.to_owned(), input }
 }
 
-fn act(v: &StatsView, key: &str) -> Op {
-    act_with(v, key, None)
+fn act(v: &StatsView, key: &str, in_overlay: bool) -> Op {
+    act_with(v, key, None, in_overlay)
 }
 
-/// A key on the screen: the selection, the period, the tab, `esc`, Enter and the listed keys (also as chords).
+/// A key on the screen; only the overlay has a bar, so a view without one is the inline screen.
 pub fn on_key(v: &mut StatsView, key: KeyEvent) -> Option<Op> {
+    let in_overlay = !v.bar.is_empty();
+    on_key_in(v, key, in_overlay)
+}
+
+/// A key on the screen, drawn as an overlay or inline: the selection, the period, the tab, `esc`, Enter and the listed keys (also as chords).
+pub fn on_key_in(v: &mut StatsView, key: KeyEvent, in_overlay: bool) -> Option<Op> {
     if key.kind == KeyEventKind::Release {
         return None;
     }
     if let Some(name) = menu_search::chord(key, |n| v.keys.iter().any(|k| k.key == n)) {
-        return Some(act(v, &name));
+        return Some(act(v, &name, in_overlay));
     }
     if key.modifiers.contains(KeyModifiers::CONTROL) {
         return None;
     }
     let step = |v: &mut StatsView, down: bool| {
-        let Some(at) = selected_index(v, true) else { return };
+        let Some(at) = selected_index(v, in_overlay) else { return };
         let next = if down {
-            (at + 1..v.lines.len()).find(|&i| selectable(v, &v.lines[i], true))
+            (at + 1..v.lines.len()).find(|&i| selectable(v, &v.lines[i], in_overlay))
         } else {
-            (0..at).rev().find(|&i| selectable(v, &v.lines[i], true))
+            (0..at).rev().find(|&i| selectable(v, &v.lines[i], in_overlay))
         };
         if let Some(i) = next {
             v.selected = Some(v.lines[i].key.clone());
@@ -383,14 +388,14 @@ pub fn on_key(v: &mut StatsView, key: KeyEvent) -> Option<Op> {
                 ControlKey::Save(value) => Some(value),
                 _ => None,
             }?;
-            Some(act_with(v, &control.key, Some(value)))
+            Some(act_with(v, &control.key, Some(value), in_overlay))
         }
         KeyCode::Tab | KeyCode::BackTab => menu_search::tab_command(&v.tabs, v.tab, key.code == KeyCode::BackTab),
-        KeyCode::Esc => Some(act(v, "esc")),
-        KeyCode::Enter => selected_index(v, true).map(|_| act(v, "enter")),
+        KeyCode::Esc => Some(act(v, "esc", in_overlay)),
+        KeyCode::Enter => selected_index(v, in_overlay).map(|_| act(v, "enter", in_overlay)),
         KeyCode::Char(c) => {
             let name = c.to_string();
-            v.keys.iter().any(|k| k.key == name).then(|| act(v, &name))
+            v.keys.iter().any(|k| k.key == name).then(|| act(v, &name, in_overlay))
         }
         _ => None,
     }
