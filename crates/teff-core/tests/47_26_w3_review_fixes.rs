@@ -70,6 +70,7 @@ phrased_by = "author"
         write_set: None,
         cancel,
         access: None,
+        jobs: None,
     };
     let set = EvalSet::parse(SET).unwrap();
     let provider = ScriptedProvider::new(vec![

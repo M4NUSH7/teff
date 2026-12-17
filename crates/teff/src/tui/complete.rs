@@ -463,6 +463,11 @@ pub fn lines(
     lines_fit(commands, input, selected, visible, FIT)
 }
 
+/// The list for the full screen on `Panel`, `width` columns wide, on a terminal of `rows` rows.
+pub fn lines_full(_commands: &[CommandInfo], _input: &str, _selected: usize, _width: u16, _rows: u16) -> Vec<RLine<'static>> {
+    Vec::new()
+}
+
 /// [`lines`] with every row cut to `width` columns (a summary ends in `…`).
 pub fn lines_fit(
     commands: &[CommandInfo],

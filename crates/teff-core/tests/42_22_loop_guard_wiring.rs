@@ -12,8 +12,8 @@ use loop_common::{Env, finish, read_session, run_turn, started};
 use serde_json::{Value, json};
 use teff_core::agent::AgentOutcome;
 use teff_core::engine::{EngineError, Pipeline, Turn};
-use teff_core::kernel::loop_guard::{LoopStep, after_batch};
-use teff_core::protocol::Event;
+use teff_core::kernel::loop_guard::{BatchCall, LoopStep, after_batch};
+use teff_core::protocol::{CallId, Event};
 use teff_core::session::Approvals;
 use teff_core::testing::{ScriptedProvider, text_reply, tool_reply};
 use teff_gate::ask::{Asker, Use};
@@ -192,7 +192,8 @@ fn batches<'a, 'b>(t: &'a mut Turn<'b>, input: &'a Steps) -> BoxFuture<'a, Vec<L
             } else {
                 Vec::new()
             };
-            out.push(after_batch(agent, io, turn, calls, &results).await);
+            let calls: Vec<BatchCall> = calls.iter().enumerate().map(|(i, (tool, args))| BatchCall { id: CallId(format!("call-{n}-{i}")), tool: tool.clone(), args: args.clone() }).collect();
+            out.push(after_batch(agent, io, turn, &calls, &results).await);
         }
         out
     })

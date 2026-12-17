@@ -92,7 +92,7 @@ impl DecisionLog {
         if rest.is_empty() || rest.chars().count() > MAX_CONTENT {
             return;
         }
-        let mut n = NewMemory::new(rest, MemoryType::Fact);
+        let mut n = NewMemory::new(rest, MemoryType::Fact).by(super::ledger::Writer::User);
         n.trust = Trust::User;
         n.sources = vec![format!("dec:{decision}")];
         let _ = MemoryStore::new(self.db.clone()).insert_unique(n);

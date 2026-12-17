@@ -1,4 +1,4 @@
-//! The `/model` screen: rows, inheritance, scope, session-only picks, effort and the Decision row.
+//! The `/model` screen: the model list of a role, inheritance, scope, session-only picks and effort; the decision settings are in `/settings`.
 
 use crate::commands_common;
 
@@ -12,7 +12,7 @@ use teff_core::config::{self, Target};
 use teff_core::engine::CommandCx;
 use teff_core::judge_source::{Chosen, SourceState};
 use teff_core::models::Models;
-use teff_core::protocol::{Event, FrontEnd, Role};
+use teff_core::protocol::{Event, FrontEnd, Role, RowMark};
 use teff_core::session::{Approvals, SessionHandle};
 use teff_core::testing::{ScriptedProvider, StaticModels, engine_with};
 use teff_provider::Effort;
@@ -46,109 +46,100 @@ fn set_file(env: &Env, key: &str, value: &str, target: Target) {
     config::set(&env.teff_home(), &env.project(), key, value, target).unwrap();
 }
 
-fn rows_of(events: &[Event], menu: &str) -> Vec<(String, Vec<String>)> {
-    menu_rows(menu_event(events, menu).unwrap_or_else(|| panic!("no {menu}: {events:?}")))
+/// `/model {role}`: the list of that role's models (`main` is the lead).
+async fn open(front: &mut FrontEnd, role: &str) -> Vec<Event> {
+    command(front, "model", role).await
 }
 
-fn cells(events: &[Event], row: &str) -> Vec<String> {
-    rows_of(events, "models").into_iter().find(|r| r.0 == row).unwrap().1
+/// Enter or `s` on `model`'s row of the role's list and, for Enter, the scope.
+async fn pick(front: &mut FrontEnd, role: &str, model: &str, session: bool, scope: &str) -> Vec<Event> {
+    pick_model(front, role, model, session, scope).await
 }
 
-async fn open(front: &mut FrontEnd) -> Vec<Event> {
-    command(front, "model", "").await
-}
-
-/// Enter or `s` on `row`, the model in the picker and, for Enter, the scope.
-async fn pick(front: &mut FrontEnd, row: &str, model: &str, session: bool, scope: &str) -> Vec<Event> {
-    let key = if session { "s" } else { "enter" };
-    open(front).await;
-    menu_action(front, "models", Some(row), key, None).await;
-    let picked = menu_action(front, "models.pick", Some(model), "enter", None).await;
-    if session {
-        return picked;
-    }
-    menu_action(front, "models.scope", Some(scope), "enter", None).await
+/// The keys of the rows of the role's list.
+fn row_keys(events: &[Event]) -> Vec<String> {
+    menu_rows(menu_event(events, "models").unwrap_or_else(|| panic!("no models list: {events:?}"))).into_iter().map(|r| r.0).collect()
 }
 
 #[tokio::test]
-async fn the_screen_has_seven_rows_in_order_and_every_role_inherits_main() {
+async fn the_screen_is_the_lead_model_list_with_six_role_tabs() {
     let env = Env::new();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
-    let opened = open(&mut front).await;
-    let Event::Menu { title, columns, keys, footer, selected, .. } = menu_event(&opened, "models").unwrap() else {
+    set_file(&env, "workflow.roles.default", r#"["scripted/scripted-1"]"#, Target::Global);
+    let opened = open(&mut front, "").await;
+    let Event::Menu { keys, footer, selected, rows, tabs, tab, .. } = menu_event(&opened, "models").unwrap() else {
         unreachable!()
     };
-    assert_eq!(title, "Models");
-    assert_eq!(columns, &["role", "model", "set in"]);
+    // the six tabs, each running `/model {role}`; the screen opens on the lead
+    let labels: Vec<&str> = tabs.iter().map(|t| t.label.as_str()).collect();
+    assert_eq!(labels, ["Lead", "Worker", "Planner", "Writer", "Reviewer", "Helper"]);
+    let runs: Vec<&str> = tabs.iter().map(|t| t.run.trim_start_matches('/')).collect();
+    assert_eq!(runs, ["model main", "model worker", "model orchestrator", "model implementor", "model reviewer", "model utility"]);
+    assert_eq!(*tab, 0);
+    // the session and effort keys stay; the tabs replace the hint about `s`
     let names: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
     assert_eq!(names, ["enter", "s", "f", "esc"]);
-    assert_eq!(footer.as_deref(), Some("Enter saves to the file you choose; s applies to this session only"));
-    assert_eq!(*selected, None);
+    assert!(!footer.as_deref().unwrap_or("").contains("s applies to this session only"), "{footer:?}");
 
-    let rows = rows_of(&opened, "models");
-    let keys: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
-    assert_eq!(keys, ["main", "orchestrator", "implementor", "worker", "reviewer", "utility", "decision"]);
-    let labels: Vec<&str> = rows.iter().map(|r| r.1[0].as_str()).collect();
-    assert_eq!(labels, ["Main", "Orchestrator", "Implementor", "Worker", "Reviewer", "Utility", "Decision"]);
-    assert_eq!(rows[0].1, ["Main", "not set", "-"]);
-    for row in &rows[1..6] {
-        assert_eq!(row.1[1..], ["inherits Main", "-"], "{row:?}");
-    }
+    // the list holds models, not roles: one group per provider, a mark on the model in use
+    let keys: Vec<&str> = rows.iter().map(|r| r.key.as_str()).collect();
+    assert_eq!(keys, [FREE, SCRIPTED], "no `use the lead model` row on the lead tab");
+    assert!(rows.iter().all(|r| r.group.is_some()), "{rows:?}");
+    assert_ne!(rows[0].group, rows[1].group, "two providers, two groups");
+    assert_eq!(rows[1].mark, RowMark::On, "the model in use");
+    assert_eq!(rows[0].mark, RowMark::None);
+    assert_eq!(selected.as_deref(), Some(SCRIPTED), "the list opens on the model in use");
     finish(front, handle).await;
 }
 
 #[tokio::test]
-async fn the_rows_show_what_the_files_and_the_session_set() {
+async fn the_mark_follows_the_lead_file_and_a_session_pick_and_an_inheriting_role_opens_on_the_same_as_row() {
     let env = Env::new();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
-    set_file(&env, "workflow.roles.default", r#"["a/main"]"#, Target::Global);
-    set_file(&env, "workflow.roles.worker", r#"["a/project"]"#, Target::Project);
-    set_file(&env, "workflow.roles.reviewer", r#"["a/user"]"#, Target::Global);
-    pick(&mut front, "utility", SCRIPTED, true, "").await;
+    set_file(&env, "workflow.roles.default", r#"["scripted/scripted-1"]"#, Target::Global);
+    pick(&mut front, "utility", FREE, true, "").await;
 
-    let opened = open(&mut front).await;
-    assert_eq!(cells(&opened, "main"), ["Main", "a/main", "user"]);
-    assert_eq!(cells(&opened, "worker"), ["Worker", "a/project", "project"]);
-    assert_eq!(cells(&opened, "reviewer"), ["Reviewer", "a/user", "user"]);
-    assert_eq!(cells(&opened, "utility"), ["Utility", SCRIPTED, "session"]);
-    assert_eq!(cells(&opened, "implementor"), ["Implementor", "inherits Main", "-"]);
+    let lead = open(&mut front, "main").await;
+    assert_eq!(marked_row(&lead, "models").as_deref(), Some(SCRIPTED), "the lead's file model");
+    let utility = open(&mut front, "utility").await;
+    assert_eq!(marked_row(&utility, "models").as_deref(), Some(FREE), "the session pick");
+    assert_eq!(selected_row(&utility, "models").as_deref(), Some(FREE));
+    let implementor = open(&mut front, "implementor").await;
+    assert_eq!(selected_row(&implementor, "models").as_deref(), Some("-"), "nothing sets it: it follows the lead");
     finish(front, handle).await;
 }
 
 #[tokio::test]
-async fn a_role_with_an_effort_shows_it_after_the_model() {
+async fn a_role_with_an_effort_shows_it_on_the_model_in_use() {
     let env = Env::new();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
     pick(&mut front, "worker", SCRIPTED, true, "").await;
-    menu_action(&mut front, "models", Some("worker"), "f", None).await;
-    let opened = open(&mut front).await;
-    assert_eq!(cells(&opened, "worker"), ["Worker", "scripted/scripted-1 · high", "session"]);
+    menu_action(&mut front, "models", Some(SCRIPTED), "f", None).await;
+    let opened = open(&mut front, "worker").await;
+    let Some(Event::Menu { rows, .. }) = menu_event(&opened, "models") else { panic!("no list: {opened:?}") };
+    let on = rows.iter().find(|r| r.mark == RowMark::On).expect("the model in use is marked");
+    assert_eq!(on.key, SCRIPTED);
+    assert!(format!("{on:?}").contains("high"), "the effort shows on the row: {on:?}");
     finish(front, handle).await;
 }
 
 #[tokio::test]
-async fn enter_opens_the_picker_with_use_same_as_main_first_and_not_on_main() {
+async fn a_role_list_has_use_same_as_the_lead_first_and_the_lead_list_has_none() {
     let env = Env::new();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
-    open(&mut front).await;
 
-    let worker = menu_action(&mut front, "models", Some("worker"), "enter", None).await;
-    let Event::Menu { columns, .. } = menu_event(&worker, "models.pick").unwrap() else { unreachable!() };
-    assert_eq!(columns, &["model", "variant", "ctx", "tools", "img", "effort", "price"]);
-    let rows = rows_of(&worker, "models.pick");
-    let keys: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
-    assert_eq!(keys, ["-", FREE, SCRIPTED]);
-    assert_eq!(rows[0].1[0], "Use same as Main");
-    let Event::Menu { selected, .. } = menu_event(&worker, "models.pick").unwrap() else { unreachable!() };
-    assert_eq!(selected.as_deref(), Some("-"), "an inheriting role starts on the Main row");
+    let worker = open(&mut front, "worker").await;
+    assert_eq!(row_keys(&worker), ["-", FREE, SCRIPTED]);
+    let Some(Event::Menu { rows, selected, .. }) = menu_event(&worker, "models") else { panic!("no list: {worker:?}") };
+    assert!(rows[0].cells[0].starts_with("Use same as"), "{:?}", rows[0]);
+    assert_eq!(selected.as_deref(), Some("-"), "an inheriting role starts on the same-as row");
 
-    let main = menu_action(&mut front, "models", Some("main"), "enter", None).await;
-    let keys: Vec<String> = rows_of(&main, "models.pick").into_iter().map(|r| r.0).collect();
-    assert_eq!(keys, [FREE, SCRIPTED]);
+    let main = open(&mut front, "main").await;
+    assert_eq!(row_keys(&main), [FREE, SCRIPTED]);
     finish(front, handle).await;
 }
 
@@ -157,11 +148,10 @@ async fn picking_then_choosing_a_scope_writes_that_file_and_says_one_sentence() 
     let env = Env::new();
     let (mut front, handle, models) = override_session(&env);
     start(&mut front).await;
-    open(&mut front).await;
+    open(&mut front, "worker").await;
 
-    menu_action(&mut front, "models", Some("worker"), "enter", None).await;
-    let asked = menu_action(&mut front, "models.pick", Some(SCRIPTED), "enter", None).await;
-    let scopes: Vec<String> = rows_of(&asked, "models.scope").into_iter().map(|r| r.0).collect();
+    let asked = menu_action(&mut front, "models", Some(SCRIPTED), "enter", None).await;
+    let scopes: Vec<String> = menu_rows(menu_event(&asked, "models.scope").expect("the scope question")).into_iter().map(|r| r.0).collect();
     assert_eq!(scopes, ["project", "user"]);
     assert_eq!(saved(&project_dir(&env), "worker"), None, "nothing is written before the scope is chosen");
 
@@ -170,14 +160,13 @@ async fn picking_then_choosing_a_scope_writes_that_file_and_says_one_sentence() 
     assert_eq!(findings(&done), ["Set Worker model to scripted/scripted-1 (saved to project)", "applies now"]);
     assert_eq!(saved(&project_dir(&env), "worker").as_deref(), Some(SCRIPTED));
     assert_eq!(saved(&user_dir(&env), "worker"), None);
-    assert_eq!(cells(&done, "worker"), ["Worker", SCRIPTED, "project"]);
+    assert!(menu_event(&done, "models").is_some(), "the list is drawn again: {done:?}");
     assert_eq!(*models.reloads.lock().unwrap(), 1);
 
     let done = pick(&mut front, "reviewer", FREE, false, "user").await;
     assert_eq!(findings(&done)[0], "Set Reviewer model to other/free-model:free (saved to user)");
     assert_eq!(saved(&user_dir(&env), "reviewer").as_deref(), Some(FREE));
     assert_eq!(saved(&project_dir(&env), "reviewer"), None);
-    assert_eq!(cells(&done, "reviewer"), ["Reviewer", FREE, "user"]);
 
     let done = pick(&mut front, "main", SCRIPTED, false, "user").await;
     assert_eq!(findings(&done)[0], "Set Main model to scripted/scripted-1 (saved to user)");
@@ -199,7 +188,7 @@ async fn the_saved_model_takes_over_from_a_session_pick() {
 }
 
 #[tokio::test]
-async fn use_same_as_main_clears_the_role_and_a_repeat_says_already_uses() {
+async fn use_same_as_the_lead_clears_the_role_and_a_repeat_says_already_uses() {
     let env = Env::new();
     let (mut front, handle, models) = override_session(&env);
     start(&mut front).await;
@@ -213,12 +202,13 @@ async fn use_same_as_main_clears_the_role_and_a_repeat_says_already_uses() {
     let cleared = pick(&mut front, "worker", "-", false, "project").await;
     assert_eq!(findings(&cleared)[0], "Set Worker to use the Main model (saved to project)");
     assert_eq!(saved(&project_dir(&env), "worker"), None);
-    assert_eq!(cells(&cleared, "worker"), ["Worker", "inherits Main", "-"]);
+    let reopened = open(&mut front, "worker").await;
+    assert_eq!(selected_row(&reopened, "models").as_deref(), Some("-"), "the role follows the lead again");
 
     let repeat = pick(&mut front, "worker", "-", false, "project").await;
     assert_eq!(findings(&repeat), ["Worker already uses the Main model"]);
 
-    // a role no file sets and no session pick covers is already on Main
+    // a role no file sets and no session pick covers is already on the lead
     let untouched = pick(&mut front, "utility", "-", false, "user").await;
     assert_eq!(findings(&untouched), ["Utility already uses the Main model"]);
     finish(front, handle).await;
@@ -263,7 +253,7 @@ async fn s_applies_to_this_session_and_writes_nothing() {
     let done = pick(&mut front, "worker", FREE, true, "").await;
     assert_eq!(findings(&done), ["Set Worker model to other/free-model:free (this session only)"]);
     assert_eq!(models.current(Role::Worker), Some(free_key()));
-    assert_eq!(cells(&done, "worker"), ["Worker", FREE, "session"]);
+    assert_eq!(marked_row(&open(&mut front, "worker").await, "models").as_deref(), Some(FREE), "the list marks the session pick");
     assert_eq!(*models.reloads.lock().unwrap(), 0);
     assert_eq!(saved(&user_dir(&env), "worker"), None);
     assert_eq!(saved(&project_dir(&env), "worker"), None);
@@ -272,19 +262,18 @@ async fn s_applies_to_this_session_and_writes_nothing() {
     let cleared = pick(&mut front, "worker", "-", true, "").await;
     assert_eq!(findings(&cleared), ["Set Worker to use the Main model (this session only)"]);
     assert_eq!(models.current(Role::Worker), None);
-    assert_eq!(cells(&cleared, "worker"), ["Worker", "inherits Main", "-"]);
+    assert_eq!(selected_row(&open(&mut front, "worker").await, "models").as_deref(), Some("-"));
 
     // a role whose file sets a model keeps it: only the session pick goes
     set_file(&env, "workflow.roles.reviewer", r#"["a/user"]"#, Target::Global);
     pick(&mut front, "reviewer", FREE, true, "").await;
     let cleared = pick(&mut front, "reviewer", "-", true, "").await;
     assert_eq!(findings(&cleared), ["Cleared the Reviewer session pick; Reviewer uses its saved model"]);
-    assert_eq!(cells(&cleared, "reviewer"), ["Reviewer", "a/user", "user"]);
     finish(front, handle).await;
 }
 
 #[tokio::test]
-async fn s_on_main_overrides_only_the_roles_that_inherit_it() {
+async fn s_on_the_lead_overrides_only_the_roles_that_inherit_it() {
     let env = Env::new();
     let (mut front, handle, models) = override_session(&env);
     start(&mut front).await;
@@ -298,15 +287,13 @@ async fn s_on_main_overrides_only_the_roles_that_inherit_it() {
     assert_eq!(models.current(Role::Reviewer), Some(key));
     assert_eq!(models.current(Role::Worker), None, "the project file's worker stays");
     assert_eq!(models.current(Role::Utility), Some(free_key()), "an earlier session pick stays");
-    assert_eq!(cells(&done, "reviewer"), ["Reviewer", SCRIPTED, "session"]);
-    assert_eq!(cells(&done, "worker"), ["Worker", "a/project", "project"]);
-    assert_eq!(cells(&done, "main"), ["Main", "not set", "-"], "Main itself is a file value");
+    assert_eq!(marked_row(&open(&mut front, "reviewer").await, "models").as_deref(), Some(SCRIPTED), "the reviewer's list marks it");
     assert_eq!(saved(&user_dir(&env), "default"), None);
     finish(front, handle).await;
 }
 
 #[tokio::test]
-async fn a_second_s_on_main_wins_for_every_role_that_inherits_it() {
+async fn a_second_s_on_the_lead_wins_for_every_role_that_inherits_it() {
     let env = Env::new();
     let (mut front, handle, models) = override_session(&env);
     start(&mut front).await;
@@ -320,17 +307,17 @@ async fn a_second_s_on_main_wins_for_every_role_that_inherits_it() {
     let key = teff_core::testing::StaticModels::key();
     assert_eq!(models.current(Role::Implementor), Some(key.clone()), "the second pick wins");
     assert_eq!(models.current(Role::Reviewer), Some(key));
-    assert_eq!(cells(&done, "reviewer"), ["Reviewer", SCRIPTED, "session"]);
+    assert_eq!(marked_row(&open(&mut front, "reviewer").await, "models").as_deref(), Some(SCRIPTED));
     assert_eq!(models.current(Role::Utility), Some(free_key()), "a role set on its own keeps its model");
     assert_eq!(models.current(Role::Worker), None, "the project file's worker stays");
 
-    // A role the user then picks on its own is no longer Main's.
+    // A role the user then picks on its own is no longer the lead's.
     pick(&mut front, "implementor", FREE, true, "").await;
     pick(&mut front, "main", FREE, true, "").await;
     assert_eq!(models.current(Role::Implementor), Some(free_key()));
     assert_eq!(models.current(Role::Reviewer), Some(free_key()));
-    let done = pick(&mut front, "implementor", SCRIPTED, true, "").await;
-    assert_eq!(cells(&done, "implementor"), ["Implementor", SCRIPTED, "session"]);
+    pick(&mut front, "implementor", SCRIPTED, true, "").await;
+    assert_eq!(marked_row(&open(&mut front, "implementor").await, "models").as_deref(), Some(SCRIPTED));
     pick(&mut front, "main", FREE, true, "").await;
     assert_eq!(models.current(Role::Implementor), Some(teff_core::testing::StaticModels::key()), "its own pick stays");
     finish(front, handle).await;
@@ -343,35 +330,42 @@ async fn f_cycles_the_effort_and_refuses_a_model_without_reasoning() {
     start(&mut front).await;
 
     pick(&mut front, "worker", FREE, true, "").await;
-    let refused = menu_action(&mut front, "models", Some("worker"), "f", None).await;
+    let refused = menu_action(&mut front, "models", Some(FREE), "f", None).await;
     assert_eq!(errors(&refused), ["other/free-model:free takes no effort level"]);
     assert_eq!(models.effort(Role::Worker), None);
 
     pick(&mut front, "worker", SCRIPTED, true, "").await;
-    let high = menu_action(&mut front, "models", Some("worker"), "f", None).await;
+    let high = menu_action(&mut front, "models", Some(SCRIPTED), "f", None).await;
     assert_eq!(findings(&high), ["Set Worker effort to high (this session only)"]);
     assert_eq!(models.effort(Role::Worker), Some(Effort::High));
-    let Event::Menu { selected, .. } = menu_event(&high, "models").unwrap() else { unreachable!() };
-    assert_eq!(selected.as_deref(), Some("worker"), "the screen is redrawn on the same row");
-    let low = menu_action(&mut front, "models", Some("worker"), "f", None).await;
+    assert_eq!(selected_row(&high, "models").as_deref(), Some(SCRIPTED), "the list is redrawn on the model in use");
+    let low = menu_action(&mut front, "models", Some(SCRIPTED), "f", None).await;
     assert_eq!(findings(&low), ["Set Worker effort to low (this session only)"]);
     assert_eq!(models.effort(Role::Worker), Some(Effort::Low));
 
-    // Main and Decision have no effort of their own
-    assert_eq!(errors(&menu_action(&mut front, "models", Some("main"), "f", None).await).len(), 1);
-    assert_eq!(errors(&menu_action(&mut front, "models", Some("decision"), "f", None).await).len(), 1);
+    // the lead has no effort of its own
+    open(&mut front, "main").await;
+    assert_eq!(errors(&menu_action(&mut front, "models", Some(SCRIPTED), "f", None).await).len(), 1);
     finish(front, handle).await;
 }
 
 #[tokio::test]
-async fn a_role_argument_opens_the_screen_on_that_row() {
+async fn a_role_argument_opens_the_list_of_that_role() {
     let env = Env::new();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
-    for (typed, row) in [("worker", "worker"), ("main", "main"), ("default", "main"), ("decision", "decision")] {
+    for (typed, at) in [
+        ("main", 0),
+        ("default", 0),
+        ("worker", 1),
+        ("orchestrator", 2),
+        ("implementor", 3),
+        ("reviewer", 4),
+        ("utility", 5),
+    ] {
         let opened = command(&mut front, "model", typed).await;
-        let Event::Menu { selected, .. } = menu_event(&opened, "models").unwrap() else { unreachable!() };
-        assert_eq!(selected.as_deref(), Some(row), "/model {typed}");
+        let Event::Menu { tab, tabs, .. } = menu_event(&opened, "models").unwrap() else { unreachable!() };
+        assert_eq!((tabs.len(), *tab), (6, at), "/model {typed}");
     }
     finish(front, handle).await;
 }
@@ -388,98 +382,97 @@ fn decision_session(env: &Env) -> (FrontEnd, SessionHandle, Arc<SourceState>) {
     (front, handle, state)
 }
 
-fn decision(events: &[Event]) -> Vec<String> {
-    cells(events, "decision")
+/// The Decision line `/model list` prints.
+async fn decision(front: &mut FrontEnd) -> String {
+    let groups = grouped(&command(front, "model", "list").await);
+    let line = groups.iter().flat_map(|(_, lines)| lines.iter()).find(|l| l.starts_with("Decision"));
+    line.cloned().unwrap_or_else(|| panic!("no Decision line: {groups:?}"))
 }
 
 #[tokio::test]
-async fn the_decision_row_reads_the_source_the_mode_and_the_cascade() {
+async fn the_decision_line_reads_the_source_the_mode_and_the_cascade() {
     let env = Env::new();
     let (mut front, handle, state) = decision_session(&env);
     start(&mut front).await;
 
     // nothing configured: the empty state
-    assert_eq!(decision(&open(&mut front).await), ["Decision", "off", "no source: press Enter to choose"]);
+    assert!(decision(&mut front).await.starts_with("Decision  off  no source"));
 
     set_file(&env, "workflow.roles.default", r#"["scripted/scripted-1"]"#, Target::Global);
 
     // a source in use
     state.set_in_use(Some(Chosen { provider: "openrouter".into(), model: "jev-latest".into(), path: None }));
-    assert_eq!(
-        decision(&open(&mut front).await),
-        ["Decision", "remote via openrouter/jev-latest", "reviewer: scripted/scripted-1"]
-    );
+    assert_eq!(decision(&mut front).await, "Decision  remote via openrouter/jev-latest  reviewer: scripted/scripted-1");
 
     // an explicit list shows its first model
     state.set_in_use(None);
     set_file(&env, "workflow.roles.judge", r#"["vercel/judge-1","vercel/judge-2"]"#, Target::Global);
     set_file(&env, "workflow.roles.reviewer", r#"["a/reviewer"]"#, Target::Global);
-    assert_eq!(
-        decision(&open(&mut front).await),
-        ["Decision", "remote via vercel/judge-1", "reviewer: a/reviewer"]
-    );
+    assert_eq!(decision(&mut front).await, "Decision  remote via vercel/judge-1  reviewer: a/reviewer");
 
     // the cascade off
     set_file(&env, "judge.cascade", "false", Target::Global);
-    assert_eq!(decision(&open(&mut front).await)[2], "reviewer: off");
+    assert!(decision(&mut front).await.ends_with("reviewer: off"));
 
     // the mode off wins over everything else
     set_file(&env, "judge.mode", "off", Target::Global);
-    assert_eq!(decision(&open(&mut front).await)[1], "off");
+    assert!(decision(&mut front).await.starts_with("Decision  off"));
     finish(front, handle).await;
 }
 
 #[tokio::test]
-async fn enter_on_the_decision_row_opens_the_submenu() {
+async fn the_decision_mode_is_a_settings_row_and_the_models_list_has_no_decision_row() {
     let env = Env::new();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
-    open(&mut front).await;
-    let opened = menu_action(&mut front, "models", Some("decision"), "enter", None).await;
-    let Event::Menu { title, columns, rows, .. } = menu_event(&opened, "models.decision").unwrap() else {
-        unreachable!()
-    };
-    assert_eq!(title, "Decision model");
-    assert_eq!(columns, &["setting", "now"]);
-    let table: Vec<(&str, &[String])> = rows.iter().map(|r| (r.key.as_str(), r.cells.as_slice())).collect();
-    assert_eq!(table[0], ("mode", &["Mode".to_string(), "auto".to_string()][..]));
-    assert_eq!(table[1], ("cascade", &["Reviewer cascade".to_string(), "on".to_string()][..]));
-    assert_eq!(table[2], ("source", &["Gateway".to_string(), "auto (none in use)".to_string()][..]));
-    let choices = |i: usize| rows[i].prompt.as_ref().map(|p| p.choices.clone());
-    assert_eq!(choices(0), Some(vec!["auto".into(), "remote".into(), "off".into()]));
-    assert_eq!(choices(1), Some(vec!["on".into(), "off".into()]));
-    assert_eq!(choices(2), None, "the source row opens its own command");
-    assert_eq!(rows[0].prompt.as_ref().unwrap().initial, "auto");
+    let models = open(&mut front, "").await;
+    assert!(!row_keys(&models).iter().any(|k| k == "decision"), "{models:?}");
+    let pressed = menu_action(&mut front, "models", Some("decision"), "enter", None).await;
+    assert!(menu_event(&pressed, "models.decision").is_none(), "no decision submenu: {pressed:?}");
+
+    let screen = open_setting(&mut front, "").await;
+    let menu = menu_event(&screen, SETTINGS_MENU).expect("the settings screen");
+    let row = named_row(menu, "Decisions");
+    let control = row.control.as_ref().expect("a slider over the three modes");
+    let stops: Vec<&str> = control.stops.iter().map(|s| s.value.as_str()).collect();
+    assert_eq!(stops, ["auto", "remote", "off"]);
+    assert_eq!(control.current, Some(0));
+
+    let gateway = open_setting(&mut front, "judge.jev_gateway").await;
+    let row = setting_row(menu_event(&gateway, SETTINGS_MENU).expect("the search"), "judge.jev_gateway");
+    let control = row.control.as_ref().expect("the decision source is a slider found by search");
+    let stops: Vec<&str> = control.stops.iter().map(|s| s.value.as_str()).collect();
+    assert_eq!(stops, ["auto", "openrouter", "vercel", "typesafe"]);
     finish(front, handle).await;
 }
 
 #[tokio::test]
-async fn each_editable_decision_row_writes_the_user_file() {
+async fn the_decision_settings_write_the_user_file() {
     let env = Env::new();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
-    open(&mut front).await;
-    menu_action(&mut front, "models", Some("decision"), "enter", None).await;
     let value = |key: &str| -> Option<String> {
         let (settings, _) = config::load_with_sources(&env.teff_home(), &env.project(), &env.library(), &env.root).ok()?;
         let leaf = config::leaves(&settings, &config::Sources::default()).into_iter().find(|l| l.key == key)?;
         Some(leaf.value.to_string())
     };
 
-    let done = menu_action(&mut front, "models.decision", Some("mode"), "enter", Some("remote")).await;
-    assert_eq!(findings(&done)[0], "Set Decision mode to remote (saved to user)");
+    let done = save_setting(&mut front, "judge.mode", "remote").await;
+    assert!(errors(&done).is_empty(), "{done:?}");
+    let said = findings(&done);
+    assert!(said[0].contains("remote") && said[0].ends_with("(saved to user)"), "{said:?}");
     assert_eq!(value("judge.mode").as_deref(), Some("\"remote\""));
     assert!(user_dir(&env).join("config.toml").exists());
-    assert_eq!(rows_of(&done, "models.decision")[0].1, ["Mode", "remote"]);
+    assert!(row_shows(setting_row(menu_event(&done, SETTINGS_MENU).expect("the screen again"), "judge.mode"), "remote"));
 
-    let done = menu_action(&mut front, "models.decision", Some("cascade"), "enter", Some("off")).await;
-    assert_eq!(findings(&done)[0], "Turned the reviewer cascade off (saved to user)");
+    let done = save_setting(&mut front, "judge.cascade", "false").await;
+    assert!(findings(&done)[0].ends_with("(saved to user)"), "{done:?}");
     assert_eq!(value("judge.cascade").as_deref(), Some("false"));
-    let done = menu_action(&mut front, "models.decision", Some("cascade"), "enter", Some("on")).await;
-    assert_eq!(findings(&done)[0], "Turned the reviewer cascade on (saved to user)");
+    let done = save_setting(&mut front, "judge.cascade", "true").await;
+    assert!(findings(&done)[0].ends_with("(saved to user)"), "{done:?}");
     assert_eq!(value("judge.cascade").as_deref(), Some("true"));
 
-    let refused = menu_action(&mut front, "models.decision", Some("mode"), "enter", Some("sometimes")).await;
+    let refused = save_setting(&mut front, "judge.mode", "sometimes").await;
     assert_eq!(errors(&refused).len(), 1, "{refused:?}");
     assert_eq!(value("judge.mode").as_deref(), Some("\"remote\""));
     finish(front, handle).await;
@@ -501,17 +494,7 @@ impl Command for FakeSource {
 }
 
 #[tokio::test]
-async fn the_source_row_runs_providers_decisions_or_names_the_cli() {
-    let env = Env::new();
-    let (mut front, handle, _) = override_session(&env);
-    start(&mut front).await;
-    open(&mut front).await;
-    menu_action(&mut front, "models", Some("decision"), "enter", None).await;
-    let missing = menu_action(&mut front, "models.decision", Some("source"), "enter", None).await;
-    assert_eq!(findings(&missing), ["Choose the source with: teff config judge.jev_gateway <id>"]);
-    assert!(missing.iter().any(|e| matches!(e, Event::MenuClosed { menu } if menu == "models.decision")));
-    finish(front, handle).await;
-
+async fn the_decision_source_is_chosen_with_providers_decisions() {
     let env = Env::new();
     let models = Arc::new(OverrideModels::new(StaticModels::new(Arc::new(ScriptedProvider::new(vec![])))));
     let (mut front, handle) = engine_with(&env.root, ScriptedProvider::new(vec![]), Approvals::Interactive, move |b| {
@@ -520,23 +503,10 @@ async fn the_source_row_runs_providers_decisions_or_names_the_cli() {
         registry.register(Arc::new(FakeSource { spec: CommandSpec::new("providers-decisions", "Choose the source", "/providers-decisions") }));
     });
     start(&mut front).await;
-    open(&mut front).await;
-    menu_action(&mut front, "models", Some("decision"), "enter", None).await;
-    let ran = menu_action(&mut front, "models.decision", Some("source"), "enter", None).await;
-    assert_eq!(findings(&ran), ["source menu opened with ``"]);
-    finish(front, handle).await;
-}
-
-#[tokio::test]
-async fn s_on_the_decision_row_says_it_is_always_saved() {
-    let env = Env::new();
-    let (mut front, handle, models) = override_session(&env);
-    start(&mut front).await;
-    open(&mut front).await;
-    let said = menu_action(&mut front, "models", Some("decision"), "s", None).await;
-    assert_eq!(findings(&said), ["Decision settings are always saved; there is no session-only form"]);
-    assert!(menu_event(&said, "models.pick").is_none());
-    assert_eq!(*models.reloads.lock().unwrap(), 0);
+    let direct = command(&mut front, "providers-decisions", "").await;
+    assert_eq!(findings(&direct), ["source menu opened with ``"]);
+    let child = command(&mut front, "providers", "decisions").await;
+    assert_eq!(findings(&child), ["source menu opened with ``"]);
     finish(front, handle).await;
 }
 
@@ -549,8 +519,6 @@ async fn the_text_forms_still_work() {
     let set = findings(&command(&mut front, "model", "worker openrouter/vendor/some-model").await);
     assert_eq!(set, ["Set Worker model to openrouter/vendor/some-model (this session only)"]);
     assert_eq!(models.current(Role::Worker).unwrap().to_string(), "openrouter/vendor/some-model");
-    let shown = cells(&open(&mut front).await, "worker");
-    assert_eq!(shown, ["Worker", "openrouter/vendor/some-model", "session"]);
 
     let cleared = findings(&command(&mut front, "model", "worker -").await);
     assert_eq!(cleared, ["Set Worker to use the Main model (this session only)"]);
@@ -559,7 +527,7 @@ async fn the_text_forms_still_work() {
     let main = errors(&command(&mut front, "model", "default x/y").await);
     assert!(main[0].contains("/model main"), "{main:?}");
     assert!(errors(&command(&mut front, "model", "main x/y").await)[0].contains("/model main"));
-    assert!(errors(&command(&mut front, "model", "decision x/y").await)[0].contains("/model decision"));
+    assert_eq!(errors(&command(&mut front, "model", "decision x/y").await).len(), 1, "the decision has no model to pick here");
     let unknown = errors(&command(&mut front, "model", "nope").await);
     assert!(unknown[0].starts_with("unknown role `nope`; usage: /model "), "{unknown:?}");
     assert!(errors(&command(&mut front, "model", "nope x/y").await)[0].contains("unknown role `nope`"));

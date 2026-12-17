@@ -848,7 +848,18 @@ impl Manager {
                 return Exec::failed(outcome.text);
             }
             match returns::validate_shape(shape, &outcome.text) {
-                Ok(ret) => return Exec { ok: true, interrupted: false, summary: returns::summary(&ret), ret: Some(ret) },
+                Ok(mut ret) => {
+                    let root = agent.shared().root.clone();
+                    let (missing, total) = mark_unfound(&root, &mut ret);
+                    let mut summary = returns::summary(&ret);
+                    if missing > 0 {
+                        summary = format!("{summary}; {missing} of {total} locations were not found");
+                        if let Some(field) = ret.get_mut("summary") {
+                            *field = Value::String(summary.clone());
+                        }
+                    }
+                    return Exec { ok: true, interrupted: false, summary, ret: Some(ret) };
+                }
                 Err(e) if !retried => {
                     retried = true;
                     prompt = returns::retry_prompt(shape, &e);
@@ -1561,6 +1572,46 @@ fn inputs_hash(brief: &str, model: &str, config: &str, base: &str) -> String {
 async fn sweep(session: &SessionId, agent: &AgentId) {
     let (session, agent) = (session.0.clone(), agent.0.clone());
     let _ = tokio::task::spawn_blocking(move || crate::exec::owners().sweep_agent(&session, &agent)).await;
+}
+
+/// A cited `file`, `file:line` or `file:from-to` as the file and the first line.
+fn split_location(text: &str) -> (&str, Option<usize>) {
+    let Some((file, tail)) = text.rsplit_once(':') else { return (text, None) };
+    let first = tail.split('-').next().unwrap_or_default();
+    match first.parse::<usize>() {
+        Ok(line) => (file, Some(line)),
+        Err(_) => (text, None),
+    }
+}
+
+/// Whether the place a report names exists under `root`.
+fn place_exists(root: &std::path::Path, text: &str) -> bool {
+    let (file, line) = split_location(text);
+    crate::kernel::cites::check(root, file, line) == crate::kernel::cites::Cite::Ok
+}
+
+/// Puts ` (not found)` after each cited place of `ret` that does not exist; returns how many and of how many.
+fn mark_unfound(root: &std::path::Path, ret: &mut Value) -> (usize, usize) {
+    let (mut missing, mut total) = (0, 0);
+    let mut mark = |text: &mut Value| {
+        let Some(place) = text.as_str() else { return };
+        total += 1;
+        if !place_exists(root, place) {
+            missing += 1;
+            *text = Value::String(format!("{place} (not found)"));
+        }
+    };
+    for key in ["files", "files_changed"] {
+        if let Some(items) = ret.get_mut(key).and_then(Value::as_array_mut) {
+            items.iter_mut().for_each(&mut mark);
+        }
+    }
+    for key in ["snippets", "issues"] {
+        if let Some(items) = ret.get_mut(key).and_then(Value::as_array_mut) {
+            items.iter_mut().filter_map(|item| item.get_mut("location")).for_each(&mut mark);
+        }
+    }
+    (missing, total)
 }
 
 #[cfg(test)]

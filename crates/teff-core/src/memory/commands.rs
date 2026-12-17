@@ -400,7 +400,7 @@ impl MemoryCommand {
     fn remember(&self, rest: &str) -> Result<Vec<String>, String> {
         let content = rest.trim();
         check_content(content)?;
-        let mut n = NewMemory::new(content, MemoryType::Fact);
+        let mut n = NewMemory::new(content, MemoryType::Fact).by(super::ledger::Writer::User);
         n.trust = Trust::User;
         n.sources = vec!["user".to_string()];
         let (id, reply) = match self.store.insert_unique(n).map_err(|e| e.to_string())? {
