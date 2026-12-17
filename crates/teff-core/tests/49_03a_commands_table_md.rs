@@ -7,20 +7,24 @@ use teff_core::commands::table_md::render;
 const BEGIN: &str = "<!-- commands:begin -->";
 const END: &str = "<!-- commands:end -->";
 
-/// The primaries in table order, with the number of children each lists.
-const PRIMARIES: [(&str, usize); 12] = [
-    ("model", 7),
-    ("settings", 6),
-    ("session", 5),
-    ("context", 3),
-    ("agents", 6),
-    ("workflow", 5),
-    ("memory", 3),
-    ("skills", 3),
-    ("mcp", 3),
-    ("providers", 5),
-    ("permissions", 2),
-    ("help", 2),
+/// The 16 listed commands in table order, with their summary and the number of listed children each shows.
+const PRIMARIES: [(&str, &str, usize); 16] = [
+    ("new", "Start a fresh session", 0),
+    ("resume", "Open an earlier session", 0),
+    ("model", "Choose the models", 0),
+    ("settings", "Change how teff works", 0),
+    ("compact", "Shrink the context now", 0),
+    ("providers", "Connect model providers", 3),
+    ("agents", "Running agents and replies", 3),
+    ("context", "What fills the context, and the cost", 0),
+    ("permissions", "What teff may do without asking", 0),
+    ("memory", "What teff remembers here", 2),
+    ("skills", "Show and hide skills", 0),
+    ("mcp", "MCP servers and their tools", 1),
+    ("workflow", "Waves, gate, git and branches", 4),
+    ("handoff", "Write notes for the next session", 0),
+    ("help", "Keys, commands and a health check", 3),
+    ("quit", "End teff", 0),
 ];
 
 /// One heading per primary, with the lines under it.
@@ -77,44 +81,52 @@ fn every_primary_has_a_heading() {
         .filter_map(|l| l.strip_prefix("## /"))
         .map(|name| name.trim().to_string())
         .collect();
-    let expected: Vec<String> = PRIMARIES.iter().map(|(name, _)| (*name).to_string()).collect();
-    assert_eq!(headings, expected, "one `## /<name>` heading per primary, in table order");
+    let expected: Vec<String> = PRIMARIES.iter().map(|(name, _, _)| (*name).to_string()).collect();
+    assert_eq!(headings, expected, "one `## /<name>` heading per listed command, in table order");
 }
 
 #[test]
 fn children_are_listed_with_summary() {
     let text = render();
     let samples = [
-        ("model", "decision", "How decisions are judged: source and mode"),
-        ("session", "new", "Start a fresh session"),
-        ("session", "quit", "End the session"),
-        ("memory", "sot", "Edit the project's source-of-truth keywords"),
-        ("mcp", "list", "List servers and toggle their tools"),
+        ("providers", "add", "Add a provider and its API key"),
+        ("agents", "reply", "Answer an agent's open message"),
+        ("memory", "compile", "Compile decisions and failed turns into memories"),
+        ("mcp", "add", "Add an MCP server"),
+        ("workflow", "branches", "List local branches with owner and neverprune"),
         ("help", "keys", "The keys and what they do"),
     ];
     for (primary, child, summary) in samples {
         let row = row_of(&text, primary, child);
         assert!(row.iter().any(|c| c == summary), "the row of `{primary} {child}` lacks its summary: {row:?}");
     }
-    for (primary, children) in PRIMARIES {
+    for (primary, _, children) in PRIMARIES {
         let lines = section_of(&text, primary);
         let rows = table_lines(&lines).len().saturating_sub(2);
-        assert_eq!(rows, children, "/{primary} lists one row per child below a header and a separator row");
+        assert_eq!(rows, children, "/{primary} lists one row per listed child below a header and a separator row");
     }
-    let session = section_of(&text, "session").join("\n");
-    assert!(session.contains("Start, resume, compact or end a session"), "the summary of /session is missing");
+    for (primary, summary, _) in PRIMARIES {
+        let lines = section_of(&text, primary);
+        let first = lines.iter().find(|l| !l.trim().is_empty()).map(|l| l.trim());
+        assert_eq!(first, Some(summary), "the summary of /{primary} follows its heading");
+    }
+    for (primary, child) in [("memory", "keywords"), ("help", "commands"), ("help", "health")] {
+        let row = row_of(&text, primary, child);
+        assert!(row.len() >= 3 && !row[1].is_empty(), "the row of `{primary} {child}` has a summary: {row:?}");
+    }
+    assert!(!text.contains("## /session"), "/session stays runnable but is not listed");
 }
 
 #[test]
 fn route_to_shows_the_target() {
     let text = render();
-    let routed = [("agents", "stop", "orchestrator-kill"), ("memory", "compile", "compile-memory"), ("providers", "decisions", "providers-decisions")];
+    let routed = [("agents", "batch", "batch"), ("memory", "compile", "compile-memory"), ("memory", "keywords", "sot"), ("help", "health", "doctor")];
     for (primary, child, target) in routed {
         let row = row_of(&text, primary, child);
         let runs = row.last().unwrap();
         assert!(runs.contains(target), "the `Runs` cell of `{primary} {child}` is `{runs}`, not the target `{target}`");
     }
-    for (primary, child) in [("context", "usage"), ("model", "main")] {
+    for (primary, child) in [("providers", "add"), ("mcp", "add")] {
         let runs = row_of(&text, primary, child).pop().unwrap();
         assert!(runs.contains("the primary"), "the `Runs` cell of `{primary} {child}` is `{runs}`");
     }
@@ -129,7 +141,7 @@ fn no_children_prints_no_table() {
     assert_eq!(all.len(), PRIMARIES.len());
     for (name, lines) in &all {
         let bars = table_lines(lines).len();
-        let children = PRIMARIES.iter().find(|(n, _)| *n == name.as_str()).map_or(0, |(_, c)| *c);
+        let children = PRIMARIES.iter().find(|(n, _, _)| *n == name.as_str()).map_or(0, |(_, _, c)| *c);
         if children == 0 {
             assert_eq!(bars, 0, "/{name} has no children and prints a table");
         } else {

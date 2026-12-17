@@ -86,6 +86,7 @@ impl Env {
             cancel: self.cancel.subscribe(),
             harness: teff_core::config::HarnessCell::default(),
             access: None,
+            jobs: None,
         }
     }
 

@@ -4,10 +4,9 @@ use teff_core::sha::sha256_hex;
 
 const SOURCE: &str = include_str!("full_frame.rs");
 
-const SCENARIOS: [&str; 18] = [
-    "header_is_row_one_at_four_widths",
-    "footer_is_the_last_row_at_four_widths",
-    "prompt_box_sits_above_the_footer_at_four_widths",
+const SCENARIOS: [&str; 15] = [
+    "the_top_row_is_the_outer_margin_at_four_widths",
+    "the_foot_row_is_above_the_bottom_margin_at_four_widths",
     "transcript_fills_from_row_two_down",
     "plan_17_sample_renders_line_for_line",
     "resize_between_frames_relays_out",
@@ -18,10 +17,8 @@ const SCENARIOS: [&str; 18] = [
     "ctrl_c_twice_shuts_down",
     "long_line_wraps_at_the_terminal_width_and_rewraps",
     "windows_path_renders_byte_for_byte",
-    "input_rows_follow_the_height",
     "approval_prompt_shows_the_question_and_keys",
     "running_tool_shows_above_the_prompt",
-    "sidebar_shows_from_120_and_not_below",
     "status_rows_never_pass_the_right_edge",
 ];
 

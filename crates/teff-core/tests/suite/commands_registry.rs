@@ -133,8 +133,11 @@ async fn the_command_list_follows_session_started_and_holds_every_command() {
         .filter(|c| c.kind == CommandKind::Command && !c.hidden)
         .map(|c| c.name.as_str())
         .collect();
-    assert_eq!(visible[0], "model");
-    assert_eq!(visible[1], "settings");
+    assert_eq!(visible[0], "new");
+    assert_eq!(visible[1], "resume");
+    assert_eq!(visible[2], "model");
+    assert_eq!(visible[3], "settings");
+    assert!(!visible.contains(&"session"), "/session runs but is not listed: {visible:?}");
     assert!(visible.contains(&"help") && !visible.contains(&"probe"), "{visible:?}");
     let hidden: Vec<&str> = commands.iter().filter(|c| c.hidden).map(|c| c.name.as_str()).collect();
     let mut sorted = hidden.clone();
@@ -160,9 +163,11 @@ async fn help_lists_the_primaries_and_prints_usage_for_one() {
     start(&mut front).await;
 
     let lines = findings(&command(&mut front, "help", "").await);
-    assert!(lines.iter().any(|l| l == "/model  Choose the main and role models"), "{lines:?}");
-    assert!(lines.iter().any(|l| l == "/help  Commands, keys and health checks"), "{lines:?}");
-    assert!(lines.iter().any(|l| l == "  /session new  Start a fresh session"), "{lines:?}");
+    assert!(lines.iter().any(|l| l == "/model  Choose the models"), "{lines:?}");
+    assert!(lines.iter().any(|l| l == "/help  Keys, commands and a health check"), "{lines:?}");
+    assert!(lines.iter().any(|l| l == "/new  Start a fresh session"), "{lines:?}");
+    assert!(lines.iter().any(|l| l == "  /mcp add  Add an MCP server"), "{lines:?}");
+    assert!(lines.iter().all(|l| !l.starts_with("/session") && !l.starts_with("  /model ")), "unlisted names are not printed: {lines:?}");
     assert!(lines.iter().all(|l| !l.starts_with("/probe") && !l.starts_with("/mode ")), "old names are hidden: {lines:?}");
     assert_eq!(lines.last().unwrap(), "Every old command name still works; /help NAME shows one");
 
@@ -300,12 +305,16 @@ async fn the_command_list_carries_each_commands_arguments() {
             .map(|c| c.args.clone())
             .unwrap_or_default()
     };
-    // A primary's args are its children; a hidden row keeps the command's own.
-    assert_eq!(args("model"), ["main", "orchestrator", "implementor", "worker", "reviewer", "utility", "decision"]);
-    assert_eq!(args("session"), ["new", "resume", "compact", "handoff", "quit"]);
-    assert_eq!(args("help"), ["keys"], "/doctor is registered by the binary only");
+    // A command's args are its listed children; a hidden row keeps the command's own.
+    assert_eq!(args("workflow"), ["waves", "gate", "git", "branches"]);
+    assert_eq!(args("help"), ["keys", "commands"], "/doctor is registered by the binary only, so /help health is not offered");
+    assert_eq!(args("memory"), ["compile", "keywords"]);
+    assert!(
+        !args("model").iter().any(|a| ["main", "orchestrator", "implementor", "worker", "reviewer", "utility", "decision"].contains(&a.as_str())),
+        "the role words are not offered after /model: {:?}",
+        args("model")
+    );
     assert_eq!(args("mode"), ["manual", "auto", "yolo"]);
     assert_eq!(args("output-style"), ["efficient", "descriptive"]);
-    assert!(args("resume").is_empty());
     finish(front, handle).await;
 }
