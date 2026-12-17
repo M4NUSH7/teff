@@ -237,12 +237,11 @@ impl Screen {
                 columns: Vec::new(),
                 rows,
                 keys: vec![
-                    menu_key("enter", "save"),
+                    menu_key("enter", "use"),
                     menu_key("ctrl+s", "this session"),
                     menu_key("ctrl+e", "effort"),
                     menu_key("esc", "close"),
                 ],
-                footer: Some("Enter saves to the file you choose".into()),
                 selected,
                 search: Some(MenuSearch { query, hint: "Search models".into() }),
                 tabs: TABS.iter().map(|(role, name)| MenuTab { label: (*name).into(), run: format!("model {role}") }).collect(),

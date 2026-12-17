@@ -225,8 +225,7 @@ fn dot_mark(dot: &Span) -> Mark {
     }
 }
 
-/// The words of a result without the target it repeats (`notes.txt (3 lines)` reads `3 lines`) and
-/// `1 lines` as `1 line`; `None` when nothing but the target is left.
+/// The words of a result without the target it repeats (`notes.txt (3 lines)` reads `3 lines`) and `1 lines` as `1 line`
 fn result_words(text: &str, target: &str) -> Option<String> {
     let mut words = text.trim();
     if !target.is_empty() {
@@ -434,8 +433,12 @@ fn lines_rows(lines: &[Line], tw: usize, ctx: Ctx) -> Vec<RLine<'static>> {
                 first.text = result_words(&first.text, &target).unwrap_or_default();
             }
             if result.first().is_some_and(|s| !s.text.is_empty()) {
-                head.push(Span::plain(" ".repeat(u(space::GAP_CELL))));
-                head.extend(result);
+                if mark == Mark::DoneFailed {
+                    more.push(result);
+                } else {
+                    head.push(Span::plain(" ".repeat(u(space::GAP_CELL))));
+                    head.extend(result);
+                }
             }
             at += 1;
             while let Some(rest) = lines.get(at).and_then(|l| after(l, RESULT_MORE)) {
@@ -461,8 +464,7 @@ fn lines_rows(lines: &[Line], tw: usize, ctx: Ctx) -> Vec<RLine<'static>> {
 }
 
 // [SOT:tui:live-rows] the running tools and the growing text of the full screen, in the columns of the ended rows
-/// The live rows of the full screen at `width` columns: each running tool as its ended row stands (the mark,
-/// `Name  target  time`), then the newest rows of the text still being written from the text column; at most `limit` rows.
+/// The live rows of the full screen at `width` columns: each running tool as its ended row stands (the mark, `Name  target  time`), then the newest rows of the text still being written from the text column
 pub fn live_rows(app: &App, width: u16, now: Instant, limit: usize) -> Vec<RLine<'static>> {
     let ctx = Ctx::now();
     let tw = text_cols(u(width));

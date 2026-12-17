@@ -65,8 +65,7 @@ pub enum QuestionKey {
     Ignored,
 }
 
-/// What `key` does to `question`; `choice` is the chosen button, `since` is when the question came up (`None`: long ago).
-/// The first button counts as chosen while `choice` is `None`; no key counts in the first 300 ms.
+/// What `key` does to `question`: no key counts in the first 300 ms, and the first button is chosen while `choice` is `None`.
 pub fn question_key(question: &Question, choice: Option<usize>, since: Option<Instant>, key: KeyEvent, now: Instant) -> QuestionKey {
     if question.buttons.is_empty() || key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
         return QuestionKey::Ignored;
@@ -167,8 +166,7 @@ pub fn draw_at(frame: &mut Frame, area: Rect, app: &App, now: Instant, depth: De
     }
 }
 
-/// The blank rows above and below the text and before the model line that `room` rows allow: the
-/// bottom goes first, then the top, then the one before the model line.
+/// The blank rows above and below the text and before the model line that `room` rows allow: the bottom goes first, then the top, then the one before the model line.
 fn pads(size: Size, room: usize) -> [usize; 3] {
     let mut pad = [usize::from(size.prompt_top()), usize::from(size.prompt_mid()), usize::from(size.prompt_bottom())];
     for i in [2usize, 0, 1] {

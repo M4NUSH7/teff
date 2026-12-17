@@ -30,7 +30,6 @@ pub struct MenuState {
     /// The search query of the menu's search box; `None` when it has none.
     pub search: Option<String>,
     /// The words of the menu's search box when it is empty (`search.hint`); empty when it has none.
-    #[allow(dead_code, reason = "the select overlay reads the hint of the search box")]
     pub search_hint: String,
     /// The queries sent as `search` actions that the command has not echoed yet, oldest first.
     pub pending: Vec<String>,

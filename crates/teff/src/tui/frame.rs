@@ -127,7 +127,11 @@ pub fn bottom_height(app: &App, activity: &ActivityState, width: u16, rows: u16)
 /// above the prompt first and keeps the foot row, the prompt and the blank row.
 pub fn arrange(app: &App, body: Rect, bottom: u16, scrolled: bool, now: Instant) -> (Plan, Rows) {
     let size = size_of(body);
-    let reserved = bottom.saturating_add(2).saturating_add(size.foot_gap());
+    // the notice takes the place of the foot row and wraps over the rows it needs
+    let notice_rows = notice_line(app, now)
+        .map_or(1, |(text, _)| shared::wrap_at(&text, shared::text_width(usize::from(body.width))).len().max(1));
+    let notice_rows = u16::try_from(notice_rows).unwrap_or(u16::MAX);
+    let reserved = bottom.saturating_add(2).saturating_add(size.foot_gap()).saturating_add(notice_rows - 1);
     let plan = Plan::new_full(app, body.width, body.height, reserved, scrolled, now);
     let work = u16::try_from(working(app, body.width, now, true).len()).unwrap_or(u16::MAX);
     let mut left = body.height;
@@ -136,10 +140,7 @@ pub fn arrange(app: &App, body: Rect, bottom: u16, scrolled: bool, now: Instant)
         left -= h;
         h
     };
-    // the notice takes the place of the foot row and wraps over the rows it needs
-    let notice_rows = notice_line(app, now)
-        .map_or(1, |(text, _)| shared::wrap_at(&text, shared::text_width(usize::from(body.width))).len().max(1));
-    let foot_h = give(u16::try_from(notice_rows).unwrap_or(u16::MAX));
+    let foot_h = give(notice_rows);
     let foot_gap_h = give(size.foot_gap());
     let bottom_h = give(bottom);
     let gap_h = give(1);
@@ -175,8 +176,7 @@ fn capitalised(text: &str) -> String {
     chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
 }
 
-/// The working line above the prompt in `width` columns: one row, or more when the detail wraps. The
-/// hint goes first when the row is short, then the time; the detail is never cut.
+/// The working line above the prompt in `width` columns: one row, or more when the detail wraps.
 fn working(app: &App, width: u16, now: Instant, hint: bool) -> Vec<RLine<'static>> {
     let Some(turn) = app.turn.as_ref().filter(|_| app.asking.is_none() && app.approvals.is_empty()) else {
         return Vec::new();

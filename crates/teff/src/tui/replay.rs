@@ -129,14 +129,14 @@ fn outcome(call: Option<&ToolCall>) -> Vec<Span> {
     spans
 }
 
-/// The `+a -r` of a stored output such as `edited a.rs (+3 -1 lines)`.
-fn counts_in(output: &str) -> Option<(usize, usize)> {
-    output.match_indices('+').find_map(|(at, _)| {
-        let (added, rest) = number(&output[at + 1..])?;
-        let rest = rest.trim_start_matches(' ');
+/// The `+a -r` of the stored summary form `(+a -r lines)`; any other `+N -M` in an output gives none.
+pub(super) fn counts_in(output: &str) -> Option<(usize, usize)> {
+    output.match_indices("(+").find_map(|(at, _)| {
+        let (added, rest) = number(&output[at + 2..])?;
+        let rest = rest.strip_prefix(' ')?;
         let rest = rest.strip_prefix('-').or_else(|| rest.strip_prefix('\u{2212}'))?;
-        let (removed, _) = number(rest)?;
-        Some((added, removed))
+        let (removed, rest) = number(rest)?;
+        rest.starts_with(" lines)").then_some((added, removed))
     })
 }
 

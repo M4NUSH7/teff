@@ -762,10 +762,7 @@ pub async fn ask_trust(summary: &[String], dir: &Path, clear_on_start: bool) -> 
     let mut keys = Keys::spawn();
     let info = ShellInfo { subagents_max: 0, style: teff_core::protocol::OutputStyle::Efficient, initial_prompt: None, clear_on_start, resize_settle_ms: 0 };
     let mut state = FullState { root: dir.to_path_buf(), ..FullState::new() };
-    let mut app = App::new(&info);
-    app.full = true;
-    app.builder.enable_sink();
-    app.asking = Some(trust_question(summary, dir));
+    let mut app = trust_app(&info, summary, dir);
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     while app.trust_answer().is_none() {
         let size = screen.read_size();
@@ -774,8 +771,7 @@ pub async fn ask_trust(summary: &[String], dir: &Path, clear_on_start: bool) -> 
         tokio::select! {
             ct = keys.recv() => match ct {
                 Some(CtEvent::Key(key)) => {
-                    // a second ctrl+c or ctrl+d is a no, not an end of teff
-                    if state.key(&mut app, key, size, Instant::now()).contains(&Op::Shutdown) {
+                    if trust_key(&mut state, &mut app, key, size, Instant::now()) {
                         return Ok(false);
                     }
                 }
@@ -787,6 +783,24 @@ pub async fn ask_trust(summary: &[String], dir: &Path, clear_on_start: bool) -> 
     }
     let _ = screen.finish();
     Ok(app.trust_answer() == Some(true))
+}
+
+/// The app of the first screen with the trust question up; keys typed before it came up are ignored for `ASK_DELAY`.
+pub(super) fn trust_app(info: &ShellInfo, summary: &[String], dir: &Path) -> App {
+    let mut app = App::new(info);
+    app.full = true;
+    app.builder.enable_sink();
+    app.asking = Some(trust_question(summary, dir));
+    app.ask_since = Some(Instant::now());
+    app
+}
+
+/// True when `key` ends the trust question as a no: ctrl+d, or a second ctrl+c that the app turns into a shutdown.
+pub(super) fn trust_key(state: &mut FullState, app: &mut App, key: KeyEvent, size: Size, now: Instant) -> bool {
+    if key.kind != KeyEventKind::Release && key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('d') {
+        return true;
+    }
+    state.key(app, key, size, now).contains(&Op::Shutdown)
 }
 
 /// The question of the first screen: what the project adds and the two answers.

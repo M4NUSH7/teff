@@ -36,18 +36,17 @@ fn tone(t: StatsTone) -> RStyle {
     })
 }
 
-/// A line that Up, Down and Enter can land on: a label with a value, not a title; the parts of
-/// the context are in the bar and its legend when the view has a bar, so they are not lines.
-fn selectable(v: &StatsView, l: &StatsViewLine) -> bool {
-    !l.section && !l.label.is_empty() && !(!v.bar.is_empty() && l.key.starts_with("context."))
+/// A line that Up, Down and Enter can land on; the overlay with a bar leaves out the `context.*` lines.
+fn selectable(v: &StatsView, l: &StatsViewLine, in_overlay: bool) -> bool {
+    !l.section && !l.label.is_empty() && !(in_overlay && !v.bar.is_empty() && l.key.starts_with("context."))
 }
 
 /// The index in `v.lines` of the selected line: the named one, else the first selectable.
-fn selected_index(v: &StatsView) -> Option<usize> {
+fn selected_index(v: &StatsView, in_overlay: bool) -> Option<usize> {
     v.selected
         .as_ref()
-        .and_then(|key| v.lines.iter().position(|l| selectable(v, l) && &l.key == key))
-        .or_else(|| v.lines.iter().position(|l| selectable(v, l)))
+        .and_then(|key| v.lines.iter().position(|l| selectable(v, l, in_overlay) && &l.key == key))
+        .or_else(|| v.lines.iter().position(|l| selectable(v, l, in_overlay)))
 }
 
 /// `text` cut into pieces of at most `cols` columns, keeping each piece's tone.
@@ -194,7 +193,7 @@ pub fn body_at(v: &StatsView, cols: u16, in_overlay: bool, depth: Depth) -> (Vec
     let barred = in_overlay && !v.bar.is_empty();
     let (mut bar_done, mut legend_done) = (!barred, !barred);
     let mut out = Vec::new();
-    let picked = selected_index(v);
+    let picked = selected_index(v, in_overlay);
     let mut selected_row = None;
     for (i, l) in v.lines.iter().enumerate() {
         if l.section {
@@ -338,7 +337,7 @@ pub fn window(v: &StatsView, cols: u16, cap: usize) -> Vec<RLine<'static>> {
 }
 
 fn act_with(v: &StatsView, key: &str, input: Option<String>) -> Op {
-    let row = selected_index(v).map(|i| v.lines[i].key.clone());
+    let row = selected_index(v, true).map(|i| v.lines[i].key.clone());
     Op::MenuAction { menu: v.menu.clone(), row, key: key.to_owned(), input }
 }
 
@@ -358,11 +357,11 @@ pub fn on_key(v: &mut StatsView, key: KeyEvent) -> Option<Op> {
         return None;
     }
     let step = |v: &mut StatsView, down: bool| {
-        let Some(at) = selected_index(v) else { return };
+        let Some(at) = selected_index(v, true) else { return };
         let next = if down {
-            (at + 1..v.lines.len()).find(|&i| selectable(v, &v.lines[i]))
+            (at + 1..v.lines.len()).find(|&i| selectable(v, &v.lines[i], true))
         } else {
-            (0..at).rev().find(|&i| selectable(v, &v.lines[i]))
+            (0..at).rev().find(|&i| selectable(v, &v.lines[i], true))
         };
         if let Some(i) = next {
             v.selected = Some(v.lines[i].key.clone());
@@ -388,7 +387,7 @@ pub fn on_key(v: &mut StatsView, key: KeyEvent) -> Option<Op> {
         }
         KeyCode::Tab | KeyCode::BackTab => menu_search::tab_command(&v.tabs, v.tab, key.code == KeyCode::BackTab),
         KeyCode::Esc => Some(act(v, "esc")),
-        KeyCode::Enter => selected_index(v).map(|_| act(v, "enter")),
+        KeyCode::Enter => selected_index(v, true).map(|_| act(v, "enter")),
         KeyCode::Char(c) => {
             let name = c.to_string();
             v.keys.iter().any(|k| k.key == name).then(|| act(v, &name))

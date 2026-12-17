@@ -1,11 +1,11 @@
-//! The spacing table of the full screen: every column and row count a screen uses, in one place,
-//! and the size classes that change some of them. No screen writes a number of its own.
+//! The spacing table of the full screen: every column and row count a screen uses, in one place, and the size classes that change some of them.
 
 // [SOT:tui:space] the spacing table (screen, prompt, menus, lists) and the size classes
 
 // ---- screen and conversation ----
 
 /// The bar of a block, on every row of it: column 0 of the block.
+#[cfg(test)]
 pub const BAR: u16 = 0;
 /// The mark of a tool, a note, a job: column 1.
 pub const MARK: u16 = 1;
@@ -16,12 +16,14 @@ pub const GAP_R: u16 = 3;
 /// The widest text.
 pub const PROSE: u16 = 104;
 /// The ground of a block starts at column 0 and runs to the last column, on all rows.
+#[cfg(test)]
 pub const GROUND: u16 = 0;
 /// Blank rows inside a block, above and below.
 pub const PAD: u16 = 1;
 /// Blank rows between two blocks.
 pub const BETWEEN: u16 = 1;
 /// Blank rows between two tool rows.
+#[cfg(test)]
 pub const BETWEEN_TOOLS: u16 = 0;
 /// The stop hint of the working line ends this many columns before the right edge.
 pub const WORK_HINT: u16 = 3;
@@ -74,6 +76,7 @@ pub const ROW_MARK: u16 = 2;
 /// The text of a row: column 4 of the panel.
 pub const ROW_TEXT: u16 = 4;
 /// The tint of the chosen row starts at this column and runs over the full panel width.
+#[cfg(test)]
 pub const ROW_TINT: u16 = 0;
 /// Columns between cells, tabs and keys of the key row.
 pub const CELL: u16 = 3;
@@ -115,6 +118,7 @@ pub const ACT_ROW: u16 = PROSE;
 /// `esc` of the activity panel ends this many columns before the right edge.
 pub const ACT_ESC: u16 = 3;
 /// What stands behind a panel is dimmed: text and ground, as factors of the colour.
+#[cfg(test)]
 pub const DIM: (f32, f32) = (0.38, 0.6);
 /// The factor of the text behind a panel.
 pub const DIM_TEXT: f32 = 0.38;
@@ -149,6 +153,7 @@ pub enum Class {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
     Small,
+    #[cfg(test)]
     List,
     WideList,
     Settings,
@@ -157,7 +162,13 @@ pub enum Panel {
 impl Panel {
     /// The width of this kind before the screen limits it.
     pub fn width(self) -> u16 {
-        PANEL_W[self as usize]
+        match self {
+            Panel::Small => PANEL_W[0],
+            #[cfg(test)]
+            Panel::List => PANEL_W[1],
+            Panel::WideList => PANEL_W[2],
+            Panel::Settings => PANEL_W[3],
+        }
     }
 }
 
@@ -225,6 +236,7 @@ impl Size {
     }
 
     /// 20 and 21 rows.
+    #[cfg(test)]
     pub fn low(self) -> bool {
         self.class() == Class::Low
     }
@@ -250,6 +262,7 @@ impl Size {
     }
 
     /// `OUTER_Y`: blank rows at the top and the bottom: 1 when full, else 0.
+    #[cfg(test)]
     pub fn outer_y(self) -> u16 {
         u16::from(self.full())
     }
@@ -260,6 +273,7 @@ impl Size {
     }
 
     /// The rows inside `OUTER_Y`.
+    #[cfg(test)]
     pub fn area_h(self) -> u16 {
         self.rows.saturating_sub(2 * self.outer_y())
     }
@@ -298,8 +312,8 @@ impl Size {
         HOME_W_MAX.min(self.area_w().saturating_sub(HOME_W_LESS))
     }
 
-    /// `LOGO`: the big logo from 44 columns and the prompt height + 13 rows, the small logo from
-    /// the prompt height + 8 rows, else none (the area inside `OUTER_X` and `OUTER_Y` counts).
+    /// `LOGO`: the big logo from 44 columns and the prompt height + 13 rows, the small logo from the prompt height + 8 rows, else none (the area inside `OUTER_X` and `OUTER_Y` counts).
+    #[cfg(test)]
     pub fn logo(self, prompt_h: u16) -> Logo {
         let (w, h) = (self.area_w(), self.area_h());
         if w >= LOGO_BIG_W && h >= prompt_h.saturating_add(LOGO_BIG_PLUS) {
@@ -316,8 +330,7 @@ impl Size {
         kind.width().min(self.cols.saturating_sub(PANEL_LESS_W))
     }
 
-    /// `PANEL_GROW`: the width of a panel whose rows have no controls and whose longest row is
-    /// `longest` columns: it grows to the row and its two insets, at most 120.
+    /// `PANEL_GROW`: the width of a panel whose rows have no controls and whose longest row is `longest` columns: it grows to the row and its two insets, at most 120.
     pub fn panel_grown(self, kind: Panel, longest: usize) -> u16 {
         let want = (2 * usize::from(IN) + longest).min(usize::from(PANEL_GROW));
         let want = u16::try_from(want).unwrap_or(PANEL_GROW);
@@ -348,8 +361,7 @@ impl Size {
         if self.tiny() { READ_BOX_TINY } else { READ_BOX }
     }
 
-    /// `ACT_H`: the height of the activity panel: tiny the rows less 5, else the smaller of the
-    /// rows less 8 and the larger of 12 and a third of the rows.
+    /// `ACT_H`: the height of the activity panel: tiny the rows less 5, else the smaller of the rows less 8 and the larger of 12 and a third of the rows.
     pub fn act_h(self) -> u16 {
         if self.tiny() {
             self.rows.saturating_sub(ACT_TINY_LESS)
@@ -364,9 +376,7 @@ impl Size {
     }
 }
 
-/// `VALUE`: the width of the value column for a text area of `tw` columns whose longest label
-/// with a value is `longest` columns: 18 from 56 columns, else the rest after the longest label,
-/// 12 to 22.
+/// `VALUE`: the width of the value column for a text area of `tw` columns whose longest label with a value is `longest` columns: 18 from 56 columns, else the rest after the longest label, 12 to 22.
 pub fn value_w(tw: usize, longest: usize) -> usize {
     if tw >= usize::from(VALUE_WIDE_FROM) {
         return usize::from(VALUE);
@@ -382,9 +392,7 @@ pub fn slash_label(longest: usize) -> usize {
     longest.max(usize::from(SLASH_LABEL_MIN)) + usize::from(CELL)
 }
 
-/// `WORK_HINT`: the column where the stop hint of the working line starts when it is `hint_w`
-/// wide, or `None` when it does not fit after the `used` columns the line already holds and one
-/// blank column.
+/// `WORK_HINT`: the column where the stop hint of the working line starts when it is `hint_w` wide, or `None` when it does not fit after the `used` columns the line already holds and one blank column.
 pub fn work_hint_at(width: usize, used: usize, hint_w: usize) -> Option<usize> {
     let start = width.checked_sub(usize::from(WORK_HINT) + hint_w)?;
     (start > used).then_some(start)

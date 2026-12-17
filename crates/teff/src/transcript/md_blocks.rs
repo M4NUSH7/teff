@@ -22,14 +22,15 @@ pub fn lines(src: &str, kind: LineKind, width: u16) -> Vec<Line> {
 /// The rows of markdown `src` for the full screen: tables are aligned columns under a rule, all else as `lines`.
 pub fn block_lines(src: &str, kind: LineKind, width: u16) -> Vec<Line> {
     let rows: Vec<&str> = src.lines().collect();
-    if !(0..rows.len()).any(|at| table_end(&rows, at).is_some()) {
+    let fenced = fenced_rows(&rows);
+    if !(0..rows.len()).any(|at| table_end(&rows, &fenced, at).is_some()) {
         return lines(src, kind, width);
     }
     let mut segments: Vec<Vec<Line>> = Vec::new();
     let mut text = String::new();
     let mut at = 0;
     while at < rows.len() {
-        if let Some(end) = table_end(&rows, at) {
+        if let Some(end) = table_end(&rows, &fenced, at) {
             if !text.trim().is_empty() {
                 segments.push(lines(&text, kind, width));
             }
@@ -55,9 +56,32 @@ pub fn block_lines(src: &str, kind: LineKind, width: u16) -> Vec<Line> {
     out
 }
 
+/// Per row: true for a fence row and every row inside a fenced code block (``` or ~~~, closed by the same fence).
+fn fenced_rows(rows: &[&str]) -> Vec<bool> {
+    let mut open: Option<(char, usize)> = None;
+    rows.iter()
+        .map(|row| {
+            let trimmed = row.trim_start();
+            let fence = trimmed.chars().next().filter(|c| matches!(c, '`' | '~')).map(|c| (c, trimmed.chars().take_while(|x| *x == c).count()));
+            match (open, fence) {
+                (None, Some((c, n))) if n >= 3 => {
+                    open = Some((c, n));
+                    true
+                }
+                (Some((c, n)), Some((d, m))) if c == d && m >= n => {
+                    open = None;
+                    true
+                }
+                (Some(_), _) => true,
+                _ => false,
+            }
+        })
+        .collect()
+}
+
 /// Where the table that starts at row `at` ends (a head, a rule of dashes, then rows), or none.
-fn table_end(rows: &[&str], at: usize) -> Option<usize> {
-    if !rows[at].trim_start().starts_with('|') || !rows.get(at + 1).copied().is_some_and(is_rule) {
+fn table_end(rows: &[&str], fenced: &[bool], at: usize) -> Option<usize> {
+    if fenced[at] || !rows[at].trim_start().starts_with('|') || !rows.get(at + 1).copied().is_some_and(is_rule) {
         return None;
     }
     let mut end = at + 2;

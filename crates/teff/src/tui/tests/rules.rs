@@ -512,7 +512,15 @@ fn list_of(app: &App, state: &FullState, cols: u16) -> Vec<String> {
             }
         }
     } else if let Some(stats) = &app.stats {
-        out.extend(stats.lines.iter().map(|l| l.label.trim().to_owned()).filter(|l| !l.is_empty()));
+        // a row is drawn with a capital first letter, and the parts of the bar are rows of the legend
+        for label in stats.lines.iter().map(|l| l.label.trim()).chain(stats.bar.iter().map(|p| p.label.trim())).filter(|l| !l.is_empty()) {
+            let mut chars = label.chars();
+            let capital: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
+            out.push(label.to_owned());
+            if capital != label {
+                out.push(capital);
+            }
+        }
     } else if !state.dialogs.is_empty() {
         let palette = PaletteState::new(&app.commands);
         out.extend(palette.shown.iter().filter_map(|&i| palette.rows.get(i)).map(|item| item.label.clone()));
@@ -945,9 +953,11 @@ impl Shot {
             return false;
         };
         let first = first.trim_start_matches(|c: char| MARKS.contains(&c) || c == ' ');
+        // a label of several words in columns (`deny   shell(*)`) is drawn over several cells of the row
+        let whole = squeeze(&cells.iter().map(|(_, c)| c.as_str()).collect::<Vec<_>>().join(" "));
         self.list.iter().any(|label| match first.split_once(CUT) {
             Some((head, tail)) => label.starts_with(head) && label.ends_with(tail) && !head.is_empty(),
-            None => first == label,
+            None => first == label || (cells.len() > 1 && squeeze(label) == whole),
         })
     }
 }

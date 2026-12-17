@@ -41,6 +41,8 @@ mod f53_03_menus;
 mod f53_02_prompt_home;
 mod f53_04_lists_panels;
 mod f53_05_screen_states;
+mod f53_12_review_fixes;
+mod f53_13_menus_picture;
 mod f53_rules;
 mod w50_notices;
 mod w50_tabs;

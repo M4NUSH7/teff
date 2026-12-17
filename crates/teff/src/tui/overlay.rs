@@ -128,9 +128,7 @@ pub fn panel(frame: &mut Frame, area: Rect, title: &str, width: u16, height: u16
     at
 }
 
-/// Dims what stands behind a panel; the panel is cleared over it. At truecolor every cell keeps its
-/// own colours (text times `DIM_TEXT`, ground times `DIM_GROUND`) and loses bold and the other
-/// attributes; at the other depths the text takes the dim colour. Nothing without colour.
+/// Dims what stands behind a panel
 pub fn dim_behind(frame: &mut Frame, area: Rect) {
     if theme::depth() != Depth::TrueColor {
         if let Some(color) = theme::color_at(Token::Dim, theme::depth(), true) {

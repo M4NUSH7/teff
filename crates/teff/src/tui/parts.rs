@@ -1,7 +1,4 @@
-//! The shared pieces of every screen of the full interface: blocks with a bar and a ground, the
-//! text wrapper, the row of a list, tabs, the key row, the reading box and reader, buttons and
-//! the context bar. Widths count terminal columns (the width function of `view`), never chars or
-//! bytes. Every number comes from `space`, every mark from `marks`.
+//! The shared pieces of every screen of the full interface: blocks with a bar and a ground, the text wrapper, the row of a list, tabs, the key row, the reading box and reader, buttons and the context bar.
 
 use std::cmp::Reverse;
 
@@ -153,9 +150,7 @@ pub fn cut_end(text: &str, width: usize) -> Cut {
     }
 }
 
-/// `text` in `width` columns; when it is longer the first third and the last two thirds stay
-/// with the ellipsis between them, so that two long names of one family stay different. Under 8
-/// columns the end is cut.
+/// `text` in `width` columns
 pub fn cut_middle(text: &str, width: usize) -> Cut {
     if w(text) <= width {
         return whole(text);
@@ -171,8 +166,7 @@ pub fn cut_middle(text: &str, width: usize) -> Cut {
     }
 }
 
-/// `text` in `width` columns; when it is longer its front is replaced by the ellipsis (the end
-/// of a typed value stays visible).
+/// `text` in `width` columns
 pub fn cut_start(text: &str, width: usize) -> Cut {
     if w(text) <= width {
         return whole(text);
@@ -189,8 +183,7 @@ pub fn cut_start(text: &str, width: usize) -> Cut {
     }
 }
 
-/// `spans` in `width` columns, the end replaced by the ellipsis in the style of the span it cuts;
-/// the flag tells whether anything was cut.
+/// `spans` in `width` columns, the end replaced by the ellipsis in the style of the span it cuts
 pub fn cut_spans(spans: Vec<Span<'static>>, width: usize) -> (Vec<Span<'static>>, bool) {
     if spans_width(&spans) <= width {
         return (spans, false);
@@ -268,8 +261,7 @@ fn spread_flag(
     (row, cut)
 }
 
-/// `left` and `right` on one row of `width` columns, `right` flush right; the left part is
-/// shortened first, the right part is dropped when it leaves no room.
+/// `left` and `right` on one row of `width` columns, `right` flush right
 pub fn spread(left: Vec<Span<'static>>, right: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>> {
     spread_flag(left, right, width).0
 }
@@ -292,9 +284,7 @@ fn row_text(cells: &[(char, usize)]) -> String {
     cells.iter().map(|(c, _)| *c).collect()
 }
 
-/// Where a row that starts at `start` and holds `cells[start..end]` at most is broken: at the
-/// last space, else after the last `/`, `\`, `-` or `_`, else at the width. Returns the end of
-/// the row and the start of the next one.
+/// Where a row that starts at `start` and holds `cells[start..end]` at most is broken: at the last space, else after the last `/`, `\`, `-` or `_`, else at the width.
 fn break_at(cells: &[(char, usize)], start: usize, end: usize) -> (usize, usize) {
     let first = (start..end).find(|&i| cells[i].0 != ' ').unwrap_or(end);
     if let Some(j) = (first + 1..=end).rev().find(|&j| cells[j].0 == ' ') {
@@ -339,11 +329,7 @@ fn wrap_line(line: &str, width: usize, rows: &mut Vec<String>) {
     }
 }
 
-/// `text` in rows of at most `width` columns (at least 1). A row breaks at a space; a word that
-/// does not fit breaks after a `/`, `\`, `-` or `_`; a name without any of them breaks at the
-/// width. A wide character is never split, a zero-width one stays with the one before it, a tab
-/// is four spaces and other control characters are dropped. A newline ends a row; an empty
-/// text is one empty row. Nothing is ever cut: the rows hold every character of the text.
+/// `text` in rows of at most `width` columns (at least 1).
 pub fn wrap_at(text: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
     let mut rows = Vec::new();
@@ -353,8 +339,7 @@ pub fn wrap_at(text: &str, width: usize) -> Vec<String> {
     rows
 }
 
-/// The columns of the text of a block of `width` columns: the width less the text column and
-/// the right gap.
+/// The columns of the text of a block of `width` columns: the width less the text column and the right gap.
 pub fn text_width(width: usize) -> usize {
     width.saturating_sub(u(space::TEXT) + u(space::GAP_R))
 }
@@ -371,13 +356,7 @@ fn mark_span(m: Mark, ctx: Ctx) -> Span<'static> {
     Span::styled(glyph, style_at(token, ctx.depth))
 }
 
-/// The first columns of a row without a bar: a blank column, the mark in its column and a blank
-/// one, so that the text starts in the text column (the moving mark starts at column 0).
-pub fn gutter(mark: Option<Mark>) -> Vec<Span<'static>> {
-    gutter_at(mark, Ctx::now())
-}
-
-/// [`gutter`] for a terminal.
+/// The first columns of a row without a bar: a blank column, the mark in its column and a blank one, so that the text starts in the text column (the moving mark starts at column 0).
 pub fn gutter_at(mark: Option<Mark>, ctx: Ctx) -> Vec<Span<'static>> {
     let text = u(space::TEXT);
     let Some(m) = mark else {
@@ -397,15 +376,7 @@ pub fn gutter_at(mark: Option<Mark>, ctx: Ctx) -> Vec<Span<'static>> {
 
 // ---- blocks ----
 
-/// The rows of a block, each with the bar of the block in its first column and the ground from
-/// the bar to the last column (`width` columns in all), without padding rows. Callers wrap the
-/// text at [`text_width`]; a row that is wider is shortened with the ellipsis. Without colour
-/// the ground is not painted and the rows are not filled.
-pub fn bar_rows(rows: Vec<Vec<Span<'static>>>, bar: Token, ground: Token, width: usize) -> Vec<Line<'static>> {
-    bar_rows_at(rows, bar, ground, width, Ctx::now())
-}
-
-/// [`bar_rows`] for a terminal.
+/// The rows of a block, each with the bar of the block in its first column and the ground from the bar to the last column (`width` columns in all), without padding rows.
 pub fn bar_rows_at(
     rows: Vec<Vec<Span<'static>>>,
     bar: Token,
@@ -440,13 +411,7 @@ pub fn bar_rows_at(
         .collect()
 }
 
-/// A block: a blank padding row above and below `rows` and a bar on every row, the padding
-/// rows too, over the ground. Without colour there is no ground and no padding row.
-pub fn block(rows: Vec<Vec<Span<'static>>>, bar: Token, ground: Token, width: usize) -> Vec<Line<'static>> {
-    block_at(rows, bar, ground, width, Ctx::now())
-}
-
-/// [`block`] for a terminal.
+/// A block: a blank padding row above and below `rows` and a bar on every row, the padding rows too, over the ground.
 pub fn block_at(
     rows: Vec<Vec<Span<'static>>>,
     bar: Token,
@@ -478,8 +443,7 @@ impl Canvas {
         self.items.push((col, spans));
     }
 
-    /// The row in `width` columns: the items from left to right with blanks between them; an
-    /// item that would overlap the one before it is dropped. `tint` is the style of the whole row.
+    /// The row in `width` columns: the items from left to right with blanks between them
     fn render(mut self, width: usize, tint: Option<Style>) -> Line<'static> {
         self.items.sort_by_key(|(col, _)| *col);
         let mut out: Vec<Span<'static>> = Vec::new();
@@ -539,11 +503,6 @@ impl Cell {
         Cell::new(text, Token::Dim)
     }
 
-    pub fn bold(mut self) -> Cell {
-        self.bold = true;
-        self
-    }
-
     /// The cell fills at least `cols` columns, so that the next cell stands in the same column in every row.
     pub fn padded(mut self, cols: usize) -> Cell {
         self.pad = cols;
@@ -560,8 +519,7 @@ fn padded(text: &str, pad: usize) -> String {
     format!("{text}{}", " ".repeat(pad.saturating_sub(w(text))))
 }
 
-/// The width of the first column of a list whose longest label is `longest` columns, in a text
-/// area of `tw` columns: the label, at most three fifths of the area.
+/// The width of the first column of a list whose longest label is `longest` columns, in a text area of `tw` columns: the label, at most three fifths of the area.
 pub fn first_col(longest: usize, tw: usize) -> usize {
     longest.min(tw * 3 / 5)
 }
@@ -577,8 +535,7 @@ pub enum Value<'a> {
     Hint(&'a str),
 }
 
-/// The columns of the rows of one panel: its width and the longest label among the rows that
-/// have a control or a value (it sets the value column of a narrow panel).
+/// The columns of the rows of one panel: its width and the longest label among the rows that have a control or a value (it sets the value column of a narrow panel).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Grid {
     pub width: usize,
@@ -620,8 +577,7 @@ impl Grid {
     }
 }
 
-/// A row of a list, `width` columns, and whether any of its text was shortened (then the reading
-/// box shows it whole).
+/// A row of a list, `width` columns, and whether any of its text was shortened (then the reading box shows it whole).
 #[derive(Clone, Debug)]
 pub struct Shown {
     pub line: Line<'static>,
@@ -682,12 +638,7 @@ fn track_spans(c: &Control, at: Option<usize>, ctx: Ctx) -> Vec<Span<'static>> {
     out
 }
 
-/// One row of a list in `grid.width` columns: the bar of the chosen row in column 0, the mark in
-/// column 2, the text from column 4 and one blank column after the mark. With a control the
-/// value column holds its stop (or `value` when no stop is chosen) and, from 56 text columns, the
-/// toggle or slider stands left of it. A hint stands flush right. The tint of the chosen row
-/// covers the whole width. A single name that does not fit is shortened in the middle, other
-/// cells and values at their end. `control` holds the control and the stop shown (an unsaved move).
+/// One row of a list in `grid.width` columns: the bar of the chosen row in column 0, the mark in column 2, the text from column 4 and one blank column after the mark.
 pub fn list_row(
     cells: &[Cell],
     control: Option<(&Control, Option<usize>)>,
@@ -825,9 +776,7 @@ fn digits(n: usize) -> usize {
     n.to_string().len()
 }
 
-/// The tab names three apart, the open one cyan and bold and the others dim (`at` is `None` when
-/// no tab is open). When they do not fit the open one always shows, the first ones fall away and
-/// `+N` counts the ones cut at the right.
+/// The tab names three apart, the open one cyan and bold and the others dim (`at` is `None` when no tab is open).
 pub fn tabs<S: AsRef<str>>(labels: &[S], at: Option<usize>, width: usize) -> Line<'static> {
     tabs_at(labels, at, width, Ctx::now())
 }
@@ -876,8 +825,6 @@ pub fn tabs_at<S: AsRef<str>>(labels: &[S], at: Option<usize>, width: usize, ctx
 }
 
 /// The key row: each key as its word and then the key dim (`change ←/→`), three columns apart.
-/// When the row is too long keys fall away from the right, but a last `esc` stays. `keys` are
-/// pairs of the word and the key.
 pub fn keys_row(keys: &[(&str, &str)], width: usize) -> Line<'static> {
     keys_row_at(keys, width, Ctx::now())
 }
@@ -915,10 +862,7 @@ pub fn more_at(n: usize, ctx: Ctx) -> Line<'static> {
 
 // ---- reading box, reader ----
 
-/// The reading box under a list: `text` in full on the raised ground, wrapped inside the
-/// insets of a panel of `panel_w` columns, up to `size.read_box()` rows (3, tiny 1), each
-/// `panel_w` columns wide. When the text needs more rows the last one ends in `ctrl+o read all`.
-/// Empty text gives no rows.
+/// The reading box under a list: `text` in full on the raised ground, wrapped inside the insets of a panel of `panel_w` columns, up to `size.read_box()` rows (3, tiny 1), each `panel_w` columns wide.
 pub fn reading_box(text: &str, panel_w: usize, size: Size) -> Vec<Line<'static>> {
     reading_box_at(text, panel_w, size, Ctx::now())
 }
@@ -956,8 +900,7 @@ pub fn reading_box_at(text: &str, panel_w: usize, size: Size, ctx: Ctx) -> Vec<L
         .collect()
 }
 
-/// The reader: the whole `text` wrapped inside the insets of a panel of `panel_w` columns, one
-/// line per row, each `panel_w` columns wide (the caller scrolls).
+/// The reader: the whole `text` wrapped inside the insets of a panel of `panel_w` columns, one line per row, each `panel_w` columns wide (the caller scrolls).
 pub fn reader(text: &str, panel_w: usize) -> Vec<Line<'static>> {
     let tw = panel_w.saturating_sub(2 * u(space::IN));
     wrap_at(text, tw)
@@ -972,14 +915,7 @@ pub fn reader(text: &str, panel_w: usize) -> Vec<Line<'static>> {
 
 // ---- buttons ----
 
-/// The buttons of a question in one row: each is ` Once y ` (one blank column each side, the
-/// word and then the key) on the line ground, the chosen one bold on the tint; two columns
-/// between buttons.
-pub fn buttons(items: &[(char, String)], chosen: Option<usize>) -> Vec<Span<'static>> {
-    buttons_at(items, chosen, Ctx::now())
-}
-
-/// [`buttons`] for a terminal.
+/// The buttons of a question in one row: each is ` Once y ` (one blank column each side, the word and then the key) on the line ground, the chosen one bold on the tint
 pub fn buttons_at(items: &[(char, String)], chosen: Option<usize>, ctx: Ctx) -> Vec<Span<'static>> {
     let d = ctx.depth;
     let pad = " ".repeat(u(space::BUTTON_PAD));
@@ -1008,9 +944,7 @@ pub fn buttons_at(items: &[(char, String)], chosen: Option<usize>, ctx: Ctx) -> 
 
 // ---- the context bar ----
 
-/// The colour token of the tone of a part: messages `Text`, tool results `Shell`, files and
-/// instructions `Ok`, tools `Agent`, system prompt `Path`, memory `Warn`, vocabulary the number
-/// colour, the free part `Line`.
+/// The colour token of the tone of a part: messages `Text`, tool results `Shell`, files and instructions `Ok`, tools `Agent`, system prompt `Path`, memory `Warn`, vocabulary the number colour, the free part `Line`.
 pub fn tone_token(tone: StatsTone) -> Token {
     match tone {
         StatsTone::Plain => Token::Text,
@@ -1026,10 +960,7 @@ pub fn tone_token(tone: StatsTone) -> Token {
     }
 }
 
-/// The cells of each part in a bar of `width` columns. They add up to `width` exactly (the
-/// largest remainder gets the spare cells) and a part with tokens gets at least one cell when
-/// the width allows it (else the largest parts get one each). The shares follow the permille of
-/// the parts, or their tokens when no part has a permille; when all are 0 the last part fills it.
+/// The cells of each part in a bar of `width` columns.
 pub fn bar_cells(parts: &[BarPart], width: usize) -> Vec<usize> {
     let n = parts.len();
     let mut cells = vec![0usize; n];
@@ -1086,8 +1017,7 @@ pub fn bar_cells(parts: &[BarPart], width: usize) -> Vec<usize> {
     cells
 }
 
-/// A letter for each part, for a terminal without colour: the first letter of its name that no
-/// earlier part took, else the first free capital.
+/// A letter for each part, for a terminal without colour: the first letter of its name that no earlier part took, else the first free capital.
 pub fn letters(parts: &[BarPart]) -> Vec<char> {
     let mut used: Vec<char> = Vec::new();
     parts
@@ -1107,14 +1037,7 @@ pub fn letters(parts: &[BarPart]) -> Vec<char> {
         .collect()
 }
 
-/// The context bar in `width` columns: one run of `█` per part in the colour of its tone, the
-/// cells from [`bar_cells`]. Without colour each part is a run of its own letter. No parts give
-/// a bar in the free colour.
-pub fn bar(parts: &[BarPart], width: usize) -> Vec<Span<'static>> {
-    bar_at(parts, width, Ctx::now())
-}
-
-/// [`bar`] for a terminal.
+/// The context bar in `width` columns: one run of `█` per part in the colour of its tone, the cells from [`bar_cells`].
 pub fn bar_at(parts: &[BarPart], width: usize, ctx: Ctx) -> Vec<Span<'static>> {
     if parts.is_empty() {
         return vec![Span::styled("\u{2588}".repeat(width), style_at(Token::Line, ctx.depth))];

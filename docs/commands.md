@@ -188,28 +188,48 @@ Every command name of earlier versions still runs, so scripts and habits keep wo
 
 `/help keys` prints this table. The panel of agents, shell commands and sessions has its own keys, in [agents.md](agents.md).
 
+**Writing**
+
 | Key | What it does |
 |---|---|
-| `Enter` | send the message, or run the command picked in the `/` list |
-| `Tab` | complete the command picked in the `/` list |
-| `Up and Down` | move through the `/` list and the lines of the input |
-| `Esc` | clear the input, or leave the focused agent |
-| `shift+tab` | switch the permission mode |
-| `!` | run a shell command as you, like `!ls` |
-| `ctrl+c` | interrupt the turn; press twice to quit |
-| `ctrl+d` | quit when the input is empty |
+| `enter` | send the message, or run the command picked in the `/` list; in a menu, choose the row |
 | `alt+enter` | start a new line in the input |
-| `ctrl+t` | open the panel of agents, shell commands and sessions |
+| `/` | list the commands; keep typing to narrow the list |
+| `!` | run a shell command as you, like `!ls`; end it with `&` to run it in the background, like `! npm run dev &` |
+| `↑ ↓` | earlier messages; also move through the `/` list and the lines of the input |
+| `tab` | complete the command picked in the `/` list; in a menu, the next group or tab |
+| `esc` | clear the input, or leave the focused agent |
+
+**Screen**
+
+| Key | What it does |
+|---|---|
 | `ctrl+p` | open the command palette |
+| `ctrl+t` | open the panel of agents, shell commands and sessions |
 | `ctrl+f` | find in the conversation |
 | `ctrl+y` | copy from the conversation |
 | `ctrl+o` | read the whole text of a row |
+| `pageup pagedown` | scroll the conversation |
 | `PageUp and PageDown` | scroll the conversation by a page |
 | `Home and End` | jump to the start or the end of the conversation |
 | `mouse wheel` | scroll the conversation |
 | `shift + mouse` | select text with the terminal's own selection |
-| `/` | list the commands; keep typing to narrow the list |
-| `! ... &` | run a shell command in the background, like `! npm run dev &` |
+
+**Control**
+
+| Key | What it does |
+|---|---|
+| `shift+tab` | switch the permission mode |
+| `ctrl+c` | interrupt the turn; press twice to quit |
+| `alt+1 to alt+9` | switch to that session |
+
+**In every menu**
+
+| Key | What it does |
+|---|---|
+| `type` | search the rows |
+| `← →` | change a value |
+| `ctrl+d` | remove the row, in a menu that lists it |
 
 The foot row under the prompt shows the folder and branch on the left. On the right it shows `/ commands` and, while something runs, how many subagents and shell commands are running with `ctrl+t` to open them.
 

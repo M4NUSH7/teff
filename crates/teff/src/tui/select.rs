@@ -778,8 +778,7 @@ fn name_cell(row: &MenuRow, text: &str, chosen: bool) -> PCell {
     if row.dim && !chosen { PCell::dim(text) } else { PCell::plain(text) }
 }
 
-/// The cells of the label of a row, in the columns of the list; the flag tells that a cell was
-/// shortened or left out (the reading box shows the whole row then).
+/// The cells of the label of a row in the columns of the list; true when a cell was cut or left out.
 fn label_cells(row: &MenuRow, label: &[String], cols: &Cols, chosen: bool) -> (Vec<PCell>, bool) {
     let count = label.len().min(1 + cols.mids.len());
     let mut cut = label.iter().skip(count).any(|c| !c.is_empty());
@@ -799,8 +798,7 @@ fn label_cells(row: &MenuRow, label: &[String], cols: &Cols, chosen: bool) -> (V
     (out, cut)
 }
 
-/// What stands at the right of a row after the label took its room: a hint that does not fit is
-/// shortened, or left out when it would get fewer than `MIN_COL` columns. The flag tells so.
+/// What stands at the right of a row after the label: cut or left out when it does not fit; true then.
 fn fit_right(right: Right, label_w: usize, tw: usize) -> (Right, bool) {
     match right {
         Right::Hint(text) => {
@@ -973,21 +971,28 @@ fn key_list(menu: &MenuState, state: &SelectState, cut: bool) -> Vec<(String, St
                 list.push(("edit".to_owned(), "enter".to_owned()));
             }
         }
+        let controlled = row.is_some_and(|r| r.control.is_some());
+        let skip = |k: &MenuKey| {
+            matches!(k.key.as_str(), "esc" | "left" | "right" | "left/right")
+                || (k.key == "tab" && !menu.tabs.is_empty())
+                // `change ←/→` already says it: enter on a control is not a second `change`
+                || (controlled && k.key == "enter" && k.label == "change")
+                || !menu_empty::allows(menu, &k.key)
+                || (row.is_none() && k.prompt.as_ref().is_some_and(needs_row))
+        };
+        // the action of the row comes before the word for `tab`: `use enter   role tab`
+        let first = menu.keys.iter().position(|k| !menu.tabs.is_empty() && k.key == "enter" && !skip(k));
+        if let Some(k) = first.map(|at| &menu.keys[at]) {
+            list.push((k.label.clone(), menu_search::chord_label(&k.key)));
+        }
         if !menu.tabs.is_empty() {
             list.push((tab_word(menu).to_owned(), "tab".to_owned()));
         }
         if scrolls(menu) {
             list.push(("scroll".to_owned(), "\u{2191}/\u{2193}".to_owned()));
         }
-        let controlled = row.is_some_and(|r| r.control.is_some());
-        for k in &menu.keys {
-            let skip = matches!(k.key.as_str(), "esc" | "left" | "right" | "left/right")
-                || (k.key == "tab" && !menu.tabs.is_empty())
-                // `change ←/→` already says it: enter on a control is not a second `change`
-                || (controlled && k.key == "enter" && k.label == "change")
-                || !menu_empty::allows(menu, &k.key)
-                || (row.is_none() && k.prompt.as_ref().is_some_and(needs_row));
-            if !skip {
+        for (at, k) in menu.keys.iter().enumerate() {
+            if first != Some(at) && !skip(k) {
                 list.push((k.label.clone(), menu_search::chord_label(&k.key)));
             }
         }
@@ -1042,8 +1047,7 @@ fn is_raw_key(part: &str) -> bool {
         && part.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '*' | '-'))
 }
 
-/// The help of a row without what is for the file: the key of the setting, a list of its choices in
-/// brackets and the stored text. A help that is only that is left out.
+/// The help of a row without the key of the setting, its choices in brackets and the stored text.
 fn plain_help(text: &str, key: &str) -> Option<String> {
     let mut text = text.trim().to_owned();
     if let Some(at) = text.find(" - stored ") {
@@ -1216,7 +1220,9 @@ pub fn draw(frame: &mut Frame, area: Rect, menu: &MenuState, state: &SelectState
     let foot_now = if menu.editor.is_some() { foot_rows.max(EDIT_ROWS) } else { foot_rows };
     let foot_gap = if foot_rows > 0 { gap } else { 0 };
     let tabs_rows = if has_tabs { 1 + gap } else { 0 };
-    let search_rows = if question { 0 } else { 1 + gap };
+    // a question and the keys of help, which only scroll, have no search row
+    let searchable = !question && !scrolls(menu);
+    let search_rows = if searchable { 1 + gap } else { 0 };
     let fixed = |after: usize| head(size) + tabs_rows + search_rows + after + foot_rows + foot_gap + 1 + foot_pad(size);
     let cap = usize::from(size.panel_h(u16::MAX));
     let after = if fixed(gap) + list_want > cap { gap.max(1) } else { gap };
@@ -1230,7 +1236,7 @@ pub fn draw(frame: &mut Frame, area: Rect, menu: &MenuState, state: &SelectState
         put_row(frame, panel, y, indent(overlay::tabs(&menu.tabs, open, u16::try_from(tw).unwrap_or(u16::MAX))));
         y += tabs_rows;
     }
-    if !question {
+    if searchable {
         let hint = if menu.search_hint.is_empty() { menu_search::HINT } else { menu.search_hint.as_str() };
         let field = overlay::field(query_of(state, menu), hint, u16::try_from(tw).unwrap_or(u16::MAX));
         put_row(frame, panel, y, indent(field));
@@ -1311,9 +1317,34 @@ fn stats_keys(view: &StatsView) -> Vec<(String, String)> {
     list
 }
 
-/// The stats screen with a bar: the panel of a list, the bar, its legend and the spend; a list that
-/// does not fit ends in `+N more` and scrolls.
+/// The title of the stats panel that has a bar.
+const CONTEXT_TITLE: &str = "Context and cost";
+/// The spend rows the panel with a bar shows, by their label in lower case.
+const PANEL_SPEND: [&str; 3] = ["this session", "budget of a run", "read from the cache"];
+
+/// The view the panel with a bar draws: the context, and under `Spend` only the rows of the picture.
+fn panel_view(view: &StatsView) -> StatsView {
+    let mut keep = true;
+    let mut spend = false;
+    let lines = view
+        .lines
+        .iter()
+        .filter(|l| {
+            if l.section {
+                spend = l.key == "spend";
+                keep = spend || l.key == "context";
+                return keep;
+            }
+            keep && (!spend || PANEL_SPEND.contains(&l.label.to_lowercase().as_str()))
+        })
+        .cloned()
+        .collect();
+    StatsView { title: CONTEXT_TITLE.to_owned(), lines, ..view.clone() }
+}
+
+/// The stats screen with a bar: the bar, its legend and the spend; a list that does not fit ends in `+N more`.
 fn draw_stats_bar(frame: &mut Frame, area: Rect, view: &StatsView, size: Size) {
+    let view = &panel_view(view);
     let gap = usize::from(size.menu_gap());
     let has_tabs = !view.tabs.is_empty();
     let panel_w = size.panel_w(Panel::WideList);
@@ -1333,7 +1364,8 @@ fn draw_stats_bar(frame: &mut Frame, area: Rect, view: &StatsView, size: Size) {
     }
     // a list that does not fit gives its last row to `+N more`
     let shown = if body.len() > list_h { list_h.saturating_sub(1) } else { list_h };
-    let at = picked.unwrap_or(0);
+    // nothing is picked until an arrow key moves: the panel opens on the bar
+    let at = if view.selected.is_some() { picked.unwrap_or(0) } else { 0 };
     let top = if at < shown { 0 } else { at + 1 - shown };
     for (n, line) in body.iter().skip(top).take(shown).enumerate() {
         put(frame, inner, y + n, 2, line.clone());

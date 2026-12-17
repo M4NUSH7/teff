@@ -1,6 +1,4 @@
-//! The marks of the full screen: one glyph for each way a row, a note or a job can stand, its
-//! colour token, and the plain twin that an old console font can draw. One blank column always
-//! follows a mark (the text column is one column after the mark column).
+//! The marks of the full screen: one glyph for each way a row, a note or a job can stand, its colour token, and the plain twin that an old console font can draw.
 
 use std::sync::OnceLock;
 
@@ -35,7 +33,7 @@ pub enum Mark {
     Recommended,
     /// `▪` yellow: a setting that was changed.
     Changed,
-    /// `▪` in the colour of a part: the square of a legend.
+    /// `■` in the colour of a part: the square of a legend.
     Legend(Token),
     /// The still frame of the moving mark (`orb.rs` draws the moving frames); two columns.
     Moving,
@@ -46,6 +44,7 @@ pub enum Mark {
 }
 
 /// Every mark with a fixed colour (the legend square takes its colour from the part).
+#[cfg(test)]
 pub const ALL: [Mark; 15] = [
     Mark::Done,
     Mark::DoneFailed,
@@ -64,8 +63,7 @@ pub const ALL: [Mark; 15] = [
     Mark::Plus,
 ];
 
-/// The glyph of a mark and its colour token; `plain` gives the twin for a console whose font
-/// lacks the glyph (the twin is the same glyph where the font has it).
+/// The glyph of a mark and its colour token
 pub fn mark(mark: Mark, plain: bool) -> (&'static str, Token) {
     match mark {
         Mark::Done => ("\u{25cf}", Token::Ok),
@@ -80,7 +78,7 @@ pub fn mark(mark: Mark, plain: bool) -> (&'static str, Token) {
         Mark::Stopped => ("\u{25a0}", Token::Dim),
         Mark::Recommended => (if plain { "\u{25a0}" } else { "\u{25c6}" }, Token::Dim),
         Mark::Changed => ("\u{25aa}", Token::Warn),
-        Mark::Legend(token) => ("\u{25aa}", token),
+        Mark::Legend(token) => ("\u{25a0}", token),
         Mark::Moving => ("\u{2810}\u{2817}", Token::Agent),
         Mark::Ask => ("?", Token::Warn),
         Mark::Plus => ("+", Token::Path),
@@ -97,8 +95,7 @@ const KNOWN: [&str; 6] = [
     "ConEmuPID",
 ];
 
-/// True when the console cannot be trusted with `◐ ✓ ✗`: Windows, and neither `WT_SESSION` nor
-/// another known terminal (a `TERM_PROGRAM` or a `TERM`) is set.
+/// True when the console cannot be trusted with `◐ ✓ ✗`: Windows, and neither `WT_SESSION` nor another known terminal (a `TERM_PROGRAM` or a `TERM`) is set.
 pub fn plain_terminal(env: impl Fn(&str) -> Option<String>) -> bool {
     plain_terminal_on(cfg!(windows), env)
 }
@@ -117,8 +114,7 @@ pub fn plain_terminal_on(windows: bool, env: impl Fn(&str) -> Option<String>) ->
 
 static PLAIN: OnceLock<bool> = OnceLock::new();
 
-/// Whether this process draws the plain twins, read once from the environment (tests always draw
-/// the full glyphs and pass `plain` themselves).
+/// Whether this process draws the plain twins, read once from the environment (tests always draw the full glyphs and pass `plain` themselves).
 pub fn plain() -> bool {
     *PLAIN.get_or_init(|| !cfg!(test) && plain_terminal(|k| std::env::var(k).ok()))
 }
@@ -148,7 +144,7 @@ mod tests {
             (Mark::Stopped, "\u{25a0}", Token::Dim),
             (Mark::Recommended, "\u{25c6}", Token::Dim),
             (Mark::Changed, "\u{25aa}", Token::Warn),
-            (Mark::Legend(Token::SynNumber), "\u{25aa}", Token::SynNumber),
+            (Mark::Legend(Token::SynNumber), "\u{25a0}", Token::SynNumber),
             (Mark::Ask, "?", Token::Warn),
             (Mark::Plus, "+", Token::Path),
         ];
@@ -172,7 +168,7 @@ mod tests {
             (Mark::Stopped, "\u{25a0}"),
             (Mark::Recommended, "\u{25a0}"),
             (Mark::Changed, "\u{25aa}"),
-            (Mark::Legend(Token::Ok), "\u{25aa}"),
+            (Mark::Legend(Token::Ok), "\u{25a0}"),
             (Mark::Moving, "\u{2810}\u{2817}"),
             (Mark::Ask, "?"),
             (Mark::Plus, "+"),
