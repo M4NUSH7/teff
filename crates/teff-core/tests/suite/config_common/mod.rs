@@ -140,6 +140,7 @@ pub fn row(path: &'static str, kind: ValueKind, strict: Strict) -> Key {
         help: String::new(),
         why: String::new(),
         example: String::new(),
+        stops: Vec::new(),
     }
 }
 

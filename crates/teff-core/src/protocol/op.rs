@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{AgentId, ApprovalDecision, Decision, OutputStyle, PermissionMode, RequestId};
+use super::{AgentId, ApprovalDecision, Decision, JobId, OutputStyle, PermissionMode, RequestId};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImageInput {
@@ -72,5 +72,17 @@ pub enum Op {
         id: i64,
         decision: Decision,
         text: String,
+    },
+    /// Turns the full screen's text screens on or off: while on, a screen command prints a menu.
+    Screens {
+        on: bool,
+    },
+    /// Stops that shell job and its children.
+    JobKill {
+        job: JobId,
+    },
+    /// Asks for the output of that job; the answer is `Event::JobOutput`.
+    JobOutput {
+        job: JobId,
     },
 }

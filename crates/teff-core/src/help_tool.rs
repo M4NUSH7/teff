@@ -218,10 +218,10 @@ fn agent_text(key: Option<&str>) -> Option<String> {
     }
 }
 
-/// The 12 primary commands, one per line.
+/// The listed commands, one per line.
 fn command_text() -> String {
     let mut out = String::new();
-    for primary in primaries::table() {
+    for primary in primaries::table().iter().filter(|p| p.listed) {
         out.push_str(&format!("{}  {}\n", primary.name, primary.summary));
     }
     out

@@ -1,7 +1,9 @@
-//! The 12 primary commands, their children and keywords: the one table that gives a typed name
-//! its meaning. No command file renames itself; `Registry::route` reads this table.
+//! The 16 listed commands and `session`, unlisted: the one table that gives a typed name its meaning.
+//! No command file renames itself; `Registry::route` reads this table.
 
 use std::sync::Once;
+
+use crate::protocol::MenuTab;
 
 /// What a child does with the word that names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +27,8 @@ pub struct Child {
     pub summary: &'static str,
     pub keywords: &'static [&'static str],
     pub route: Route,
+    /// False hides the row from the `/` list; the name still runs.
+    pub listed: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -39,6 +43,8 @@ pub struct Primary {
     pub children: &'static [Child],
     /// Hidden old names and the child each now belongs to; an empty child is the primary itself.
     pub old: &'static [(&'static str, &'static str)],
+    /// False hides the row from the `/` list; the name still runs.
+    pub listed: bool,
 }
 
 impl Primary {
@@ -63,7 +69,17 @@ const fn child(
     keywords: &'static [&'static str],
     route: Route,
 ) -> Child {
-    Child { name, summary, keywords, route }
+    Child { name, summary, keywords, route, listed: true }
+}
+
+/// A child that runs by its name but is not a row of the `/` list.
+const fn hidden(
+    name: &'static str,
+    summary: &'static str,
+    keywords: &'static [&'static str],
+    route: Route,
+) -> Child {
+    Child { name, summary, keywords, route, listed: false }
 }
 
 const fn to(target: &'static str) -> Route {
@@ -71,103 +87,146 @@ const fn to(target: &'static str) -> Route {
 }
 
 const MODEL: [Child; 7] = [
-    child("main", "The model every role uses unless it sets its own", &["default", "all", "every", "base"], Route::Pass),
-    child("orchestrator", "The model that plans and talks to you", &["plan", "lead", "chat", "main"], Route::Pass),
-    child("implementor", "The model that writes the code", &["code", "write", "build", "edit"], Route::Pass),
-    child("worker", "The model for small delegated tasks", &["task", "delegate", "subagent", "cheap"], Route::Pass),
-    child("reviewer", "The model that reviews and judges the work", &["review", "judge", "critic", "grader"], Route::Pass),
-    child("utility", "The model for titles, summaries and memory", &["title", "summary", "memory", "compile"], Route::Pass),
-    child("decision", "How decisions are judged: source and mode", &["judge", "decision", "source", "cascade"], Route::Pass),
+    hidden("main", "The model every role uses unless it sets its own", &["default", "all", "every", "base"], Route::Pass),
+    hidden("orchestrator", "The model that plans and talks to you", &["plan", "lead", "chat", "main"], Route::Pass),
+    hidden("implementor", "The model that writes the code", &["code", "write", "build", "edit"], Route::Pass),
+    hidden("worker", "The model for small delegated tasks", &["task", "delegate", "subagent", "cheap"], Route::Pass),
+    hidden("reviewer", "The model that reviews and judges the work", &["review", "judge", "critic", "grader"], Route::Pass),
+    hidden("utility", "The model for titles, summaries and memory", &["title", "summary", "memory", "compile"], Route::Pass),
+    hidden("decision", "How decisions are judged: source and mode", &["judge", "decision", "source", "cascade"], Route::Pass),
 ];
 
 const SETTINGS: [Child; 6] = [
-    child("models", "Models and their effort", &["model", "effort", "provider", "role"], Route::Pass),
-    child("harness", "What teff adds around the model, one toggle each", &["rtk", "harness", "compression", "toggle"], Route::Pass),
-    child("output", "Output style and how much teff prints", &["style", "verbose", "efficient", "descriptive"], Route::Pass),
-    child("workflow", "Roles, routing, gate and checks", &["roles", "routing", "gate", "checks", "project"], Route::Pass),
-    child("cache", "Prompt caching per agent type", &["cache", "prompt", "ttl", "tokens"], Route::Pass),
-    child("hooks", "Hooks and their last result", &["hook", "script", "event", "template"], Route::Pass),
+    hidden("models", "Models and their effort", &["model", "effort", "provider", "role"], Route::Pass),
+    hidden("harness", "What teff adds around the model, one toggle each", &["rtk", "harness", "compression", "toggle"], Route::Pass),
+    hidden("output", "Output style and how much teff prints", &["style", "verbose", "efficient", "descriptive"], Route::Pass),
+    hidden("workflow", "Roles, routing, gate and checks", &["roles", "routing", "gate", "checks", "project"], Route::Pass),
+    hidden("cache", "Prompt caching per agent type", &["cache", "prompt", "ttl", "tokens"], Route::Pass),
+    hidden("hooks", "Hooks and their last result", &["hook", "script", "event", "template"], Route::Pass),
 ];
 
 const SESSION: [Child; 5] = [
-    child("new", "Start a fresh session", &["new", "clear", "fresh", "restart"], to("new")),
-    child("resume", "Reopen an earlier session", &["resume", "history", "open", "previous"], to("resume")),
-    child("compact", "Compact the context now", &["compact", "shrink", "summarize", "context"], to("compact")),
-    child("handoff", "Write a handoff document", &["handoff", "notes", "document", "next"], to("handoff")),
-    child("quit", "End the session", &["quit", "exit", "end", "close"], to("quit")),
+    hidden("new", "Start a fresh session", &["new", "clear", "fresh", "restart"], to("new")),
+    hidden("resume", "Reopen an earlier session", &["resume", "history", "open", "previous"], to("resume")),
+    hidden("compact", "Compact the context now", &["compact", "shrink", "summarize", "context"], to("compact")),
+    hidden("handoff", "Write a handoff document", &["handoff", "notes", "document", "next"], to("handoff")),
+    hidden("quit", "End the session", &["quit", "exit", "end", "close"], to("quit")),
 ];
 
 const CONTEXT: [Child; 3] = [
-    child("usage", "What fills the context window", &["usage", "window", "tokens", "fill"], Route::Bare),
-    child("budget", "Show spend, output caps and cache health", &["budget", "spend", "limit", "cost"], to("budget")),
-    child("stats", "Spend, cache, calls and speed by scope and window", &["stats", "spend", "cache", "speed", "calls"], to("stats")),
+    hidden("usage", "What fills the context window", &["usage", "window", "tokens", "fill"], Route::Bare),
+    hidden("budget", "Show spend, output caps and cache health", &["budget", "spend", "limit", "cost"], to("budget")),
+    hidden("stats", "Spend, cache, calls and speed by scope and window", &["stats", "spend", "cache", "speed", "calls"], to("stats")),
 ];
 
 const AGENTS: [Child; 6] = [
-    child("list", "Running and queued agents", &["list", "running", "queued", "status"], Route::Bare),
-    child("orchestrator", "List or switch orchestrator sessions", &["orchestrator", "switch", "session", "list"], to("orchestrator")),
-    child("stop", "Remove an orchestrator session", &["stop", "kill", "remove", "orchestrator"], to("orchestrator-kill")),
+    hidden("list", "Running and queued agents", &["list", "running", "queued", "status"], Route::Bare),
+    hidden("orchestrator", "List or switch orchestrator sessions", &["orchestrator", "switch", "session", "list"], to("orchestrator")),
+    hidden("stop", "Remove an orchestrator session", &["stop", "kill", "remove", "orchestrator"], to("orchestrator-kill")),
     child("reply", "Answer an agent's open message", &["reply", "answer", "message", "mailbox"], to("reply")),
     child("batch", "Run a file of independent tasks as one batch", &["batch", "tasks", "queue", "file"], to("batch")),
     child("direct", "Run a prompt without the planning question", &["direct", "prompt", "skip", "bypass"], to("direct")),
 ];
 
-const WORKFLOW: [Child; 5] = [
+const WORKFLOW: [Child; 6] = [
     child("waves", "The wave plan and each wave's state", &["waves", "plan", "state", "progress"], to("waves")),
     child("gate", "Gate bands, decisions, calibration, routing", &["gate", "verdict", "evidence", "check"], to("gate")),
     child("git", "Show branch, changes and git policy", &["git", "branch", "policy", "changes"], to("git")),
     child("branches", "List local branches with owner and neverprune", &["branches", "owner", "prune", "ahead"], to("branches")),
-    child(
+    hidden(
         "neverprune",
         "Keep a branch from pruning: true or false",
         &["neverprune", "protect", "branch", "prune"],
         Route::To { target: "neverprune", args: "", join: true },
     ),
+    hidden("roles", "Roles, routing, gate and checks of this project", &["roles", "routing", "gate", "checks"], to("workflow")),
 ];
 
-const MEMORY: [Child; 3] = [
-    child("show", "Browse the project's compiled memories", &["memory", "browse", "list", "search"], Route::Open),
+const MEMORY: [Child; 4] = [
+    hidden("show", "Browse the project's compiled memories", &["memory", "browse", "list", "search"], Route::Open),
     child("compile", "Compile decisions and failed turns into memories", &["compile", "decisions", "turns", "learn"], to("compile-memory")),
-    child("sot", "Edit the project's source-of-truth keywords", &["sot", "source", "truth", "vocabulary"], to("sot")),
+    hidden("sot", "Edit the project's source-of-truth keywords", &["sot", "source", "truth", "vocabulary"], to("sot")),
+    child("keywords", "Edit the project's source-of-truth keywords", &["keywords", "sot", "source", "truth", "vocabulary"], to("sot")),
 ];
 
 const SKILLS: [Child; 3] = [
-    child("browse", "List every skill", &["skills", "list", "browse", "all"], Route::Pass),
-    child("hide", "Hide a skill from the next session", &["hide", "disable", "off", "skill"], Route::Pass),
-    child("show", "Show a hidden skill again", &["show", "enable", "on", "skill"], Route::Pass),
+    hidden("browse", "List every skill", &["skills", "list", "browse", "all"], Route::Pass),
+    hidden("hide", "Hide a skill from the next session", &["hide", "disable", "off", "skill"], Route::Pass),
+    hidden("show", "Show a hidden skill again", &["show", "enable", "on", "skill"], Route::Pass),
 ];
 
 const MCP: [Child; 3] = [
     child("add", "Add an MCP server", &["add", "server", "new", "connect"], Route::Pass),
-    child("remove", "Remove an MCP server", &["remove", "delete", "server", "disconnect"], Route::Pass),
-    child("list", "List servers and toggle their tools", &["list", "servers", "tools", "toggle"], Route::Bare),
+    hidden("remove", "Remove an MCP server", &["remove", "delete", "server", "disconnect"], Route::Pass),
+    hidden("list", "List servers and toggle their tools", &["list", "servers", "tools", "toggle"], Route::Bare),
 ];
 
 const PROVIDERS: [Child; 5] = [
     child("add", "Add a provider and its API key", &["add", "key", "login", "new"], Route::Pass),
     child("check", "Check that a provider answers", &["check", "test", "ping", "key"], Route::Pass),
     child("remove", "Remove a provider and its key", &["remove", "delete", "logout", "key"], Route::Pass),
-    child("decisions", "Choose the typed-decision source and its key", &["decisions", "judge", "source"], to("providers-decisions")),
-    child("wipe-credentials", "Delete every stored key and custom provider", &["wipe", "erase", "credentials", "keys", "secret"], to("wipe-credentials")),
+    hidden("decisions", "Choose the typed-decision source and its key", &["decisions", "judge", "source"], to("providers-decisions")),
+    hidden("wipe-credentials", "Delete every stored key and custom provider", &["wipe", "erase", "credentials", "keys", "secret"], to("wipe-credentials")),
 ];
 
-const PERMISSIONS: [Child; 2] = [
-    child("mode", "Show or set the permission mode", &["mode", "manual", "auto", "yolo"], to("mode")),
-    child("rules", "List and edit learned approvals", &["rules", "approvals", "learned", "allow", "deny"], Route::Bare),
+const PERMISSIONS: [Child; 5] = [
+    hidden("mode", "Show or set the permission mode", &["mode", "manual", "auto", "yolo"], to("mode")),
+    hidden("rules", "List and edit learned approvals", &["rules", "approvals", "learned", "allow", "deny"], Route::Bare),
+    hidden(
+        "manual",
+        "Ask before anything that changes something",
+        &["manual", "ask", "careful"],
+        Route::To { target: "mode", args: "manual", join: false },
+    ),
+    hidden(
+        "auto",
+        "Run routine edits inside the project without asking",
+        &["auto", "routine", "edits"],
+        Route::To { target: "mode", args: "auto", join: false },
+    ),
+    hidden(
+        "yolo",
+        "Ask nothing inside the project",
+        &["yolo", "unattended", "trust"],
+        Route::To { target: "mode", args: "yolo", join: false },
+    ),
 ];
 
-const HELP: [Child; 2] = [
+const HELP: [Child; 4] = [
     child("keys", "The keys and what they do", &["keys", "shortcuts", "keyboard", "bindings"], Route::Pass),
-    child("doctor", "Check the installation and project", &["doctor", "health", "check", "install"], to("doctor")),
+    child("commands", "The commands and what they do", &["commands", "list", "names", "usage"], Route::Pass),
+    hidden("doctor", "Check the installation and project", &["doctor", "health", "check", "install"], to("doctor")),
+    child("health", "Check the installation and project", &["health", "doctor", "check", "install"], to("doctor")),
 ];
 
-// [SOT:cmd:primaries] the 12 primaries in list order, each with its children, keywords and old names.
-static TABLE: [Primary; 12] = [
+// [SOT:cmd:primaries] the 16 listed commands in list order and `session` unlisted, each with its children, keywords and old names.
+static TABLE: [Primary; 17] = [
     Primary {
-        name: "model",
+        name: "new",
+        listed: true,
         runs: None,
         aliases: &[],
-        summary: "Choose the main and role models",
+        summary: "Start a fresh session",
+        keywords: &["clear", "fresh", "restart", "reset"],
+        children: &[],
+        old: &[("clear", "")],
+    },
+    Primary {
+        name: "resume",
+        listed: true,
+        runs: None,
+        aliases: &[],
+        summary: "Open an earlier session",
+        keywords: &["history", "previous", "earlier", "continue"],
+        children: &[],
+        old: &[],
+    },
+    Primary {
+        name: "model",
+        listed: true,
+        runs: None,
+        aliases: &[],
+        summary: "Choose the models",
         keywords: &["llm", "provider", "orchestrator", "worker", "reviewer", "judge", "decision", "effort"],
         children: &MODEL,
         old: &[
@@ -182,9 +241,10 @@ static TABLE: [Primary; 12] = [
     },
     Primary {
         name: "settings",
+        listed: true,
         runs: Some("config"),
         aliases: &["config"],
-        summary: "Search and change settings",
+        summary: "Change how teff works",
         keywords: &["config", "configure", "option", "preference", "search", "toml", "key"],
         children: &SETTINGS,
         old: &[
@@ -198,79 +258,48 @@ static TABLE: [Primary; 12] = [
         ],
     },
     Primary {
-        name: "session",
+        name: "compact",
+        listed: true,
         runs: None,
         aliases: &[],
-        summary: "Start, resume, compact or end a session",
-        keywords: &["new", "clear", "restart", "history", "exit", "resume"],
-        children: &SESSION,
-        old: &[("clear", "new")],
-    },
-    Primary {
-        name: "context",
-        runs: None,
-        aliases: &[],
-        summary: "What fills the context window and what it costs",
-        keywords: &["tokens", "window", "usage", "cost", "budget", "stats"],
-        children: &CONTEXT,
-        old: &[],
-    },
-    Primary {
-        name: "agents",
-        runs: None,
-        aliases: &[],
-        summary: "Running agents, orchestrators and replies",
-        keywords: &["subagent", "orchestrator", "reply", "stop", "batch", "direct", "worker"],
-        children: &AGENTS,
-        old: &[],
-    },
-    Primary {
-        name: "workflow",
-        runs: None,
-        aliases: &[],
-        summary: "Waves, gates, git rules and branches",
-        keywords: &["wave", "gate", "git", "branch", "neverprune", "plan"],
-        children: &WORKFLOW,
-        old: &[],
-    },
-    Primary {
-        name: "memory",
-        runs: None,
-        aliases: &[],
-        summary: "What teff remembers about this project",
-        keywords: &["memories", "remember", "compile", "sot", "notes"],
-        children: &MEMORY,
-        old: &[],
-    },
-    Primary {
-        name: "skills",
-        runs: None,
-        aliases: &[],
-        summary: "Browse, hide and show skills",
-        keywords: &["skill", "hide", "show", "browse", "invoke"],
-        children: &SKILLS,
-        old: &[],
-    },
-    Primary {
-        name: "mcp",
-        runs: None,
-        aliases: &[],
-        summary: "MCP servers and their tools",
-        keywords: &["server", "tool", "add", "remove", "protocol"],
-        children: &MCP,
+        summary: "Shrink the context now",
+        keywords: &["shrink", "summarize", "context", "tokens"],
+        children: &[],
         old: &[],
     },
     Primary {
         name: "providers",
+        listed: true,
         runs: Some("provider"),
         aliases: &["login", "provider"],
-        summary: "Providers, API keys and the decision source",
+        summary: "Connect model providers",
         keywords: &["login", "key", "token", "secret", "api", "account", "decision"],
         children: &PROVIDERS,
         old: &[("provider", "")],
     },
     Primary {
+        name: "agents",
+        listed: true,
+        runs: None,
+        aliases: &[],
+        summary: "Running agents and replies",
+        keywords: &["subagent", "orchestrator", "reply", "stop", "batch", "direct", "worker"],
+        children: &AGENTS,
+        old: &[],
+    },
+    Primary {
+        name: "context",
+        listed: true,
+        runs: None,
+        aliases: &[],
+        summary: "What fills the context, and the cost",
+        keywords: &["tokens", "window", "usage", "cost", "budget", "stats"],
+        children: &CONTEXT,
+        old: &[("usage", "usage")],
+    },
+    Primary {
         name: "permissions",
+        listed: true,
         runs: None,
         aliases: &[],
         summary: "What teff may do without asking",
@@ -279,12 +308,83 @@ static TABLE: [Primary; 12] = [
         old: &[],
     },
     Primary {
-        name: "help",
+        name: "memory",
+        listed: true,
         runs: None,
         aliases: &[],
-        summary: "Commands, keys and health checks",
+        summary: "What teff remembers here",
+        keywords: &["memories", "remember", "compile", "sot", "notes"],
+        children: &MEMORY,
+        old: &[],
+    },
+    Primary {
+        name: "skills",
+        listed: true,
+        runs: None,
+        aliases: &[],
+        summary: "Show and hide skills",
+        keywords: &["skill", "hide", "show", "browse", "invoke"],
+        children: &SKILLS,
+        old: &[],
+    },
+    Primary {
+        name: "mcp",
+        listed: true,
+        runs: None,
+        aliases: &[],
+        summary: "MCP servers and their tools",
+        keywords: &["server", "tool", "add", "remove", "protocol"],
+        children: &MCP,
+        old: &[],
+    },
+    Primary {
+        name: "workflow",
+        listed: true,
+        runs: Some("waves"),
+        aliases: &[],
+        summary: "Waves, gate, git and branches",
+        keywords: &["wave", "gate", "git", "branch", "neverprune", "plan"],
+        children: &WORKFLOW,
+        old: &[],
+    },
+    Primary {
+        name: "handoff",
+        listed: true,
+        runs: None,
+        aliases: &[],
+        summary: "Write notes for the next session",
+        keywords: &["notes", "document", "next", "session"],
+        children: &[],
+        old: &[],
+    },
+    Primary {
+        name: "help",
+        listed: true,
+        runs: None,
+        aliases: &[],
+        summary: "Keys, commands and a health check",
         keywords: &["keys", "shortcut", "doctor", "health", "commands", "usage"],
         children: &HELP,
+        old: &[],
+    },
+    Primary {
+        name: "quit",
+        listed: true,
+        runs: None,
+        aliases: &[],
+        summary: "End teff",
+        keywords: &["exit", "end", "close", "leave"],
+        children: &[],
+        old: &[("exit", "")],
+    },
+    Primary {
+        name: "session",
+        listed: false,
+        runs: None,
+        aliases: &[],
+        summary: "Start, resume, compact or end a session",
+        keywords: &["new", "clear", "restart", "history", "exit", "resume"],
+        children: &SESSION,
         old: &[],
     },
 ];
@@ -335,26 +435,69 @@ pub fn split(name: &str) -> Option<(&'static Primary, &'static Child)> {
         .map(|(_, p, c)| (p, c))
 }
 
-/// Where the registered command `name` sits in the table: the primary, with the child it now
-/// belongs to (`None` for the primary itself).
-pub fn place_of(name: &str) -> Option<(&'static Primary, Option<&'static Child>)> {
-    for p in table() {
-        if p.runs() == name && p.name != name {
-            return Some((p, None));
-        }
-        if let Some((_, child_name)) = p.old.iter().find(|(old, _)| *old == name) {
-            return Some((p, p.child(child_name)));
-        }
-        for c in p.children {
-            if let Route::To { target, join, .. } = c.route {
-                let glued = join && name.strip_prefix(target).and_then(|r| r.strip_prefix('-')).is_some_and(|r| !r.is_empty());
-                if target == name || glued {
-                    return Some((p, Some(c)));
-                }
+/// Where `name` sits in one primary: `Some(None)` for the primary itself.
+fn place_in(p: &'static Primary, name: &str) -> Option<Option<&'static Child>> {
+    if let Some((_, child_name)) = p.old.iter().find(|(old, _)| *old == name) {
+        return Some(p.child(child_name));
+    }
+    for c in p.children {
+        if let Route::To { target, join, .. } = c.route {
+            let glued = join && name.strip_prefix(target).and_then(|r| r.strip_prefix('-')).is_some_and(|r| !r.is_empty());
+            if target == name || glued {
+                return Some(Some(c));
             }
         }
     }
-    None
+    (p.runs() == name && p.name != name).then_some(None)
+}
+
+/// Where the registered command `name` sits in the table: the primary, with the child it now
+/// belongs to (`None` for the primary itself). A listed command wins over an unlisted one.
+pub fn place_of(name: &str) -> Option<(&'static Primary, Option<&'static Child>)> {
+    [true, false]
+        .into_iter()
+        .flat_map(|listed| table().iter().filter(move |p| p.listed == listed))
+        .find_map(|p| place_in(p, name).map(|c| (p, c)))
+}
+
+const WORKFLOW_TABS: &[(&str, &str)] =
+    &[("Waves", "workflow waves"), ("Gate", "workflow gate"), ("Git", "workflow git"), ("Branches", "workflow branches")];
+const MEMORY_TABS: &[(&str, &str)] = &[("Memories", "memory"), ("Keywords", "memory keywords")];
+const HELP_TABS: &[(&str, &str)] = &[("Keys", "help keys"), ("Commands", "help commands"), ("Health", "help health")];
+const CONTEXT_TABS: &[(&str, &str)] =
+    &[("Session", "context session"), ("Project", "context project"), ("Everything", "context everything")];
+
+/// The tab set a menu id belongs to, with the place of the menu in it.
+fn tab_set(menu: &str) -> Option<(&'static [(&'static str, &'static str)], usize)> {
+    match menu {
+        "screen-waves" => Some((WORKFLOW_TABS, 0)),
+        "gate" => Some((WORKFLOW_TABS, 1)),
+        "screen-git" => Some((WORKFLOW_TABS, 2)),
+        "screen-branches" => Some((WORKFLOW_TABS, 3)),
+        "memory" => Some((MEMORY_TABS, 0)),
+        "sot" => Some((MEMORY_TABS, 1)),
+        "screen-help-keys" => Some((HELP_TABS, 0)),
+        "screen-help" => Some((HELP_TABS, 1)),
+        "screen-doctor" => Some((HELP_TABS, 2)),
+        _ => None,
+    }
+}
+
+// [SOT:cmd:tabs] The tabs a menu shows when it names none of its own, keyed by menu id; none for any other menu.
+pub fn tabs(menu: &str) -> Vec<MenuTab> {
+    tab_set(menu)
+        .map(|(set, _)| set.iter().map(|(label, run)| MenuTab { label: (*label).into(), run: (*run).into() }).collect())
+        .unwrap_or_default()
+}
+
+/// The place of the menu `menu` among its tabs; 0 for a menu with none.
+pub fn tab_at(menu: &str) -> usize {
+    tab_set(menu).map_or(0, |(_, at)| at)
+}
+
+/// The tabs of the stats screen: its scope, `at` the open one.
+pub fn context_tabs() -> Vec<MenuTab> {
+    CONTEXT_TABS.iter().map(|(label, run)| MenuTab { label: (*label).into(), run: (*run).into() }).collect()
 }
 
 /// `session new` for a child, `model` for a primary: how the user would type the row.
@@ -374,8 +517,12 @@ mod tests {
         let names: Vec<&str> = table().iter().map(|p| p.name).collect();
         assert_eq!(
             names,
-            ["model", "settings", "session", "context", "agents", "workflow", "memory", "skills", "mcp", "providers", "permissions", "help"]
+            [
+                "new", "resume", "model", "settings", "compact", "providers", "agents", "context", "permissions",
+                "memory", "skills", "mcp", "workflow", "handoff", "help", "quit", "session"
+            ]
         );
+        assert_eq!(table().iter().filter(|p| p.listed).count(), 16);
         for p in table() {
             assert!((3..=8).contains(&p.keywords.len()), "{}", p.name);
             for c in p.children {
@@ -400,12 +547,26 @@ mod tests {
     #[test]
     fn place_of_names_the_row_an_old_name_belongs_to() {
         let at = |n: &str| place_of(n).map(|(p, c)| typed(p, c));
-        assert_eq!(at("clear").as_deref(), Some("session new"));
+        assert_eq!(at("clear").as_deref(), Some("new"));
         assert_eq!(at("config").as_deref(), Some("settings"));
         assert_eq!(at("agent-config").as_deref(), Some("model"));
         assert_eq!(at("neverprune-true").as_deref(), Some("workflow neverprune"));
         assert_eq!(at("orchestrator-kill").as_deref(), Some("agents stop"));
+        assert_eq!(at("stats").as_deref(), Some("context stats"));
+        assert_eq!(at("mode").as_deref(), Some("permissions mode"));
+        assert_eq!(at("doctor").as_deref(), Some("help doctor"));
+        assert_eq!(at("exit").as_deref(), Some("quit"));
         assert_eq!(at("shell"), None);
         assert_eq!(at("model"), None);
+    }
+
+    #[test]
+    fn a_menu_has_the_tabs_of_its_set() {
+        let labels = |m: &str| tabs(m).into_iter().map(|t| t.label).collect::<Vec<_>>();
+        assert_eq!(labels("gate"), ["Waves", "Gate", "Git", "Branches"]);
+        assert_eq!(labels("sot"), ["Memories", "Keywords"]);
+        assert_eq!(labels("screen-doctor"), ["Keys", "Commands", "Health"]);
+        assert!(tabs("workflow").is_empty() && tabs("resume").is_empty());
+        assert_eq!((tab_at("screen-branches"), tab_at("sot"), tab_at("workflow")), (3, 1, 0));
     }
 }

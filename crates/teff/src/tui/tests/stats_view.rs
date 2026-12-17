@@ -64,6 +64,7 @@ fn sample() -> StatsView {
         ],
         footer: "s scope · w window · x export · enter on a line for its calls".into(),
         selected: None,
+        ..StatsView::default()
     }
 }
 
@@ -83,6 +84,7 @@ fn export_screen() -> StatsView {
         ],
         footer: "esc back · teff stats --json does the same without the TUI".into(),
         selected: None,
+        ..StatsView::default()
     }
 }
 
@@ -231,7 +233,7 @@ fn listed_keys_enter_and_esc_send_menu_actions_with_the_selected_line() {
     assert_eq!(press(&mut v, KeyCode::Esc), Some(action("stats", Some("calls.failed"), "esc")));
     assert_eq!(press(&mut v, KeyCode::Char('q')), None, "a key the screen does not list");
     let ctrl = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
-    assert_eq!(stats_view::on_key(&mut v, ctrl), None);
+    assert_eq!(stats_view::on_key(&mut v, ctrl), Some(action("stats", Some("calls.failed"), "s")), "ctrl+s is the listed `s`");
 }
 
 #[test]
@@ -338,7 +340,7 @@ fn a_menu_over_the_view_takes_the_keys_and_the_view_returns_under_it() {
         keys: vec![MenuKey { key: "esc".into(), label: "back".into(), prompt: None }],
         footer: Some("1 of 1 calls".into()),
         selected: None,
-        search: None, empty: None,
+        search: None, empty: None, tabs: vec![], tab: 0,
     });
     assert!(live(&app)[0].contains("calls · failed"));
     let esc = app.on_key(plain_key(KeyCode::Esc), Instant::now());

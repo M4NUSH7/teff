@@ -12,6 +12,8 @@ use super::key;
 use crate::tui::block::{Action, Keyed};
 use crate::tui::cmdpalette::{Item, PaletteState};
 use crate::tui::dialog::{self, Dialog, DialogStack};
+use crate::tui::palette;
+use crate::tui::theme::Token;
 
 const WIDTHS: [u16; 4] = [60, 80, 120, 200];
 
@@ -47,20 +49,20 @@ fn symbol(buf: &Buffer, x: u16, y: u16) -> &str {
     buf[(x, y)].symbol()
 }
 
-/// The top-left and bottom-right cells of the rounded box in `buf`.
+/// The rectangle of the panel in `buf`: the cells on the `Panel` ground, which the frame draws with no border.
 fn box_of(buf: &Buffer) -> Rect {
     let area = buf.area;
-    let mut corners = (None, None);
+    let panel = palette::surface(Token::Panel).expect("tests draw in truecolor, which has a panel ground");
+    let mut corners: Option<(u16, u16, u16, u16)> = None;
     for y in area.top()..area.bottom() {
         for x in area.left()..area.right() {
-            match symbol(buf, x, y) {
-                "\u{256d}" if corners.0.is_none() => corners.0 = Some((x, y)),
-                "\u{256f}" => corners.1 = Some((x, y)),
-                _ => {}
+            if buf[(x, y)].bg == panel {
+                let (x1, y1, x2, y2) = corners.unwrap_or((x, y, x, y));
+                corners = Some((x1.min(x), y1.min(y), x2.max(x), y2.max(y)));
             }
         }
     }
-    let ((x1, y1), (x2, y2)) = (corners.0.expect("no top-left corner"), corners.1.expect("no bottom-right corner"));
+    let (x1, y1, x2, y2) = corners.expect("no cell on the panel ground");
     Rect::new(x1, y1, x2 - x1 + 1, y2 - y1 + 1)
 }
 
@@ -108,14 +110,14 @@ fn notice_closes_on_enter_and_q() {
 #[test]
 fn palette_run_pops_and_returns_the_action() {
     let palette = PaletteState {
-        rows: vec![Item { label: "Toggle sidebar".into(), hint: String::new(), action: Action::ToggleSidebar }],
+        rows: vec![Item { label: "Scroll to top".into(), hint: String::new(), action: Action::Top }],
         shown: vec![0],
         ..PaletteState::default()
     };
     let mut stack = stack_of(&["below"]);
     stack.push(Dialog::Palette(palette));
     assert_eq!(stack.len(), 2);
-    assert_eq!(stack.on_key(key(KeyCode::Enter)), Keyed::Do(Action::ToggleSidebar));
+    assert_eq!(stack.on_key(key(KeyCode::Enter)), Keyed::Do(Action::Top));
     assert_eq!(stack.len(), 1, "the palette is popped and the notice below stays");
 }
 
@@ -142,7 +144,9 @@ fn draw_is_centred_and_bounded() {
         assert!(left.abs_diff(right) <= 1, "{w}: margins {left} and {right}");
         let (top, bottom) = (b.y - area.y, area.bottom() - b.bottom());
         assert!(top.abs_diff(bottom) <= 1, "{w}: margins {top} and {bottom} above and below");
-        assert!(row_text(&buf, b.y, b.x, b.right()).contains("Notice"), "{w}: the title is on the top border");
+        // the panel is the width less 4 columns, at most 64, and the notice's two rows make it 6 rows high
+        assert_eq!((b.width, b.height, b.y), ((w - 4).min(64), 6, area.y + 7), "{w}: {b:?}");
+        assert!(row_text(&buf, b.y + 1, b.x, b.right()).contains("Notice"), "{w}: the title is on the second row of the panel");
         let inside: String = (b.y..b.bottom()).map(|y| row_text(&buf, y, b.x, b.right())).collect();
         assert!(inside.contains("first row of the notice"), "{w}: the rows are drawn inside");
     }
