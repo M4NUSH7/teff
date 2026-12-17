@@ -215,8 +215,8 @@ fn rows_at_80(block: &Block) -> Vec<String> {
 fn a_block_without_a_marker_still_starts_after_the_gutter() {
     let word = "a".repeat(80);
     let markdown = |gutter| Block::Markdown { src: word.clone(), kind: LineKind::Finding, gutter };
-    // the gutter is 3 blank columns for every kind of text: the 80 letters wrap at 77 columns
-    assert_eq!(rows_at_80(&markdown(Gutter::None)), [format!("   {}", "a".repeat(77)), "   aaa".to_owned()]);
+    // the gutter is 3 blank columns for every kind of text and 3 columns stay free at the right: the 80 letters wrap at 74 columns
+    assert_eq!(rows_at_80(&markdown(Gutter::None)), [format!("   {}", "a".repeat(74)), "   aaaaaa".to_owned()]);
     assert!(rows_at_80(&markdown(Gutter::Blank)).len() > 1);
 
     let header = Block::CodeHeader { info: "rust src/a.rs".into(), gutter: Gutter::None };
