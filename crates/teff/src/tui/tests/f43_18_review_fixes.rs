@@ -158,8 +158,9 @@ fn an_undecodable_user_row_is_shown_from_its_content() {
         .iter()
         .flat_map(|block| match block {
             Block::Lines(lines) => lines.iter().map(Line::text).collect::<Vec<_>>(),
+            Block::User { text, .. } => vec![text.clone()],
             _ => Vec::new(),
         })
         .collect();
-    assert_eq!(text, ["", "\u{203a} add tokens", ""]);
+    assert_eq!(text, ["add tokens"]);
 }
