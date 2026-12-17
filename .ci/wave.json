@@ -1,0 +1,16 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff-core --all-targets",
+    "cargo clippy -p teff-core --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo accept -p teff-core --test 52_05_screen_data -- --skip cache_lifetime_says_what_is_used",
+    "cargo accept -p teff-core --test suite -- harness_menu:: cache_menu:: workflow_menu:: gate_view:: budget_cmd:: commands_confirm:: commands_hooks:: commands_settings:: commands_agent_config:: memory_commands:: models_screen::",
+    "cargo accept -p teff-core --test 50_05_settings_controls --test 46_02_settings_first_view"
+  ],
+  "shards": 4,
+  "windows": false
+}

@@ -3,11 +3,12 @@
 use super::Key;
 use crate::config::rules::{self, ValueKind};
 
-/// Hand lists for the keys whose default has no even spread; each holds the default and stays in range.
+/// Hand lists for the keys whose default has no even spread; each holds the default, if there is one, and stays in range.
 const HAND: &[(&str, &[&str])] = &[
     ("subagents.max", &["1", "2", "3", "5", "8"]),
     ("workflow.budget.session_usd", &["1", "5", "10", "25", "50"]),
     ("general.resize_settle_ms", &["0", "150", "400", "1000"]),
+    ("cache.ttl", &["5m", "1h"]),
 ];
 
 // [SOT:cfg:stops] Sets `Key.stops` of each number or duration key by one rule, with hand lists for a few.
@@ -96,7 +97,8 @@ fn text(x: f64, whole: bool, spelled: bool) -> String {
     if whole { format!("{}", x as i64) } else { format!("{x}") }
 }
 
-fn duration_text(ms: u64) -> String {
+/// `1h`, `36m`, `90s`: the largest unit that divides `ms`.
+pub(crate) fn duration_text(ms: u64) -> String {
     if ms > 0 && ms.is_multiple_of(3_600_000) {
         format!("{}h", ms / 3_600_000)
     } else if ms > 0 && ms.is_multiple_of(60_000) {

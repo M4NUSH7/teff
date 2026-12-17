@@ -7,15 +7,17 @@ use std::sync::Mutex;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 
+use super::config_menu::row_prompt;
 use super::confirm::{self, Scope, TRUSTED_NOTE};
-use super::menu::{applied, complain, menu_key, menu_key_prompt, menu_row, open_menu, say};
+use super::menu::{applied, complain, is_live, menu_key, menu_row, open_menu, say};
+use super::settings_first;
 use super::{Command, CommandSpec};
 use crate::config::layers::{self, Format};
 use crate::config::rules;
 use crate::config::schema::{Registry, Strict};
 use crate::config::{self, Harness, Target, TeffHome};
 use crate::engine::{CommandCx, harness_note};
-use crate::protocol::{Event, Menu, MenuAct, MenuPrompt};
+use crate::protocol::{Event, Menu, MenuAct, MenuRow, RowMark};
 
 pub const HARNESS_MENU: &str = "harness";
 
@@ -54,8 +56,17 @@ struct Row {
     key: &'static str,
     /// The value in force, the session's toggle or pending edit included.
     value: Value,
-    origin: String,
+    /// Where the value stands: for this session only, not saved yet, or as the files have it.
+    state: State,
     locked: bool,
+}
+
+/// How the value in force relates to the files.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Saved,
+    Session,
+    Pending,
 }
 
 // [SOT:harness:tui] The `/harness` panel: view, toggle for the session, save to the project or global file.
@@ -76,6 +87,37 @@ impl Default for HarnessCommand {
 
 fn keys() -> impl Iterator<Item = &'static str> {
     KEYS.iter().copied()
+}
+
+/// One row as the screen shows it: the label, the value in words, the control, and notes before the key.
+// [SOT:settings:words] The row of a harness key: label and value in words, the state of the value, the key in the help line.
+fn row_of(r: &Row) -> MenuRow {
+    let key = r.key;
+    let name = row_label(key);
+    let mut row = menu_row(key, vec![name.clone(), settings_first::value_text(key, &r.value)]);
+    row.group = Some(group_of(key).to_string());
+    row.dim = r.locked;
+    if let Value::Bool(on) = r.value {
+        row.mark = if on { RowMark::On } else { RowMark::Off };
+    }
+    row.control = settings_first::control_of(key, &r.value);
+    row.prompt = row_prompt(key, &name, &r.value);
+    let found = Registry::shared().get(key);
+    row.changed = found
+        .and_then(|k| k.default.as_ref())
+        .and_then(|d| serde_json::to_value(d).ok())
+        .is_some_and(|d| d != r.value);
+    let mut notes: Vec<String> = found.map(|k| if k.help.is_empty() { k.doc.to_string() } else { k.help.clone() }).into_iter().collect();
+    match r.state {
+        State::Session => notes.push(format!("{} for this session only", settings_first::value_text(key, &r.value))),
+        State::Pending => notes.push("not saved yet".to_string()),
+        State::Saved => {}
+    }
+    if r.locked {
+        notes.push("locked by your organisation".to_string());
+    }
+    row.help = Some(settings_first::help_line(&notes, key));
+    row
 }
 
 /// The session value of a `[harness]` control.
@@ -178,10 +220,24 @@ fn label(key: &str) -> String {
     }
 }
 
-fn bound(key: &str) -> String {
-    rules::rule(key)
-        .and_then(|r| r.kind.label())
-        .map_or_else(String::new, |l| format!("({l})"))
+/// What a row is called on the screen.
+fn row_label(key: &str) -> String {
+    match key.strip_prefix("plan.roles.") {
+        Some(role) => format!("{} plans first", confirm::role(role)),
+        None if key.starts_with("harness.") => label(key),
+        None => settings_first::plain_name(key),
+    }
+}
+
+/// The group a row sits under; the keys are listed in group order.
+fn group_of(key: &str) -> &'static str {
+    match key {
+        "harness.rtk" | "harness.cut" | "harness.read_trim" | "harness.search_shape" | "harness.stubs" => "For every command",
+        "harness.compaction" | "harness.memory_inject" => "What the model reads",
+        _ if key.starts_with("harness.prompt.") => "What the model reads",
+        _ if key.starts_with("plan.") || key.starts_with("judge.") => "Plan and judge",
+        _ => "Context",
+    }
 }
 
 fn say_status(cx: &CommandCx<'_>) {
@@ -205,26 +261,23 @@ impl HarnessCommand {
         Ok(keys()
             .map(|key| {
                 let file = leaves.iter().find(|l| l.key == key).map_or(Value::Null, |l| l.value.clone());
-                let mut origin = sources.origin(key).map_or("builtin", |o| o.layer.label()).to_string();
+                let mut state = State::Saved;
                 let value = match control(&live, key) {
                     Some(on) if file != Value::Bool(on) => {
-                        origin = "session".into();
+                        state = State::Session;
                         Value::Bool(on)
                     }
                     Some(_) => file,
                     None => match pending.get(key) {
                         Some(v) => {
-                            origin = "pending".into();
+                            state = State::Pending;
                             v.clone()
                         }
                         None => file,
                     },
                 };
                 let locked = is_locked(&locks, key);
-                if locked {
-                    origin = format!("{origin}, locked by global");
-                }
-                Row { key, value, origin, locked }
+                Row { key, value, state, locked }
             })
             .collect())
     }
@@ -234,34 +287,23 @@ impl HarnessCommand {
             Ok(rows) => rows,
             Err(e) => return complain(cx, &format!("cannot read the settings: {e}")),
         };
-        let menu_rows = rows
-            .iter()
-            .map(|r| {
-                let mut row = menu_row(r.key, vec![r.key.into(), cell(&r.value), r.origin.clone(), bound(r.key)]);
-                row.dim = r.locked;
-                row
-            })
-            .collect();
+        let menu_rows = rows.iter().map(row_of).collect();
         open_menu(
             cx,
             HARNESS_MENU,
             Menu {
                 menu: HARNESS_MENU.into(),
                 title: "Harness".into(),
-                columns: vec!["key".into(), "value".into(), "origin".into(), "range".into()],
+                columns: Vec::new(),
                 rows: menu_rows,
                 keys: vec![
-                    menu_key("space", "toggle"),
-                    menu_key_prompt(
-                        "enter",
-                        "edit",
-                        MenuPrompt { label: "{cell:0} {cell:3}".into(), initial: "{cell:1}".into(), secret: false, ..MenuPrompt::default() },
-                    ),
-                    menu_key("s", "save to project"),
-                    menu_key("S", "save to global"),
+                    menu_key("space", "toggle for this session"),
+                    menu_key("enter", "change"),
+                    menu_key("s", "save for this project"),
+                    menu_key("S", "save for all projects"),
                     menu_key("esc", "close"),
                 ],
-                footer: Some("toggles last for this session; s and S write the row to a file".into()),
+                footer: Some("A change lasts for this session until you save it to a file".into()),
                 selected: selected.map(String::from),
                 ..Menu::default()
             },
@@ -310,7 +352,7 @@ impl HarnessCommand {
         let scope = Scope::from(target);
         let sentence = match row.value {
             Value::Bool(on) => confirm::toggled(&label(key), on, scope),
-            _ => confirm::set(&label(key), &text, scope),
+            _ => confirm::saved(&label(key), &settings_first::value_text(key, &row.value), scope, !is_live(key)),
         };
         say(cx, &sentence);
         if target == Target::Project && config::is_trusted_surface(key) {

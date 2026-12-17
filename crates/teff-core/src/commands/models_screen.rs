@@ -10,11 +10,12 @@ use teff_provider::fallback::ModelKey;
 use super::agent_config::{files_setting, role_rows, scope_menu};
 use super::confirm::{self, Scope};
 use super::menu::{applied, close_menu, complain, menu_key, menu_row, open_menu, say};
-use super::model::{DEFAULT_ROLE, choice_columns, choice_rows, next_effort, parse_key, parse_role, write_role};
+use super::model::{DEFAULT_ROLE, next_effort, parse_key, parse_role, write_role};
 use crate::config::{self, Settings, Target, TeffHome};
 use crate::engine::CommandCx;
 use crate::judge_source::SourceState;
-use crate::protocol::{Menu, MenuAct, MenuRow, MenuTab, Role, RowMark};
+use crate::models::ModelChoice;
+use crate::protocol::{Menu, MenuAct, MenuRow, MenuSearch, MenuTab, Role, RowMark};
 
 const SCREEN: &str = "models";
 const SCOPE: &str = "models.scope";
@@ -72,6 +73,8 @@ struct State {
     /// The rows whose session pick is Main's, not their own: a later Main pick replaces them.
     from_main: HashSet<String>,
     flow: Option<Flow>,
+    /// The words typed into the search of the list.
+    query: String,
 }
 
 /// The list in view: its role, and the model Enter chose while the scope is asked.
@@ -160,6 +163,7 @@ impl Screen {
 
     /// Opens the list of a role: the lead's when no role is named.
     pub(super) fn open(&self, cx: &CommandCx<'_>, selected: Option<&str>) {
+        self.lock().query.clear();
         match selected {
             Some(DECISION) => say(cx, "The decision settings are in /settings; search for decisions"),
             Some(row) => self.open_list(cx, row, None),
@@ -181,13 +185,13 @@ impl Screen {
             Err(e) => return complain(cx, &e),
         };
         let used = self.in_use(cx, row, &data);
-        let effort = parse_role(row).and_then(|r| cx.models().effort(r));
+        let query = self.lock().query.clone();
+        let words = query.trim().to_lowercase();
         let mut listed: Vec<(String, MenuRow)> = choices
             .iter()
-            .zip(choice_rows(&choices, effort))
-            .map(|(choice, mut model)| {
-                model.group = Some(choice.key.provider.clone());
-                model.hint = model.cells.last().cloned();
+            .filter(|choice| words.is_empty() || choice.key.to_string().to_lowercase().contains(&words))
+            .map(|choice| {
+                let mut model = model_row(choice);
                 if used.as_deref() == Some(model.key.as_str()) {
                     model.mark = RowMark::On;
                 }
@@ -204,9 +208,7 @@ impl Screen {
         listed.sort_by_key(|(provider, _)| order.iter().position(|p| p == provider));
         let mut rows = Vec::new();
         if row != MAIN {
-            let mut cells = vec!["Use same as Main".to_string()];
-            cells.resize(choice_columns().len(), String::new());
-            rows.push(menu_row(SAME_AS_MAIN, cells));
+            rows.push(menu_row(SAME_AS_MAIN, vec!["Use same as Main".to_string(), String::new(), String::new()]));
         }
         rows.extend(listed.into_iter().map(|(_, model)| model));
         let selected = on
@@ -222,16 +224,17 @@ impl Screen {
             Menu {
                 menu: SCREEN.into(),
                 title: format!("{} model", TABS[at].1),
-                columns: choice_columns(),
+                columns: Vec::new(),
                 rows,
                 keys: vec![
                     menu_key("enter", "save"),
-                    menu_key("s", "this session"),
-                    menu_key("f", "effort"),
+                    menu_key("ctrl+s", "this session"),
+                    menu_key("ctrl+e", "effort"),
                     menu_key("esc", "close"),
                 ],
-                footer: Some("Enter saves to the file you choose; s picks for this session; f sets the effort".into()),
+                footer: Some("Enter saves to the file you choose".into()),
                 selected,
+                search: Some(MenuSearch { query, hint: "Search models".into() }),
                 tabs: TABS.iter().map(|(role, name)| MenuTab { label: (*name).into(), run: format!("model {role}") }).collect(),
                 tab: at,
                 ..Menu::default()
@@ -338,7 +341,11 @@ impl Screen {
                 self.set_flow(Some(Flow { row: row.clone(), chosen: Some(key) }));
                 self.open_scope(cx, &row);
             }
-            "s" => {
+            "search" => {
+                self.lock().query = act.input.clone().unwrap_or_default();
+                self.open_list(cx, &row, None);
+            }
+            "s" | "ctrl+s" => {
                 let Some(key) = Self::picked(act, &row) else { return };
                 match self.apply_session(cx, &row, key) {
                     Ok(sentence) => say(cx, &sentence),
@@ -346,7 +353,7 @@ impl Screen {
                 }
                 self.open_list(cx, &row, None);
             }
-            "f" => self.cycle_effort(cx, &row),
+            "f" | "ctrl+e" => self.cycle_effort(cx, &row),
             _ => {}
         }
     }
@@ -355,7 +362,7 @@ impl Screen {
     fn cycle_effort(&self, cx: &mut CommandCx<'_>, row: &str) {
         let name = label(row);
         let Some(role) = parse_role(row) else {
-            return complain(cx, &format!("{name} has no effort level of its own; press f on a role"));
+            return complain(cx, &format!("{name} has no effort level of its own; press ctrl+e on a role"));
         };
         let held = self.lock().sessions.get(row).and_then(|k| parse_key(k));
         let Some(key) = held.or_else(|| cx.models().current(role)) else {
@@ -444,6 +451,51 @@ impl Screen {
             _ => {}
         }
         applied(cx);
+    }
+}
+
+/// One model as a row keyed `provider/model`: the whole name, the window and the price class, under its provider.
+fn model_row(choice: &ModelChoice) -> MenuRow {
+    let name = match &choice.variant {
+        Some(variant) => format!("{} {variant}", choice.key.model),
+        None => choice.key.model.clone(),
+    };
+    let mut row = menu_row(&choice.key.to_string(), vec![name, window(choice.context), price_class(choice)]);
+    row.group = Some(choice.key.provider.clone());
+    row.dim = !choice.has_key;
+    let mut notes: Vec<&str> = Vec::new();
+    if choice.reasoning {
+        notes.push("reasoning");
+    }
+    if !choice.tools {
+        notes.push("no tools");
+    }
+    if choice.image_input {
+        notes.push("images");
+    }
+    row.hint = (!notes.is_empty()).then(|| notes.join(", "));
+    row
+}
+
+/// The context window as people say it: `200k`, `1M`.
+fn window(tokens: u64) -> String {
+    match tokens {
+        0 => "-".into(),
+        t if t >= 1_000_000 && t.is_multiple_of(1_000_000) => format!("{}M", t / 1_000_000),
+        t if t >= 1_000 => format!("{}k", t / 1_000),
+        t => t.to_string(),
+    }
+}
+
+/// What the model costs, in dollar signs by its output price; `free` and `-` when it has none.
+fn price_class(choice: &ModelChoice) -> String {
+    match &choice.price {
+        None => "-".into(),
+        Some(p) if p.input == 0.0 && p.output == 0.0 => "free".into(),
+        Some(p) if p.output <= 1.0 => "$".into(),
+        Some(p) if p.output <= 5.0 => "$$".into(),
+        Some(p) if p.output <= 20.0 => "$$$".into(),
+        Some(_) => "$$$$".into(),
     }
 }
 

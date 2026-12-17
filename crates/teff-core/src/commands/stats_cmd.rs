@@ -12,7 +12,7 @@ use super::primaries;
 use super::registry::{Command, CommandSpec, Registry};
 use crate::engine::CommandCx;
 use crate::protocol::{
-    ContextCategory, ContextReport, Control, ControlKind, ControlStop, Event, Menu, MenuAct, MenuKey, StatsSpan,
+    BarPart, ContextCategory, ContextReport, Control, ControlKind, ControlStop, Event, Menu, MenuAct, MenuKey, StatsSpan,
     StatsTone, StatsView, StatsViewLine,
 };
 use crate::stats::{self, CallFilter, CallRow, Query, Report, Scope, Tone, Window};
@@ -50,6 +50,8 @@ struct Look {
     level: Level,
     window: Window,
     context: Option<ContextReport>,
+    /// The spend lines under the context: this session and the budget of a run.
+    spend: Vec<StatsViewLine>,
 }
 
 struct State {
@@ -138,7 +140,8 @@ impl StatsCommand {
         };
         let screens = cx.screens();
         let context = (screens && level == Level::Session).then(|| context_cmd::report(cx));
-        let look = Look { screens, level, window, context };
+        let spend = if context.is_some() { context_cmd::spend(cx).map(|(spent, limit)| spend_lines(spent, limit)).unwrap_or_default() } else { Vec::new() };
+        let look = Look { screens, level, window, context, spend };
         match self.read(cx, q, stats::report).await {
             Ok(report) => {
                 let selected = {
@@ -251,27 +254,106 @@ fn category_name(category: ContextCategory) -> &'static str {
     }
 }
 
-/// The section `context`: each category with its tokens and share, then the total.
+/// A token count as people say it: `812`, `31k`, `1.2M`.
+fn tokens_text(n: u64) -> String {
+    let scaled = |unit: u64, suffix: &str| {
+        if n.is_multiple_of(unit) { format!("{}{suffix}", n / unit) } else { format!("{:.1}{suffix}", n as f64 / unit as f64) }
+    };
+    match n {
+        0..=999 => n.to_string(),
+        1000..=999_999 => scaled(1000, "k"),
+        _ => scaled(1_000_000, "M"),
+    }
+}
+
+/// The share of `whole` in thousandths, rounded down.
+fn permille(tokens: u64, whole: u64) -> u16 {
+    if whole == 0 { 0 } else { (u128::from(tokens) * 1000 / u128::from(whole)) as u16 }
+}
+
+// [SOT:tui:context-bar] The parts of the context in the order of the bar, with the free part when the window is known.
+fn bar(c: &ContextReport) -> Vec<BarPart> {
+    const ORDER: [(ContextCategory, &str, StatsTone); 7] = [
+        (ContextCategory::Messages, "Messages", StatsTone::Plain),
+        (ContextCategory::ToolResults, "Tool results", StatsTone::Shell),
+        (ContextCategory::Instructions, "Files and instructions", StatsTone::Ok),
+        (ContextCategory::Tools, "Tools", StatsTone::Agent),
+        (ContextCategory::System, "System prompt", StatsTone::Path),
+        (ContextCategory::Memory, "Memory", StatsTone::Warn),
+        (ContextCategory::Vocabulary, "Vocabulary", StatsTone::Number),
+    ];
+    let whole = if c.window == 0 { c.used } else { c.window.max(c.used) };
+    let mut parts: Vec<BarPart> = ORDER
+        .iter()
+        .map(|(category, label, tone)| {
+            let tokens: u64 = c.rows.iter().filter(|r| r.category == *category).map(|r| r.tokens).sum();
+            BarPart { label: (*label).to_string(), tokens, permille: permille(tokens, whole), tone: *tone }
+        })
+        .collect();
+    let taken: u16 = parts.iter().map(|p| p.permille).sum();
+    if c.window > 0 {
+        let free = c.window.saturating_sub(c.used);
+        parts.push(BarPart { label: "Free".into(), tokens: free, permille: 1000u16.saturating_sub(taken), tone: StatsTone::Line });
+    } else if c.used > 0
+        && let Some(largest) = parts.iter_mut().max_by_key(|p| p.tokens)
+    {
+        // without a window the parts fill the bar between them
+        largest.permille += 1000u16.saturating_sub(taken);
+    }
+    parts
+}
+
+/// The section `context`: each part with its tokens, then the total against the window when it is known.
 fn context_lines(c: &ContextReport) -> Vec<StatsViewLine> {
     let line = |key: String, label: &str, value: Vec<StatsSpan>| StatsViewLine { key, section: false, label: label.into(), value };
     let mut lines = vec![StatsViewLine { key: "context".into(), section: true, label: "context".into(), value: Vec::new() }];
     for row in &c.rows {
-        let share = if c.used == 0 { 0.0 } else { row.tokens as f64 * 100.0 / c.used as f64 };
-        let mut value = vec![span(row.tokens.to_string(), StatsTone::Plain), span(format!("  {share:.0}%"), StatsTone::Dim)];
+        let mut value = vec![span(tokens_text(row.tokens), StatsTone::Plain)];
+        if c.window > 0 {
+            value.push(span(format!("  {:.1}%", row.tokens as f64 * 100.0 / c.window as f64), StatsTone::Dim));
+        }
         if let Some(note) = &row.note {
             value.push(span(format!("  {note}"), StatsTone::Dim));
         }
         lines.push(line(format!("context.{}", category_name(row.category).replace(' ', "_")), category_name(row.category), value));
     }
-    let of = if c.model.is_empty() { format!(" of {}", c.window) } else { format!(" of {} · {}", c.window, c.model) };
-    lines.push(line("context.total".into(), "total", vec![span(c.used.to_string(), StatsTone::Plain), span(of, StatsTone::Dim)]));
+    let total = if c.window == 0 {
+        vec![span(format!("{} tokens", tokens_text(c.used)), StatsTone::Plain), span("   the size of this model's window is not known", StatsTone::Dim)]
+    } else {
+        let model = if c.model.is_empty() { String::new() } else { format!("   {}", c.model) };
+        vec![
+            span(format!("{} of {} tokens", tokens_text(c.used), tokens_text(c.window)), StatsTone::Plain),
+            span(format!("   {:.0}%{model}", c.used as f64 * 100.0 / c.window as f64), StatsTone::Dim),
+        ]
+    };
+    lines.push(line("context.total".into(), "total", total));
     lines
+}
+
+/// The spend under the context: this session and the budget of a run, `no limit` when there is none.
+fn spend_lines(spent: f64, limit: Option<f64>) -> Vec<StatsViewLine> {
+    let line = |key: &str, label: &str, text: String| StatsViewLine {
+        key: key.into(),
+        section: false,
+        label: label.into(),
+        value: vec![span(text, StatsTone::Plain)],
+    };
+    let budget = match limit {
+        Some(limit) if limit > 0.0 => super::budget_cmd::money(limit),
+        _ => "no limit".to_string(),
+    };
+    vec![
+        StatsViewLine { key: "spend".into(), section: true, label: "spend".into(), value: Vec::new() },
+        line("spend.session", "this session", super::budget_cmd::money(spent)),
+        line("spend.budget", "budget of a run", budget),
+    ]
 }
 
 fn numbers(r: &Report, selected: Option<String>, look: &Look) -> StatsView {
     let mut lines = Vec::new();
     if let Some(context) = &look.context {
         lines.extend(context_lines(context));
+        lines.extend(look.spend.iter().cloned());
     }
     for section in &r.sections {
         lines.push(StatsViewLine {
@@ -296,6 +378,7 @@ fn numbers(r: &Report, selected: Option<String>, look: &Look) -> StatsView {
         view.tabs = primaries::context_tabs();
         view.tab = look.level.index();
         view.period = Some(period(look.window));
+        view.bar = look.context.as_ref().map(bar).unwrap_or_default();
     }
     view
 }

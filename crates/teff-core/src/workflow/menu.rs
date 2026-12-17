@@ -10,13 +10,30 @@ use teff_provider::probe::{CAPABILITIES_FILE, CapabilityFile};
 
 use crate::commands::confirm::{self, TRUSTED_NOTE};
 use crate::commands::{
-    Command, CommandSpec, applied, complain, menu_key, menu_key_prompt, menu_row, open_menu, say,
+    Command, CommandSpec, applied, complain, menu_key, menu_key_prompt, menu_row, open_menu, say, settings_first, settings_units,
 };
 use crate::config::rules;
 use crate::config::{self, Leaf, Target, TeffHome};
 use crate::engine::CommandCx;
 use crate::models::ModelChoice;
-use crate::protocol::{Menu, MenuAct, MenuPrompt, MenuRow};
+use crate::protocol::{Menu, MenuAct, MenuPrompt, MenuRow, RowMark};
+
+/// What a group of keys is called on the screen, by its first segment below `workflow.`.
+fn group_name(segment: &str) -> &'static str {
+    match segment {
+        "roles" => "Models",
+        "effort" => "Effort",
+        "routing" => "Routing",
+        "gate" => "Gate",
+        "subagents" => "Subagents",
+        "review" => "Review",
+        "checks" => "Checks",
+        "git" => "Git",
+        "output_style" => "Output",
+        "budget" => "Budget",
+        _ => "MCP",
+    }
+}
 
 /// The keys the menu lists, by their first segment below `workflow.`.
 const GROUPS: [&str; 11] =
@@ -81,27 +98,30 @@ impl WorkflowCommand {
             .iter()
             .filter_map(|l| {
                 let rest = l.key.strip_prefix("workflow.")?;
-                GROUPS.contains(&rest.split('.').next()?).then_some((rest, l))
+                let first = rest.split('.').next()?;
+                GROUPS.contains(&first).then_some((first, l))
             })
-            .map(|(rest, l)| {
-                let mut row = menu_row(&l.key, vec![rest.to_string(), cell(&l.value), bound(&l.key), l.source.clone()]);
+            .map(|(first, l)| {
+                let mut row = settings_first::setting_row(&settings_first::plain_name(&l.key), l, false);
+                row.group = Some(group_name(first).to_string());
                 row.dim = l.source == "default";
                 row
             })
             .collect();
-        let footer = note.unwrap_or_else(|| format!("edits go to {}", self.file(cx).display()));
-        let prompt = MenuPrompt { label: "{cell:0} {cell:2}".into(), initial: "{cell:1}".into(), secret: false, ..MenuPrompt::default() };
+        let place = if self.target == Target::Global { "for all projects" } else { "for this project" };
+        let footer = note.unwrap_or_else(|| format!("Changes are saved {place}"));
+        let prompt = MenuPrompt { label: "{cell:0}".into(), initial: "{cell:1}".into(), secret: false, ..MenuPrompt::default() };
         open_menu(
             cx,
             self.id,
             Menu {
                 menu: self.id.into(),
                 title: if self.target == Target::Global { "Workflow (global)" } else { "Workflow" }.into(),
-                columns: vec!["key".into(), "value".into(), "range".into(), "from".into()],
+                columns: Vec::new(),
                 rows,
                 keys: vec![
-                    menu_key_prompt("e", "edit", prompt),
-                    menu_key("enter", "models"),
+                    menu_key_prompt("e", "type a value", prompt),
+                    menu_key("enter", "change"),
                     menu_key("esc", "close"),
                 ],
                 footer: Some(footer),
@@ -113,6 +133,12 @@ impl WorkflowCommand {
 
     /// Writes `key`, reloads the session and says what happened.
     fn write(&self, cx: &mut CommandCx<'_>, key: &str, value: &str) -> bool {
+        let value = settings_first::stored(key, value);
+        let value = match settings_units::parse(key, &value) {
+            Ok(Value::Number(n)) => n.to_string(),
+            _ => value,
+        };
+        let value = value.as_str();
         let typed = serde_json::from_str::<Value>(value).unwrap_or_else(|_| Value::String(value.into()));
         let checked = rules::check(key, &typed)
             .or_else(|first| rules::check(key, &Value::String(value.into())).map_err(|_| first));
@@ -122,8 +148,14 @@ impl WorkflowCommand {
         }
         match config::set(&self.home, cx.project(), key, value, self.target) {
             Ok(_) => {
-                let shown = cell(&rules::display_value(key, Value::String(value.into())));
-                say(cx, &confirm::set(&confirm::label(key), &shown, self.target.into()));
+                let shown = settings_first::value_text(key, &rules::display_value(key, typed));
+                let label = settings_first::plain_name(key);
+                let sentence = if key.starts_with("workflow.roles.") {
+                    confirm::set(&label, &shown, self.target.into())
+                } else {
+                    confirm::saved(&label, &shown, self.target.into(), !is_live(key))
+                };
+                say(cx, &sentence);
                 if self.target == Target::Project && config::is_trusted_surface(key) {
                     say(cx, TRUSTED_NOTE);
                 }
@@ -151,7 +183,12 @@ impl WorkflowCommand {
         let rows = models
             .iter()
             .enumerate()
-            .map(|(i, m)| menu_row(m, vec![(i + 1).to_string(), m.clone()]))
+            .map(|(i, m)| {
+                let mut row = menu_row(m, vec![m.clone()]);
+                row.hint = Some(if i == 0 { "used first".to_string() } else { "used when the one above fails".to_string() });
+                row.mark = if i == 0 { RowMark::On } else { RowMark::None };
+                row
+            })
             .collect();
         let footer = if models.is_empty() { Some(empty_hint(cx, self, role)) } else { None };
         self.set_role(Some(role.to_string()));
@@ -161,13 +198,13 @@ impl WorkflowCommand {
             Menu {
                 menu: self.menu_id("role"),
                 title: format!("{role} models"),
-                columns: vec!["#".into(), "model".into()],
+                columns: Vec::new(),
                 rows,
                 keys: vec![
                     menu_key("a", "add"),
                     menu_key("d", "remove"),
-                    menu_key("u", "up"),
-                    menu_key("j", "down"),
+                    menu_key("u", "move up"),
+                    menu_key("j", "move down"),
                     menu_key("esc", "back"),
                 ],
                 footer,
@@ -196,7 +233,7 @@ impl WorkflowCommand {
             Menu {
                 menu: self.menu_id("add"),
                 title: format!("add to {role}"),
-                columns: vec!["model".into()],
+                columns: Vec::new(),
                 rows,
                 keys: vec![menu_key("enter", "add"), menu_key("esc", "back")],
                 footer,
@@ -220,9 +257,13 @@ impl WorkflowCommand {
                     self.open_main(cx, Some(key), None);
                 }
             }
-            "enter" => match key.strip_prefix("workflow.roles.") {
-                Some(role) => self.open_roles(cx, role, None),
-                None => self.open_main(cx, Some(key), Some("press e to edit this key".into())),
+            "enter" => match (act.input.as_deref(), key.strip_prefix("workflow.roles.")) {
+                (Some(value), _) => {
+                    self.write(cx, &key, value.trim());
+                    self.open_main(cx, Some(key), None);
+                }
+                (None, Some(role)) => self.open_roles(cx, role, None),
+                (None, None) => self.open_main(cx, Some(key), Some("Press e to type a value".into())),
             },
             _ => {}
         }
@@ -331,15 +372,7 @@ fn empty_hint(cx: &CommandCx<'_>, me: &WorkflowCommand, role: &str) -> String {
     }
 }
 
-/// A value as shown in a cell: strings bare, everything else JSON.
-fn cell(v: &Value) -> String {
-    match v {
-        Value::Null => "unset".into(),
-        Value::String(s) => s.clone(),
-        other => other.to_string(),
-    }
-}
-
-fn bound(key: &str) -> String {
-    rules::rule(key).and_then(|r| r.kind.label()).map_or_else(String::new, |l| format!("({l})"))
+/// Whether the running session reads `key` again on a reload: the roles, the effort and the agents.
+fn is_live(key: &str) -> bool {
+    ["workflow.roles", "workflow.effort", "workflow.agents"].iter().any(|p| key == *p || key.strip_prefix(p).is_some_and(|r| r.starts_with('.')))
 }

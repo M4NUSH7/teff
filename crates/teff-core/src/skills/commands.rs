@@ -207,7 +207,7 @@ impl SkillsCommand {
             Menu {
                 menu: SKILLS_MENU.into(),
                 title: "Skills".into(),
-                columns: ["NAME", "SCOPE", "INVOCATION", "ENABLED", "USES", "LAST"].map(String::from).to_vec(),
+                columns: ["skill", "where", "how it runs", "on", "uses", "last used"].map(String::from).to_vec(),
                 rows: table,
                 keys: vec![menu_key("space", "enable/disable"), menu_key("enter", "invoke"), menu_key("esc", "close")],
                 footer,

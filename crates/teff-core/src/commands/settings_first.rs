@@ -45,6 +45,16 @@ const WORDS: &[(&str, &str, &str)] = &[
     ("workflow.git.ship", "merge-no-ff", "merge commit"),
 ];
 
+/// The words of stored choices that several keys share; any other `_` reads as a space.
+const OPTION_WORDS: &[(&str, &str)] = &[
+    ("per_task", "each task"),
+    ("per_wave", "each wave"),
+    ("per_plan", "each plan"),
+    ("on_request", "on request"),
+    ("after_wave_merge", "after each wave merge"),
+    ("after_main_merge", "after the main merge"),
+];
+
 /// One tab per group, then Changed; each runs `/settings {group}`.
 pub fn tabs() -> Vec<MenuTab> {
     GROUPS
@@ -94,16 +104,18 @@ pub fn changed_rows(leaves: &[Leaf]) -> Vec<MenuRow> {
     found.into_iter().map(|(_, row)| row).collect()
 }
 
-/// One setting as a row: its name, its value in words, its control and its editor; `hint` carries the key.
+/// One setting as a row: its name, its value in words, its control and its editor; `hint` carries the group.
+// [SOT:settings:words] A row hands the screen words: the label, the value in words, one control, and the key in the help line.
 pub fn setting_row(name: &str, leaf: &Leaf, hint: bool) -> MenuRow {
     let key = leaf.key.as_str();
     let found = Registry::shared().get(key);
     let mut row = menu_row(key, vec![name.to_string(), value_text(key, &leaf.value)]);
-    row.hint = hint.then(|| key.to_string());
-    row.help = found.map(help_of).filter(|h| !h.is_empty());
+    row.hint = hint.then(|| settings_index::category_of(key).to_string());
+    let base = found.map(help_of).filter(|h| !h.is_empty());
     if let Some(file) = file_only(key) {
         row.cells[1] = format!("set in {}", file.file.name());
         row.dim = true;
+        row.help = Some(help_line(base.as_slice(), key));
         return row;
     }
     row.changed = differs(found, leaf);
@@ -114,10 +126,32 @@ pub fn setting_row(name: &str, leaf: &Leaf, hint: bool) -> MenuRow {
             None => RowMark::None,
         };
     }
-    let value = as_toml(&leaf.value);
-    row.control = found.and_then(|k| controls::for_key(k, value.as_ref())).map(|c| in_words(key, c));
+    row.control = control_of(key, &leaf.value);
     row.prompt = row_prompt(key, name, &leaf.value);
+    let custom = row.control.as_ref().is_some_and(|c| c.kind == ControlKind::Slider && c.current.is_none());
+    row.help = Some(match custom_file(leaf).filter(|_| custom) {
+        Some(file) => format!("{} - set in {file}", help_line(base.as_slice(), key)),
+        None => help_line(base.as_slice(), key),
+    });
     row
+}
+
+/// The help line of a row: the notes, then the key for people who edit the file.
+pub fn help_line(notes: &[String], key: &str) -> String {
+    let mut parts: Vec<&str> = notes.iter().map(String::as_str).filter(|n| !n.is_empty()).collect();
+    parts.push(key);
+    parts.join(" - ")
+}
+
+/// The control of a setting for the value in use, with the words of its stops.
+pub fn control_of(key: &str, value: &Value) -> Option<Control> {
+    let found = Registry::shared().get(key)?;
+    controls::for_key(found, as_toml(value).as_ref()).map(|c| in_words(key, c))
+}
+
+/// The file a value was read from, when one set it.
+fn custom_file(leaf: &Leaf) -> Option<&str> {
+    (leaf.source.contains(['/', '\\'])).then_some(leaf.source.as_str())
 }
 
 /// The registry's help line of a key, else its doc.
@@ -163,9 +197,12 @@ pub fn value_text(key: &str, value: &Value) -> String {
         (Some(ValueKind::Int { .. }), Value::Number(n)) if key.ends_with("_ms") => {
             n.as_u64().map_or_else(|| settings_units::human(key, value), ms_text)
         }
+        (Some(ValueKind::DurationMs { .. }), Value::String(text)) if !key.ends_with("_ms") => {
+            rules::duration_ms(text).map_or_else(|| text.clone(), span_text)
+        }
         _ => {
             let human = settings_units::human(key, value);
-            shown_word(key, &human).map_or(human, str::to_string)
+            shown_word(key, &human).unwrap_or(human)
         }
     }
 }
@@ -195,15 +232,42 @@ fn ms_text(ms: u64) -> String {
     }
 }
 
-fn shown_word(key: &str, stored: &str) -> Option<&'static str> {
-    WORDS.iter().find(|(k, s, _)| *k == key && *s == stored).map(|(_, _, shown)| *shown)
+/// A lifetime in words: `36 min`, `1 hour`.
+fn span_text(ms: u64) -> String {
+    if ms.is_multiple_of(3_600_000) {
+        let hours = ms / 3_600_000;
+        format!("{hours} hour{}", if hours == 1 { "" } else { "s" })
+    } else if ms.is_multiple_of(60_000) {
+        format!("{} min", ms / 60_000)
+    } else if ms.is_multiple_of(1000) {
+        format!("{} s", ms / 1000)
+    } else {
+        format!("{ms} ms")
+    }
+}
+
+/// The words of a stored value: the table, then the shared words, then the value with `_` as a space.
+fn shown_word(key: &str, stored: &str) -> Option<String> {
+    if let Some((_, _, shown)) = WORDS.iter().find(|(k, s, _)| *k == key && *s == stored) {
+        return Some((*shown).to_string());
+    }
+    let ValueKind::Choice(options) = rules::rule(key)?.kind else { return None };
+    if !options.contains(&stored) {
+        return None;
+    }
+    match OPTION_WORDS.iter().find(|(s, _)| *s == stored) {
+        Some((_, shown)) => Some((*shown).to_string()),
+        None => stored.contains('_').then(|| stored.replace('_', " ")),
+    }
 }
 
 /// The control with the words of its stops in place of the stored ones.
 fn in_words(key: &str, mut control: Control) -> Control {
     for stop in &mut control.stops {
         if let Some(shown) = shown_word(key, &stop.value) {
-            stop.label = shown.to_string();
+            stop.label = shown;
+        } else if key == "cache.ttl" {
+            stop.label = value_text(key, &Value::String(stop.value.clone()));
         }
     }
     control
@@ -214,6 +278,11 @@ pub fn stored(key: &str, text: &str) -> String {
     let text = text.trim();
     if let Some((_, stored, _)) = WORDS.iter().find(|(k, _, shown)| *k == key && *shown == text) {
         return (*stored).to_string();
+    }
+    if let Some(ValueKind::Choice(options)) = rules::rule(key).map(|r| r.kind)
+        && let Some(option) = options.iter().find(|o| shown_word(key, o).as_deref() == Some(text))
+    {
+        return (*option).to_string();
     }
     if matches!(rules::rule(key).map(|r| r.kind), Some(ValueKind::Bool)) {
         match text {
@@ -289,7 +358,7 @@ pub fn set_effort(cx: &mut CommandCx<'_>, home: &TeffHome, level: &str, target: 
     };
     match written {
         Ok(()) => {
-            say(cx, &confirm::set("Effort", level, scope(target)));
+            say(cx, &confirm::saved("Effort", level, scope(target), false));
             applied(cx);
         }
         Err(e) => complain(cx, &e),

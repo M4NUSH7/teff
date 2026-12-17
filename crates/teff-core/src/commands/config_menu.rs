@@ -8,11 +8,11 @@ use futures_util::future::BoxFuture;
 use serde_json::Value;
 
 use super::confirm::{self, Scope};
-use super::menu::{applied, close_menu, complain, menu_key, menu_row, open_menu, say};
+use super::menu::{applied, close_menu, complain, is_live, menu_key, menu_row, open_menu, say};
 use super::model::{choice_columns, choice_rows};
-use super::registry::{Command, CommandSpec};
+use super::registry::{Command, CommandSpec, Registry as Commands};
 use super::settings_first::{self, EFFORT_HELP, FIRST_MENU};
-use super::settings_groups::{EFFORT, GROUPS};
+use super::settings_groups::{EFFORT, GROUPS, GroupRow};
 use super::settings_index::{self, CATEGORIES, Setting};
 use super::settings_units;
 use crate::config::layers::{self, Format};
@@ -22,6 +22,8 @@ use crate::config::{self, Leaf, Target, TeffHome};
 use crate::engine::CommandCx;
 use crate::protocol::{Menu, MenuAct, MenuEmpty, MenuPrompt, MenuRow, MenuSearch};
 
+/// The lifetime of the prompt cache.
+const CACHE_TTL: &str = "cache.ttl";
 /// The command that owns the keys of the settings menus.
 const OWNER: &str = "config";
 /// The key of the preset, which the loader reads from the files itself.
@@ -31,6 +33,12 @@ pub const PICK_MENU: &str = "config.pick";
 
 /// The longest option list an inline cycle takes; a longer one opens a picker.
 const CYCLE_MAX: usize = 6;
+
+/// Settings nothing reads: no menu lists them.
+const UNUSED: [&str; 1] = ["general.update_check"];
+
+/// The words that open the menu of their own instead of a search: the word and the command.
+const MENUS: [(&str, &str); 4] = [("harness", "harness"), ("cache", "cache"), ("hooks", "hooks"), ("output", "output-style")];
 
 /// What the screen shows: the query typed into it and the tab it is on.
 #[derive(Default)]
@@ -86,9 +94,10 @@ impl ConfigCommand {
             config::load_with_sources(&self.home, cx.project(), cx.library(), &self.launch)
                 .map_err(|e| e.to_string())?;
         let mut list = config::visible_leaves(&settings, &sources);
+        list.retain(|l| !UNUSED.contains(&l.key.as_str()));
         let mut have: HashSet<String> = list.iter().map(|l| l.key.clone()).collect();
         for key in Registry::shared().all() {
-            if !key.hidden && !key.path.contains('*') && have.insert(key.path.to_string()) {
+            if !key.hidden && !key.path.contains('*') && !UNUSED.contains(&key.path) && have.insert(key.path.to_string()) {
                 list.push(unset(key));
             }
         }
@@ -147,13 +156,21 @@ impl ConfigCommand {
         let root = cx.project().root.clone();
         let (query, tab) = self.screen(|s| (s.query.clone(), s.tab));
         let searching = !query.trim().is_empty();
-        let rows = if searching {
+        let mut rows = if searching {
             search_rows(&leaves, &query)
         } else if let Some(group) = GROUPS.get(tab) {
             settings_first::group_rows(group, &leaves)
         } else {
             settings_first::changed_rows(&leaves)
         };
+        if let Some(row) = rows.iter_mut().find(|r| r.key == CACHE_TTL)
+            && let Some(note) = self.cache_note(cx)
+        {
+            row.help = Some(match row.help.take() {
+                Some(help) => format!("{note} - {help}"),
+                None => note,
+            });
+        }
         let shown = selected
             .filter(|k| rows.iter().any(|r| &r.key == k))
             .or_else(|| rows.first().map(|r| r.key.clone()));
@@ -186,12 +203,51 @@ impl ConfigCommand {
                 keys: vec![menu_key("enter", "change"), menu_key("ctrl+g", place), menu_key("esc", "close")],
                 footer,
                 selected: shown,
-                search: Some(MenuSearch { query, hint: "type to find any setting".into() }),
+                search: Some(MenuSearch { query, hint: "Search all settings".into() }),
                 empty,
                 tabs: settings_first::tabs(),
                 tab,
             },
         );
+    }
+
+    /// What the provider in use does with the cache lifetime: what it takes and what is used, or that it sets its own.
+    // [SOT:cache:lifetime] The note of the lifetime row says what the provider accepts and what is used.
+    fn cache_note(&self, cx: &CommandCx<'_>) -> Option<String> {
+        let key = cx.models().current(crate::protocol::Role::Orchestrator)?;
+        let settings = config::load_with_sources(&self.home, cx.project(), cx.library(), &self.launch).ok()?.0;
+        let registry =
+            teff_provider::provider::Registry::load(&self.home.cache(), &crate::providers::provider_settings(&settings.config)).ok()?;
+        let provider = registry.provider(&key.provider)?;
+        let entry = provider.model_or_default(&key.model);
+        let name = provider.name.as_str();
+        if teff_provider::cache::mode(&entry, provider) != teff_provider::cache::CacheMode::Explicit {
+            return Some(format!("{name} sets its own cache lifetime"));
+        }
+        let accepted = teff_provider::cache::accepted(&entry, provider);
+        if accepted.is_empty() {
+            return None;
+        }
+        let asked = crate::config::cache::policy(&settings, crate::config::Role::Orchestrator).ttl;
+        let used = teff_provider::cache::fit(asked, accepted);
+        let words = |ttl| settings_first::value_text(CACHE_TTL, &Value::String(crate::config::cache::ttl_str(ttl)));
+        let takes: Vec<String> = accepted.iter().map(|t| words(*t)).collect();
+        Some(format!("{name} takes {}: {} in use", takes.join(" or "), words(used)))
+    }
+
+    /// A lone word that names the tab holding every hit opens that tab; the screen keeps the search otherwise.
+    fn settle(&self, cx: &CommandCx<'_>) {
+        let query = self.screen(|s| s.query.clone());
+        if query.trim().is_empty() {
+            return;
+        }
+        let Ok(leaves) = self.leaves(cx) else { return };
+        if let Some(tab) = lone_tab(&leaves, &query) {
+            self.screen(|s| {
+                s.query.clear();
+                s.tab = tab;
+            });
+        }
     }
 
     /// `/settings`, `/settings models`, `/settings changed`, `/settings <key or words>`.
@@ -241,9 +297,16 @@ impl ConfigCommand {
         match config::set(&self.home, cx.project(), key, value, target) {
             Ok(_) => {
                 // a credential header is echoed masked, as the menu shows it
-                let shown = cell(&rules::display_value(key, Value::String(value.into())));
+                let shown = settings_first::value_text(key, &rules::display_value(key, typed));
                 let scope = if target == Target::Project { Scope::Project } else { Scope::User };
-                say(cx, &confirm::set(&settings_index::title(key), &shown, scope));
+                let label = settings_first::plain_name(key);
+                let model = matches!(rules::rule(key).map(|r| r.kind), Some(ValueKind::Model | ValueKind::ModelList));
+                let sentence = if model {
+                    confirm::set(&label, &shown, scope)
+                } else {
+                    confirm::saved(&label, &shown, scope, !is_live(key))
+                };
+                say(cx, &sentence);
                 if target == Target::Project && config::is_trusted_surface(key) {
                     say(
                         cx,
@@ -388,6 +451,12 @@ impl Command for ConfigCommand {
     fn run<'a>(&'a self, args: &'a str, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             self.start(args);
+            if let Some((_, name)) = MENUS.iter().find(|(word, _)| word.eq_ignore_ascii_case(args.trim()))
+                && let Some(found) = cx.get::<Commands>().and_then(|r| r.find(name))
+            {
+                return found.run("", cx).await;
+            }
+            self.settle(cx);
             self.open(cx);
         })
     }
@@ -469,7 +538,37 @@ fn group_setting(name: &str, key: &str) -> Setting {
     setting
 }
 
-/// The rows a query finds: group rows first, then every other setting with its key as hint, each in `rank` order.
+/// How well a group entry answers a query: its plain name over the key's own words.
+fn entry_tier(entry: &GroupRow, leaves: &[Leaf], query: &str) -> Option<u8> {
+    let text = if entry.key == EFFORT {
+        settings_first::effort_word(leaves)
+    } else {
+        leaves.iter().find(|l| l.key == entry.key).map_or_else(String::new, |l| cell(&l.value))
+    };
+    let plain = settings_index::rank(&group_setting(entry.name, entry.key), query, &text);
+    let titled = settings_index::rank(&group_setting(&settings_index::title(entry.key), entry.key), query, &text);
+    plain.into_iter().chain(titled).min()
+}
+
+/// The one tab that holds every hit of `query`; none when a hit lies outside the tabs or two tabs hold one.
+fn lone_tab(leaves: &[Leaf], query: &str) -> Option<usize> {
+    let grouped = |key: &str| GROUPS.iter().flat_map(|g| g.rows.iter()).any(|r| r.key == key);
+    let outside = leaves.iter().filter(|l| !grouped(&l.key)).any(|l| {
+        let mut setting = settings_index::for_key(&l.key);
+        setting.key = l.key.clone();
+        settings_index::rank(&setting, query, &cell(&l.value)).is_some()
+    });
+    if outside {
+        return None;
+    }
+    let mut tabs = GROUPS.iter().enumerate().filter(|(_, g)| g.rows.iter().any(|r| entry_tier(r, leaves, query).is_some()));
+    match (tabs.next(), tabs.next()) {
+        (Some((at, _)), None) => Some(at),
+        _ => None,
+    }
+}
+
+/// The rows a query finds: group rows first, then every other setting with its group as hint, each in `rank` order.
 fn search_rows(leaves: &[Leaf], query: &str) -> Vec<MenuRow> {
     let mut grouped: Vec<&str> = Vec::new();
     let mut first: Vec<(u8, MenuRow)> = Vec::new();
@@ -479,14 +578,7 @@ fn search_rows(leaves: &[Leaf], query: &str) -> Vec<MenuRow> {
         }
         grouped.push(entry.key);
         let Some(row) = settings_first::row_of(entry.name, entry.key, leaves, false) else { continue };
-        let text = if entry.key == EFFORT {
-            settings_first::effort_word(leaves)
-        } else {
-            leaves.iter().find(|l| l.key == entry.key).map_or_else(String::new, |l| cell(&l.value))
-        };
-        let plain = settings_index::rank(&group_setting(entry.name, entry.key), query, &text);
-        let titled = settings_index::rank(&group_setting(&settings_index::title(entry.key), entry.key), query, &text);
-        if let Some(tier) = plain.into_iter().chain(titled).min() {
+        if let Some(tier) = entry_tier(entry, leaves, query) {
             first.push((tier, row));
         }
     }

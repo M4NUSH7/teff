@@ -12,6 +12,12 @@ Start a fresh session
 
 Open an earlier session
 
+## /rename
+
+Give this session a name
+
+Aliases: `/name`, `/title`
+
 ## /model
 
 Choose the models
