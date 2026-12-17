@@ -1,7 +1,6 @@
-//! `/settings` (also `/config`): every merged setting as a menu row under a search box, a
-//! category chip and a changed-only switch; Enter changes the row through the editor, a cycle or
-//! a picker, and writes through the same path as `teff config <key> <value>`.
+//! `/settings` (also `/config`): the six groups, the Changed tab, the search over every other setting, and the write.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -12,35 +11,39 @@ use super::confirm::{self, Scope};
 use super::menu::{applied, close_menu, complain, menu_key, menu_row, open_menu, say};
 use super::model::{choice_columns, choice_rows};
 use super::registry::{Command, CommandSpec};
-use super::settings_first::{self, FIRST_MENU, Next};
-use super::settings_index::{self, CATEGORIES, CHIPS, Setting};
+use super::settings_first::{self, EFFORT_HELP, FIRST_MENU};
+use super::settings_groups::{EFFORT, GROUPS};
+use super::settings_index::{self, CATEGORIES, Setting};
 use super::settings_units;
+use crate::config::layers::{self, Format};
 use crate::config::rules::{self, ValueKind};
-use crate::config::schema::{ConfigFile, Key, Registry, Tier};
+use crate::config::schema::{Key, Registry, Tier};
 use crate::config::{self, Leaf, Target, TeffHome};
 use crate::engine::CommandCx;
-use crate::protocol::{Menu, MenuAct, MenuPrompt, MenuSearch};
+use crate::protocol::{Menu, MenuAct, MenuEmpty, MenuPrompt, MenuRow, MenuSearch};
 
-pub const CONFIG_MENU: &str = "config";
+/// The command that owns the keys of the settings menus.
+const OWNER: &str = "config";
+/// The key of the preset, which the loader reads from the files itself.
+const PRESET: &str = "workflow.preset";
 /// The picker `enter` opens on a key with fixed options.
 pub const PICK_MENU: &str = "config.pick";
 
 /// The longest option list an inline cycle takes; a longer one opens a picker.
 const CYCLE_MAX: usize = 6;
 
-/// What the screen shows: the query, the category chip and the changed-only switch.
+/// What the screen shows: the query typed into it and the tab it is on.
 #[derive(Default)]
 struct Screen {
     query: String,
-    chip: usize,
-    changed_only: bool,
+    tab: usize,
 }
 
 pub struct ConfigCommand {
     spec: CommandSpec,
     home: TeffHome,
     launch: PathBuf,
-    /// `ctrl+g` pins the target; `None` follows the layer that sets the key.
+    /// `ctrl+g` pins the target until the screen closes; `None` follows the layer that sets the key.
     target: Mutex<Option<Target>>,
     /// The key the open picker writes.
     picking: Mutex<Option<String>>,
@@ -74,8 +77,7 @@ impl ConfigCommand {
         f(&mut self.screen.lock().unwrap_or_else(|p| p.into_inner()))
     }
 
-    /// The rows the menu shows: every leaf but the hidden keys, read from disk only when nothing
-    /// is loaded (see `reload`).
+    /// The merged leaves but the hidden keys, plus each visible key with no leaf; read from disk only when nothing is loaded.
     fn leaves(&self, cx: &CommandCx<'_>) -> Result<Vec<Leaf>, String> {
         if let Some(list) = self.loaded.lock().unwrap_or_else(|p| p.into_inner()).clone() {
             return Ok(list);
@@ -83,9 +85,34 @@ impl ConfigCommand {
         let (settings, sources) =
             config::load_with_sources(&self.home, cx.project(), cx.library(), &self.launch)
                 .map_err(|e| e.to_string())?;
-        let list = config::visible_leaves(&settings, &sources);
+        let mut list = config::visible_leaves(&settings, &sources);
+        let mut have: HashSet<String> = list.iter().map(|l| l.key.clone()).collect();
+        for key in Registry::shared().all() {
+            if !key.hidden && !key.path.contains('*') && have.insert(key.path.to_string()) {
+                list.push(unset(key));
+            }
+        }
+        if let Some(found) = self.preset(cx) {
+            match list.iter_mut().find(|l| l.key == PRESET) {
+                Some(l) => *l = found,
+                None => list.push(found),
+            }
+        }
         *self.loaded.lock().unwrap_or_else(|p| p.into_inner()) = Some(list.clone());
         Ok(list)
+    }
+
+    /// The preset the loader applies (session, project file, user file); it is not a merged leaf.
+    fn preset(&self, cx: &CommandCx<'_>) -> Option<Leaf> {
+        let session = layers::session_overrides()
+            .iter()
+            .rev()
+            .find(|(k, _)| k == PRESET)
+            .map(|(_, value)| (value.trim_matches('"').to_string(), "session".to_string()));
+        let (value, source) = session
+            .or_else(|| file_preset(&cx.project().root.join(".teff")))
+            .or_else(|| file_preset(self.home.root()))?;
+        Some(Leaf { key: PRESET.to_string(), value: Value::String(value), source })
     }
 
     /// Forgets the loaded leaves: the next draw reads the layers again.
@@ -95,19 +122,20 @@ impl ConfigCommand {
 
     /// One leaf by key, hidden or not: a write to a hidden key still finds its layer.
     fn leaf(&self, cx: &CommandCx<'_>, key: &str) -> Option<Leaf> {
-        let (settings, sources) =
-            config::load_with_sources(&self.home, cx.project(), cx.library(), &self.launch).ok()?;
-        config::leaves(&settings, &sources).into_iter().find(|l| l.key == key)
+        let merged = config::load_with_sources(&self.home, cx.project(), cx.library(), &self.launch)
+            .ok()
+            .and_then(|(settings, sources)| config::leaves(&settings, &sources).into_iter().find(|l| l.key == key));
+        let preset = if key == PRESET { self.preset(cx) } else { None };
+        preset.or(merged).or_else(|| Registry::shared().all().iter().find(|k| k.path == key).map(unset))
     }
 
-    /// Opens the screen on the first row.
+    /// Draws the screen on the first row.
     fn open(&self, cx: &CommandCx<'_>) {
         self.open_with(cx, None, None);
     }
 
-    /// `selected` names the row to keep under the cursor, if it is still listed; `note`
-    /// replaces the footer once.
-    // [SOT:settings:search] the `/settings` screen: query, category chip and changed-only over the index.
+    /// `selected` is the row to keep under the cursor if still listed; `note` replaces the footer once.
+    // [SOT:settings:search] the `/settings` screen: a group, the changed rows, or the search over every setting.
     fn open_with(&self, cx: &CommandCx<'_>, selected: Option<String>, note: Option<String>) {
         let leaves = match self.leaves(cx) {
             Ok(l) => l,
@@ -117,103 +145,64 @@ impl ConfigCommand {
             }
         };
         let root = cx.project().root.clone();
-        let (query, chip, changed_only) = self.screen(|s| (s.query.clone(), s.chip, s.changed_only));
-
-        let mut listed: Vec<(Setting, Leaf, u8)> = leaves
-            .into_iter()
-            .filter_map(|l| {
-                let mut setting = settings_index::for_key(&l.key);
-                // the concrete key, so `providers.acme.key_env` is an exact hit
-                setting.key = l.key.clone();
-                if chip > 0 && setting.category != CHIPS[chip] {
-                    return None;
-                }
-                if changed_only && l.source == "default" {
-                    return None;
-                }
-                let tier = settings_index::rank(&setting, &query, &cell(&l.value))?;
-                Some((setting, l, tier))
-            })
-            .collect();
-        // index order (category, then key), then a stable sort by tier
-        listed.sort_by_key(|(s, _, _)| (CATEGORIES.iter().position(|c| *c == s.category), s.key.clone()));
-        listed.sort_by_key(|(_, _, tier)| *tier);
-
-        let rows: Vec<_> = listed
-            .iter()
-            .map(|(setting, l, _)| {
-                let in_file = file_only(&l.key).is_some();
-                let value = if in_file { "file".to_string() } else { settings_units::human(&l.key, &l.value) };
-                let mut row = menu_row(
-                    &l.key,
-                    vec![setting.title.clone(), value, where_cell(&l.source, &root), l.key.clone()],
-                );
-                row.dim = l.source == "default";
-                row.prompt = if in_file { None } else { row_prompt(&l.key, &setting.title, &l.value) };
-                row
-            })
-            .collect();
+        let (query, tab) = self.screen(|s| (s.query.clone(), s.tab));
+        let searching = !query.trim().is_empty();
+        let rows = if searching {
+            search_rows(&leaves, &query)
+        } else if let Some(group) = GROUPS.get(tab) {
+            settings_first::group_rows(group, &leaves)
+        } else {
+            settings_first::changed_rows(&leaves)
+        };
         let shown = selected
             .filter(|k| rows.iter().any(|r| &r.key == k))
             .or_else(|| rows.first().map(|r| r.key.clone()));
-        let current = listed
-            .iter()
-            .find(|(_, l, _)| Some(&l.key) == shown.as_ref())
-            .map(|(s, l, _)| (s, l));
-
-        let place = match self.pinned() {
-            None => "edits go to the file that sets the key (the user file for defaults)",
-            Some(Target::Project) => "edits go to the project file (.teff/)",
-            Some(Target::Global) => "edits go to the user file",
+        let current = shown.as_ref().and_then(|k| leaves.iter().find(|l| &l.key == k));
+        let place = match self.target_for(current, &root) {
+            Target::Project => "saved for this project",
+            Target::Global => "saved for you",
         };
-        let footer = match (note, current) {
-            (Some(note), _) => note,
-            (None, Some((s, l))) => {
-                let values = if s.values.is_empty() { String::new() } else { format!(" [{}]", s.values) };
-                let raw = cell(&l.value);
-                if settings_units::human(&l.key, &l.value) == raw {
-                    format!("{}{values} - {place}", s.description)
-                } else {
-                    format!("{}{values} - stored {raw} - {place}", s.description)
-                }
-            }
-            (None, None) => format!("no setting matches - {place}"),
+        let footer = match (note, shown.as_deref(), current) {
+            (Some(note), _, _) => Some(note),
+            (None, Some(EFFORT), _) => Some(EFFORT_HELP.to_string()),
+            (None, _, Some(leaf)) => Some(footer_of(leaf)),
+            (None, Some(_), None) => None,
+            (None, None, _) => searching.then(|| "no setting matches".to_string()),
         };
+        let empty = (rows.is_empty() && !searching && tab >= GROUPS.len()).then(|| MenuEmpty {
+            status: "Nothing differs from the defaults".to_string(),
+            key: None,
+            action: None,
+            cli: None,
+        });
         open_menu(
             cx,
-            "config",
+            OWNER,
             Menu {
-                menu: CONFIG_MENU.into(),
-                title: format!(
-                    "Settings  [{}]  changed only: {}",
-                    CHIPS[chip],
-                    if changed_only { "on" } else { "off" }
-                ),
-                columns: vec!["setting".into(), "value".into(), "where".into(), "key".into()],
+                menu: FIRST_MENU.into(),
+                title: "Settings".into(),
+                columns: vec!["setting".into(), "value".into()],
                 rows,
-                keys: vec![
-                    menu_key("enter", "change"),
-                    menu_key("tab", "changed only"),
-                    menu_key("left/right", "category"),
-                    menu_key("ctrl+g", "project/user"),
-                    menu_key("esc", "clear, then close"),
-                ],
-                footer: Some(footer),
+                keys: vec![menu_key("enter", "change"), menu_key("ctrl+g", place), menu_key("esc", "close")],
+                footer,
                 selected: shown,
-                search: Some(MenuSearch { query, hint: "type to search".into() }),
-                ..Menu::default()
+                search: Some(MenuSearch { query, hint: "type to find any setting".into() }),
+                empty,
+                tabs: settings_first::tabs(),
+                tab,
             },
         );
     }
 
-    /// `/settings`, `/settings models`, `/settings <key or words>`.
+    /// `/settings`, `/settings models`, `/settings changed`, `/settings <key or words>`.
     fn start(&self, args: &str) {
         let args = args.trim();
         self.reload();
+        *self.target.lock().unwrap_or_else(|p| p.into_inner()) = None;
         self.screen(|s| {
             *s = Screen::default();
-            match CHIPS.iter().position(|c| c.eq_ignore_ascii_case(args)) {
-                Some(chip) if !args.is_empty() => s.chip = chip,
+            match settings_first::tab_of(args) {
+                Some(tab) if !args.is_empty() => s.tab = tab,
                 _ => s.query = args.to_string(),
             }
         });
@@ -232,9 +221,10 @@ impl ConfigCommand {
 
     /// Checks `value` against the key's rule, writes it, reloads the session's models.
     fn write(&self, cx: &mut CommandCx<'_>, key: &str, value: &str, leaf: Option<&Leaf>) {
-        let value = match settings_units::parse(key, value) {
+        let value = settings_first::stored(key, value);
+        let value = match settings_units::parse(key, &value) {
             Ok(Value::Number(n)) => n.to_string(),
-            _ => value.to_string(),
+            _ => value,
         };
         let value = value.as_str();
         let typed =
@@ -315,7 +305,7 @@ impl ConfigCommand {
         self.set_picking(Some(leaf.key.clone()));
         open_menu(
             cx,
-            "config",
+            OWNER,
             Menu {
                 menu: PICK_MENU.into(),
                 title: leaf.key.clone(),
@@ -327,25 +317,6 @@ impl ConfigCommand {
                 ..Menu::default()
             },
         );
-    }
-
-    /// A key of the first view: a model row opens its picker, the rest is `settings_first`'s.
-    fn on_first(&self, act: &MenuAct, cx: &mut CommandCx<'_>) {
-        if act.key == "enter" && act.input.is_none() {
-            let model = settings_first::controls()
-                .into_iter()
-                .filter(|c| matches!(c.id, "lead" | "worker") && Some(c.id) == act.row.as_deref())
-                .find_map(|c| c.keys.first().copied());
-            if let Some(leaf) = model.and_then(|key| self.leaf(cx, key)) {
-                return self.open_picker(cx, &leaf);
-            }
-        }
-        let next = settings_first::act(act, cx, &self.home, &self.launch, self.pinned());
-        self.reload();
-        if next == Next::Advanced {
-            self.screen(|s| *s = Screen::default());
-            self.open(cx);
-        }
     }
 
     /// A key in the picker: `enter` writes the option, a row label chooses it, `esc` goes back.
@@ -381,6 +352,32 @@ impl ConfigCommand {
         close_menu(cx, PICK_MENU);
         self.open_with(cx, Some(key), None);
     }
+
+    /// `enter` on a row: a typed or chosen value is written; none opens the row's picker or names the file.
+    fn on_enter(&self, act: &MenuAct, cx: &mut CommandCx<'_>, key: String, leaf: Option<Leaf>) {
+        match act.input.as_deref().map(str::trim) {
+            Some(level) if key == EFFORT => {
+                let target = self.pinned().unwrap_or(Target::Global);
+                self.reload();
+                settings_first::set_effort(cx, &self.home, level, target);
+                self.reload();
+                self.open_with(cx, Some(key), None);
+            }
+            Some(value) => {
+                self.write(cx, &key, value, leaf.as_ref());
+                self.open_with(cx, Some(key), None);
+            }
+            None => match (file_only(&key), leaf.as_ref()) {
+                (Some(row), _) => {
+                    say(cx, &format!("{key} is set in {} as {}", row.file.name(), row.file_path()));
+                    say(cx, &format!("teff config {key} <value>"));
+                    self.open_with(cx, Some(key), None);
+                }
+                (None, Some(l)) => self.open_picker(cx, l),
+                (None, None) => self.open_with(cx, Some(key), None),
+            },
+        }
+    }
 }
 
 impl Command for ConfigCommand {
@@ -391,11 +388,7 @@ impl Command for ConfigCommand {
     fn run<'a>(&'a self, args: &'a str, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             self.start(args);
-            if args.trim().is_empty() {
-                settings_first::open(cx, &self.home, &self.launch, None);
-            } else {
-                self.open(cx);
-            }
+            self.open(cx);
         })
     }
 
@@ -404,26 +397,11 @@ impl Command for ConfigCommand {
             if act.menu == PICK_MENU {
                 return self.on_pick(act, cx);
             }
-            if act.menu == FIRST_MENU {
-                return self.on_first(act, cx);
-            }
-            match act.key.as_str() {
-                // a change of the list resets the selection to its first row
-                "search" => {
-                    let query = act.input.clone().unwrap_or_default();
-                    self.screen(|s| s.query = query);
-                    return self.open(cx);
-                }
-                "tab" => {
-                    self.screen(|s| s.changed_only = !s.changed_only);
-                    return self.open(cx);
-                }
-                "left" | "right" => {
-                    let step = if act.key == "left" { CHIPS.len() - 1 } else { 1 };
-                    self.screen(|s| s.chip = (s.chip + step) % CHIPS.len());
-                    return self.open(cx);
-                }
-                _ => {}
+            // typing changes the list: the selection starts again on its first row
+            if act.key == "search" {
+                let query = act.input.clone().unwrap_or_default();
+                self.screen(|s| s.query = query);
+                return self.open(cx);
             }
             let root = cx.project().root.clone();
             let leaf = act.row.as_deref().and_then(|key| self.leaf(cx, key));
@@ -437,40 +415,109 @@ impl Command for ConfigCommand {
                     self.reload();
                     self.open_with(cx, row, None);
                 }
-                ("enter", Some(key)) => match (act.input.as_deref(), leaf.as_ref()) {
-                    // the editor or the cycle answered: write the value
-                    (Some(value), l) => {
-                        self.write(cx, &key, value.trim(), l);
-                        self.open_with(cx, Some(key), None);
-                    }
-                    (None, Some(l)) => match file_only(&key) {
-                        Some(row) => {
-                            let file = match row.file {
-                                ConfigFile::Config => "config.toml",
-                                ConfigFile::Workflow => "workflow.toml",
-                            };
-                            say(cx, &format!("{key} is set in {file} as {}", row.file_path()));
-                            say(cx, &format!("teff config {key} <value>"));
-                            self.open_with(cx, Some(key), None);
-                        }
-                        None => self.open_picker(cx, l),
-                    },
-                    (None, None) => self.open_with(cx, Some(key), None),
-                },
+                ("enter", Some(key)) => self.on_enter(act, cx, key, leaf),
                 _ => {}
             }
         })
     }
 }
 
-/// The registry row of a key only a file sets; `None` for a key the screen edits.
-fn file_only(key: &str) -> Option<&'static Key> {
-    Registry::shared().get(key).filter(|k| k.tier == Some(Tier::File))
+/// The `preset` of the workflow file in `dir` and the file's path, if it names one.
+fn file_preset(dir: &Path) -> Option<(String, String)> {
+    let (path, format) = layers::workflow_path(dir);
+    let text = std::fs::read_to_string(&path).ok()?;
+    let value = match format {
+        Format::Toml => text.parse::<toml_edit::DocumentMut>().ok()?.get("preset")?.as_str()?.to_string(),
+        Format::Json => serde_json::from_str::<Value>(&text).ok()?.get("preset")?.as_str()?.to_string(),
+    };
+    Some((value, path.display().to_string()))
 }
 
-/// The editor a row's Enter opens: a cycle for a boolean or up to `CYCLE_MAX` options, the
-/// value as text for the typed kinds, none for the kinds that open a picker.
-fn row_prompt(key: &str, title: &str, value: &Value) -> Option<MenuPrompt> {
+/// A leaf for a key no layer holds: its default, or `null`.
+fn unset(key: &Key) -> Leaf {
+    let value = key.default.as_ref().and_then(|d| serde_json::to_value(d).ok()).unwrap_or(Value::Null);
+    Leaf { key: key.path.to_string(), value, source: "default".to_string() }
+}
+
+/// The footer of a row: what the setting is, its values, and the stored text when the row shows words.
+fn footer_of(leaf: &Leaf) -> String {
+    let setting = settings_index::for_key(&leaf.key);
+    let values = if setting.values.is_empty() { String::new() } else { format!(" [{}]", setting.values) };
+    let raw = cell(&leaf.value);
+    if settings_units::human(&leaf.key, &leaf.value) == raw {
+        format!("{}{values}", setting.description)
+    } else {
+        format!("{}{values} - stored {raw}", setting.description)
+    }
+}
+
+/// The index entry a group row is ranked as: its plain name over the key's own words.
+fn group_setting(name: &str, key: &str) -> Setting {
+    if key == EFFORT {
+        return Setting {
+            key: key.to_string(),
+            title: name.to_string(),
+            category: "models",
+            description: EFFORT_HELP.to_string(),
+            keywords: settings_index::words("effort thinking reasoning depth"),
+            default_text: "auto".to_string(),
+            values: "auto|low|medium|high".to_string(),
+        };
+    }
+    let mut setting = settings_index::for_key(key);
+    setting.title = name.to_string();
+    setting
+}
+
+/// The rows a query finds: group rows first, then every other setting with its key as hint, each in `rank` order.
+fn search_rows(leaves: &[Leaf], query: &str) -> Vec<MenuRow> {
+    let mut grouped: Vec<&str> = Vec::new();
+    let mut first: Vec<(u8, MenuRow)> = Vec::new();
+    for entry in GROUPS.iter().flat_map(|g| g.rows.iter()) {
+        if grouped.contains(&entry.key) {
+            continue;
+        }
+        grouped.push(entry.key);
+        let Some(row) = settings_first::row_of(entry.name, entry.key, leaves, false) else { continue };
+        let text = if entry.key == EFFORT {
+            settings_first::effort_word(leaves)
+        } else {
+            leaves.iter().find(|l| l.key == entry.key).map_or_else(String::new, |l| cell(&l.value))
+        };
+        let plain = settings_index::rank(&group_setting(entry.name, entry.key), query, &text);
+        let titled = settings_index::rank(&group_setting(&settings_index::title(entry.key), entry.key), query, &text);
+        if let Some(tier) = plain.into_iter().chain(titled).min() {
+            first.push((tier, row));
+        }
+    }
+    first.sort_by_key(|(tier, _)| *tier);
+    let mut rest: Vec<(u8, Option<usize>, String, MenuRow)> = Vec::new();
+    for leaf in leaves.iter().filter(|l| !grouped.contains(&l.key.as_str())) {
+        let mut setting = settings_index::for_key(&leaf.key);
+        // the concrete key, so `providers.acme.key_env` is an exact hit
+        setting.key = leaf.key.clone();
+        let Some(tier) = settings_index::rank(&setting, query, &cell(&leaf.value)) else { continue };
+        let category = CATEGORIES.iter().position(|c| *c == setting.category);
+        rest.push((tier, category, leaf.key.clone(), settings_first::setting_row(&setting.title, leaf, true)));
+    }
+    rest.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
+    first.into_iter().map(|(_, row)| row).chain(rest.into_iter().map(|(.., row)| row)).collect()
+}
+
+/// The registry row of a key only the files set (version, stages, hooks, effort, file-tier text); `None` if the screen edits it.
+pub(super) fn file_only(key: &str) -> Option<&'static Key> {
+    let row = Registry::shared().get(key)?;
+    let named = key == "workflow.version"
+        || key.starts_with("workflow.stage.")
+        || key.starts_with("hooks.")
+        || key.starts_with("workflow.effort.");
+    let text = row.tier == Some(Tier::File)
+        && matches!(row.kind.0, ValueKind::Text | ValueKind::Model | ValueKind::ModelList);
+    (named || text).then_some(row)
+}
+
+/// The editor of a row: a cycle for a boolean or up to `CYCLE_MAX` options, text for typed kinds, none for pickers.
+pub(super) fn row_prompt(key: &str, title: &str, value: &Value) -> Option<MenuPrompt> {
     let kind = rules::rule(key).map(|r| r.kind);
     let choices: Vec<String> = match kind {
         Some(ValueKind::Bool) => vec!["true".into(), "false".into()],
@@ -524,19 +571,6 @@ fn cell(v: &Value) -> String {
         Value::Null => "unset".into(),
         Value::String(s) => s.clone(),
         other => other.to_string(),
-    }
-}
-
-/// Which layer set a key: `default`, `project` (under `.teff/`), else `user`.
-fn where_cell(source: &str, root: &Path) -> String {
-    if source == "default" {
-        "default".into()
-    } else if Path::new(source).starts_with(root.join(".teff")) {
-        "project".into()
-    } else if Path::new(source).is_absolute() {
-        "user".into()
-    } else {
-        source.to_string()
     }
 }
 

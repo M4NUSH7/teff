@@ -23,13 +23,11 @@ fn text(row: &RLine<'static>) -> String {
     row.spans.iter().map(|s| s.content.as_ref()).collect()
 }
 
-/// A store of `rows` blocks of one short row each.
+/// A store of one block of `rows` short rows: no blank row stands between them.
 fn store_of(rows: usize) -> Store {
     let mut store = Store::new();
-    for i in 0..rows {
-        store.push(Block::Lines(vec![line(&format!("row {i}"))]));
-    }
-    assert_eq!(store.count(W), rows, "one row per block is the setup of these tests");
+    store.push(Block::Lines((0..rows).map(|i| line(&format!("row {i}"))).collect()));
+    assert_eq!(store.count(W), rows, "one row per line is the setup of these tests");
     store
 }
 
@@ -119,7 +117,8 @@ fn new_rows_do_not_move_a_pinned_window() {
         store.push(Block::Lines(vec![line(&format!("late {i}"))]));
     }
     assert_eq!(scroll.window(&mut store, W, 20), pinned);
-    assert_eq!(ScrollState::default().window(&mut store, W, 20), (83, true), "a following window moves with the end");
+    // each late block stands under a blank row: 100 + 3 * 2 rows
+    assert_eq!(ScrollState::default().window(&mut store, W, 20), (86, true), "a following window moves with the end");
 }
 
 #[test]
@@ -149,8 +148,8 @@ fn visible_has_height_rows_or_fewer() {
     let scroll = ScrollState::default();
     let rows = scroll.visible(&mut store, W, 20);
     assert_eq!(rows.len(), 20);
-    assert_eq!(text(&rows[0]), "row 80");
-    assert_eq!(text(&rows[19]), "row 99");
+    assert_eq!(text(&rows[0]), "   row 80", "the text stands 3 columns in");
+    assert_eq!(text(&rows[19]), "   row 99");
     let mut short = store_of(5);
     assert_eq!(scroll.visible(&mut short, W, 20).len(), 5);
 }

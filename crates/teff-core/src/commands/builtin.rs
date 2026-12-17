@@ -53,7 +53,7 @@ macro_rules! simple {
 }
 
 /// The keys `/help keys` lists: the key, then what it does.
-const KEYS: [(&str, &str); 9] = [
+const KEYS: [(&str, &str); 15] = [
     ("Enter", "send the message, or run the command picked in the / list"),
     ("Tab", "complete the command picked in the / list"),
     ("Up and Down", "move through the / list and the lines of the input"),
@@ -63,6 +63,12 @@ const KEYS: [(&str, &str); 9] = [
     ("ctrl+c", "interrupt the turn; press twice to quit"),
     ("ctrl+d", "quit when the input is empty"),
     ("alt+enter", "start a new line in the input"),
+    ("ctrl+t", "open the panel of agents, shell commands and sessions"),
+    ("ctrl+p", "open the command palette"),
+    ("ctrl+f", "find in the conversation"),
+    ("ctrl+y", "copy from the conversation"),
+    ("/", "list the commands; keep typing to narrow the list"),
+    ("! ... &", "run a shell command in the background, like ! npm run dev &"),
 ];
 
 /// What `/help NAME` prints for a primary: its children and its aliases.
@@ -113,11 +119,11 @@ simple!(Help, "help", "List the commands, or show one's usage", "/help [command]
         say_lines(cx, &lines).await;
         return;
     }
-    if wanted.is_empty() {
+    if wanted.is_empty() || wanted == "commands" {
         let mut lines = Vec::new();
-        for (p, children) in registry.primaries() {
+        for (p, children) in registry.primaries().into_iter().filter(|(p, _)| p.listed) {
             lines.push(format!("/{}  {}", p.name, p.summary));
-            for c in children.iter().filter(|c| !primaries::is_user_only(c.name)) {
+            for c in children.iter().filter(|c| c.listed && !primaries::is_user_only(c.name)) {
                 lines.push(format!("  /{} {}  {}", p.name, c.name, registry.child_summary(c)));
             }
         }

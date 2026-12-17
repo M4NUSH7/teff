@@ -95,7 +95,7 @@ async fn the_initial_prompt_follows_the_replayed_history() {
     tokio::time::timeout(Duration::from_secs(10), drive).await.expect("the loop ended").unwrap();
     let rows = h.rows();
     let at = |needle: &str| rows.iter().position(|r| r.contains(needle)).unwrap_or_else(|| panic!("{needle:?} is not in {rows:?}"));
-    assert!(at("9.8.7") < at("replayed history"), "the welcome comes first: {rows:?}");
+    assert!(!rows.iter().any(|r| r.contains("9.8.7")), "the full screen draws no welcome box: {rows:?}");
     assert!(at("replayed history") < at("the newest ask"), "the prompt comes after the history: {rows:?}");
 }
 
@@ -158,8 +158,9 @@ fn an_undecodable_user_row_is_shown_from_its_content() {
         .iter()
         .flat_map(|block| match block {
             Block::Lines(lines) => lines.iter().map(Line::text).collect::<Vec<_>>(),
+            Block::User { text, .. } => vec![text.clone()],
             _ => Vec::new(),
         })
         .collect();
-    assert_eq!(text, ["", "\u{203a} add tokens", ""]);
+    assert_eq!(text, ["add tokens"]);
 }

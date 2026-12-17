@@ -66,6 +66,7 @@ impl Env {
             cancel: self.cancel.subscribe(),
             harness: HarnessCell::default(),
             access: None,
+            jobs: None,
         }
     }
 

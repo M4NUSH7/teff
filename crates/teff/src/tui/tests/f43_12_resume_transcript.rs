@@ -134,6 +134,14 @@ fn dump(blocks: &[Block]) -> Vec<String> {
         .collect()
 }
 
+/// The text of a user block.
+fn user_of(block: &Block) -> &str {
+    match block {
+        Block::User { text, agent: None } => text,
+        other => panic!("not a user block: {other:?}"),
+    }
+}
+
 /// The first line of the `Lines` blocks whose text contains `needle`.
 fn find_line(blocks: &[Block], needle: &str) -> Option<Line> {
     blocks.iter().find_map(|block| match block {
@@ -157,21 +165,21 @@ fn unknown_session_is_an_error_or_empty() {
 }
 
 #[test]
-fn user_text_becomes_the_echo_lines() {
+fn user_text_becomes_a_user_block() {
     let project = Project::new();
     project.user(1, "add tokens");
     let blocks = project.load("s1").unwrap();
     assert_eq!(blocks.len(), 1, "{:?}", dump(&blocks));
-    assert_eq!(lines_of(&blocks[0]), ["", "\u{203a} add tokens", ""]);
+    assert_eq!(user_of(&blocks[0]), "add tokens");
 }
 
 #[test]
-fn multi_line_user_text_indents_continuations() {
+fn multi_line_user_text_keeps_its_lines() {
     let project = Project::new();
     project.user(1, "first line\nsecond line");
     let blocks = project.load("s1").unwrap();
     assert_eq!(blocks.len(), 1, "{:?}", dump(&blocks));
-    assert_eq!(lines_of(&blocks[0]), ["", "\u{203a} first line", "  second line", ""]);
+    assert_eq!(user_of(&blocks[0]), "first line\nsecond line");
 }
 
 #[test]
@@ -249,7 +257,7 @@ fn undecodable_message_gives_a_note() {
     let blocks = project.load("s1").unwrap();
     let note = find_line(&blocks, "[message m1 could not be read]").unwrap_or_else(|| panic!("no note in {:?}", dump(&blocks)));
     assert_eq!(note.text(), "[message m1 could not be read]");
-    assert!(find_line(&blocks, "\u{203a} after").is_some(), "the next message still loads: {:?}", dump(&blocks));
+    assert!(blocks.iter().any(|b| matches!(b, Block::User { text, .. } if text == "after")), "the next message still loads: {:?}", dump(&blocks));
 }
 
 #[test]
@@ -279,8 +287,8 @@ fn long_history_is_capped() {
     let blocks = project.load("s1").unwrap();
     assert_eq!(blocks.len(), 501, "the note and 500 user blocks");
     assert_eq!(lines_of(&blocks[0]), ["... 100 earlier messages not shown"]);
-    assert_eq!(lines_of(&blocks[1]), ["", "\u{203a} q101", ""], "the newest 500 are kept");
-    assert_eq!(lines_of(&blocks[500]), ["", "\u{203a} q600", ""]);
+    assert_eq!(user_of(&blocks[1]), "q101", "the newest 500 are kept");
+    assert_eq!(user_of(&blocks[500]), "q600");
 }
 
 #[test]

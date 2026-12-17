@@ -1,8 +1,9 @@
 //! The welcome box printed into the scrollback at session start (ADR 0006 A.9, ADR 0007): a
-//! `primary` frame; a block logo (a 9 by 4 block with a 5 by 2 hole, a rectangular "0")
-//! whose four rows are the same terminal lines as the four text lines beside it: bold Teff and
-//! the version, the model, the working directory with the git state, and a hint. Narrow
-//! terminals stack the text under the logo. Pure: no terminal or git I/O.
+//! `primary` frame; the wordmark logo (3 rows of half blocks, 19 columns) whose rows are the
+//! same terminal lines as the first three of the four text lines beside it: bold Teff and
+//! the version, the model, the working directory with the git state, and a hint (the fourth
+//! text line has blank space under the logo). Narrow terminals stack the text under the logo.
+//! Pure: no terminal or git I/O.
 
 use std::path::Path;
 
@@ -11,14 +12,13 @@ use unicode_width::UnicodeWidthStr;
 use super::git::GitState;
 use crate::transcript::{Line, LineKind, Span, Style};
 
-/// The logo: a block with a block-shaped hole.
-pub const LOGO: [&str; 4] = [
-    "\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}",
-    "\u{2588}\u{2588}     \u{2588}\u{2588}",
-    "\u{2588}\u{2588}     \u{2588}\u{2588}",
-    "\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}",
+/// The logo: the wordmark in three rows of half blocks.
+pub const LOGO: [&str; 3] = [
+    "\u{2584}\u{2588}\u{2584}\u{2584} \u{2584}\u{2584}\u{2584}\u{2584}  \u{2588}\u{2580}\u{2580}  \u{2588}\u{2580}\u{2580}",
+    " \u{2588}   \u{2588}\u{2584}\u{2584}\u{2588} \u{2580}\u{2588}\u{2580}\u{2580} \u{2580}\u{2588}\u{2580}\u{2580}",
+    " \u{2588}\u{2584}\u{2584} \u{2588}\u{2584}\u{2584}\u{2584}  \u{2588}    \u{2588}  ",
 ];
-const LOGO_WIDTH: usize = 9;
+const LOGO_WIDTH: usize = 19;
 /// Columns between the logo and the text.
 const GAP: usize = 3;
 /// Columns between the frame and its content, each side.
@@ -230,7 +230,8 @@ pub fn lines(info: &Welcome, width: u16) -> Vec<Line> {
     let frame = 2 + 2 * PAD;
     // the frame spans the terminal, with no upper bound
     let span = width;
-    let logo = |i: usize| Span::new(LOGO[i], Style::Primary);
+    let styles = [Style::LogoA, Style::LogoB, Style::LogoC];
+    let logo = |i: usize| Span::new(LOGO[i], styles[i]);
     let mut out = Vec::new();
     if frame + LOGO_WIDTH + GAP + natural <= width {
         // the logo rows and the text rows are the same lines; the frame spans the terminal
@@ -238,7 +239,11 @@ pub fn lines(info: &Welcome, width: u16) -> Vec<Line> {
         out.push(rule("\u{256d}", "\u{256e}", inner));
         out.push(framed(Vec::new(), inner));
         for (i, text) in texts(info, natural).into_iter().enumerate() {
-            let mut spans = vec![logo(i), Span::plain(" ".repeat(GAP))];
+            let mark = match LOGO.get(i) {
+                Some(row) => Span::new(*row, styles[i]),
+                None => Span::plain(" ".repeat(LOGO_WIDTH)),
+            };
+            let mut spans = vec![mark, Span::plain(" ".repeat(GAP))];
             spans.extend(text);
             out.push(framed(spans, inner));
         }

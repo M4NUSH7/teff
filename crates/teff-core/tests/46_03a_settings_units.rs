@@ -1,12 +1,12 @@
-//! 46-03a: the advanced settings view shows quantities in human units and picks a long choice with one keypress; files keep the raw values.
+//! 46-03a: the settings screen shows quantities in human units and picks a long choice with one keypress; files keep the raw values.
 
 #[path = "suite/commands_common/mod.rs"]
 mod commands_common;
 
-use commands_common::{Env, errors, finish, menu_action, menu_event, menu_rows, open_advanced, override_session, start};
+use commands_common::{Env, SETTINGS_MENU, errors, finish, menu_action, menu_event, open_setting, override_session, row_shows, setting_row, start};
 use serde_json::json;
 use teff_core::commands::settings_units::{human, parse};
-use teff_core::protocol::{Event, FrontEnd, MenuRow};
+use teff_core::protocol::{Event, FrontEnd};
 
 /// A key stored in milliseconds, one in dollars, one from 0 to 1, and a choice of seven options.
 const MS: &str = "hooks.timeout_ms";
@@ -14,16 +14,12 @@ const USD: &str = "workflow.budget.session_usd";
 const RATIO: &str = "workflow.gate.pass";
 const LONG: &str = "workflow.ci.provider";
 
-/// The screen opened, then Enter on the long choice: the `config.pick` events.
+/// The search for the long choice, then Enter on its row: the `config.pick` events.
 async fn open_picker(front: &mut FrontEnd) -> Vec<Event> {
     start(front).await;
-    open_advanced(front).await;
-    menu_action(front, "config", Some(LONG), "enter", None).await
-}
-
-fn row_of<'a>(event: &'a Event, key: &str) -> &'a MenuRow {
-    let Event::Menu { rows, .. } = event else { panic!("not a menu: {event:?}") };
-    rows.iter().find(|r| r.key == key).unwrap_or_else(|| panic!("no row {key}"))
+    let found = open_setting(front, LONG).await;
+    let row = setting_row(menu_event(&found, SETTINGS_MENU).expect("the search"), LONG);
+    menu_action(front, SETTINGS_MENU, Some(row.key.as_str()), "enter", None).await
 }
 
 #[test]
@@ -85,9 +81,8 @@ async fn picker_key_writes_at_once() {
     assert!(errors(&chose).is_empty(), "{chose:?}");
     let file = std::fs::read_to_string(env.home().join("workflow.toml")).unwrap();
     assert!(file.contains("provider = \"gitlab-ci\""), "the third option is written: {file}");
-    let screen = menu_event(&chose, "config").expect("back on the screen");
-    let shown = menu_rows(screen).into_iter().find(|r| r.0 == LONG).expect("the row");
-    assert_eq!(shown.1[1], "gitlab-ci", "the next event shows it");
+    let screen = menu_event(&chose, SETTINGS_MENU).expect("back on the screen");
+    assert!(row_shows(setting_row(screen, LONG), "gitlab-ci"), "the next event shows it");
     finish(front, handle).await;
 }
 
@@ -96,13 +91,14 @@ async fn short_choice_still_cycles() {
     let env = Env::new();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
-    let opened = open_advanced(&mut front).await;
-    let screen = menu_event(&opened, "config").expect("the screen");
-    let three = row_of(screen, "workflow.checks.test_at_end").prompt.clone().expect("a cycle");
+    let found = open_setting(&mut front, "workflow.checks.test_at_end").await;
+    let three = setting_row(menu_event(&found, SETTINGS_MENU).expect("the search"), "workflow.checks.test_at_end").prompt.clone().expect("a cycle");
     assert_eq!(three.choices, ["affected", "full", "off"]);
-    let six = row_of(screen, "workflow.repo.provider").prompt.clone().expect("six options still cycle");
+    let found = open_setting(&mut front, "workflow.repo.provider").await;
+    let six = setting_row(menu_event(&found, SETTINGS_MENU).expect("the search"), "workflow.repo.provider").prompt.clone().expect("six options still cycle");
     assert_eq!(six.choices.len(), 6);
-    assert!(row_of(screen, LONG).prompt.is_none(), "seven options do not");
+    let found = open_setting(&mut front, LONG).await;
+    assert!(setting_row(menu_event(&found, SETTINGS_MENU).expect("the search"), LONG).prompt.is_none(), "seven options do not");
     finish(front, handle).await;
 }
 

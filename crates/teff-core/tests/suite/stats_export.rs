@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 use commands_common::*;
 use serde_json::Value;
 use teff_core::config::{Config, Instructions, Settings, TrustState, Workflow};
-use teff_core::protocol::{Event, Op, SessionId, StatsTone, StatsView};
+use teff_core::protocol::{ControlKind, Event, Op, SessionId, StatsTone, StatsView};
 use teff_core::testing::{ScriptedProvider, engine_pair, text_reply};
 use teff_core::stats::{self, CallFilter, Query, Scope, Source, Window};
 use teff_store::Db;
@@ -232,36 +232,61 @@ async fn stats_walks_scope_window_calls_export_and_close() {
     ask(&mut front, "first").await;
     ask(&mut front, "second").await;
 
-    // the view opens on this session, today's window, with the sections in order
+    // the full screen: it opens on this session, today's window, with the sections in order
+    front.ops.send(Op::Screens { on: true }).await.unwrap();
     let opened = command(&mut front, "stats", "").await;
     let v = view(&opened);
     assert_eq!(v.menu, "stats");
     assert!(v.title.starts_with("this session · since "), "{}", v.title);
     let sections: Vec<&str> = v.lines.iter().filter(|l| l.section).map(|l| l.label.as_str()).collect();
-    assert_eq!(sections, ["spend", "cache", "calls", "speed", "tokens", "savings", "by agent"]);
-    assert_eq!(v.keys.iter().map(|k| k.key.as_str()).collect::<Vec<_>>(), ["s", "w", "x"]);
+    assert_eq!(sections, ["context", "spend", "cache", "calls", "speed", "tokens", "savings", "by agent"]);
+    assert_eq!(v.keys.iter().map(|k| k.key.as_str()).collect::<Vec<_>>(), ["x"], "the scope is tabs and the window a slider");
     assert_eq!(text_of(v, "calls.model_calls"), "2");
     assert_eq!(text_of(v, "spend.budget_today"), "$0.00 of $5.00");
-    assert_eq!(v.footer, "s scope · w window · x export · enter on a line for its calls");
+    assert!(v.footer.contains("x export") && v.footer.contains("enter on a line for its calls"), "{}", v.footer);
+    assert!(!v.footer.contains("s scope") && !v.footer.contains("w window"), "{}", v.footer);
     assert!(v.lines.iter().all(|l| l.section || !l.label.is_empty()));
 
-    // w from the session scope jumps to the project and moves the window
-    let w = menu_action(&mut front, "stats", Some("calls.model_calls"), "w", None).await;
-    let title = &view(&w).title;
-    assert!(title.starts_with("project ") && title.ends_with(" · last 7 days"), "{title}");
-    // s: project -> all projects -> this session
-    let all = menu_action(&mut front, "stats", None, "s", None).await;
-    assert_eq!(view(&all).title, "all projects · last 7 days");
-    let back = menu_action(&mut front, "stats", None, "s", None).await;
+    // the scope is three tabs, each running its own command line
+    let tabs = |v: &StatsView| v.tabs.iter().map(|t| (t.label.clone(), t.run.trim_start_matches('/').to_string())).collect::<Vec<_>>();
+    let want: Vec<(String, String)> = [("Session", "context session"), ("Project", "context project"), ("Everything", "context everything")]
+        .iter()
+        .map(|(label, run)| ((*label).to_string(), (*run).to_string()))
+        .collect();
+    assert_eq!(tabs(v), want);
+    assert_eq!(v.tab, 0);
+    // the period is a slider whose save key is `period`; today is the first stop
+    let period = v.period.as_ref().expect("the period slider");
+    assert_eq!((period.kind, period.key.as_str(), period.current), (ControlKind::Slider, "period", Some(0)));
+    assert!((3..=4).contains(&period.stops.len()), "{:?}", period.stops);
+    let windows = ["today", "last 7 days", "last 30 days", "all time"];
+    let stop = |i: usize| period.stops[i].value.clone();
+
+    // the tabs open the scopes: the project, then every project, then this session again
+    let project = command(&mut front, "stats", "project").await;
+    let title = &view(&project).title;
+    assert!(title.starts_with("project ") && title.ends_with(" · today"), "{title}");
+    assert_eq!(view(&project).tab, 1);
+    let all = command(&mut front, "stats", "everything").await;
+    assert_eq!(view(&all).title, "all projects · today");
+    assert_eq!(view(&all).tab, 2);
+    let back = command(&mut front, "stats", "session").await;
     assert!(view(&back).title.starts_with("this session"), "{}", view(&back).title);
-    // w through the four windows
+    assert_eq!(view(&back).tab, 0);
+    // a period save moves the window of a project, through every stop
+    command(&mut front, "stats", "project").await;
     let mut titles = Vec::new();
-    for _ in 0..4 {
-        let e = menu_action(&mut front, "stats", None, "w", None).await;
-        titles.push(view(&e).title.clone());
+    for i in 0..period.stops.len() {
+        let e = menu_action(&mut front, "stats", Some("calls.model_calls"), "period", Some(&stop(i))).await;
+        let shown = view(&e);
+        assert_eq!(shown.period.as_ref().and_then(|p| p.current), Some(i), "the slider follows the save");
+        titles.push(shown.title.clone());
     }
-    assert!(titles[0].ends_with("last 30 days") && titles[1].ends_with("all time"), "{titles:?}");
-    assert!(titles[2].ends_with("today") && titles[3].ends_with("last 7 days"), "{titles:?}");
+    for (i, title) in titles.iter().enumerate() {
+        assert!(title.starts_with("project ") && title.ends_with(windows[i]), "{titles:?}");
+    }
+    let session_again = command(&mut front, "stats", "session").await;
+    assert!(view(&session_again).title.starts_with("this session"), "{}", view(&session_again).title);
 
     // Enter on model calls lists the two calls; Esc returns to the numbers on that line
     let calls = menu_action(&mut front, "stats", Some("calls.model_calls"), "enter", None).await;
@@ -293,7 +318,7 @@ async fn stats_walks_scope_window_calls_export_and_close() {
     assert_eq!(json["calls"].as_array().unwrap().len(), 2);
     assert_eq!(screen.footer, "esc back · teff stats --json does the same without the TUI");
     // other keys do nothing on the export screen; Esc returns to the numbers
-    let ignored = menu_action(&mut front, "stats", None, "s", None).await;
+    let ignored = menu_action(&mut front, "stats", None, "period", Some(&stop(1))).await;
     assert!(ignored.iter().all(|e| !matches!(e, Event::StatsView { .. })), "{ignored:?}");
     let numbers = menu_action(&mut front, "stats", None, "esc", None).await;
     assert_eq!(text_of(view(&numbers), "calls.model_calls"), "2");
@@ -301,7 +326,7 @@ async fn stats_walks_scope_window_calls_export_and_close() {
     let closed = menu_action(&mut front, "stats", None, "esc", None).await;
     assert!(closed.iter().any(|e| matches!(e, Event::MenuClosed { menu } if menu == "stats")), "{closed:?}");
     // and nothing owns the menu any more
-    let late = menu_action(&mut front, "stats", None, "s", None).await;
+    let late = menu_action(&mut front, "stats", None, "period", Some(&stop(1))).await;
     assert!(late.iter().all(|e| !matches!(e, Event::StatsView { .. })), "{late:?}");
     finish(front, handle).await;
 }

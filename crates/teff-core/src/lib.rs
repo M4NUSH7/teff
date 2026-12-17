@@ -34,6 +34,7 @@ pub mod hookrun;
 pub mod hooks;
 pub mod index;
 pub mod init_model;
+pub mod jobs;
 pub mod judge_avail;
 pub mod judge_band;
 pub mod judge_cache;

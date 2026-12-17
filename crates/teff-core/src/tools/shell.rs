@@ -13,7 +13,8 @@ use tokio::process::Command;
 
 use crate::engine::wait_cancel;
 use crate::exec::owners;
-use crate::protocol::ToolStatus;
+use crate::jobs::{JobHandle, NewJob};
+use crate::protocol::{JobOrigin, JobState, ToolStatus};
 use crate::tool::{Action, ActionError, ActionKind, Compression, Method, Tool, ToolCx, ToolDef, ToolOutput};
 
 use super::cut::{cut, is_error_line};
@@ -187,6 +188,8 @@ enum End {
     Done(ExitStatus),
     Timeout,
     Cancelled,
+    /// Stopped from the jobs list.
+    Killed,
 }
 
 struct Run {
@@ -201,13 +204,24 @@ async fn read_some<R: AsyncRead + Unpin>(pipe: &mut Option<R>, buf: &mut [u8]) -
     }
 }
 
+/// Resolves when the job is stopped; never without one.
+async fn stopped(job: Option<&JobHandle>) {
+    match job {
+        Some(job) => job.killed().await,
+        None => std::future::pending().await,
+    }
+}
+
 struct Capture {
     bytes: Vec<u8>,
     dropped: bool,
 }
 
 impl Capture {
-    fn push(&mut self, data: &[u8]) {
+    fn push(&mut self, data: &[u8], job: Option<&JobHandle>) {
+        if let Some(job) = job {
+            job.push(data);
+        }
         let room = MAX_CAPTURE.saturating_sub(self.bytes.len());
         if data.len() > room {
             self.dropped = true;
@@ -216,7 +230,26 @@ impl Capture {
     }
 }
 
+/// Runs the command, listed as a job where the session has a registry.
 async fn run(command: &str, cwd: &std::path::Path, timeout: Duration, cx: &ToolCx) -> std::io::Result<Run> {
+    let job = cx.jobs.as_ref().map(|jobs| {
+        jobs.start(NewJob { origin: JobOrigin::Agent(cx.agent.clone()), command: command.to_string(), masked: false, background: false })
+    });
+    let result = capture(command, cwd, timeout, cx, job.as_ref()).await;
+    if let Some(job) = &job {
+        job.finish(match &result {
+            Ok(Run { end: End::Done(status), .. }) => JobState::Done { exit: status.code().unwrap_or(-1) },
+            Ok(Run { end: End::Timeout, .. }) => JobState::TimedOut,
+            Ok(Run { end: End::Cancelled | End::Killed, .. }) => JobState::Killed,
+            Err(e) => JobState::Failed { reason: e.to_string() },
+        });
+    }
+    result
+}
+
+async fn capture(
+    command: &str, cwd: &std::path::Path, timeout: Duration, cx: &ToolCx, job: Option<&JobHandle>,
+) -> std::io::Result<Run> {
     let owner = owners().owner(&cx.session.0, cx.agent.as_ref().map(|a| a.0.as_str()))?;
     let mut cmd = shell_command(command);
     cmd.current_dir(cwd)
@@ -245,11 +278,11 @@ async fn run(command: &str, cwd: &std::path::Path, timeout: Duration, cx: &ToolC
         }
         tokio::select! {
             r = read_some(&mut so, &mut a) => match r {
-                Ok(n) if n > 0 => cap.push(&a[..n]),
+                Ok(n) if n > 0 => cap.push(&a[..n], job),
                 _ => so = None,
             },
             r = read_some(&mut se, &mut b) => match r {
-                Ok(n) if n > 0 => cap.push(&b[..n]),
+                Ok(n) if n > 0 => cap.push(&b[..n], job),
                 _ => se = None,
             },
             st = child.wait(), if exit.is_none() => match st {
@@ -262,6 +295,7 @@ async fn run(command: &str, cwd: &std::path::Path, timeout: Duration, cx: &ToolC
             }
             () = &mut deadline => break End::Timeout,
             () = wait_cancel(&mut cancel) => break End::Cancelled,
+            () = stopped(job) => break End::Killed,
         }
     };
 
@@ -272,11 +306,11 @@ async fn run(command: &str, cwd: &std::path::Path, timeout: Duration, cx: &ToolC
             while so.is_some() || se.is_some() {
                 tokio::select! {
                     r = read_some(&mut so, &mut a) => match r {
-                        Ok(n) if n > 0 => cap.push(&a[..n]),
+                        Ok(n) if n > 0 => cap.push(&a[..n], job),
                         _ => so = None,
                     },
                     r = read_some(&mut se, &mut b) => match r {
-                        Ok(n) if n > 0 => cap.push(&b[..n]),
+                        Ok(n) if n > 0 => cap.push(&b[..n], job),
                         _ => se = None,
                     },
                 }
@@ -307,6 +341,7 @@ fn finish(run: Run, rewritten: bool, timeout: Duration, cx: &ToolCx) -> ToolOutp
             (format!("timed out after {secs} s"), ToolStatus::Failed, None, true)
         }
         End::Cancelled => ("cancelled".to_string(), ToolStatus::Cancelled, None, true),
+        End::Killed => ("stopped by the user".to_string(), ToolStatus::Failed, None, true),
     };
 
     let whole = if output.is_empty() {
@@ -344,7 +379,7 @@ fn finish(run: Run, rewritten: bool, timeout: Duration, cx: &ToolCx) -> ToolOutp
         None
     } else if matches!(end, End::Cancelled) {
         Some("cancelled by user".to_string())
-    } else if matches!(end, End::Timeout) {
+    } else if matches!(end, End::Timeout | End::Killed) {
         Some(header.clone())
     } else {
         output

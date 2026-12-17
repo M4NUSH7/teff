@@ -7,7 +7,8 @@ use ratatui::text::{Line as RLine, Span as RSpan};
 use teff_core::protocol::{Op, StatsSpan, StatsTone, StatsView, StatsViewLine};
 use unicode_width::UnicodeWidthChar;
 
-use super::palette;
+use super::controls::{self, ControlKey};
+use super::{menu_search, overlay, palette};
 use crate::transcript::Style;
 
 /// Width of the label column.
@@ -81,6 +82,64 @@ fn value_spans(value: &[StatsSpan]) -> Vec<RSpan<'static>> {
     value.iter().map(|s| RSpan::styled(s.text.clone(), tone(s.tone))).collect()
 }
 
+/// The numbers under their section titles and the selected row; an overlay indents every row by the bar column.
+pub fn body(v: &StatsView, cols: u16, in_overlay: bool) -> (Vec<RLine<'static>>, Option<usize>) {
+    let width16 = cols;
+    let cols = usize::from(cols).max(1);
+    let dim = palette::style(Style::Dim);
+    let mark = |spans: Vec<RSpan<'static>>, picked: bool| -> RLine<'static> {
+        if in_overlay { overlay::row(spans, Vec::new(), width16.saturating_add(2), picked) } else { row(spans, picked) }
+    };
+    let plain = |spans: Vec<RSpan<'static>>| -> RLine<'static> {
+        if in_overlay {
+            let mut lead = vec![RSpan::raw("  ")];
+            lead.extend(spans);
+            RLine::from(lead)
+        } else {
+            RLine::from(spans)
+        }
+    };
+    let mut out = Vec::new();
+    let picked = selected_index(v);
+    let mut selected_row = None;
+    for (i, l) in v.lines.iter().enumerate() {
+        if l.section {
+            if i > 0 {
+                out.push(RLine::default());
+            }
+            let title = palette::style(Style::Primary).add_modifier(Modifier::BOLD);
+            out.push(plain(vec![RSpan::styled(l.label.clone(), title)]));
+            continue;
+        }
+        let is_picked = picked == Some(i);
+        if is_picked {
+            selected_row = Some(out.len());
+        }
+        if l.label.is_empty() {
+            for piece in wrap(&l.value, cols) {
+                out.push(plain(value_spans(&piece)));
+            }
+            continue;
+        }
+        let label_cols = if width(&l.label) < LABEL_COLS { LABEL_COLS } else { width(&l.label) + 2 };
+        let value: usize = l.value.iter().map(|s| width(&s.text)).sum();
+        let label = |pad: usize| RSpan::styled(format!("{}{}", l.label, " ".repeat(pad)), dim);
+        if label_cols + value <= cols {
+            let mut spans = vec![label(label_cols - width(&l.label))];
+            spans.extend(value_spans(&l.value));
+            out.push(mark(spans, is_picked));
+        } else {
+            out.push(mark(vec![label(0)], is_picked));
+            for piece in wrap(&l.value, cols.saturating_sub(2)) {
+                let mut spans = vec![RSpan::raw("  ")];
+                spans.extend(value_spans(&piece));
+                out.push(mark(spans, is_picked));
+            }
+        }
+    }
+    (out, selected_row)
+}
+
 /// The screen as rows, with how many rows the header takes and which row is selected.
 fn render(v: &StatsView, cols: u16) -> (Vec<RLine<'static>>, usize, Option<usize>) {
     let cols = usize::from(cols).max(1);
@@ -110,43 +169,9 @@ fn render(v: &StatsView, cols: u16) -> (Vec<RLine<'static>>, usize, Option<usize
     }
     let header = out.len();
 
-    let picked = selected_index(v);
-    let mut selected_row = None;
-    for (i, l) in v.lines.iter().enumerate() {
-        if l.section {
-            if i > 0 {
-                out.push(RLine::default());
-            }
-            let title = palette::style(Style::Primary).add_modifier(Modifier::BOLD);
-            out.push(RLine::from(RSpan::styled(l.label.clone(), title)));
-            continue;
-        }
-        let is_picked = picked == Some(i);
-        if is_picked {
-            selected_row = Some(out.len());
-        }
-        if l.label.is_empty() {
-            for piece in wrap(&l.value, cols) {
-                out.push(row(value_spans(&piece), false));
-            }
-            continue;
-        }
-        let label_cols = if width(&l.label) < LABEL_COLS { LABEL_COLS } else { width(&l.label) + 2 };
-        let value: usize = l.value.iter().map(|s| width(&s.text)).sum();
-        let label = |pad: usize| RSpan::styled(format!("{}{}", l.label, " ".repeat(pad)), dim);
-        if label_cols + value <= cols {
-            let mut spans = vec![label(label_cols - width(&l.label))];
-            spans.extend(value_spans(&l.value));
-            out.push(row(spans, is_picked));
-        } else {
-            out.push(row(vec![label(0)], is_picked));
-            for piece in wrap(&l.value, cols.saturating_sub(2)) {
-                let mut spans = vec![RSpan::raw("  ")];
-                spans.extend(value_spans(&piece));
-                out.push(row(spans, is_picked));
-            }
-        }
-    }
+    let (rows, picked) = body(v, u16::try_from(cols).unwrap_or(u16::MAX), false);
+    let selected_row = picked.map(|at| at + header);
+    out.extend(rows);
     out.push(RLine::from(RSpan::styled(v.footer.clone(), dim)));
     (out, header, selected_row)
 }
@@ -174,15 +199,24 @@ pub fn window(v: &StatsView, cols: u16, cap: usize) -> Vec<RLine<'static>> {
     out
 }
 
-fn act(v: &StatsView, key: &str) -> Op {
+fn act_with(v: &StatsView, key: &str, input: Option<String>) -> Op {
     let row = selected_index(v).map(|i| v.lines[i].key.clone());
-    Op::MenuAction { menu: v.menu.clone(), row, key: key.to_owned(), input: None }
+    Op::MenuAction { menu: v.menu.clone(), row, key: key.to_owned(), input }
 }
 
-/// A key on the screen: Up and Down move the selection past the titles; `esc`, Enter and the
-/// listed keys go to the engine, which answers with a new screen or `MenuClosed`.
+fn act(v: &StatsView, key: &str) -> Op {
+    act_with(v, key, None)
+}
+
+/// A key on the screen: the selection, the period, the tab, `esc`, Enter and the listed keys (also as chords).
 pub fn on_key(v: &mut StatsView, key: KeyEvent) -> Option<Op> {
-    if key.kind == KeyEventKind::Release || key.modifiers.contains(KeyModifiers::CONTROL) {
+    if key.kind == KeyEventKind::Release {
+        return None;
+    }
+    if let Some(name) = menu_search::chord(key, |n| v.keys.iter().any(|k| k.key == n)) {
+        return Some(act(v, &name));
+    }
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
         return None;
     }
     let step = |v: &mut StatsView, down: bool| {
@@ -205,6 +239,16 @@ pub fn on_key(v: &mut StatsView, key: KeyEvent) -> Option<Op> {
             step(v, true);
             None
         }
+        KeyCode::Left | KeyCode::Right => {
+            let control = v.period.clone()?;
+            let value = match controls::on_key(&control, control.current, key) {
+                ControlKey::Move(at) => control.stops.get(at).map(|s| s.value.clone()),
+                ControlKey::Save(value) => Some(value),
+                _ => None,
+            }?;
+            Some(act_with(v, &control.key, Some(value)))
+        }
+        KeyCode::Tab | KeyCode::BackTab => menu_search::tab_command(&v.tabs, v.tab, key.code == KeyCode::BackTab),
         KeyCode::Esc => Some(act(v, "esc")),
         KeyCode::Enter => selected_index(v).map(|_| act(v, "enter")),
         KeyCode::Char(c) => {
