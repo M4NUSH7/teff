@@ -319,8 +319,18 @@ fn bar_is_one_sign() {
             for y in 0..h {
                 assert_eq!(buf[(0, y)].symbol(), BAR, "{name} at {rows} rows: the bar of row {y}: {:?}", rows_of(&buf));
                 assert_eq!(buf[(0, y)].fg, fg_of(*token), "{name} at {rows} rows: the colour of the bar of row {y}");
+                let row = cells(&buf, y);
+                // a button of a question has its own ground; every other cell has the ground of the box
+                let buttons: Vec<std::ops::Range<u16>> = [" Once y ", " Always a ", " No n "]
+                    .iter()
+                    .filter_map(|b| col_of(&row, b).map(|at| at..at + b.len() as u16))
+                    .collect();
                 for x in 0..80 {
-                    assert_eq!(buf[(x, y)].bg, bg_of(Token::Raised), "{name} at {rows} rows: ({x}, {y})");
+                    if buttons.iter().any(|b| b.contains(&x)) {
+                        assert!([bg_of(Token::Line), bg_of(Token::Select)].contains(&buf[(x, y)].bg), "{name} at {rows} rows: a button at ({x}, {y})");
+                    } else {
+                        assert_eq!(buf[(x, y)].bg, bg_of(Token::Raised), "{name} at {rows} rows: ({x}, {y})");
+                    }
                 }
             }
         }
