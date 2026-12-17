@@ -2,7 +2,8 @@ use super::LifecycleError;
 use crate::commands::Handoff;
 use crate::context::{date_utc, rfc3339};
 use crate::engine::{CommandCx, Shared};
-use crate::protocol::{Role, SessionId};
+use crate::protocol::{ActivityPhase, Event, Role, SessionId};
+use crate::trouble;
 use crate::utility::{self, Recorder, UtilityError};
 use futures_util::future::BoxFuture;
 use serde_json::Value;
@@ -11,8 +12,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use teff_store::{Db, rows};
+use tokio::sync::mpsc::Sender;
 
 const NEXT_HINT: &str = "set the utility role to generate this";
+const HELPER_WAIT: Duration = Duration::from_secs(60);
+const STEPS: [&str; 3] = ["1 of 3, reading this session", "2 of 3, writing the summary", "3 of 3, saving the file"];
 
 struct GateRow {
     task: Option<String>,
@@ -255,18 +259,53 @@ pub async fn write_handoff(
     session: &SessionId,
     note: Option<&str>,
 ) -> Result<PathBuf, LifecycleError> {
+    write_handoff_steps(shared, session, note, None).await.map(|written| written.path)
+}
+
+/// What a handoff wrote, and why its summary paragraph is missing when it is.
+pub struct Written {
+    pub path: PathBuf,
+    pub without: Option<String>,
+}
+
+async fn step(steps: Option<&Sender<Event>>, n: usize) {
+    if let Some(events) = steps {
+        let detail = Some(STEPS[n].to_string());
+        let _ = events.send(Event::Activity { phase: ActivityPhase::HandingOff, detail }).await;
+    }
+}
+
+// [SOT:session:handoff-steps] Three steps are sent while the document is written; the helper model has 60 seconds.
+pub async fn write_handoff_steps(
+    shared: &Shared,
+    session: &SessionId,
+    note: Option<&str>,
+    steps: Option<&Sender<Event>>,
+) -> Result<Written, LifecycleError> {
+    step(steps, 0).await;
     let mut text = render(&shared.db, session, &shared.root)?;
+    step(steps, 1).await;
     let prompt = text.split("\n## Next\n").next().unwrap_or(&text);
-    let next = match utility::complete(shared.models.as_ref(), Role::Utility, "Write one paragraph, at most 120 words, naming the next actions from this session handoff.", prompt, 200, Some(Recorder { db: &shared.db, session, turn: 0 })).await {
-        Ok(next) => next.split_whitespace().take(120).collect::<Vec<_>>().join(" "),
-        Err(UtilityError::NoModel { .. }) => NEXT_HINT.to_string(),
-        Err(error) => format!("{NEXT_HINT} (generation failed: {error})"),
+    let asked = utility::complete(shared.models.as_ref(), Role::Utility, "Write one paragraph, at most 120 words, naming the next actions from this session handoff.", prompt, 200, Some(Recorder { db: &shared.db, session, turn: 0 }));
+    let mut without = None;
+    let next = match tokio::time::timeout(HELPER_WAIT, asked).await {
+        Ok(Ok(next)) => next.split_whitespace().take(120).collect::<Vec<_>>().join(" "),
+        Ok(Err(UtilityError::NoModel { .. })) => NEXT_HINT.to_string(),
+        Ok(Err(error)) => {
+            without = Some(format!("the helper model failed: {error}"));
+            format!("{NEXT_HINT} (generation failed: {error})")
+        }
+        Err(_) => {
+            without = Some("the helper model did not answer in 60 seconds".to_string());
+            format!("{NEXT_HINT} (the helper model did not answer in 60 seconds)")
+        }
     };
     text = text.replacen(NEXT_HINT, &next, 1);
     if let Some(note) = note {
         let at = text.find("\n## Memory\n").expect("rendered memory section");
         text.insert_str(at, &format!("\n## Note from the user\n{note}\n"));
     }
+    step(steps, 2).await;
     let folder = shared.folder.join("handoffs");
     std::fs::create_dir_all(&folder)?;
     let stamp = rfc3339(SystemTime::now());
@@ -296,7 +335,7 @@ pub async fn write_handoff(
         };
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
-        return Ok(path);
+        return Ok(Written { path, without });
     }
     Err(LifecycleError::Invalid(
         "handoff filename space exhausted".into(),
@@ -304,7 +343,54 @@ pub async fn write_handoff(
 }
 
 pub struct HandoffWriter;
+
+impl HandoffWriter {
+    /// The path as the user reads it: relative to the project inside it, `~` for the home folder.
+    pub fn shown(path: &Path, root: &Path) -> String {
+        if let Ok(inside) = path.strip_prefix(root) {
+            return inside.display().to_string();
+        }
+        if let Some(home) = std::env::home_dir()
+            && let Ok(inside) = path.strip_prefix(&home)
+        {
+            return format!("~{}{}", std::path::MAIN_SEPARATOR, inside.display());
+        }
+        path.display().to_string()
+    }
+
+    /// The result of a handoff that wrote its file; `without` says why the paragraph is missing.
+    pub fn written(path: &Path, root: &Path, without: Option<&str>) -> String {
+        let shown = Self::shown(path, root);
+        let why = match without {
+            Some(reason) => format!("{shown} (without the summary paragraph: {reason})"),
+            None => shown,
+        };
+        trouble::build("The notes for the next session are written", &why, "/new, then ask teff to read this file")
+    }
+
+    pub fn failed(why: &str) -> String {
+        trouble::build("The handoff was not written", why, "/handoff to try again")
+    }
+
+    /// The document of a handoff to a new orchestrator, with its steps sent on `events`.
+    pub async fn document(shared: &Shared, session: &SessionId, note: Option<&str>, events: &Sender<Event>) -> Result<PathBuf, String> {
+        write_handoff_steps(shared, session, note, Some(events)).await.map(|done| done.path).map_err(|e| e.to_string())
+    }
+
+    /// The whole handoff with its steps sent on `events`: the finding to show, or the error to show.
+    pub async fn run(shared: &Shared, session: &SessionId, note: Option<&str>, events: &Sender<Event>) -> Result<String, String> {
+        match write_handoff_steps(shared, session, note, Some(events)).await {
+            Ok(done) => Ok(Self::written(&done.path, &shared.root, done.without.as_deref())),
+            Err(error) => Err(Self::failed(&error.to_string())),
+        }
+    }
+}
+
 impl Handoff for HandoffWriter {
+    fn beside_the_loop(&self) -> bool {
+        true
+    }
+
     fn write<'a>(&'a self, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, Result<PathBuf, String>> {
         Box::pin(async move {
             write_handoff(cx.shared(), cx.session(), None)

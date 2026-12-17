@@ -58,6 +58,17 @@ fn shell_texts(events: &[Event]) -> Vec<String> {
     texts_of(events, TextKind::Shell)
 }
 
+/// The `Shell` texts of ended runs: a run also sends its command when it starts, with `done: false`.
+fn ended_texts(events: &[Event]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Text { kind: TextKind::Shell, text, done: true, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The `ShellMasked` text blocks among `events`: what a masked run shows.
 fn masked_texts(events: &[Event]) -> Vec<String> {
     texts_of(events, TextKind::ShellMasked)
@@ -224,7 +235,7 @@ async fn a_masked_run_skips_the_command_rewrite() {
     let masked = shell(&mut front, "!echo original").await;
     let control = shell(&mut front, "echo original").await;
     finish(front, handle).await;
-    let control = shell_texts(&control).remove(0);
+    let control = ended_texts(&control).remove(0);
     assert!(control.contains("REWRITTEN"), "the control is rewritten, so the test can fail: {control}");
     let masked = masked_texts(&masked).remove(0);
     assert!(masked.lines().any(|l| l == "original") && !masked.contains("REWRITTEN"), "{masked}");
@@ -241,7 +252,7 @@ async fn the_same_run_without_the_mask_reaches_the_next_turn() {
     run_turn(&mut front, "hello").await;
     finish(front, handle).await;
 
-    let texts = shell_texts(&seen);
+    let texts = ended_texts(&seen);
     assert_eq!(texts.len(), 1, "{texts:?}");
     assert!(!texts[0].contains(HIDDEN), "{}", texts[0]);
     let all = format!("{:?}", provider.requests()[0]);
@@ -262,7 +273,7 @@ async fn dash_dash_mask_runs_the_command_with_the_flag_and_does_not_mask() {
     run_turn(&mut front, "hello").await;
     finish(front, handle).await;
 
-    let texts = shell_texts(&seen);
+    let texts = ended_texts(&seen);
     assert_eq!(texts.len(), 1, "{texts:?}");
     assert!(texts[0].starts_with("! echo zq9marker-arg --mask\nexit 0\n"), "{}", texts[0]);
     assert!(texts[0].contains("zq9marker-arg") && !texts[0].contains(HIDDEN), "{}", texts[0]);
@@ -311,6 +322,6 @@ async fn a_masked_run_past_the_output_cap_stores_no_blob() {
     assert!(!text.contains("[full output: blob"), "{text}");
     assert!(text.chars().count() < 700, "cut: {}", text.chars().count());
     assert!(masked_blobs.is_empty(), "{masked_blobs:?}");
-    assert!(shell_texts(&control)[0].contains("[full output: blob"), "the control stores a blob");
+    assert!(ended_texts(&control)[0].contains("[full output: blob"), "the control stores a blob");
     assert_eq!(blobs(&env).len(), 1);
 }

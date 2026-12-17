@@ -135,8 +135,9 @@ async fn the_command_list_follows_session_started_and_holds_every_command() {
         .collect();
     assert_eq!(visible[0], "new");
     assert_eq!(visible[1], "resume");
-    assert_eq!(visible[2], "model");
-    assert_eq!(visible[3], "settings");
+    assert_eq!(visible[2], "rename");
+    assert_eq!(visible[3], "model");
+    assert_eq!(visible[4], "settings");
     assert!(!visible.contains(&"session"), "/session runs but is not listed: {visible:?}");
     assert!(visible.contains(&"help") && !visible.contains(&"probe"), "{visible:?}");
     let hidden: Vec<&str> = commands.iter().filter(|c| c.hidden).map(|c| c.name.as_str()).collect();

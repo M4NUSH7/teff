@@ -188,8 +188,8 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The archive name and pins the synthetic RTK is installed under.
-pub const FAKE_RTK_ASSET: &str = "rtk-test.zip";
+/// The archive name the synthetic RTK is installed under: only `rtk-oss-` files are ever installed.
+pub const FAKE_RTK_ASSET: &str = "rtk-oss-test.zip";
 
 /// A synthetic RTK release: a stored zip holding a copy of the `teff` binary named like the
 /// RTK binary (it answers `--version` with the crate version, which the pins file names), and

@@ -76,6 +76,7 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared) {
         Arc::new(builtin::Clear::default()),
         Arc::new(builtin::New::default()),
         Arc::new(resume::ResumeCommand::default()),
+        Arc::new(resume::RenameCommand::default()),
         Arc::new(builtin::Quit::default()),
         Arc::new(init::InitCommand::default()),
         Arc::new(model::ModelCommand::new(p.home.clone(), p.launch.clone())),

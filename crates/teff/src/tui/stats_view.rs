@@ -25,6 +25,11 @@ fn tone(t: StatsTone) -> RStyle {
         StatsTone::Ok => Style::Ok,
         StatsTone::Warn => Style::Warn,
         StatsTone::Path => Style::Path,
+        StatsTone::Err => Style::Err,
+        StatsTone::Agent => Style::Agent,
+        StatsTone::Shell => Style::Shell,
+        StatsTone::Number => Style::Plain,
+        StatsTone::Line => Style::Faint,
     })
 }
 
@@ -80,6 +85,12 @@ fn row(spans: Vec<RSpan<'static>>, picked: bool) -> RLine<'static> {
 
 fn value_spans(value: &[StatsSpan]) -> Vec<RSpan<'static>> {
     value.iter().map(|s| RSpan::styled(s.text.clone(), tone(s.tone))).collect()
+}
+
+/// The body drawn at one colour depth, for the context bar without colour.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn body_at(v: &StatsView, cols: u16, in_overlay: bool, _depth: super::theme::Depth) -> (Vec<RLine<'static>>, Option<usize>) {
+    body(v, cols, in_overlay)
 }
 
 /// The numbers under their section titles and the selected row; an overlay indents every row by the bar column.
