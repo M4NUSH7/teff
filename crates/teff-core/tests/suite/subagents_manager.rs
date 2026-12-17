@@ -160,6 +160,8 @@ async fn hooks_and_events_run_queued_start_hook_started_stop_hook_stopped() {
 #[tokio::test]
 async fn the_orchestrator_sees_the_return_and_none_of_the_subagent_transcript() {
     let env = Env::new();
+    // the places the scripted reports name
+    std::fs::write(env.root.join("a.rs"), "fn a()\n").unwrap();
     configure(&env.home(), "manual", "", None);
     let script = ScriptedProvider::new(vec![
         spawn_call("s1", vec![agent("explore", "find the parser")]),

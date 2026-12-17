@@ -20,6 +20,9 @@ fn minified(text: &str) -> String {
 #[tokio::test]
 async fn results_come_back_in_request_order_one_block_per_agent() {
     let env = Env::new();
+    // the places the scripted reports name
+    std::fs::write(env.root.join("a.rs"), "fn a()\n").unwrap();
+    std::fs::write(env.root.join("a.txt"), "a\n").unwrap();
     configure(&env.home(), "manual", "", None);
     let first = explore_ret("first answer");
     let second = worker_ret(&["a.txt"], "second answer");
@@ -57,6 +60,8 @@ async fn results_come_back_in_request_order_one_block_per_agent() {
 async fn use_12_decides_the_unverified_flag() {
     for (answer, flag, stored) in [(Some(true), false, "1"), (Some(false), true, "0"), (None, true, "0")] {
         let env = Env::new();
+        // the place the scripted report names
+        std::fs::write(env.root.join("a.rs"), "fn a()\n").unwrap();
         configure(&env.home(), "manual", "", None);
         let cards: Arc<Mutex<Vec<String>>> = Arc::default();
         let seen = cards.clone();

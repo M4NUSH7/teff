@@ -100,6 +100,8 @@ async fn spawn_returns_early_on_a_question_keeps_the_worker_running_and_yields_o
 #[tokio::test]
 async fn spawn_without_messages_returns_exactly_what_it_returned_before() {
     let env = Env::new();
+    // the places the scripted reports name
+    std::fs::write(env.root.join("a.rs"), "fn a()\n").unwrap();
     setup(&env.home());
     let ret = kit::explore_ret("looked around");
     let orch = ScriptedProvider::new(vec![kit::spawn_call("s1", vec![kit::agent("explore", "look around")]), text_reply("done")]);
