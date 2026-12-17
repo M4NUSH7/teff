@@ -1024,7 +1024,7 @@ impl App {
             self.ask_since = self.approvals.front().map(|_| Instant::now());
         }
         // the held notes stand before the row that enters now
-        let mut before = if self.full && self.turn_running && is_content(ev) { self.flush_held() } else { Vec::new() };
+        let mut before = if self.full && self.turn_running && (is_content(ev) || matches!(ev, Event::ApprovalRequested { .. })) { self.flush_held() } else { Vec::new() };
         let mut pushed = self.builder.push(ev);
         if intercepted && pushed.last().is_some_and(|l| matches!(l.kind, LineKind::Error | LineKind::Denied | LineKind::Pause | LineKind::Status)) {
             pushed.pop();
@@ -1791,20 +1791,17 @@ mod notes_in_place {
     }
 
     /// The conversation as one word per block: `note:{what}:{count}`, `shell:{text}` or `row`.
-    fn stand(app: &mut App) -> Vec<String> {
+    fn stand(app: &mut App, lines: &[Line]) -> Vec<String> {
         let sink = app.builder.enable_sink();
-        let store = sink.borrow();
-        let words: Vec<String> = store
-            .blocks()
+        let blocks: Vec<Block> = lines.iter().filter_map(|l| l.slot).filter_map(|id| sink.borrow_mut().take(id)).collect();
+        blocks
             .iter()
             .map(|b| match b {
                 Block::Note { what, count, .. } => format!("note:{what}:{count}"),
                 Block::Shell { text, .. } => format!("shell:{text}"),
                 _ => "row".to_owned(),
             })
-            .collect();
-        drop(store);
-        words
+            .collect()
     }
 
     fn refusal() -> Event {
@@ -1829,28 +1826,43 @@ mod notes_in_place {
     #[test]
     fn a_note_stands_before_the_answer_written_after_it() {
         let mut app = screen();
+        let mut lines = Vec::new();
         for ev in [started(), refusal(), answer("The file stays as it is."), ended()] {
-            app.on_event(&ev);
+            lines.extend(app.on_event(&ev));
         }
-        assert_eq!(stand(&mut app), vec![format!("{NOTE}:1"), "row".to_owned()]);
+        assert_eq!(stand(&mut app, &lines), vec![format!("{NOTE}:1"), "row".to_owned()]);
+    }
+
+    /// A question does not hide a refusal: the note stands in the conversation before the turn ends.
+    #[test]
+    fn a_note_stands_before_a_question() {
+        let mut app = screen();
+        let mut lines = Vec::new();
+        let ask = Event::ApprovalRequested { request: "r1".into(), call: None, action: "git push origin main".into(), reason: "pushes outside the machine".into() };
+        for ev in [started(), refusal(), ask] {
+            lines.extend(app.on_event(&ev));
+        }
+        assert_eq!(stand(&mut app, &lines), vec![format!("{NOTE}:1")]);
     }
 
     /// Fails before the unit: the second refusal after an answer joined the first one and raised its count.
     #[test]
     fn the_same_note_twice_in_a_row_counts_and_after_a_row_stands_again() {
         let mut app = screen();
+        let mut lines = Vec::new();
         for ev in [started(), refusal(), refusal(), answer("Done."), refusal(), ended()] {
-            app.on_event(&ev);
+            lines.extend(app.on_event(&ev));
         }
-        assert_eq!(stand(&mut app), vec![format!("{NOTE}:2"), "row".to_owned(), format!("{NOTE}:1")]);
+        assert_eq!(stand(&mut app, &lines), vec![format!("{NOTE}:2"), "row".to_owned(), format!("{NOTE}:1")]);
     }
 
     /// Fails before the unit: the start of the command was joined with its end, `! exit 7! exit 7`.
     #[test]
     fn a_command_the_user_runs_is_named_once() {
         let mut app = screen();
-        app.on_event(&Event::Text { kind: TextKind::Shell, text: "! exit 7".into(), done: false });
-        app.on_event(&Event::Text { kind: TextKind::Shell, text: "! exit 7\nexit 7".into(), done: true });
-        assert_eq!(stand(&mut app), vec!["shell:! exit 7\nexit 7".to_owned()]);
+        let mut lines = Vec::new();
+        lines.extend(app.on_event(&Event::Text { kind: TextKind::Shell, text: "! exit 7".into(), done: false }));
+        lines.extend(app.on_event(&Event::Text { kind: TextKind::Shell, text: "! exit 7\nexit 7".into(), done: true }));
+        assert_eq!(stand(&mut app, &lines), vec!["shell:! exit 7\nexit 7".to_owned()]);
     }
 }
