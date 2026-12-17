@@ -12,21 +12,25 @@ fn agent(name: &str, summary: &str) -> CommandInfo {
     CommandInfo { kind: CommandKind::Agent, ..CommandInfo::new(name, summary) }
 }
 
-/// The twelve primaries and two agent rows.
+/// The sixteen commands and two agent rows.
 fn commands() -> Vec<CommandInfo> {
     let mut list: Vec<CommandInfo> = [
-        ("model", "Choose models and effort"),
-        ("settings", "Search and change settings"),
-        ("session", "Start, resume, compact or end a session"),
-        ("context", "Show what the context holds"),
-        ("agents", "Orchestrators and agents"),
-        ("workflow", "Plan, run and review work"),
-        ("memory", "Notes kept between sessions"),
-        ("skills", "List and toggle skills"),
+        ("new", "Start a fresh session"),
+        ("resume", "Open an earlier session"),
+        ("model", "Choose the models"),
+        ("settings", "Change how teff works"),
+        ("compact", "Shrink the context now"),
+        ("providers", "Connect model providers"),
+        ("agents", "Running agents and replies"),
+        ("context", "What fills the context, and the cost"),
+        ("permissions", "What teff may do without asking"),
+        ("memory", "What teff remembers here"),
+        ("skills", "Show and hide skills"),
         ("mcp", "MCP servers and their tools"),
-        ("providers", "Providers and their keys"),
-        ("permissions", "What the agent may do"),
-        ("help", "Commands and keys"),
+        ("workflow", "Waves, gate, git and branches"),
+        ("handoff", "Write notes for the next session"),
+        ("help", "Keys, commands and a health check"),
+        ("quit", "End teff"),
     ]
     .iter()
     .map(|(name, summary)| primary(name, summary))
@@ -44,7 +48,7 @@ fn agent_hits(commands: &[CommandInfo], input: &str) -> Vec<String> {
 fn p45_03b_the_bare_slash_list_has_no_agent_rows() {
     let commands = commands();
     let all = complete::matches(&commands, "/");
-    assert_eq!(all.len(), 12, "{all:?}");
+    assert_eq!(all.len(), 16, "{all:?}");
     assert!(agent_hits(&commands, "/").is_empty());
 }
 

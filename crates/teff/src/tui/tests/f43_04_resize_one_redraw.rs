@@ -129,10 +129,18 @@ fn events_become_blocks_in_order() {
     let mut h = H43::new(80, 24);
     play(&mut h);
     let rows = h.state.store.plain(80);
-    let mut rest = rows.iter();
-    for want in &SAMPLE[2..] {
-        assert!(rest.any(|r| r.as_str() == *want), "{want:?} is missing or out of order in {rows:?}");
-    }
+    // the gutter holds the tool dot, so the plain rows carry none; one blank row stands between two blocks except two tool calls
+    let want: Vec<&str> = SAMPLE[2..]
+        .iter()
+        .enumerate()
+        .flat_map(|(i, row)| {
+            let tool = row.starts_with('\u{25cf}');
+            let after_tool = i > 0 && SAMPLE[1 + i].starts_with('\u{25cf}');
+            let blank = (i > 0 && !(tool && after_tool)).then_some("");
+            blank.into_iter().chain([row.trim_start_matches('\u{25cf}').trim_start()])
+        })
+        .collect();
+    assert_eq!(rows, want, "the blocks in order");
 }
 
 #[test]
@@ -245,8 +253,8 @@ fn below_the_floor_draws_the_notice() {
     h.resize(60, 15);
     h.draw();
     let rows = h.rows();
-    assert!(rows[0].contains("shop-api"), "the header is drawn: {rows:?}");
-    assert!(rows[14].contains("ctrl+p"), "the footer is drawn: {rows:?}");
+    // the first screen at 60x15: a 4-row logo, 1 gap, a 2-row prompt and the foot row, centred (3 rows above)
+    assert!(rows[10].contains("/ commands"), "the foot row is drawn under the prompt: {rows:?}");
     assert!(!rows.iter().any(|r| r.contains("Terminal too small")), "{rows:?}");
 }
 

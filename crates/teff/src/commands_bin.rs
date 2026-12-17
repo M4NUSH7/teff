@@ -10,7 +10,7 @@ use teff_core::commands::{
 };
 use teff_core::config::TeffHome;
 use teff_core::engine::{CommandCx, EngineBuilder};
-use teff_core::protocol::{Event, Menu, MenuAct, MenuPrompt, MenuSearch, TextKind};
+use teff_core::protocol::{Event, Menu, MenuAct, MenuPrompt, MenuSearch, RowMark, TextKind};
 use teff_provider::keys::{self, DEFAULT_KEY, Secret, valid_name};
 use tokio::sync::mpsc::Sender;
 use tokio::sync::mpsc::error::TrySendError;
@@ -307,8 +307,26 @@ impl Provider {
         }
     }
 
-    async fn rows(&self, events: Sender<Event>) -> Result<Vec<DialogRow>, String> {
-        self.with_deps(events, None, dialog_rows).await?
+    /// The provider rows, each with the last 4 characters of its key when it has one.
+    async fn rows(&self, events: Sender<Event>) -> Result<Vec<(DialogRow, Option<String>)>, String> {
+        self.with_deps(events, None, |ctx, deps| {
+            let rows = dialog_rows(ctx, deps)?;
+            Ok(rows
+                .into_iter()
+                .map(|r| {
+                    let key = match r.key.strip_prefix("env ") {
+                        Some(var) => (deps.env)(var),
+                        None => deps.keychain.get(&r.id),
+                    };
+                    let tail = key.map(|k| {
+                        let chars: Vec<char> = k.trim().chars().collect();
+                        chars[chars.len().saturating_sub(4)..].iter().collect::<String>()
+                    });
+                    (r, tail)
+                })
+                .collect())
+        })
+        .await?
     }
 
     /// The list menu: every provider, the connected ones first.
@@ -350,9 +368,20 @@ impl Provider {
                     .collect(),
                 rows: rows
                     .into_iter()
-                    .map(|r| {
+                    .map(|(r, tail)| {
+                        let hint = if r.last != "never checked" {
+                            Some(r.last.clone())
+                        } else if r.state == "local" {
+                            Some("no key needed".to_owned())
+                        } else {
+                            tail.map(|t| format!("key ends {t}"))
+                        };
+                        let (group, mark) = if r.connected { ("Connected", RowMark::On) } else { ("Available", RowMark::None) };
                         let mut row = menu_row(&r.id, vec![r.id.clone(), r.state, r.key, r.last]);
                         row.dim = !r.connected;
+                        row.group = Some(group.into());
+                        row.mark = mark;
+                        row.hint = if r.connected { hint } else { None };
                         row
                     })
                     .collect(),

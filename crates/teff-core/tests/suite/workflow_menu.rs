@@ -54,7 +54,7 @@ async fn the_menu_has_one_row_per_workflow_key_and_edits_a_scalar_into_the_proje
     let env = Env::new();
     let (mut front, handle) = session(&env);
     start(&mut front).await;
-    let opened = command(&mut front, "workflow", "").await;
+    let opened = command(&mut front, "workflow", "roles").await;
     let menu = menu_event(&opened, "workflow").expect("the menu");
     let keys: Vec<String> = menu_rows(menu).into_iter().map(|r| r.0).collect();
     for want in [
@@ -104,7 +104,7 @@ async fn an_empty_role_shows_the_hint_and_add_offers_only_reachable_models() {
     let env = Env::new();
     let (mut front, handle) = session(&env);
     start(&mut front).await;
-    command(&mut front, "workflow", "").await;
+    command(&mut front, "workflow", "roles").await;
     let list = menu_action(&mut front, "workflow", Some("workflow.roles.worker"), "enter", None).await;
     let Event::Menu { footer, rows, .. } = menu_event(&list, "workflow.role").expect("the role list") else { unreachable!() };
     assert!(rows.is_empty());
@@ -145,7 +145,7 @@ async fn a_model_the_capability_file_says_cannot_call_tools_is_not_offered() {
     caps.save(&env.home().join("cache").join(CAPABILITIES_FILE)).unwrap();
     let (mut front, handle) = session(&env);
     start(&mut front).await;
-    command(&mut front, "workflow", "").await;
+    command(&mut front, "workflow", "roles").await;
     menu_action(&mut front, "workflow", Some("workflow.roles.worker"), "enter", None).await;
     let add = menu_action(&mut front, "workflow.role", None, "a", None).await;
     assert!(menu_rows(menu_event(&add, "workflow.add").unwrap()).is_empty());
@@ -163,7 +163,7 @@ async fn roles_move_and_remove_and_the_file_keeps_its_key_order() {
     .unwrap();
     let (mut front, handle) = session(&env);
     start(&mut front).await;
-    command(&mut front, "workflow", "").await;
+    command(&mut front, "workflow", "roles").await;
     menu_action(&mut front, "workflow", Some("workflow.roles.worker"), "enter", None).await;
     let worker = |env: &Env| read(&legacy_project_file(env))["roles"]["worker"].clone();
 
@@ -196,7 +196,7 @@ async fn a_role_without_a_list_says_where_it_takes_its_models_from() {
     std::fs::write(env.home().join("workflow.json"), r#"{"roles":{"default":["a/x"]}}"#).unwrap();
     let (mut front, handle) = session(&env);
     start(&mut front).await;
-    command(&mut front, "workflow", "").await;
+    command(&mut front, "workflow", "roles").await;
     let list = menu_action(&mut front, "workflow", Some("workflow.roles.worker"), "enter", None).await;
     let Event::Menu { footer, .. } = menu_event(&list, "workflow.role").unwrap() else { unreachable!() };
     assert_eq!(footer.as_deref(), Some("empty: uses a/x"));
@@ -208,7 +208,7 @@ async fn project_edits_of_checks_and_mcp_say_the_next_start_asks_for_approval() 
     let env = Env::new();
     let (mut front, handle) = session(&env);
     start(&mut front).await;
-    command(&mut front, "workflow", "").await;
+    command(&mut front, "workflow", "roles").await;
     let note = confirm::TRUSTED_NOTE;
     let checks = menu_action(&mut front, "workflow", Some("workflow.checks.test"), "e", Some("cargo test")).await;
     assert!(findings(&checks).iter().any(|l| l == note), "{checks:?}");

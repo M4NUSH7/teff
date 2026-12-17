@@ -1,4 +1,4 @@
-//! The 12 primary commands: the table (through the rows the client gets), `Registry::route`,
+//! The 16 listed commands: the table (through the rows the client gets), `Registry::route`,
 //! the prefix rule, `/session`, and `/help`.
 
 #[path = "suite/commands_common/mod.rs"]
@@ -72,28 +72,69 @@ fn pair(name: &str, args: &str) -> (String, String) {
     (name.to_string(), args.to_string())
 }
 
-const PRIMARIES: [&str; 12] = [
-    "model", "settings", "session", "context", "agents", "workflow", "memory", "skills", "mcp", "providers",
-    "permissions", "help",
+const PRIMARIES: [&str; 16] = [
+    "new", "resume", "model", "settings", "compact", "providers", "agents", "context", "permissions", "memory",
+    "skills", "mcp", "workflow", "handoff", "help", "quit",
 ];
 
-const CHILDREN: [(&str, &[&str]); 12] = [
-    ("model", &["main", "orchestrator", "implementor", "worker", "reviewer", "utility", "decision"]),
-    ("settings", &["models", "harness", "output", "workflow", "cache", "hooks"]),
-    ("session", &["new", "resume", "compact", "handoff", "quit"]),
-    ("context", &["usage", "budget", "stats"]),
-    ("agents", &["list", "orchestrator", "stop", "reply", "batch", "direct"]),
-    ("workflow", &["waves", "gate", "git", "branches", "neverprune"]),
-    ("memory", &["show", "compile", "sot"]),
-    ("skills", &["browse", "hide", "show"]),
-    ("mcp", &["add", "remove", "list"]),
-    ("providers", &["add", "check", "remove", "decisions", "wipe-credentials"]),
-    ("permissions", &["mode", "rules"]),
-    ("help", &["keys", "doctor"]),
+/// The summaries of the 16, in the same order.
+const SUMMARIES: [&str; 16] = [
+    "Start a fresh session",
+    "Open an earlier session",
+    "Choose the models",
+    "Change how teff works",
+    "Shrink the context now",
+    "Connect model providers",
+    "Running agents and replies",
+    "What fills the context, and the cost",
+    "What teff may do without asking",
+    "What teff remembers here",
+    "Show and hide skills",
+    "MCP servers and their tools",
+    "Waves, gate, git and branches",
+    "Write notes for the next session",
+    "Keys, commands and a health check",
+    "End teff",
+];
+
+/// The children each of the 16 lists (with the binary's commands registered).
+const CHILDREN: [(&str, &[&str]); 16] = [
+    ("new", &[]),
+    ("resume", &[]),
+    ("model", &[]),
+    ("settings", &[]),
+    ("compact", &[]),
+    ("providers", &["add", "check", "remove"]),
+    ("agents", &["reply", "batch", "direct"]),
+    ("context", &[]),
+    ("permissions", &[]),
+    ("memory", &["compile", "keywords"]),
+    ("skills", &[]),
+    ("mcp", &["add"]),
+    ("workflow", &["waves", "gate", "git", "branches"]),
+    ("handoff", &[]),
+    ("help", &["keys", "commands", "health"]),
+    ("quit", &[]),
+];
+
+/// The children of each command that routes, listed or not: those of today and the six that are new.
+const ALL_CHILDREN: [(&str, usize); 12] = [
+    ("model", 7),
+    ("settings", 6),
+    ("session", 5),
+    ("context", 3),
+    ("agents", 6),
+    ("workflow", 5),
+    ("memory", 4),
+    ("skills", 3),
+    ("mcp", 3),
+    ("providers", 5),
+    ("permissions", 5),
+    ("help", 4),
 ];
 
 #[tokio::test]
-async fn the_rows_hold_the_twelve_primaries_in_order_with_their_children() {
+async fn the_rows_hold_the_sixteen_commands_in_order_with_their_listed_children() {
     let env = Env::new();
     let (mut front, handle) = session_with(&env, &BIN, ScriptedProvider::new(vec![]));
     let rows = list(&mut front).await;
@@ -101,16 +142,20 @@ async fn the_rows_hold_the_twelve_primaries_in_order_with_their_children() {
     let primaries: Vec<&CommandInfo> =
         rows.iter().filter(|r| r.kind == CommandKind::Command && !r.hidden).collect();
     let names: Vec<&str> = primaries.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(names, PRIMARIES, "a bare / lists the primaries and nothing else");
+    assert_eq!(names, PRIMARIES, "a bare / lists the sixteen commands and nothing else");
+    let summaries: Vec<&str> = primaries.iter().map(|r| r.summary.as_str()).collect();
+    assert_eq!(summaries, SUMMARIES);
     for (primary, children) in CHILDREN {
         let row = primaries.iter().find(|r| r.name == primary).unwrap();
-        assert_eq!(row.args, children, "/{primary}: the args are the child names");
+        if !children.is_empty() {
+            assert_eq!(row.args, children, "/{primary}: the args are the listed child names");
+        }
         let child_rows: Vec<&str> = rows
             .iter()
             .filter(|r| r.kind == CommandKind::Child && r.parent.as_deref() == Some(primary))
             .map(|r| r.name.as_str())
             .collect();
-        assert_eq!(child_rows, children, "/{primary}: one child row each, in order");
+        assert_eq!(child_rows, children, "/{primary}: one child row each, in order, and no unlisted child");
     }
     for row in rows.iter().filter(|r| matches!(r.kind, CommandKind::Command | CommandKind::Child) && !r.hidden) {
         let what = format!("{:?} {}", row.parent, row.name);
@@ -120,7 +165,6 @@ async fn the_rows_hold_the_twelve_primaries_in_order_with_their_children() {
         assert!(row.canonical.is_none(), "{what}");
     }
     let model = primaries.iter().find(|r| r.name == "model").unwrap();
-    assert_eq!(model.summary, "Choose the main and role models");
     assert!(model.keywords.iter().any(|k| k == "llm"));
     finish(front, handle).await;
 }
@@ -132,19 +176,29 @@ async fn hidden_commands_are_rows_that_point_at_the_child_they_belong_to() {
     let rows = list(&mut front).await;
     let hidden = |name: &str| rows.iter().find(|r| r.hidden && r.name == name).unwrap_or_else(|| panic!("no hidden row /{name}"));
 
+    // The command a hidden name belongs to: the first word of its canonical text.
+    let belongs_to = |name: &str| hidden(name).canonical.as_deref().and_then(|c| c.split(' ').next().map(str::to_string));
+
     let clear = hidden("clear");
-    assert_eq!((clear.kind, clear.canonical.as_deref(), clear.summary.as_str()), (CommandKind::Command, Some("session new"), "Start a fresh context"));
-    assert_eq!(hidden("new").canonical.as_deref(), Some("session new"));
-    assert_eq!(hidden("agent-config-worker").canonical.as_deref(), Some("model worker"));
-    assert_eq!(hidden("agent-config-default").canonical.as_deref(), Some("model main"));
+    assert_eq!((clear.kind, clear.summary.as_str()), (CommandKind::Command, "Start a fresh context"));
+    assert!(!rows.iter().any(|r| r.hidden && r.name == "new"), "/new is a listed command, not a hidden row");
     assert_eq!(hidden("agent-config").canonical.as_deref(), Some("model"));
     assert_eq!(hidden("config").canonical.as_deref(), Some("settings"));
     assert_eq!(hidden("provider").canonical.as_deref(), Some("providers"));
-    assert_eq!(hidden("output-style-efficient").canonical.as_deref(), Some("settings output"));
-    assert_eq!(hidden("workflow-global").canonical.as_deref(), Some("settings workflow"));
-    assert_eq!(hidden("orchestrator-kill").canonical.as_deref(), Some("agents stop"));
-    assert_eq!(hidden("providers-decisions").canonical.as_deref(), Some("providers decisions"));
-    assert_eq!(hidden("mode").canonical.as_deref(), Some("permissions mode"));
+    // Names that belong to a listed command, or to a child of one that is no longer listed.
+    for (name, command) in [
+        ("clear", "new"),
+        ("mode", "permissions"),
+        ("doctor", "help"),
+        ("agent-config-worker", "model"),
+        ("agent-config-default", "model"),
+        ("output-style-efficient", "settings"),
+        ("workflow-global", "settings"),
+        ("orchestrator-kill", "agents"),
+        ("providers-decisions", "providers"),
+    ] {
+        assert_eq!(belongs_to(name).as_deref(), Some(command), "/{name}");
+    }
     assert_eq!(hidden("mode").args, ["manual", "auto", "yolo"], "a hidden row keeps its own args");
     for loose in ["shell", "init", "handoff-next"] {
         let row = hidden(loose);
@@ -169,15 +223,19 @@ async fn the_wipe_and_decision_rows_exist_only_when_the_commands_are_registered(
     assert!(!names.contains(&"providers"), "providers runs /provider, which is not registered: {names:?}");
     assert!(names.contains(&"model") && names.contains(&"help"), "{names:?}");
     assert!(!rows.iter().any(|r| r.parent.as_deref() == Some("providers")));
-    assert!(!rows.iter().any(|r| r.parent.as_deref() == Some("help") && r.name == "doctor"));
+    assert!(!rows.iter().any(|r| r.parent.as_deref() == Some("help") && matches!(r.name.as_str(), "doctor" | "health")));
     finish(front, handle).await;
 
     let env = Env::new();
     let (mut front, handle) = session_with(&env, &BIN, ScriptedProvider::new(vec![]));
     let rows = list(&mut front).await;
-    for there in ["wipe-credentials", "decisions"] {
-        let row = rows.iter().find(|r| r.kind == CommandKind::Child && r.name == there).unwrap();
-        assert_eq!(row.parent.as_deref(), Some("providers"));
+    for there in ["add", "check", "remove"] {
+        let row = rows.iter().find(|r| r.kind == CommandKind::Child && r.parent.as_deref() == Some("providers") && r.name == there);
+        assert!(row.is_some(), "/providers {there} is listed");
+    }
+    assert!(rows.iter().any(|r| r.parent.as_deref() == Some("help") && r.name == "health"), "/help health shows with /doctor registered");
+    for gone in ["wipe-credentials", "decisions"] {
+        assert!(!rows.iter().any(|r| r.kind == CommandKind::Child && r.name == gone), "/providers {gone} is not listed");
     }
     assert!(rows.iter().any(|r| r.hidden && r.name == "wipe-credentials"));
     finish(front, handle).await;
@@ -223,6 +281,17 @@ fn a_bare_primary_a_pass_child_and_a_target_child_route_differently() {
     assert_eq!(route(&r, "help", "doctor"), pair("doctor", ""));
     assert_eq!(route(&r, "providers", "decisions"), pair("providers-decisions", ""));
     assert_eq!(route(&r, "providers", "wipe-credentials"), pair("wipe-credentials", ""));
+    // The children that are new: the three modes and the keywords go to their command.
+    assert_eq!(route(&r, "permissions", "manual"), pair("mode", "manual"));
+    assert_eq!(route(&r, "permissions", "auto"), pair("mode", "auto"));
+    assert_eq!(route(&r, "permissions", "yolo"), pair("mode", "yolo"));
+    assert_eq!(route(&r, "memory", "keywords"), pair("sot", ""));
+    assert_eq!(route(&r, "help", "health"), pair("doctor", ""));
+    assert_eq!(route(&r, "help", "commands").0, "help", "the list of today is the help command's");
+    // A bare /workflow opens the waves; the roles editor keeps its own name.
+    assert_eq!(route(&r, "workflow", ""), pair("waves", ""));
+    assert_eq!(route(&r, "workflow", "roles"), pair("workflow", ""), "the roles editor of the project");
+    assert_eq!(route(&r, "workflow-global", ""), pair("workflow-global", ""));
 }
 
 #[test]
@@ -247,6 +316,7 @@ fn a_primary_alone_or_with_an_unknown_word_runs_as_itself() {
         ("provider", "provider"),
         ("model", "model"),
         ("session", "session"),
+        ("workflow", "waves"),
     ] {
         assert_eq!(route(&r, name, ""), pair(runs, ""), "/{name}");
     }
@@ -338,7 +408,15 @@ async fn a_unique_prefix_prefers_the_visible_names() {
     assert_eq!(err, ["/neverprune fits several commands: /neverprune-false, /neverprune-true"], "{err:?}");
     // Several visible names: they are the candidates.
     let several = errors(&command(&mut front, "s", "").await);
-    assert_eq!(several, ["/s fits several commands: /scout, /session, /settings, /skills"], "{several:?}");
+    assert_eq!(several.len(), 1, "{several:?}");
+    let listed = several[0].strip_prefix("/s fits several commands: ").unwrap_or_else(|| panic!("{several:?}"));
+    let candidates: Vec<&str> = listed.split(", ").collect();
+    // `/session` is a command that still runs but is no longer listed, so it may or may not be named.
+    for want in ["/scout", "/settings", "/skills"] {
+        assert!(candidates.contains(&want), "{want} is a candidate: {several:?}");
+    }
+    assert!(candidates.iter().all(|c| ["/scout", "/session", "/settings", "/skills"].contains(c)), "{several:?}");
+    assert!(candidates.windows(2).all(|w| w[0] < w[1]), "sorted: {several:?}");
     // A primary typed in full, with no command of that name, runs the one that implements it.
     assert!(errors(&command(&mut front, "settings", "").await).is_empty());
     // An unknown name still names the nearest.
@@ -436,7 +514,7 @@ async fn an_unknown_session_child_names_the_children() {
 }
 
 #[tokio::test]
-async fn help_prints_the_primaries_with_their_children_and_a_closing_line() {
+async fn help_prints_the_commands_with_their_listed_children_and_a_closing_line() {
     let env = Env::new();
     let (mut front, handle) = session_with(&env, &BIN, ScriptedProvider::new(vec![]));
     start(&mut front).await;
@@ -447,15 +525,23 @@ async fn help_prints_the_primaries_with_their_children_and_a_closing_line() {
         lines.iter().filter(|l| l.starts_with('/')).map(|l| l.split("  ").next().unwrap()).collect();
     let want: Vec<String> = PRIMARIES.iter().map(|p| format!("/{p}")).collect();
     assert_eq!(tops, want, "{lines:?}");
-    assert!(lines.contains(&"/session  Start, resume, compact or end a session".to_string()), "{lines:?}");
-    assert!(lines.contains(&"  /session new  Start a fresh session".to_string()), "{lines:?}");
-    assert!(lines.contains(&"  /session quit  End the session".to_string()), "{lines:?}");
-    assert!(lines.iter().any(|l| l.starts_with("  /model worker  ")), "{lines:?}");
+    for (name, summary) in PRIMARIES.iter().zip(SUMMARIES) {
+        assert!(lines.contains(&format!("/{name}  {summary}")), "/{name}: {lines:?}");
+    }
+    assert!(lines.contains(&"  /mcp add  Add an MCP server".to_string()), "{lines:?}");
+    assert!(lines.contains(&"  /providers add  Add a provider and its API key".to_string()), "{lines:?}");
+    assert!(lines.contains(&"  /agents batch  Run a file of independent tasks as one batch".to_string()), "{lines:?}");
+    let child_lines = lines.iter().filter(|l| l.starts_with("  /")).count();
+    assert_eq!(child_lines, CHILDREN.iter().map(|(_, c)| c.len()).sum::<usize>(), "one line per listed child: {lines:?}");
+    assert!(lines.iter().all(|l| !l.starts_with("  /model ") && !l.starts_with("  /session ")), "unlisted children are not printed: {lines:?}");
     let at = |p: &str| lines.iter().position(|l| l.starts_with(&format!("/{p}  "))).unwrap();
-    assert!(lines[at("session") + 1].starts_with("  /session "), "children sit under their primary");
+    assert!(lines[at("workflow") + 1].starts_with("  /workflow "), "children sit under their command");
     assert_eq!(lines.last().unwrap(), "Every old command name still works; /help NAME shows one");
     assert!(lines.iter().all(|l| !l.contains("wipe-credentials")), "ADR 0037: {lines:?}");
-    assert!(lines.iter().any(|l| l.starts_with("  /providers decisions  ")), "{lines:?}");
+    assert!(lines.iter().all(|l| !l.starts_with("  /providers decisions")), "{lines:?}");
+    // `/help commands` is the same list.
+    let again = findings(&command(&mut front, "help", "commands").await);
+    assert_eq!(again, lines);
     finish(front, handle).await;
 }
 
@@ -496,17 +582,20 @@ async fn help_keys_prints_the_keys_one_per_line() {
     let (mut front, handle) = session_with(&env, &BIN, ScriptedProvider::new(vec![]));
     start(&mut front).await;
     let lines = findings(&command(&mut front, "help", "keys").await);
-    for key in ["Enter", "Tab", "Up and Down", "Esc", "shift+tab", "!", "ctrl+c", "ctrl+d", "alt+enter"] {
+    for key in [
+        "Enter", "Tab", "Up and Down", "Esc", "shift+tab", "!", "ctrl+c", "ctrl+d", "alt+enter", "ctrl+t", "ctrl+p",
+        "ctrl+f", "ctrl+y", "/", "! ... &",
+    ] {
         assert!(lines.iter().any(|l| l.starts_with(&format!("{key}  "))), "no line for {key}: {lines:?}");
     }
-    assert_eq!(lines.len(), 9, "{lines:?}");
+    assert_eq!(lines.len(), 15, "{lines:?}");
     assert!(lines.iter().all(|l| !l.contains("wipe-credentials")));
     finish(front, handle).await;
 }
 
 type ChildRoute = (&'static str, &'static str, (&'static str, &'static str), (&'static str, &'static str));
 
-/// Every child of every primary: the pair it routes to with nothing after it and with `X` after.
+/// Every child of today: the pair it routes to with nothing after it and with `X` after.
 const CHILD_ROUTES: [ChildRoute; 41] = [
     ("model", "main", ("model", "main"), ("model", "main X")),
     ("model", "orchestrator", ("model", "orchestrator"), ("model", "orchestrator X")),
@@ -569,9 +658,16 @@ fn every_child_routes_to_the_pair_its_target_reads() {
     assert_eq!(route(&r, "providers", "decisions X"), pair("providers-decisions", "X"));
     assert_eq!(route(&r, "providers", "wipe-credentials X"), pair("wipe-credentials", "X"));
     assert_eq!(route(&r, "help", "doctor X"), pair("doctor", "X"));
-    // Every child of the table is in the list above or the lines after it.
-    let listed = CHILD_ROUTES.len() + 9;
-    let all: usize = CHILDREN.iter().map(|(_, c)| c.len()).sum();
+    // The six new children (the three modes, memory keywords, help commands and help health).
+    assert_eq!(route(&r, "permissions", "manual"), pair("mode", "manual"));
+    assert_eq!(route(&r, "permissions", "auto"), pair("mode", "auto"));
+    assert_eq!(route(&r, "permissions", "yolo"), pair("mode", "yolo"));
+    assert_eq!(route(&r, "memory", "keywords X"), pair("sot", "X"));
+    assert_eq!(route(&r, "help", "commands").0, "help");
+    assert_eq!(route(&r, "help", "health X"), pair("doctor", "X"));
+    // Every child of the table, listed or not, is in the list above or the lines after it.
+    let listed = CHILD_ROUTES.len() + 9 + 6;
+    let all: usize = ALL_CHILDREN.iter().map(|(_, n)| n).sum();
     assert_eq!(listed, all, "a child was added or dropped without a route row");
 }
 

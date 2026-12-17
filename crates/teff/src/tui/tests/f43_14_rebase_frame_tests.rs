@@ -4,10 +4,9 @@ use teff_core::sha::sha256_hex;
 
 const SOURCE: &str = include_str!("full_frame.rs");
 
-const SCENARIOS: [&str; 18] = [
-    "header_is_row_one_at_four_widths",
-    "footer_is_the_last_row_at_four_widths",
-    "prompt_box_sits_above_the_footer_at_four_widths",
+const SCENARIOS: [&str; 15] = [
+    "the_top_row_is_the_outer_margin_at_four_widths",
+    "the_foot_row_is_above_the_bottom_margin_at_four_widths",
     "transcript_fills_from_row_two_down",
     "plan_17_sample_renders_line_for_line",
     "resize_between_frames_relays_out",
@@ -18,10 +17,8 @@ const SCENARIOS: [&str; 18] = [
     "ctrl_c_twice_shuts_down",
     "long_line_wraps_at_the_terminal_width_and_rewraps",
     "windows_path_renders_byte_for_byte",
-    "input_rows_follow_the_height",
     "approval_prompt_shows_the_question_and_keys",
     "running_tool_shows_above_the_prompt",
-    "sidebar_shows_from_120_and_not_below",
     "status_rows_never_pass_the_right_edge",
 ];
 
@@ -63,7 +60,7 @@ fn resize_scenarios_resize_between_frames() {
 #[test]
 fn inline_test_files_are_unchanged() {
     let pinned = [
-        ("layout.rs", sha256_hex(include_bytes!("layout.rs")), "24945d1429290448a72d7eacd6b633a2a408032b4ec9505efc75e9a44563d553"),
+        ("layout.rs", sha256_hex(include_bytes!("layout.rs")), "e808200c7cf8cf2432cc1c00697a4a44d6a40c087bc66d62ab6e9e47851915ba"),
         ("pinned.rs", sha256_hex(include_bytes!("pinned.rs")), "3ae95cd9f4802d1f88e483df94f525e6b2a90a9b3f3bef823d629eaefe446e4c"),
         ("resize.rs", sha256_hex(include_bytes!("resize.rs")), "f8c3a06d5b30a81d31e3e63d3c32521afcfdc925fb9b0598e1f84839826a4990"),
         ("screen.rs", sha256_hex(include_bytes!("screen.rs")), "210914a55f32091bd723668cbc2269d085f9c890c088e325e721a1955c95751d"),

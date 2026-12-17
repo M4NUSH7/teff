@@ -24,12 +24,10 @@ fn text(row: &RLine<'static>) -> String {
     row.spans.iter().map(|s| s.content.as_ref()).collect()
 }
 
-/// One block of one row per text.
+/// One block of one row per text: no blank row stands between them.
 fn store_of(texts: &[String]) -> Store {
     let mut store = Store::new();
-    for t in texts {
-        store.push(Block::Lines(vec![line(t)]));
-    }
+    store.push(Block::Lines(texts.iter().map(|t| line(t)).collect()));
     store
 }
 
@@ -225,7 +223,7 @@ fn rows_of_100() -> Store {
 }
 
 fn pinned_at(row: usize) -> ScrollState {
-    ScrollState { top: Some((row, 0)) }
+    ScrollState { top: Some((0, row)) }
 }
 
 #[test]

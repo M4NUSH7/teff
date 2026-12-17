@@ -7,9 +7,10 @@ use teff_core::protocol::TextKind;
 use super::{Builder, Line, LineKind, text_index};
 use crate::tui::block::Block;
 
-/// A `!` run (`hidden` for a masked one) as lines ruled to `width`.
+/// A `!` run (`hidden` for a masked one) as rows ruled to `width`.
 pub fn shell_rows(text: &str, hidden: bool, width: u16) -> Vec<Line> {
-    super::shell_lines(text, width, hidden)
+    // the full-screen block draws its own bar and padding; the rule belongs to the inline rows
+    super::shell_lines(text, width, hidden).into_iter().skip(1).collect()
 }
 
 /// A section title and its rule, to `width`.
