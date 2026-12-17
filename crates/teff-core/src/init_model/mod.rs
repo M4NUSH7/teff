@@ -184,7 +184,7 @@ pub fn parse_summary(json_text: &str) -> Result<Vec<NewMemory>, String> {
                 origin: Some("init".into()),
                 trust: Trust::Model,
                 verify: VerifyState::Unchecked,
-                ..NewMemory::new(&item.content, kind)
+                ..NewMemory::new(&item.content, kind).by(crate::memory::ledger::Writer::Compiler)
             })
         })
         .collect()

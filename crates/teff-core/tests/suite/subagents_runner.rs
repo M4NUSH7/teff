@@ -156,6 +156,8 @@ async fn the_reviewer_runs_once_after_the_last_task_when_review_is_per_plan() {
 #[tokio::test]
 async fn a_rejected_task_goes_to_the_implementor_with_the_issues_and_is_reviewed_again() {
     let env = Env::new();
+    // the places the scripted reports name
+    std::fs::write(env.root.join("a.txt"), "one\ntwo\nthree\n").unwrap();
     configure(&env.home(), "manual", "", None);
     let script = ScriptedProvider::new(vec![
         wk::plan_call("p", "change a", vec![wk::task("T1", &["a.txt"])]),

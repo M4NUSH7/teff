@@ -3,8 +3,6 @@
 use std::fs;
 use std::path::Path;
 
-use teff_core::commands::primaries;
-
 fn read(rel: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel);
     fs::read_to_string(&path).unwrap_or_else(|e| panic!("{rel}: {e}"))
@@ -19,6 +17,20 @@ fn bound_keys() -> Vec<String> {
     rows.split("(\"").skip(1).filter_map(|row| row.split_once('"')).map(|(key, _)| key.to_owned()).collect()
 }
 
+/// The commands the `/` list shows, read from the source: each row starts with its name and whether it is listed.
+fn listed_commands() -> Vec<String> {
+    let source = read("crates/teff-core/src/commands/primaries.rs");
+    source
+        .split("    Primary {\n        name: \"")
+        .skip(1)
+        .filter_map(|row| {
+            let (name, rest) = row.split_once('"')?;
+            let (_, listed) = rest.split_once("listed: ")?;
+            listed.starts_with("true").then(|| format!("/{name}"))
+        })
+        .collect()
+}
+
 /// The words that are missing from `text`, ignoring case.
 fn missing<'a>(text: &str, words: &[&'a str]) -> Vec<&'a str> {
     let text = text.to_lowercase();
@@ -29,9 +41,9 @@ fn missing<'a>(text: &str, words: &[&'a str]) -> Vec<&'a str> {
 fn commands_page_lists_every_bound_key() {
     let keys = bound_keys();
     assert!(keys.len() >= 9, "the key table was not read: {keys:?}");
-    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-    let absent = missing(&read("docs/commands.md"), &keys);
-    assert!(absent.is_empty(), "docs/commands.md does not name these keys: {absent:?}");
+    let page = read("docs/commands.md");
+    let absent: Vec<&String> = keys.iter().filter(|key| !page.contains(&format!("\n| `{key}` |"))).collect();
+    assert!(absent.is_empty(), "docs/commands.md has no table row for these keys: {absent:?}");
 }
 
 #[test]
@@ -56,9 +68,9 @@ fn agents_page_names_the_three_tabs() {
 
 #[test]
 fn commands_page_lists_the_sixteen() {
-    let listed: Vec<String> = primaries::table().iter().filter(|p| p.listed).map(|p| format!("/{}", p.name)).collect();
+    let listed = listed_commands();
     assert_eq!(listed.len(), 16, "{listed:?}");
-    let listed: Vec<&str> = listed.iter().map(String::as_str).collect();
-    let absent = missing(&read("docs/commands.md"), &listed);
-    assert!(absent.is_empty(), "docs/commands.md does not name these commands: {absent:?}");
+    let page = read("docs/commands.md");
+    let absent: Vec<&String> = listed.iter().filter(|name| !page.contains(&format!("\n## {name}\n")) || !page.contains(&format!("\n| `{name}` |"))).collect();
+    assert!(absent.is_empty(), "docs/commands.md has no section or no table row for these commands: {absent:?}");
 }

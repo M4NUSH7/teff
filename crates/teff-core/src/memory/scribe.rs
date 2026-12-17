@@ -390,7 +390,7 @@ pub async fn run_scribe(
             Some(w) if !keywords(w).is_empty() && keywords(w).iter().all(|k| !supported.contains(k)) => VerifyState::Unverified,
             _ => VerifyState::Unchecked,
         };
-        let mut new = NewMemory::new(&content, row.kind);
+        let mut new = NewMemory::new(&content, row.kind).by(super::ledger::Writer::Scribe);
         new.sources = sources.clone();
         new.supersedes = row.supersedes.clone();
         new.sot_tags = tags.to_vec();

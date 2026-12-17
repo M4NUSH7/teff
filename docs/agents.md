@@ -79,6 +79,27 @@ Agent files are not covered by `policy.lock`: a locked key does not restrict wha
 
 Every agent with `slash = true` gets a command: `/<name> <task>` starts it on that task and returns at once. The result reaches the lead on your next turn. An orchestrator agent cannot be a command. `/agents` lists running and queued agents.
 
+## The activity panel
+
+On the full screen, `ctrl+t` opens a panel in the place of the prompt, and `ctrl+t` again closes it. When something is running, the foot row says so, for example `2 subagents · 1 shell  ctrl+t`. `Tab` and `shift+tab` (or `Right` and `Left`) move between its three tabs. It opens on Subagents, or on Shell when only a shell command is running. The inline screen has no panel.
+
+- **Subagents**: every helper agent, running ones first, with what it is doing and how long it has run.
+- **Shell**: every shell command, yours and the agents', with its state and who started it. The last row opens a terminal.
+- **Sessions**: the sessions of the lead agent.
+
+| Key | What it does |
+|---|---|
+| `Up`, `Down`, `PageUp`, `PageDown` | move through the list; `Up` on the first row closes the panel |
+| `Enter` | Subagents: follow that agent. Shell: read the output of that command. Sessions: switch to it |
+| `ctrl+d` | interrupt the selected running agent, or stop the selected running shell command |
+| `r` | answer the question of the selected agent, in the prompt; its row shows `?` and the question |
+| `y`, `n` | approve or deny what the selected agent asks to do outside its task |
+| `Esc` | close the panel, or close the output of a command |
+
+While you follow an agent, the prompt reads `Message <agent>...` and what you type goes to that agent instead of the lead. `Esc` on an empty prompt leaves it and talks to the lead again. `ctrl+c` in the prompt interrupts the lead's turn.
+
+`Open a terminal`, the last row of the Shell tab and also in the command palette (`ctrl+p`), gives the screen to a shell started in the project folder. Type `exit` and teff takes the screen back.
+
 ## Old agent tables
 
 Earlier versions wrote agents as `[agents.name]` tables in `workflow.toml`. That form is refused now, with a message that names the key and the line. Move each table into a file by hand:

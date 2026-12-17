@@ -340,7 +340,7 @@ mod tests {
                 ("Go files use tabs", MemoryType::Convention, vec!["GO", "OLD"]),
                 ("the build needs protoc", MemoryType::Fact, vec![]),
             ] {
-                let mut n = NewMemory::new(text, kind);
+                let mut n = NewMemory::new(text, kind).by(teff_core::memory::ledger::Writer::User);
                 n.sot_tags = tags.into_iter().map(String::from).collect();
                 store.insert(&n).unwrap();
             }
@@ -366,7 +366,7 @@ mod tests {
     #[test]
     fn export_without_a_file_returns_the_jsonl_and_md_returns_markdown() {
         let s = setup();
-        let mut n = NewMemory::new("Go files use tabs", MemoryType::Convention);
+        let mut n = NewMemory::new("Go files use tabs", MemoryType::Convention).by(teff_core::memory::ledger::Writer::User);
         n.sot_tags = vec!["GO".into()];
         store_of(&s, &s.a).insert(&n).unwrap();
         let jsonl = run_in(MemoryCommand::Export { out: None, md: false }, &s.home, &s.a).unwrap();
