@@ -12,6 +12,7 @@ use super::{app, plain_key, row, started, text, texts};
 use crate::tui::activity::{ActivityKey, ActivityState, Tab};
 use crate::tui::app::App;
 use crate::tui::complete;
+use crate::tui::space;
 
 fn job(id: u32, state: JobState) -> JobInfo {
     let ended_ms = (state != JobState::Running).then_some(1500);
@@ -117,9 +118,14 @@ fn the_picked_row_is_always_in_the_list() {
         let marked: Vec<&String> = rows.iter().filter(|r| r.contains('\u{2503}')).collect();
         assert_eq!(marked.len(), 1, "one picked row at {selected}: {rows:#?}");
         assert!(marked[0].contains(&picked), "the picked row {picked} is the marked one: {rows:#?}");
+        let bar = usize::from(space::ROW_BAR);
+        let text = usize::from(space::TEXT);
+        assert_eq!(marked[0].chars().nth(bar), Some('\u{2503}'), "the bar stands in the first column: {rows:#?}");
+        assert!(marked[0].chars().skip(text).collect::<String>().starts_with(&picked), "the text stands in the text column: {rows:#?}");
         let shown = rows.iter().filter(|r| r.contains("/cmd")).count();
         assert_eq!(shown, 10, "ten rows at {selected}: {rows:#?}");
-        assert_eq!(rows.iter().filter(|r| r.trim() == "+30 more").count(), 1, "{rows:#?}");
+        let more = format!("{}+30 more", " ".repeat(text));
+        assert_eq!(rows.iter().filter(|r| r.trim_end() == more).count(), 1, "the count stands in the text column: {rows:#?}");
         drawn.get_or_insert(rows.len());
         assert_eq!(drawn, Some(rows.len()), "the number of drawn rows does not change");
     }

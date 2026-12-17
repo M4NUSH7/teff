@@ -11,7 +11,7 @@ use futures_util::future::BoxFuture;
 use serde_json::json;
 use teff_core::commands::{Handoff, HandoffSlot, stored_style};
 use teff_core::engine::CommandCx;
-use teff_core::protocol::{ApprovalDecision, Event, Op, OutputStyle, PermissionMode};
+use teff_core::protocol::{ApprovalDecision, Event, FrontEnd, Op, OutputStyle, PermissionMode, TextKind};
 use teff_core::session::{Approvals, SessionOptions, open, prepare_in};
 use teff_core::testing::{
     ScriptedProvider, StaticModels, engine_with, text_reply, tool_reply,
@@ -105,7 +105,8 @@ async fn the_output_style_menu_lists_both_styles_and_enter_chooses() {
     let menu = menu_event(&opened, "output-style").expect("a menu");
     let rows = menu_rows(menu);
     assert_eq!(rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["efficient", "descriptive"]);
-    assert_eq!(rows[0].1[2], "*", "the current style is marked");
+    let Event::Menu { rows: listed, .. } = menu else { panic!("a menu") };
+    assert_eq!(listed[0].mark, teff_core::protocol::RowMark::On, "the current style is marked");
 
     let chosen = menu_action(&mut front, "output-style", Some("descriptive"), "enter", None).await;
     assert!(chosen.iter().any(|e| matches!(e, Event::MenuClosed { .. })));
@@ -205,6 +206,18 @@ async fn stats_opens_the_session_view_and_the_project_word_opens_the_project() {
 
 // ---- /compact, /handoff ----
 
+const WRITTEN: &str = "The notes for the next session are written: ";
+const NEXT_STEP: &str = "; next: /new, then ask teff to read this file";
+
+/// The finding `/handoff` ends with: among the events of the command, else the next one to come.
+async fn handoff_result(front: &mut FrontEnd, events: Vec<Event>) -> Vec<String> {
+    let seen = findings(&events);
+    if !seen.is_empty() {
+        return seen;
+    }
+    findings(&until(front, |e| matches!(e, Event::Text { kind: TextKind::Finding, done: true, .. })).await)
+}
+
 #[tokio::test]
 async fn compact_asks_for_a_compaction_and_handoff_waits_for_its_slot() {
     let env = Env::new();
@@ -220,11 +233,15 @@ async fn compact_asks_for_a_compaction_and_handoff_waits_for_its_slot() {
 
     let handoff = command(&mut front, "handoff", "").await;
     assert!(errors(&handoff).is_empty(), "{handoff:?}");
-    let lines = findings(&handoff);
+    let lines = handoff_result(&mut front, handoff).await;
     assert_eq!(lines.len(), 1, "{lines:?}");
-    let path = PathBuf::from(lines[0].strip_prefix("handoff  ").expect("handoff path"));
-    assert_eq!(path.parent().unwrap(), env.home().join("library").join(env.project().folder_name()).join("handoffs"));
+    let dir = env.home().join("library").join(env.project().folder_name()).join("handoffs");
+    let written: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(written.len(), 1, "{written:?}");
+    let path = written[0].clone();
     assert_eq!(path.extension().unwrap(), "md");
+    let name = path.file_name().unwrap().to_string_lossy().to_string();
+    assert!(lines[0].starts_with(WRITTEN) && lines[0].ends_with(NEXT_STEP) && lines[0].contains(&name), "{lines:?}");
     let text = std::fs::read_to_string(path).unwrap();
     assert!(text.starts_with("# Handoff "), "{text}");
     assert!(text.contains("\n## Next\nContinue the work."), "{text}");
@@ -248,8 +265,11 @@ async fn handoff_prints_the_path_the_slot_wrote() {
         b.put(slot);
     });
     start(&mut front).await;
-    let lines = findings(&command(&mut front, "handoff", "").await);
-    assert_eq!(lines, [format!("handoff  {}", path.display())]);
+    let events = command(&mut front, "handoff", "").await;
+    let lines = handoff_result(&mut front, events).await;
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with(WRITTEN) && lines[0].ends_with(NEXT_STEP) && lines[0].contains("handoff.md"), "{lines:?}");
+    assert!(!lines[0].contains(&env.root.display().to_string()), "a path inside the project is written relative to it: {lines:?}");
     finish(front, handle).await;
 }
 
@@ -410,10 +430,8 @@ async fn resume_list_prints_earlier_sessions_under_the_day_they_started() {
     let events = command(&mut front, "resume", "list").await;
     assert!(menu_event(&events, "resume").is_none(), "a text list, not a menu");
     let groups = grouped(&events);
-    let today = teff_core::commands::format_time(teff_store::now_ms());
-    let day = today.split(' ').next().unwrap();
     assert_eq!(groups.len(), 1, "{groups:?}");
-    assert_eq!(groups[0].0, day);
+    assert!(groups[0].0.starts_with("today"), "the day of a session is said the way the user's clock says it");
     let lines = &groups[0].1;
     assert_eq!(lines.len(), 3, "two sessions and the hint: {lines:?}");
     assert!(lines[0].contains("the second prompt") && lines[1].contains("the first prompt"), "{lines:?}");

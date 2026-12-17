@@ -4,13 +4,14 @@ use crate::config;
 use crate::git::branch_kind::{BranchKind, classify, head_branch, push_allowed};
 use crate::tool::{Action, ActionKind};
 
-use super::parse::{ShellKind, parse};
+use super::parse::ShellKind;
+use super::seen::segments;
 
 pub(super) fn refuse(a: &Action, shell: ShellKind, root: &Path, cfg: &config::Git) -> Option<String> {
     if a.kind != ActionKind::Shell {
         return None;
     }
-    for segment in parse(a.command.as_deref()?, shell).ok()? {
+    for segment in segments(a.command.as_deref()?, shell).ok()? {
         if !segment.program.eq_ignore_ascii_case("git") {
             continue;
         }

@@ -40,7 +40,7 @@ fn row(item: &str, value: impl Into<String>) -> Row {
     }
 }
 
-fn money(amount: f64) -> String {
+pub(super) fn money(amount: f64) -> String {
     if amount != 0.0 && amount.abs() < 0.01 {
         format!("${amount:.4}")
     } else {
@@ -227,6 +227,29 @@ pub fn report(
     Ok(BudgetReport { sections })
 }
 
+/// The cells of a report row: the session splits into spent and limit, and controls that are off are named.
+fn shown(row: &Row) -> Vec<[String; 3]> {
+    match row.item.as_str() {
+        "session" => {
+            let (spent, limit) = match row.value.split_once(" of ") {
+                Some((spent, limit)) => (spent, limit),
+                None => (row.value.strip_suffix(", no limit").unwrap_or(&row.value), "no limit"),
+            };
+            let limit = if limit == "$0.00" { "no limit" } else { limit };
+            vec![
+                ["spent this session".into(), spent.into(), String::new()],
+                ["budget of a run".into(), limit.into(), String::new()],
+            ]
+        }
+        "controls off" => {
+            let names: Vec<String> =
+                row.value.split(", ").map(|n| super::harness_cmd::row_label(&format!("harness.{n}"))).collect();
+            vec![[row.item.clone(), names.join(", "), row.note.clone()]]
+        }
+        _ => vec![[row.item.clone(), row.value.clone(), row.note.clone()]],
+    }
+}
+
 pub fn menu_rows(report: &BudgetReport) -> Vec<MenuRow> {
     let mut rows = Vec::new();
     for (section_index, section) in report.sections.iter().enumerate() {
@@ -239,12 +262,12 @@ pub fn menu_rows(report: &BudgetReport) -> Vec<MenuRow> {
         );
         title.dim = true;
         rows.push(title);
-        rows.extend(section.rows.iter().enumerate().map(|(index, row)| {
-            menu_row(
-                &format!("{section_index}-{index}"),
-                vec![row.item.clone(), row.value.clone(), row.note.clone()],
-            )
-        }));
+        let shown_rows = section.rows.iter().flat_map(shown);
+        rows.extend(
+            shown_rows
+                .enumerate()
+                .map(|(index, cells)| menu_row(&format!("{section_index}-{index}"), cells.into())),
+        );
     }
     rows
 }

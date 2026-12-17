@@ -561,6 +561,8 @@ pub struct Builder {
     override_available: bool,
     /// Block mode (the full-frame screen): finished blocks go here and lines stand in for them.
     sink: Option<SinkRef>,
+    /// The last rows of a failed tool, held until its `ToolFinished`.
+    tails: HashMap<CallId, String>,
 }
 
 /// Columns a diff is laid out for until the front end says otherwise.
@@ -612,6 +614,7 @@ impl Builder {
             user_replies: HashSet::new(),
             override_available: false,
             sink: None,
+            tails: HashMap::new(),
         }
     }
 
@@ -903,6 +906,10 @@ impl Builder {
             ToolStatus::Ok => {}
         }
         lines.push(Line::new(LineKind::Status, head));
+        let tail = self.tails.remove(&p.call).filter(|_| status == ToolStatus::Failed);
+        if let Some(tail) = tail.as_deref().filter(|t| !t.trim().is_empty()) {
+            lines.extend(result_lines(tail));
+        }
         if status == ToolStatus::Ok
             && let Some(s) = summary
         {
@@ -969,6 +976,8 @@ impl Builder {
                 | Event::StatsView { .. }
                 | Event::Job { .. }
                 | Event::JobOutput { .. }
+                | Event::ToolTail { .. }
+                | Event::ReplyDeadline { .. }
                 | Event::ApprovalRequested { .. } => self.pending_plan = Some(p),
                 _ => out.extend(self.plan_lines(&p, None)),
             }
@@ -1028,6 +1037,10 @@ impl Builder {
                 vec![status_line(&pre, &body, LineKind::Status)]
             }
             Event::Text { kind, text, done } => self.text(*kind, text, *done),
+            Event::ToolTail { call, text } => {
+                self.tails.insert(call.clone(), text.clone());
+                Vec::new()
+            }
             Event::ContextReport { report } if self.sink.is_some() => self.context_slot(report),
             Event::ContextReport { report } => context_grid::lines(report, self.width),
             Event::Error { message } => vec![error_line(message)],

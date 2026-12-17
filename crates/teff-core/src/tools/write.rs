@@ -86,8 +86,7 @@ impl Tool for WriteTool {
             }
             let lines = line_count(content);
             let rel = cx.rel(&abs).unwrap_or_else(|| shown.clone());
-            let mut out = ToolOutput::ok(format!("wrote {shown} ({lines} lines)"))
-                .with_summary(format!("{shown} ({lines} lines)"));
+            let mut out = ToolOutput::ok(format!("wrote {shown} ({lines} lines)")).with_summary(shown.clone());
             out.touched = vec![Touched {
                 path: rel.clone(),
                 change: if previous.is_some() { Change::Modified } else { Change::Created },
