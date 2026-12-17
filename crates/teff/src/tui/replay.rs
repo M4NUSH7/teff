@@ -55,7 +55,9 @@ pub fn load(db_path: &Path, session: &str, folder: &Path) -> Result<Vec<Block>, 
                     continue;
                 }
                 // the same block as a message of this session
+                gap(&mut blocks);
                 blocks.push(Block::User { text, agent: None });
+                gap(&mut blocks);
                 new_group = true;
             }
             "assistant" => {
@@ -64,7 +66,7 @@ pub fn load(db_path: &Path, session: &str, folder: &Path) -> Result<Vec<Block>, 
                         Part::Text(text) => {
                             let gutter = if new_group {
                                 new_group = false;
-                                blocks.push(Block::Lines(vec![blank()]));
+                                gap(&mut blocks);
                                 Gutter::Orb
                             } else {
                                 Gutter::Blank
@@ -138,6 +140,18 @@ pub(crate) fn note(text: impl Into<String>) -> Block {
         LineKind::Status,
         vec![Span::new(text, Style::Dim)],
     )])
+}
+
+/// One empty line between two blocks, never two and never at the top: the spacing of a running conversation.
+fn gap(blocks: &mut Vec<Block>) {
+    let spaced = match blocks.last() {
+        Some(Block::Lines(lines)) => lines.last().is_some_and(|l| l.text().trim().is_empty()),
+        Some(_) => false,
+        None => true,
+    };
+    if !spaced {
+        blocks.push(Block::Lines(vec![blank()]));
+    }
 }
 
 /// An empty line.

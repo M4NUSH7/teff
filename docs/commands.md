@@ -117,7 +117,7 @@ Type `/` to list the commands and keep typing to narrow the list. Words after a 
 | `/new` | nothing |
 | `/resume` | nothing; opens the earlier sessions |
 | `/model` | `main`, `orchestrator`, `implementor`, `worker`, `reviewer`, `utility` or `decision`, to choose that role's model |
-| `/settings` | a tab name (`models`, `workflow`, ...), a key or any words to search; the older screens `harness`, `output`, `cache` and `hooks` |
+| `/settings` | a tab name (`essentials`, `models`, `work`, `git`, `context`, `screen`, `changed`), a key or any words to search; the older screens `harness`, `output`, `workflow`, `cache` and `hooks` |
 | `/compact` | nothing |
 | `/providers` | `add`, `check`, `remove`, `decisions` |
 | `/agents` | `list`, `orchestrator`, `stop`, `reply`, `batch`, `direct` |
