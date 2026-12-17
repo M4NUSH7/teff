@@ -316,6 +316,11 @@ fn synthetic(message: &Message) -> bool {
     matches!(message.parts.first(), Some(Part::Text(text)) if text.starts_with(SUMMARY_PREFIX) || text.starts_with("# Handoff "))
 }
 
+/// The activity a compaction starts with: it works on the older messages.
+fn compacting() -> (ActivityPhase, Option<String>) {
+    (ActivityPhase::Compacting, Some("the older messages".to_owned()))
+}
+
 impl Compactor for Lifecycle {
     fn due(&self, context_used: f32) -> bool {
         !self.kernel && context_used >= if self.harness.get().compaction { self.compact_at } else { ROTATE_AT }
@@ -323,7 +328,8 @@ impl Compactor for Lifecycle {
     // `Compacting` at the start and `Idle` at the end, also when it fails or is stopped.
     fn compact<'a>(&'a self, t: &'a mut Turn<'_>) -> BoxFuture<'a, Result<(), EngineError>> {
         Box::pin(async move {
-            t.io().activity(ActivityPhase::Compacting, None).await;
+            let (phase, detail) = compacting();
+            t.io().activity(phase, detail).await;
             let done = self.rewrite(t).await;
             let stopped = done.is_err() && t.io().cancelled();
             t.io().activity(ActivityPhase::Idle, None).await;
@@ -497,4 +503,15 @@ fn holds_stub(text: &str) -> bool {
         let hex = rest.bytes().take_while(u8::is_ascii_hexdigit).count();
         hex > 0 && rest[hex..].starts_with(']') && text[..at].contains("[stub: ")
     })
+}
+
+#[cfg(test)]
+mod compacting_words {
+    use super::*;
+
+    /// Fails before the unit: the compaction started with no detail, so the screen had nothing to say it works on.
+    #[test]
+    fn compaction_says_what_it_works_on() {
+        assert_eq!(compacting(), (ActivityPhase::Compacting, Some("the older messages".to_owned())));
+    }
 }

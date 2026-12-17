@@ -974,6 +974,29 @@ impl Agent {
     // -----------------------------------------------------------------------------------
     // Model call
 
+    /// The names of the providers of the models of this agent's role, each once, in the order of the list.
+    fn limited_providers(&self) -> Vec<String> {
+        let role = match self.spec.role {
+            Role::Orchestrator => crate::config::Role::Orchestrator,
+            Role::Implementor => crate::config::Role::Implementor,
+            Role::Worker => crate::config::Role::Worker,
+            Role::Reviewer => crate::config::Role::Reviewer,
+            Role::Utility => crate::config::Role::Utility,
+        };
+        let listed = match crate::models::AgentModels::current() {
+            Some(own) => own.models,
+            None => self.shared.settings.workflow.models_for(role).map(<[_]>::to_vec).unwrap_or_default(),
+        };
+        let mut names: Vec<String> = Vec::new();
+        for model in &listed {
+            let name = provider_name(&model.provider);
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
     async fn call_model(&mut self, io: &TurnIo, image_message: &mut Option<Message>) -> Next {
         let mut retries = 0u32;
         loop {
@@ -992,11 +1015,7 @@ impl Agent {
                 }
                 Err(PickError::Exhausted { until }) => {
                     io.emit(Event::Paused {
-                        reason: trouble::build(
-                            "Paused by a limit",
-                            "No model allows more requests before then. teff goes on by itself.",
-                            "wait, or /model to use another model",
-                        ),
+                        reason: limit_reason(&self.limited_providers()),
                         until: Some(rfc3339(until)),
                     })
                     .await;
@@ -2013,6 +2032,16 @@ fn provider_name(id: &str) -> String {
     teff_provider::catalogue::embedded().providers.iter().find(|p| p.id == id).map_or_else(|| id.to_string(), |p| p.name.clone())
 }
 
+/// The reason of a pause by a limit: the providers named, no first part before it, and the same next step.
+fn limit_reason(providers: &[String]) -> String {
+    let (who, verb) = match providers {
+        [] => ("Every model".to_string(), "allows"),
+        [one] => (one.clone(), "allows"),
+        many => (many.join(" and "), "allow"),
+    };
+    trouble::build(&format!("{who} {verb} no more requests before then. teff goes on by itself."), "", "wait, or /model to use another model")
+}
+
 /// A refusal in words for the person; a rule is named, the user and the plan gate say so.
 fn plain_reason(reason: &str) -> String {
     let head = reason.split("; next: ").next().unwrap_or(reason);
@@ -2299,4 +2328,24 @@ fn join_results(parts: &[Part]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[cfg(test)]
+mod limit_pause {
+    use super::limit_reason;
+    use crate::trouble;
+
+    /// Fails before the unit: the reason began `Paused by a limit` and said `No model`, naming no provider.
+    #[test]
+    fn a_pause_by_a_limit_names_the_providers() {
+        let next = "wait, or /model to use another model";
+        assert_eq!(
+            limit_reason(&["Acme".to_string()]),
+            trouble::build("Acme allows no more requests before then. teff goes on by itself.", "", next)
+        );
+        assert_eq!(
+            limit_reason(&["Acme".to_string(), "Globex".to_string()]),
+            trouble::build("Acme and Globex allow no more requests before then. teff goes on by itself.", "", next)
+        );
+    }
 }

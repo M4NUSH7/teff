@@ -100,12 +100,12 @@ const SAMPLE_ROWS: [&str; 14] = [
     "",
     "   plan  4 tasks  gate yes 0.88",
     "",
-    " \u{25cf} T1 worker  Edit(src/auth/refresh.ts)",
-    " \u{25cf} T2 impl    Edit(src/auth/session.ts)",
+    " \u{25cf} T1 worker  Edit  src/auth/refresh.ts",
+    " \u{25cf} T2 impl    Edit  src/auth/session.ts",
     "",
     "   T1 review  (refresh.ts:42 failed typecheck)",
     "",
-    " \u{25cf} T1 impl    Edit(src/auth/refresh.ts)",
+    " \u{25cf} T1 impl    Edit  src/auth/refresh.ts",
     "",
     "   T1 review  approved",
     "",
@@ -146,7 +146,7 @@ fn resize_between_frames_relays_out() {
                 fresh.event(&ev);
             }
             fresh.draw();
-            assert!(fresh.rows().iter().any(|r| r.contains("Edit(src/auth/refresh.ts)")), "{width}x{rows} -> {width2}x{rows2}: the sample is on screen");
+            assert!(fresh.rows().iter().any(|r| r.contains("Edit  src/auth/refresh.ts")), "{width}x{rows} -> {width2}x{rows2}: the sample is on screen");
             assert_eq!(moved.rows(), fresh.rows(), "{width}x{rows} -> {width2}x{rows2}");
         }
     }
@@ -320,7 +320,7 @@ fn approval_prompt_shows_the_question_and_keys() {
         });
         screen.draw();
         let all = screen.rows();
-        let title = all.iter().position(|r| r.contains("Permission required"));
+        let title = all.iter().position(|r| r.contains("Allow this?"));
         let action = all.iter().position(|r| r.contains("git push origin main"));
         assert!(title.is_some_and(|at| at > usize::from(rows) / 2), "{width}x{rows}: the question in the prompt's place: {all:?}");
         assert!(action.is_some_and(|at| at > usize::from(rows) / 2), "{width}x{rows}: the action in the prompt's place: {all:?}");
@@ -336,11 +336,11 @@ fn running_tool_shows_above_the_prompt() {
         screen.event(&tool("c1", Role::Orchestrator, None, "shell", "cargo test"));
         screen.draw();
         let all = screen.rows();
-        let live = all.iter().position(|r| r.contains("Shell(cargo test)")).expect("the running call is a live row");
+        let live = all.iter().position(|r| r.contains("Shell  cargo test")).expect("the running call is a live row");
         assert!(live < all.len() - 2, "{width}x{rows}: the live row above the foot row: {all:?}");
         screen.key(key(KeyCode::PageUp));
         screen.draw();
-        assert!(!screen.rows().iter().any(|r| r.contains("Shell(cargo test)")), "{width}x{rows}: no live row while scrolled back: {:?}", screen.rows());
+        assert!(!screen.rows().iter().any(|r| r.contains("Shell  cargo test")), "{width}x{rows}: no live row while scrolled back: {:?}", screen.rows());
     }
 }
 
