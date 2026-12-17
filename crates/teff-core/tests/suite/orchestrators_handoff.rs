@@ -133,7 +133,7 @@ async fn a_failed_verification_keeps_the_old_orchestrator_and_ends_the_new_sessi
     started(&mut front).await;
 
     command(&mut front, "handoff-next", "").await;
-    let events = until(&mut front, |e| matches!(e, Event::Error { message } if message.contains("handoff to orchestrator-2 failed"))).await;
+    let events = until(&mut front, |e| matches!(e, Event::Error { message } if message.to_lowercase().contains("handoff to orchestrator-2 failed"))).await;
     let message = error_messages(&events).pop().unwrap();
     assert!(message.contains("orchestrator-1 continues") && message.contains("no model today"), "{message}");
     assert!(!events.iter().any(|e| matches!(e, Event::OrchestratorSwitched { .. })));

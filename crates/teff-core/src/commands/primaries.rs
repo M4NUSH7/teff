@@ -1,4 +1,4 @@
-//! The 16 listed commands and `session`, unlisted: the one table that gives a typed name its meaning.
+//! The 17 listed commands and `session`, unlisted: the one table that gives a typed name its meaning.
 //! No command file renames itself; `Registry::route` reads this table.
 
 use std::sync::Once;
@@ -199,8 +199,8 @@ const HELP: [Child; 4] = [
     child("health", "Check the installation and project", &["health", "doctor", "check", "install"], to("doctor")),
 ];
 
-// [SOT:cmd:primaries] the 16 listed commands in list order and `session` unlisted, each with its children, keywords and old names.
-static TABLE: [Primary; 17] = [
+// [SOT:cmd:primaries] the 17 listed commands in list order and `session` unlisted, each with its children, keywords and old names.
+static TABLE: [Primary; 18] = [
     Primary {
         name: "new",
         listed: true,
@@ -218,6 +218,16 @@ static TABLE: [Primary; 17] = [
         aliases: &[],
         summary: "Open an earlier session",
         keywords: &["history", "previous", "earlier", "continue"],
+        children: &[],
+        old: &[],
+    },
+    Primary {
+        name: "rename",
+        listed: true,
+        runs: None,
+        aliases: &["name", "title"],
+        summary: "Give this session a name",
+        keywords: &["name", "title", "label", "call"],
         children: &[],
         old: &[],
     },
@@ -518,11 +528,11 @@ mod tests {
         assert_eq!(
             names,
             [
-                "new", "resume", "model", "settings", "compact", "providers", "agents", "context", "permissions",
-                "memory", "skills", "mcp", "workflow", "handoff", "help", "quit", "session"
+                "new", "resume", "rename", "model", "settings", "compact", "providers", "agents", "context",
+                "permissions", "memory", "skills", "mcp", "workflow", "handoff", "help", "quit", "session"
             ]
         );
-        assert_eq!(table().iter().filter(|p| p.listed).count(), 16);
+        assert_eq!(table().iter().filter(|p| p.listed).count(), 17);
         for p in table() {
             assert!((3..=8).contains(&p.keywords.len()), "{}", p.name);
             for c in p.children {

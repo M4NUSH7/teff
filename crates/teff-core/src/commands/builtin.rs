@@ -18,6 +18,11 @@ pub const OUTPUT_STYLE_KEY: &str = "output_style";
 /// Writes the handoff document. `09-context` puts a [`HandoffSlot`].
 pub trait Handoff: Send + Sync {
     fn write<'a>(&'a self, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, Result<PathBuf, String>>;
+
+    /// True: the engine runs the handoff as a task that needs no command context.
+    fn beside_the_loop(&self) -> bool {
+        false
+    }
 }
 
 pub struct HandoffSlot(pub Arc<dyn Handoff>);
@@ -53,7 +58,7 @@ macro_rules! simple {
 }
 
 /// The keys `/help keys` lists: the key, then what it does.
-const KEYS: [(&str, &str); 15] = [
+const KEYS: [(&str, &str); 20] = [
     ("Enter", "send the message, or run the command picked in the / list"),
     ("Tab", "complete the command picked in the / list"),
     ("Up and Down", "move through the / list and the lines of the input"),
@@ -67,6 +72,11 @@ const KEYS: [(&str, &str); 15] = [
     ("ctrl+p", "open the command palette"),
     ("ctrl+f", "find in the conversation"),
     ("ctrl+y", "copy from the conversation"),
+    ("ctrl+o", "read the whole text of a row"),
+    ("PageUp and PageDown", "scroll the conversation by a page"),
+    ("Home and End", "jump to the start or the end of the conversation"),
+    ("mouse wheel", "scroll the conversation"),
+    ("shift + mouse", "select text with the terminal's own selection"),
     ("/", "list the commands; keep typing to narrow the list"),
     ("! ... &", "run a shell command in the background, like ! npm run dev &"),
 ];
@@ -305,8 +315,8 @@ simple!(HandoffCommand, "handoff", "Write a handoff document", "/handoff", |_arg
     };
     let writer = slot.0.clone();
     match writer.write(cx).await {
-        Ok(path) => say(cx, &format!("handoff  {}", path.display())),
-        Err(e) => complain(cx, &format!("cannot write the handoff: {e}")),
+        Ok(path) => say(cx, &crate::lifecycle::HandoffWriter::written(&path, cx.root(), None)),
+        Err(e) => complain(cx, &crate::lifecycle::HandoffWriter::failed(&e)),
     }
 });
 

@@ -5,8 +5,8 @@ use crate::commands_common;
 use std::sync::Arc;
 
 use commands_common::*;
-use teff_core::commands::confirm::{self, Scope};
-use teff_core::protocol::{Event, FrontEnd};
+use teff_core::commands::confirm;
+use teff_core::protocol::{ControlKind, Event, FrontEnd, MenuRow};
 use teff_core::session::{Approvals, SessionHandle};
 use teff_core::testing::{ScriptedProvider, StaticModels, engine_with};
 
@@ -27,12 +27,14 @@ fn project(env: &Env, name: &str, text: &str) {
     std::fs::write(env.root.join(".teff").join(name), text).unwrap();
 }
 
-fn cells(events: &[Event], key: &str) -> Vec<String> {
-    menu_rows(menu_event(events, "harness").unwrap_or_else(|| panic!("no harness menu in {events:?}")))
-        .into_iter()
-        .find(|r| r.0 == key)
-        .unwrap_or_else(|| panic!("no row {key}"))
-        .1
+/// The row of `key` in the harness menu among `events`: label, value, control and help line.
+fn row_of(events: &[Event], key: &str) -> MenuRow {
+    let menu = menu_event(events, "harness").unwrap_or_else(|| panic!("no harness menu in {events:?}"));
+    setting_row(menu, key).clone()
+}
+
+fn help(row: &MenuRow) -> String {
+    row.help.clone().unwrap_or_default()
 }
 
 /// The text of the last `harness` status note among `events`.
@@ -63,14 +65,14 @@ async fn the_panel_lists_every_control_and_tuning_key_with_value_and_origin() {
     for want in ["space", "enter", "s", "S", "esc"] {
         assert!(keys.iter().any(|k| k.key == want), "key {want}");
     }
-    let rtk = cells(&opened, "harness.rtk");
-    assert_eq!(rtk[1], "true");
-    assert!(!rtk[2].contains("session"), "{rtk:?}");
-    assert_eq!(rtk[3], "(true|false)");
-    let compact = cells(&opened, "context.compact_at");
-    assert_eq!(compact[1], "0.5");
-    assert_eq!(compact[2], "global", "the layer that set it");
-    assert_eq!(compact[3], "(0-1)");
+    let rtk = row_of(&opened, "harness.rtk");
+    assert_eq!(rtk.cells[1], "on");
+    assert!(!help(&rtk).contains("this session only"), "{rtk:?}");
+    assert!(help(&rtk).ends_with("harness.rtk"), "the help line ends with the key: {rtk:?}");
+    assert_eq!(rtk.control.as_ref().map(|c| c.kind), Some(ControlKind::Toggle), "{rtk:?}");
+    let compact = row_of(&opened, "context.compact_at");
+    assert_eq!(compact.cells[1], "50%");
+    assert_eq!(compact.control.as_ref().map(|c| c.kind), Some(ControlKind::Slider), "{compact:?}");
     finish(front, handle).await;
 }
 
@@ -85,9 +87,9 @@ async fn space_toggles_a_control_for_the_session_and_the_status_note_counts_what
     let off = menu_action(&mut front, "harness", Some("harness.rtk"), "space", None).await;
     assert!(errors(&off).is_empty(), "{off:?}");
     assert_eq!(note(&off).as_deref(), Some("harness: 1 off"));
-    assert_eq!(cells(&off, "harness.rtk")[1], "false");
-    assert_eq!(cells(&off, "harness.rtk")[2], "session");
-    assert!(findings(&off).contains(&"Turned RTK off for this session".to_string()), "{off:?}");
+    assert_eq!(row_of(&off, "harness.rtk").cells[1], "off");
+    assert!(help(&row_of(&off, "harness.rtk")).contains("for this session only"), "{off:?}");
+    assert!(findings(&off).iter().any(|l| l.contains("RTK") && l.contains("off") && l.contains("this session")), "{off:?}");
 
     let two = menu_action(&mut front, "harness", Some("harness.prompt.sot"), "space", None).await;
     assert_eq!(note(&two).as_deref(), Some("harness: 2 off"));
@@ -129,7 +131,7 @@ async fn s_saves_to_the_project_file_and_keeps_its_comments() {
 
     let saved = menu_action(&mut front, "harness", Some("harness.rtk"), "s", None).await;
     assert!(errors(&saved).is_empty(), "{saved:?}");
-    assert!(findings(&saved).contains(&"Turned RTK off for this project".to_string()), "{saved:?}");
+    assert!(findings(&saved).iter().any(|l| l.contains("RTK") && l.contains(" is now off") && l.contains("for this project")), "{saved:?}");
     assert!(!findings(&saved).iter().any(|l| l.contains(".teff") || l.contains("config.toml")), "{saved:?}");
     let text = std::fs::read_to_string(env.root.join(".teff").join("config.toml")).unwrap();
     assert!(text.contains("rtk = false"), "{text}");
@@ -157,17 +159,18 @@ async fn capital_s_saves_to_the_global_file_and_a_tuning_key_applies_next_sessio
         )),
         "{held:?}"
     );
-    let row = cells(&held, "context.compact_at");
-    assert_eq!((row[1].as_str(), row[2].as_str()), ("0.4", "pending"));
+    let row = row_of(&held, "context.compact_at");
+    assert_eq!(row.cells[1], "40%");
+    assert!(help(&row).contains("not saved yet"), "{row:?}");
 
     let refused = menu_action(&mut front, "harness", Some("context.compact_at"), "enter", Some("1.5")).await;
     assert!(errors(&refused).iter().any(|e| e.contains("context.compact_at")), "{refused:?}");
-    assert_eq!(cells(&refused, "context.compact_at")[1], "0.4", "a refused value changes nothing");
+    assert_eq!(row_of(&refused, "context.compact_at").cells[1], "40%", "a refused value changes nothing");
 
     let saved = menu_action(&mut front, "harness", Some("context.compact_at"), "S", None).await;
     assert!(errors(&saved).is_empty(), "{saved:?}");
     let said = findings(&saved);
-    assert!(said.contains(&confirm::set(&confirm::label("context.compact_at"), "0.4", Scope::User)), "{said:?}");
+    assert!(said.iter().any(|l| l.contains(" is now ") && l.contains("for all projects")), "{said:?}");
     assert!(said.contains(&"applies next session".to_string()), "{said:?}");
     assert!(!said.contains(&"applies now".to_string()), "{said:?}");
     let text = std::fs::read_to_string(env.home().join("config.toml")).unwrap();
@@ -186,12 +189,12 @@ async fn a_key_locked_by_the_global_file_is_marked_and_cannot_be_loosened() {
     let (mut front, handle) = session(&env);
     start(&mut front).await;
     let opened = command(&mut front, "harness", "").await;
-    assert!(cells(&opened, "plan.enforce")[2].contains("locked by global"), "{opened:?}");
-    assert!(!cells(&opened, "plan.roles.worker")[2].contains("locked"), "only the named key");
+    assert!(help(&row_of(&opened, "plan.enforce")).contains("locked by your organisation"), "{opened:?}");
+    assert!(!help(&row_of(&opened, "plan.roles.worker")).contains("locked"), "only the named key");
 
     let toggled = menu_action(&mut front, "harness", Some("plan.enforce"), "space", None).await;
     assert!(errors(&toggled).iter().any(|e| e.contains("locked by global")), "{toggled:?}");
-    assert_eq!(cells(&toggled, "plan.enforce")[1], "true", "the value is unchanged");
+    assert_eq!(row_of(&toggled, "plan.enforce").cells[1], "on", "the value is unchanged");
 
     let typed = menu_action(&mut front, "harness", Some("plan.enforce"), "enter", Some("false")).await;
     assert!(errors(&typed).iter().any(|e| e.contains("locked by global")), "{typed:?}");
@@ -202,7 +205,7 @@ async fn a_key_locked_by_the_global_file_is_marked_and_cannot_be_loosened() {
     // an unlocked neighbour still toggles
     let other = menu_action(&mut front, "harness", Some("plan.roles.reviewer"), "space", None).await;
     assert!(errors(&other).is_empty(), "{other:?}");
-    assert_eq!(cells(&other, "plan.roles.reviewer")[1], "true");
+    assert_eq!(row_of(&other, "plan.roles.reviewer").cells[1], "on");
     finish(front, handle).await;
 }
 

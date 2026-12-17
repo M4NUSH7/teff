@@ -378,6 +378,10 @@ impl Command for ShellCommand {
                 return;
             }
 
+            // The command is on the screen while it runs, not only when it ends.
+            if !masked {
+                let _ = events.send(Event::Text { kind: TextKind::Shell, text: format!("! {command}"), done: false }).await;
+            }
             let max = cx.settings().config.context.shell_output_max as usize;
             let harness = cx.shared().harness.get();
             let job = jobs.as_ref().map(|jobs| {
