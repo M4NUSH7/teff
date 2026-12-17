@@ -8,14 +8,13 @@ use std::path::Path;
 use teff_core::facts::codec;
 use teff_provider::Part;
 
-use super::app;
 use super::block::{Block, Gutter};
 use crate::transcript::{self, Line, LineKind, Span, Style};
 
 /// The newest messages replayed; the older ones are summed up in one line.
 const CAP: usize = 500;
 
-// [SOT:tui:replay] the earlier conversation of a session as blocks: user echoes, agent text and tool head lines
+// [SOT:tui:replay] the earlier conversation of a session as blocks: user messages, agent text and tool head lines
 /// The blocks of `session`'s conversation in the store at `db_path`; `folder` is the project folder for image blobs.
 pub fn load(db_path: &Path, session: &str, folder: &Path) -> Result<Vec<Block>, String> {
     let db = teff_store::Db::open(db_path).map_err(|e| e.to_string())?;
@@ -55,7 +54,10 @@ pub fn load(db_path: &Path, session: &str, folder: &Path) -> Result<Vec<Block>, 
                 if text.is_empty() {
                     continue;
                 }
-                blocks.push(Block::Lines(app::echo(&text, true)));
+                // the same block as a message of this session
+                gap(&mut blocks);
+                blocks.push(Block::User { text, agent: None });
+                gap(&mut blocks);
                 new_group = true;
             }
             "assistant" => {
@@ -64,7 +66,7 @@ pub fn load(db_path: &Path, session: &str, folder: &Path) -> Result<Vec<Block>, 
                         Part::Text(text) => {
                             let gutter = if new_group {
                                 new_group = false;
-                                blocks.push(Block::Lines(vec![blank()]));
+                                gap(&mut blocks);
                                 Gutter::Orb
                             } else {
                                 Gutter::Blank
@@ -138,6 +140,18 @@ pub(crate) fn note(text: impl Into<String>) -> Block {
         LineKind::Status,
         vec![Span::new(text, Style::Dim)],
     )])
+}
+
+/// One empty line between two blocks, never two and never at the top: the spacing of a running conversation.
+fn gap(blocks: &mut Vec<Block>) {
+    let spaced = match blocks.last() {
+        Some(Block::Lines(lines)) => lines.last().is_some_and(|l| l.spans.iter().all(|s| s.text.trim().is_empty())),
+        Some(_) => false,
+        None => true,
+    };
+    if !spaced {
+        blocks.push(Block::Lines(vec![blank()]));
+    }
 }
 
 /// An empty line.
