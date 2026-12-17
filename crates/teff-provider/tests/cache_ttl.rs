@@ -138,7 +138,7 @@ async fn a_refused_ttl_is_resent_once_without_it_and_noted() {
     let second = marks(&sent[1].body);
     assert_eq!(second.len(), 4, "the marks stay");
     assert!(second.iter().all(|m| *m == json!({"type": "ephemeral"})), "{second:?}");
-    assert_eq!(p.notices(), [format!("{CLAUDE}: 1h cache ttl refused; using 5m")]);
+    assert_eq!(p.notices(), ["1 hour: Anthropic refused this cache lifetime; using 5 minutes".to_string()]);
 
     // The model keeps the default from then on: no second refusal.
     collect(p.stream(&req).await.unwrap()).await.unwrap();

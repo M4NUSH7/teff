@@ -76,7 +76,7 @@ fn of_numbers(key: &Key, value: Option<&toml::Value>) -> Option<Control> {
         key.stops.iter().position(|text| text_quantity(kind, text).is_some_and(|n| close(n, wanted)))
     };
     let (current, recommended) = (at(value), at(key.default.as_ref()));
-    Some(Control { kind: ControlKind::Slider, stops, current, recommended, typed: true, key: SAVE_KEY.into() })
+    Some(Control { kind: ControlKind::Slider, stops, current, recommended, typed: false, key: SAVE_KEY.into() })
 }
 
 /// A value as a number; a duration may be text such as `30m`.

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Fake rtk for the shell tool tests: the argument after "rewrite" picks the behaviour.
 [ "$1" = rewrite ] || exit 9
+[ "$2" = -- ] && shift
 case "$2" in
   rtk-0) echo "echo REWRITTEN-0"; exit 0 ;;
   rtk-1) exit 1 ;;

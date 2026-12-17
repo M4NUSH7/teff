@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
+use crate::cache::{self, Lifetimes};
 use crate::error::{ProviderError, classify, error_message, parse_reset};
 use crate::http::{self, KeyHeader, RetryPolicy};
 use crate::keys::Secret;
@@ -75,6 +76,8 @@ pub struct ChatCompletions {
     learned: Mutex<BTreeMap<String, TokenParam>>,
     /// Used for the session header when a request carries no session id.
     fallback_session: String,
+    /// Lifetimes the models refused, and what the user was told about them.
+    lifetimes: Lifetimes,
 }
 
 impl ChatCompletions {
@@ -90,6 +93,7 @@ impl ChatCompletions {
             retry: RetryPolicy::default(),
             learned: Mutex::new(BTreeMap::new()),
             fallback_session: http::fallback_session(),
+            lifetimes: Lifetimes::default(),
         }
     }
 
@@ -138,7 +142,10 @@ impl ChatCompletions {
         if !system.is_empty() {
             messages.push(WireMessage::new(
                 "system",
-                Some(content(system, marks.system.then_some(req.cache_ttl))),
+                Some(content(
+                    system,
+                    marks.system.then(|| self.lifetimes.resolve(&model, &self.entry, req.cache_ttl)),
+                )),
             ));
         }
         for (i, m) in req.messages.iter().enumerate() {
@@ -221,28 +228,16 @@ impl Provider for ChatCompletions {
         req: &'a ChatRequest,
     ) -> BoxFuture<'a, Result<EventStream, ProviderError>> {
         Box::pin(async move {
-            let sent = self.token_param(req);
-            let body = self.body_with(req, sent)?;
-            let resp = http::send(
-                &self.client,
-                &self.entry.id,
-                || self.build_request(req, &body),
-                self.retry,
-                self.key.as_ref(),
-                classify,
-            )
-            .await;
-            let other = match &resp {
-                Err(ProviderError::BadRequest { message }) if req.max_output.is_some() => {
-                    wants_other(sent, message)
-                }
-                _ => None,
-            };
-            let resp = if let Some(other) = other {
-                let body = self.body_with(req, other)?;
-                let model = self.entry.model_or_default(&req.model);
-                self.learned.lock().unwrap().insert(model.id.clone(), other);
-                http::send(
+            let model = self.entry.model_or_default(&req.model);
+            let mut param = self.token_param(req);
+            let mut switched = false;
+            let mut resends = 0;
+            let resp = loop {
+                let body = self.body_with(req, param)?;
+                let sent = self.lifetimes.resolve(&model, &self.entry, req.cache_ttl);
+                let named = cache::wire_word(sent)
+                    .is_some_and(|word| body.contains(&format!(r#""ttl":"{word}""#)));
+                let resp = http::send(
                     &self.client,
                     &self.entry.id,
                     || self.build_request(req, &body),
@@ -250,13 +245,33 @@ impl Provider for ChatCompletions {
                     self.key.as_ref(),
                     classify,
                 )
-                .await?
-            } else {
-                resp?
+                .await;
+                let Err(ProviderError::BadRequest { message }) = &resp else {
+                    break resp?;
+                };
+                if !switched
+                    && req.max_output.is_some()
+                    && let Some(other) = wants_other(param, message)
+                {
+                    self.learned.lock().unwrap().insert(model.id.clone(), other);
+                    param = other;
+                    switched = true;
+                } else if named && resends < 2 && message.contains("ttl") {
+                    // A 400 naming `ttl` for a lifetime the body names: sent again with the next fit.
+                    resends += 1;
+                    self.lifetimes.refuse(&model, &self.entry, req.cache_ttl, sent);
+                } else {
+                    break resp?;
+                }
             };
+            self.lifetimes.note_fit(&model, &self.entry, req.cache_ttl);
             let reset = parse_reset(resp.headers(), SystemTime::now());
             Ok(events_with_reset(http::sse_data(resp), reset))
         })
+    }
+
+    fn take_notices(&self) -> Vec<String> {
+        self.lifetimes.take()
     }
 
     fn list_models(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>> {
@@ -413,11 +428,11 @@ fn ephemeral() -> Value {
     ephemeral_for(CacheTtl::FiveMinutes)
 }
 
-/// A cache mark; the 1-hour ttl is named, the 5-minute default is not.
+/// A cache mark; any lifetime but the 5-minute default is named.
 fn ephemeral_for(ttl: CacheTtl) -> Value {
-    match ttl {
-        CacheTtl::FiveMinutes => json!({"type": "ephemeral"}),
-        CacheTtl::OneHour => json!({"type": "ephemeral", "ttl": "1h"}),
+    match cache::wire_word(ttl) {
+        Some(word) => json!({"type": "ephemeral", "ttl": word}),
+        None => json!({"type": "ephemeral"}),
     }
 }
 

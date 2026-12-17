@@ -1,0 +1,17 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff --all-targets",
+    "cargo clippy -p teff --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo accept -p teff --bin teff f53_03_menus",
+    "cargo accept -p teff --bin teff f50_03_select -- --skip palette_lists_commands_and_screen_actions",
+    "cargo accept -p teff --bin teff f50_04_controls -- --skip slash_list_is_capped_at_ten",
+    "cargo accept -p teff --bin teff menu",
+    "cargo accept -p teff --bin teff -- menu_table_fits_at_four_widths"
+  ],
+  "shards": 4,
+  "windows": false
+}

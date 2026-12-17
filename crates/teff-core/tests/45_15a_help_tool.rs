@@ -18,8 +18,8 @@ use teff_core::tokens;
 use teff_core::tool::{AgentInfo, Tool, ToolProvider};
 
 const FOOTER: &str = "call help(\"<topic>\") for one item";
-const PRIMARIES: [&str; 16] = [
-    "new", "resume", "model", "settings", "compact", "providers", "agents", "context", "permissions", "memory", "skills", "mcp",
+const PRIMARIES: [&str; 17] = [
+    "new", "resume", "rename", "model", "settings", "compact", "providers", "agents", "context", "permissions", "memory", "skills", "mcp",
     "workflow", "handoff", "help", "quit",
 ];
 

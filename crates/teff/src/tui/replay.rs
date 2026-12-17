@@ -8,7 +8,7 @@ use std::path::Path;
 use teff_core::facts::codec;
 use teff_provider::Part;
 
-use super::block::{Block, Gutter};
+use super::block::{Block, Gutter, UserState};
 use crate::transcript::{self, Line, LineKind, Span, Style};
 
 /// The newest messages replayed; the older ones are summed up in one line.
@@ -56,7 +56,7 @@ pub fn load(db_path: &Path, session: &str, folder: &Path) -> Result<Vec<Block>, 
                 }
                 // the same block as a message of this session
                 gap(&mut blocks);
-                blocks.push(Block::User { text, agent: None });
+                blocks.push(Block::User { text, agent: None, state: UserState::Sent });
                 gap(&mut blocks);
                 new_group = true;
             }

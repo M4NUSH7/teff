@@ -15,7 +15,7 @@ pub use enums::{
     ActivityPhase, ApprovalDecision, GateVerdict, OutputStyle, PermissionMode, Role, TextKind, ToolStatus,
 };
 pub use event::{
-    CommandInfo, CommandKind, Control, ControlKind, ControlStop, ContextCategory, ContextReport, ContextRow, Event,
+    BarPart, CommandInfo, CommandKind, Control, ControlKind, ControlStop, ContextCategory, ContextReport, ContextRow, Event,
     JobId, JobInfo, JobOrigin, JobState, Menu, MenuAct, MenuEmpty, MenuKey, MenuPrompt, MenuRow, MenuSearch,
     MenuTab, OrchestratorInfo, OrchestratorState, RowMark, StatsSpan, StatsTone, StatsView, StatsViewLine,
 };
