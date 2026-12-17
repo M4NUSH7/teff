@@ -4,7 +4,7 @@ use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
 use crate::policy::paths as ppaths;
-use crate::policy::{Segment, ShellKind, parse};
+use crate::policy::{Segment, ShellKind, seen_segments};
 use crate::tool::{Action, ActionKind};
 
 pub mod binaries;
@@ -59,7 +59,7 @@ pub fn refuse(a: &Action, shell: ShellKind, cx: &HardCx<'_>) -> Option<HardRefus
         ActionKind::Write | ActionKind::Delete => (file_touches(a), Vec::new()),
         ActionKind::Shell => {
             let command = a.command.as_deref()?;
-            let segs = parse(command, shell).unwrap_or_else(|_| lenient_segments(command));
+            let segs = seen_segments(command, shell).unwrap_or_else(|_| lenient_segments(command));
             let touches = segs.iter().flat_map(|s| segment_touches(s, shell)).collect();
             (touches, segs)
         }

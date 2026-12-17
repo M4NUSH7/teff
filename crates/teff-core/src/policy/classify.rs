@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use crate::protocol::PermissionMode;
 use crate::tool::{Action, ActionKind};
 
-use super::parse::{Segment, ShellKind, parse};
+use super::parse::{Segment, ShellKind};
 use super::paths::{self, looks_like_path, resolve};
+use super::seen;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Class {
@@ -97,7 +98,12 @@ pub fn classify_action(action: &Action, shell: ShellKind, cx: &PathCx<'_>) -> Ve
             let Some(cmd) = action.command.as_deref() else {
                 return vec![Class::Unknown];
             };
-            classify_command(cmd, shell, cx)
+            // The command that runs and the one the model wrote are both judged.
+            let mut out = classify_command(cmd, shell, cx);
+            if let Some(source) = action.source_command.as_deref().filter(|s| *s != cmd) {
+                out.extend(classify_command(source, shell, cx));
+            }
+            dedup(out)
         }
         ActionKind::Mcp => {
             let server = action.server.clone().unwrap_or_default();
@@ -119,7 +125,7 @@ pub fn classify_for_tool(action: &Action, tool: &str, shell: ShellKind, cx: &Pat
 }
 
 pub fn classify_command(command: &str, shell: ShellKind, cx: &PathCx<'_>) -> Vec<Class> {
-    match parse(command, shell) {
+    match seen::judged_segments(command, shell) {
         Err(_) => vec![Class::Unknown],
         Ok(segs) => {
             let mut out = Vec::new();
@@ -330,7 +336,7 @@ fn git_destructive(prog: &str, args: &[String]) -> bool {
 
 /// What a destructive git command does, by subcommand, for the refusal text.
 pub fn git_destructive_label(command: &str, shell: ShellKind) -> &'static str {
-    let Ok(segs) = parse(command, shell) else {
+    let Ok(segs) = seen::segments(command, shell) else {
         return "history rewrite";
     };
     let hit = segs
@@ -539,7 +545,7 @@ pub fn as_delete(seg: &Segment, cx: &PathCx<'_>) -> Class {
 }
 
 pub fn is_git_push_cmd(command: &str, shell: ShellKind) -> bool {
-    let Ok(segs) = parse(command, shell) else {
+    let Ok(segs) = seen::segments(command, shell) else {
         return false;
     };
     segs.iter().any(|s| {

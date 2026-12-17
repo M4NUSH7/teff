@@ -83,7 +83,7 @@ pub(crate) const HOOK_EVENTS: ValueKind = ValueKind::Choice(&[
 pub(crate) const HOOK_TIMEOUT: ValueKind = ValueKind::DurationMs { min: 1, max: 600_000 };
 pub(crate) const ORCHESTRATOR_TTL: ValueKind = ValueKind::DurationMs { min: 60_000, max: 86_400_000 };
 pub(crate) const PRICE: ValueKind = ValueKind::Float { min: 0.0, max: 10_000.0 };
-pub(crate) const CACHE_TTL: ValueKind = ValueKind::Choice(&["5m", "1h"]);
+pub(crate) const CACHE_TTL: ValueKind = ValueKind::DurationMs { min: 60_000, max: 86_400_000 };
 pub(crate) const BREAKPOINTS: ValueKind = ValueKind::Choice(&["auto", "tools", "tools+system", "off"]);
 pub(crate) const MIN_PREFIX: ValueKind = ValueKind::Int { min: 0, max: 1_000_000 };
 

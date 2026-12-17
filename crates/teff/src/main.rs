@@ -13,6 +13,7 @@ pub mod fetch;
 mod headless;
 mod launch;
 pub mod release;
+mod rtk_update;
 mod transcript;
 mod tui;
 #[cfg(test)]

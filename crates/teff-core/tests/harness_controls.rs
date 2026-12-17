@@ -54,7 +54,7 @@ fn all_thirteen_controls_default_on_are_registered_and_are_not_lockable() {
     let base = Config::default();
     assert_eq!(base.harness.overrides(), json!({}));
     let rows = teff_core::config::schema::keys::harness::rows();
-    assert_eq!(rows.len(), 13);
+    assert_eq!(rows.len(), 14);
     for row in rows {
         assert!(!row.lockable, "{}", row.path);
         assert_eq!(row.default, Some(toml::Value::Boolean(true)));

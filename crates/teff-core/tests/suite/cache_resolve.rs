@@ -135,10 +135,10 @@ fn both_files_load_and_merged_settings_agree() {
 #[test]
 fn values_outside_the_rules_are_warned_at_load_and_ignored() {
     let env = Env::new();
-    env.write_home("config.toml", "[cache]\nttl = \"2h\"\nmin_prefix_tokens = 2000000\n");
+    env.write_home("config.toml", "[cache]\nttl = \"25h\"\nmin_prefix_tokens = 2000000\n");
     let (settings, _) = env.load();
     let w = settings.warnings.join("\n");
-    assert!(w.contains("cache.ttl must be one of 5m, 1h"), "{w}");
+    assert!(w.contains("cache.ttl must be between 60000 and 86400000 ms"), "{w}");
     assert!(w.contains("cache.min_prefix_tokens must be a whole number between 0 and 1000000"), "{w}");
     assert_eq!(settings.warnings.len(), 2, "{w}");
     for role in ROLES {
@@ -150,7 +150,7 @@ fn values_outside_the_rules_are_warned_at_load_and_ignored() {
 fn teff_config_refuses_values_outside_the_rules_and_writes_nothing() {
     let env = Env::new();
     for (key, value, message) in [
-        ("cache.ttl", "2h", "cache.ttl must be one of 5m, 1h"),
+        ("cache.ttl", "25h", "cache.ttl must be between 60000 and 86400000 ms"),
         ("cache.breakpoints", "all", "must be one of auto, tools, tools+system, off"),
         ("cache.enabled", "maybe", "expected a boolean"),
         ("cache.min_prefix_tokens", "2000000", "between 0 and 1000000"),
