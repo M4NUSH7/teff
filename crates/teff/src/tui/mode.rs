@@ -18,8 +18,19 @@ pub fn replay_wanted(kind: ScreenKind, resumed: bool) -> bool {
     kind == ScreenKind::Full && resumed
 }
 
+/// The mark that says the hint was shown: a file in the teff home.
+const HINT_MARK: &str = "full-screen-hint";
+
 /// The one line about the new full screen: once per machine, for the inline screen of an interactive run; the mark is a file in `home`.
-#[allow(dead_code, reason = "the inline screen prints it after its first answer")]
-pub fn inline_hint(_home: &Path, _kind: ScreenKind, _headless: bool) -> Option<String> {
-    None
+pub fn inline_hint(home: &Path, kind: ScreenKind, headless: bool) -> Option<String> {
+    if kind != ScreenKind::Inline || headless {
+        return None;
+    }
+    let mark = home.join(HINT_MARK);
+    if mark.exists() {
+        return None;
+    }
+    // a mark that cannot be written would say the line at every start
+    std::fs::write(&mark, b"shown\n").ok()?;
+    Some(teff_core::trouble::build("There is a new full screen", "You use the older inline screen, set in config.toml.", "/settings screen switches"))
 }

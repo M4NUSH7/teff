@@ -466,7 +466,11 @@ fn prose_stops_at_104() {
         assert!(rows.len() > 1, "{name}: the long text wraps");
         for row in &rows {
             let shown = row_text(row);
-            assert!(width_of(shown.trim_end()) <= 104, "{name}: {shown:?}");
+            assert!(width_of(shown.trim_end()) <= 107, "{name}: 104 columns of text after the gutter: {shown:?}");
+        }
+        if name != "tool row" {
+            let widest = rows.iter().map(|row| width_of(row_text(row).trim_end())).max();
+            assert_eq!(widest, Some(107), "{name}: the text uses all 104 columns");
         }
     }
 }

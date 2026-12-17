@@ -31,7 +31,7 @@ mod store;
 pub use classify::{Cell, Class, PathCx, cell, classify_command};
 pub use parse::{Segment, ShellKind, Unparseable, parse};
 pub(crate) use parse::split_hook_args;
-pub(crate) use seen::{judged_segments as seen_judged, segments as seen_segments};
+pub(crate) use seen::{dynamic_texts as seen_dynamic_texts, judged_segments as seen_judged, segments as seen_segments};
 
 pub(crate) fn rules_glob(pat: &str, text: &str) -> bool {
     rules::glob_match(pat, text, false)

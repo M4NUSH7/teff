@@ -3,14 +3,17 @@
 //! three characters); after a primary and a separator, its children; after the name and a space, a
 //! command's first-argument options.
 
-use ratatui::style::{Color, Style as RStyle};
+use ratatui::style::Color;
 use ratatui::text::{Line as RLine, Span as RSpan};
+use teff_core::commands::settings_groups::GROUPS;
 use teff_core::commands::settings_index;
 use teff_core::protocol::{CommandInfo, CommandKind};
 
-use super::overlay;
 use super::palette;
+use super::parts;
+use super::space::{self, Size};
 use super::theme::Token;
+use super::view::width_of;
 use crate::transcript::Style;
 
 /// Typed characters before skills, agents and settings join the list, and the rows each group may take.
@@ -18,10 +21,14 @@ const GATE: usize = 3;
 const GROUP_MAX: usize = 10;
 /// The width `lines` cuts a summary to when the caller gives none.
 const FIT: usize = 100;
-/// The rows the full-screen list shows before the `+N more` row.
-const FULL_MAX: usize = 10;
-/// The terminal rows from which the full-screen list has a blank row above and below.
-const FULL_PAD_FROM: u16 = 24;
+/// The tiers a text of any length may reach.
+const ALL_TIERS: usize = usize::MAX;
+/// The tiers a text under `GATE` characters may reach: a name, a word of it, a keyword.
+const NAME_TIERS: usize = 2;
+/// The hint of the chosen row that has children or arguments.
+const SPACE_MORE: &str = "space: more";
+/// The most rows of hints (a setting, a skill, an agent, a model) after the commands.
+const HINT_MAX: usize = 3;
 
 /// Which part of the list a row belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,7 +96,15 @@ pub enum Enter {
 // [SOT:popup:enter] a highlighted row runs (row 0 too); an exact name, or text after one, is sent
 // as typed; a trailing space leaves it off; with no list the typed text is sent.
 pub fn enter(commands: &[CommandInfo], input: &str, selected: usize) -> Enter {
-    let found = matches(commands, input);
+    enter_in(commands, &matches(commands, input), input, selected)
+}
+
+/// [`enter`] over the list the full screen draws (`commands_only`).
+pub fn enter_full(commands: &[CommandInfo], input: &str, selected: usize) -> Enter {
+    enter_in(commands, &commands_only(commands, input), input, selected)
+}
+
+fn enter_in(commands: &[CommandInfo], found: &[Hit], input: &str, selected: usize) -> Enter {
     let rows: Vec<&Hit> = found.iter().filter(|h| h.selectable()).collect();
     let chosen = |at: usize| rows.get(at.min(rows.len().saturating_sub(1))).map(|h| h.run.clone());
     if selected > 0
@@ -342,42 +357,44 @@ fn tier(c: &Cand, typed: &str, fuzzy_on: bool) -> Option<usize> {
 
 /// The candidates `typed` selects: by tier, a row once, server order inside a tier.
 fn select(cands: Vec<Cand>, typed: &str, fuzzy_on: bool) -> Vec<Hit> {
-    let mut tiered: Vec<(usize, Hit)> =
-        cands.into_iter().filter_map(|c| tier(&c, typed, fuzzy_on).map(|t| (t, c.hit))).collect();
+    select_to(cands, typed, fuzzy_on, ALL_TIERS)
+}
+
+/// [`select`] with the tiers after `reach` left out.
+fn select_to(cands: Vec<Cand>, typed: &str, fuzzy_on: bool, reach: usize) -> Vec<Hit> {
+    let mut tiered: Vec<(usize, Hit)> = cands
+        .into_iter()
+        .filter_map(|c| tier(&c, typed, fuzzy_on).filter(|t| *t <= reach).map(|t| (t, c.hit)))
+        .collect();
     tiered.sort_by_key(|(t, _)| *t);
     tiered.into_iter().map(|(_, h)| h).collect()
 }
 
-// [SOT:popup:match] the list for the typed text: bare `/` is the visible primaries, text is
-// matched in tiers, a primary and a separator list its children and arguments, a command and a
-// space its first-argument options.
-pub fn matches(commands: &[CommandInfo], input: &str) -> Vec<Hit> {
-    let Some(typed) = input.strip_prefix('/') else {
-        return Vec::new();
-    };
-    let typed = typed.to_lowercase();
+/// The command rows for the typed text, and whether it was matched as a name.
+fn command_part(commands: &[CommandInfo], typed: &str, reach: usize) -> (Vec<Hit>, bool) {
     if typed.is_empty() {
-        return commands
+        let rows = commands
             .iter()
             .filter(|c| c.kind == CommandKind::Command && !c.hidden)
             .map(|c| command_hit(format!("/{}", c.name), &c.summary))
             .collect();
+        return (rows, false);
     }
-    if let Some(kids) = children(commands, &typed)
+    if let Some(kids) = children(commands, typed)
         && (!kids.is_empty() || typed.contains(' '))
     {
-        return kids;
+        return (kids, false);
     }
     if let Some((name, rest)) = typed.split_once(' ') {
         if name.contains(char::is_whitespace) || rest.contains(char::is_whitespace) {
-            return Vec::new();
+            return (Vec::new(), false);
         }
-        return arguments(commands, name, rest);
+        return (arguments(commands, name, rest), false);
     }
     if typed.contains(char::is_whitespace) {
-        return Vec::new();
+        return (Vec::new(), false);
     }
-    let mut found = select(command_cands(commands), &typed, true);
+    let mut found = select_to(command_cands(commands), typed, true, reach);
     // a whole old name of a listed command shows itself, under that command's summary
     let whole = commands
         .iter()
@@ -390,6 +407,21 @@ pub fn matches(commands: &[CommandInfo], input: &str) -> Vec<Hit> {
         });
     if let Some(row) = whole {
         found.insert(0, row);
+    }
+    (found, true)
+}
+
+// [SOT:popup:match] the list for the typed text: bare `/` is the visible primaries, text is
+// matched in tiers, a primary and a separator list its children and arguments, a command and a
+// space its first-argument options.
+pub fn matches(commands: &[CommandInfo], input: &str) -> Vec<Hit> {
+    let Some(typed) = input.strip_prefix('/') else {
+        return Vec::new();
+    };
+    let typed = typed.to_lowercase();
+    let (mut found, by_name) = command_part(commands, &typed, ALL_TIERS);
+    if !by_name {
+        return found;
     }
     // [SOT:popup:gate] skills, agents and settings only after three typed characters, ten rows each
     if typed.chars().count() >= GATE {
@@ -474,9 +506,18 @@ pub fn choices(commands: &[CommandInfo], input: &str) -> usize {
     matches(commands, input).iter().filter(|h| h.selectable()).count()
 }
 
+/// [`choices`] over the list the full screen draws: the hits of `commands_only`.
+pub fn choices_full(commands: &[CommandInfo], input: &str) -> usize {
+    commands_only(commands, input).iter().filter(|h| h.selectable()).count()
+}
+
 /// The `n`th selectable entry, `n` clamped to the list; header rows are skipped.
 pub fn selected(commands: &[CommandInfo], input: &str, selected: usize) -> Option<Hit> {
-    let mut rows: Vec<Hit> = matches(commands, input).into_iter().filter(Hit::selectable).collect();
+    chosen_of(matches(commands, input), selected)
+}
+
+fn chosen_of(found: Vec<Hit>, selected: usize) -> Option<Hit> {
+    let mut rows: Vec<Hit> = found.into_iter().filter(Hit::selectable).collect();
     if rows.is_empty() {
         return None;
     }
@@ -487,6 +528,11 @@ pub fn selected(commands: &[CommandInfo], input: &str, selected: usize) -> Optio
 /// What Tab puts in the input for the selected match.
 pub fn completion(commands: &[CommandInfo], input: &str, selected: usize) -> Option<String> {
     self::selected(commands, input, selected).map(|h| h.completion())
+}
+
+/// [`completion`] over the list the full screen draws.
+pub fn completion_full(commands: &[CommandInfo], input: &str, selected: usize) -> Option<String> {
+    chosen_of(commands_only(commands, input), selected).map(|h| h.completion())
 }
 
 /// The first row of the window of `visible` rows that shows `selected`.
@@ -515,73 +561,200 @@ pub fn lines(
     lines_fit(commands, input, selected, visible, FIT)
 }
 
-/// The commands of the full-screen `/` list, one row per command, no agent or skill rows.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn commands_only(commands: &[CommandInfo], input: &str) -> Vec<Hit> {
-    matches(commands, input)
+/// The word of a hint row: `"{word}" is set there`.
+fn hint_summary(word: &str) -> String {
+    format!("\"{word}\" is set there")
 }
 
-/// The list for the full screen on `Panel`, `width` columns wide, on a terminal of `rows` rows:
-/// ten rows at most, then `+N more`, with a blank row above and below from `FULL_PAD_FROM` rows.
+/// A row of the `/` list that opens `label` with `word` as its search.
+fn hint_hit(label: String, word: &str) -> Hit {
+    let run = format!("{label} {word}");
+    let run = match label.strip_prefix("/settings ") {
+        Some(_) => format!("/settings {word}"),
+        None => run,
+    };
+    Hit { insert: format!("{run} "), run, label, summary: hint_summary(word), group: Group::Commands }
+}
+
+/// How a word of a setting answers the typed text: 0 the whole word, 1 the start of a word.
+fn word_rank(text: &str, typed: &str) -> Option<usize> {
+    let words = settings_index::words(text);
+    if words.iter().any(|w| w == typed) {
+        Some(0)
+    } else if words.iter().any(|w| w.starts_with(typed)) {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+/// The settings tab that holds `key`: the last group that lists it (the first one repeats it).
+fn tab_of_key(key: &str) -> Option<&'static str> {
+    GROUPS.iter().rev().find(|g| g.rows.iter().any(|r| r.key == key)).map(|g| g.name)
+}
+
+// [SOT:tui:setting-hint] a word that is no command but names a setting gives one row: the settings tab that holds it
+pub fn setting_hint(commands: &[CommandInfo], typed: &str) -> Option<Hit> {
+    let from_rows = commands.iter().filter(|c| c.kind == CommandKind::Setting && !c.hidden).filter_map(|c| {
+        let named = word_rank(&c.name, typed);
+        let keyed = c.keywords.iter().filter_map(|k| word_rank(k, typed)).min();
+        named.into_iter().chain(keyed).min().map(|rank| (rank, tab_of_key(&c.name)))
+    });
+    let from_groups = GROUPS
+        .iter()
+        .flat_map(|g| g.rows.iter())
+        .filter_map(|r| word_rank(r.name, typed).map(|rank| (rank, tab_of_key(r.key))));
+    let (_, tab) = from_rows.chain(from_groups).min_by_key(|(rank, tab)| (*rank, tab.is_none()))?;
+    let tab = tab.map_or_else(|| typed.to_owned(), str::to_lowercase);
+    Some(hint_hit(format!("/settings {tab}"), typed))
+}
+
+/// The hint row for a skill (`/skills`) or an agent (`/agents`) the typed text starts.
+fn named_hint(commands: &[CommandInfo], typed: &str, kind: CommandKind, label: &str) -> Option<Hit> {
+    let starts = |c: &CommandInfo| {
+        c.name.to_lowercase().starts_with(typed) || c.keywords.iter().any(|k| k.to_lowercase().starts_with(typed))
+    };
+    commands.iter().any(|c| c.kind == kind && !c.hidden && starts(c)).then(|| hint_hit(label.to_owned(), typed))
+}
+
+/// The hint row for a model: a first argument of `/model` the typed text starts.
+fn model_hint(commands: &[CommandInfo], typed: &str) -> Option<Hit> {
+    let named = commands
+        .iter()
+        .filter(|c| c.kind == CommandKind::Command && c.name == "model")
+        .any(|c| c.args.iter().any(|a| a.to_lowercase().starts_with(typed)));
+    named.then(|| hint_hit("/model".to_owned(), typed))
+}
+
+/// The commands of the full-screen `/` list; a word of a setting, skill, agent or model gives one hint row.
+pub fn commands_only(commands: &[CommandInfo], input: &str) -> Vec<Hit> {
+    let Some(typed) = input.strip_prefix('/') else {
+        return Vec::new();
+    };
+    let typed = typed.to_lowercase();
+    let reach = if typed.chars().count() >= GATE { ALL_TIERS } else { NAME_TIERS };
+    let (found, by_name) = command_part(commands, &typed, reach);
+    let mut found: Vec<Hit> = found.into_iter().filter(|h| h.group == Group::Commands && h.selectable()).collect();
+    if let Some(at) = found.iter().position(|h| h.label.trim_start_matches('/') == typed)
+        && at > 0
+    {
+        let exact = found.remove(at);
+        found.insert(0, exact);
+    }
+    if !by_name || typed.chars().count() < GATE {
+        return found;
+    }
+    let settings = if found.is_empty() { setting_hint(commands, &typed) } else { None };
+    let model = if found.is_empty() && settings.is_none() { model_hint(commands, &typed) } else { None };
+    let hints = [
+        settings,
+        named_hint(commands, &typed, CommandKind::Skill, "/skills"),
+        named_hint(commands, &typed, CommandKind::Agent, "/agents"),
+        model,
+    ];
+    for hint in hints.into_iter().flatten().take(HINT_MAX) {
+        if !found.iter().any(|h| h.label == hint.label) {
+            found.push(hint);
+        }
+    }
+    found
+}
+
+/// A row of the list on the ground of the panel; the chosen one on the tint.
+fn ground_row(mut spans: Vec<RSpan<'static>>, width: usize, chosen: bool) -> RLine<'static> {
+    let used = parts::spans_width(&spans);
+    spans.push(RSpan::raw(" ".repeat(width.saturating_sub(used))));
+    let bg: Option<Color> = palette::surface(Token::Panel);
+    let pick = palette::selected();
+    for span in &mut spans {
+        if let Some(bg) = bg {
+            span.style = span.style.bg(bg);
+        }
+        if chosen {
+            span.style = span.style.patch(pick);
+        }
+    }
+    RLine::from(spans)
+}
+
+/// The columns before the text: the bar of the chosen row, else blanks.
+fn lead(chosen: bool) -> Vec<RSpan<'static>> {
+    let text = usize::from(space::TEXT);
+    if chosen {
+        vec![
+            RSpan::styled("\u{2503}", parts::style(Token::Path)),
+            RSpan::raw(" ".repeat(text.saturating_sub(usize::from(space::ROW_BAR) + 1))),
+        ]
+    } else {
+        vec![RSpan::raw(" ".repeat(text))]
+    }
+}
+
+/// The rows of the whole description when its row cuts it, else none.
+fn description_rows(summary: &str, room: usize, width: usize) -> Vec<String> {
+    if width_of(summary) <= room {
+        return Vec::new();
+    }
+    parts::wrap_at(summary, parts::text_width(width))
+}
+
+/// The full-screen list as wide as the prompt: ten rows at most, `+N more`, the chosen description whole.
 pub fn lines_full(commands: &[CommandInfo], input: &str, selected: usize, width: u16, rows: u16) -> Vec<RLine<'static>> {
-    let found = matches(commands, input);
-    let hits: Vec<&Hit> = found.iter().filter(|h| h.selectable()).collect();
+    let hits = commands_only(commands, input);
     if hits.is_empty() {
         return Vec::new();
     }
+    let size = Size::of(width, rows);
+    let wide = usize::from(width);
     let at = selected.min(hits.len() - 1);
-    let bg = palette::surface(Token::Panel);
-    let first = top(at, hits.len(), FULL_MAX);
-    let mut lines: Vec<RLine<'static>> = hits
-        .iter()
-        .enumerate()
-        .skip(first)
-        .take(FULL_MAX)
-        .map(|(i, hit)| {
-            let chosen = i == at;
-            let text = if chosen && more_below(commands, hit) {
-                "space: more".to_owned()
-            } else {
-                hit.summary.clone()
-            };
-            let right = if text.is_empty() {
-                Vec::new()
-            } else {
-                vec![RSpan::styled(text, palette::style(Style::Dim))]
-            };
-            let mut line = overlay::row(vec![RSpan::raw(hit.label.clone())], right, width, chosen);
-            for span in &mut line.spans {
-                if let Some(bg) = bg {
-                    span.style = span.style.bg(bg);
-                }
-            }
-            if chosen {
-                let pick = palette::selected();
-                for span in &mut line.spans {
-                    span.style = span.style.patch(pick);
-                }
-            }
-            line
-        })
-        .collect();
-    let more = hits.len().saturating_sub(FULL_MAX);
-    if more > 0 {
-        lines.push(panel_row(format!(" +{more} more"), bg));
+    let longest = hits.iter().map(|h| width_of(&h.label)).max().unwrap_or(0);
+    let label_col = space::slash_label(longest);
+    let inner = wide.saturating_sub(usize::from(space::TEXT + space::GAP_R));
+    let room = inner.saturating_sub(label_col);
+    let hint = RSpan::styled(SPACE_MORE, parts::style(Token::Dim));
+    let chosen_room = if more_below(commands, &hits[at]) { room.saturating_sub(width_of(SPACE_MORE) + 1) } else { room };
+    let describe = description_rows(&hits[at].summary, chosen_room, wide);
+    let most = usize::from(space::SLASH_MAX);
+    let cap = if size.tiny() {
+        (usize::from(rows) / 2).saturating_sub(1 + describe.len()).max(usize::from(space::MIN_LIST)).min(most)
+    } else {
+        most
+    };
+    let first = top(at, hits.len(), cap);
+    let mut lines: Vec<RLine<'static>> = Vec::new();
+    for (i, hit) in hits.iter().enumerate().skip(first).take(cap) {
+        let chosen = i == at;
+        let label = parts::cut_end(&hit.label, inner).text;
+        let pad = label_col.saturating_sub(width_of(&label));
+        let mut left = vec![RSpan::styled(format!("{label}{}", " ".repeat(pad)), parts::style(Token::Text))];
+        let right = if chosen && more_below(commands, hit) { vec![hint.clone()] } else { Vec::new() };
+        let room = if right.is_empty() { room } else { chosen_room };
+        if room > 0 && !hit.summary.is_empty() {
+            left.push(RSpan::styled(parts::cut_end(&hit.summary, room).text, parts::style(Token::Dim)));
+        }
+        let content = if right.is_empty() { left } else { parts::spread(left, right, inner) };
+        let mut spans = lead(chosen);
+        spans.extend(content);
+        lines.push(ground_row(spans, wide, chosen));
     }
-    if rows >= FULL_PAD_FROM {
-        lines.insert(0, panel_row(" ".repeat(usize::from(width)), bg));
-        lines.push(panel_row(" ".repeat(usize::from(width)), bg));
+    let more = hits.len().saturating_sub(cap);
+    if more > 0 {
+        let mut spans = lead(false);
+        spans.extend(parts::more(more).spans);
+        lines.push(ground_row(spans, wide, false));
+    }
+    for row in describe {
+        let mut spans = lead(false);
+        spans.push(RSpan::styled(row, parts::style(Token::Dim)));
+        lines.push(ground_row(spans, wide, false));
+    }
+    if size.full() {
+        for _ in 0..space::PAD {
+            lines.insert(0, ground_row(Vec::new(), wide, false));
+            lines.push(ground_row(Vec::new(), wide, false));
+        }
     }
     lines
-}
-
-/// One row of the panel's own background.
-fn panel_row(text: String, bg: Option<Color>) -> RLine<'static> {
-    let style = match bg {
-        Some(bg) => RStyle::default().bg(bg),
-        None => RStyle::default(),
-    };
-    RLine::from(RSpan::styled(text, style))
 }
 
 /// True for the row of a command that takes an argument or has children: a space lists more.
@@ -683,4 +856,72 @@ fn fit(text: &str, width: usize) -> String {
     }
     let keep: String = text.chars().take(width.saturating_sub(1)).collect();
     format!("{keep}\u{2026}")
+}
+
+#[cfg(test)]
+mod marked_row {
+    use std::time::Instant;
+
+    use crossterm::event::KeyCode;
+    use teff_core::protocol::{CommandInfo, CommandKind, Op};
+
+    use super::{Hit, commands_only};
+    use crate::tui::app::App;
+    use crate::tui::tests::{app, key};
+
+    /// Three commands (one with a child) and one setting whose keyword is `theme`.
+    fn list() -> Vec<CommandInfo> {
+        vec![
+            CommandInfo::new("alpha", "First command"),
+            CommandInfo::new("beta", "Second command"),
+            CommandInfo::new("gamma", "Third command"),
+            CommandInfo { kind: CommandKind::Child, parent: Some("beta".into()), ..CommandInfo::new("sub", "A child") },
+            CommandInfo {
+                kind: CommandKind::Setting,
+                keywords: vec!["theme".into()],
+                ..CommandInfo::new("general.output_style", "How long replies are")
+            },
+        ]
+    }
+
+    fn fresh(input: &str) -> App {
+        let mut a = app();
+        a.full = true;
+        a.commands = list();
+        a.input.insert_str(input);
+        a
+    }
+
+    fn marked(input: &str, n: usize) -> App {
+        let mut a = fresh(input);
+        for _ in 0..n {
+            a.on_key(key(KeyCode::Down), Instant::now());
+        }
+        a
+    }
+
+    fn rows(input: &str) -> Vec<Hit> {
+        commands_only(&list(), input)
+    }
+
+    #[test]
+    fn enter_and_tab_take_the_marked_row() {
+        for input in ["/", "/theme"] {
+            let hits = rows(input);
+            assert!(!hits.is_empty(), "{input} lists rows");
+            for (n, hit) in hits.iter().enumerate() {
+                let run = hit.run.strip_prefix('/').unwrap_or(&hit.run);
+                let (name, args) = run.split_once(' ').unwrap_or((run, ""));
+                let out = marked(input, n).on_key(key(KeyCode::Enter), Instant::now());
+                assert!(
+                    out.ops.iter().any(|op| matches!(op, Op::SlashCommand { name: n2, args: a2 } if n2 == name && a2 == args)),
+                    "{input} row {n}: Enter runs {}",
+                    hit.run
+                );
+                let mut a = marked(input, n);
+                a.on_key(key(KeyCode::Tab), Instant::now());
+                assert_eq!(a.input.text(), hit.completion(), "{input} row {n}: Tab takes {}", hit.label);
+            }
+        }
+    }
 }

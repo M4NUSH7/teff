@@ -74,8 +74,7 @@ pub fn seconds(ttl: CacheTtl) -> u32 {
     }
 }
 
-/// The lifetime to send for `asked` where only `accepted` ones are taken: the shortest that
-/// covers `asked`, else the longest; `asked` itself when nothing is known.
+/// The lifetime to send: the shortest accepted one that covers `asked`, else the longest; `asked` when none is known.
 pub fn fit(asked: CacheTtl, accepted: &[CacheTtl]) -> CacheTtl {
     let wanted = seconds(asked);
     accepted

@@ -227,8 +227,7 @@ pub fn report(
     Ok(BudgetReport { sections })
 }
 
-/// The cells a report row shows: the session splits into what was spent and the limit of a run
-/// (`no limit` when there is none), and the controls that are off are named in words.
+/// The cells of a report row: the session splits into spent and limit, and controls that are off are named.
 fn shown(row: &Row) -> Vec<[String; 3]> {
     match row.item.as_str() {
         "session" => {

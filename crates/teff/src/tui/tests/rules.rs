@@ -1122,6 +1122,10 @@ pub(super) fn rule_7(shot: &Shot) -> Vec<Violation> {
     let ox = usize::from(size.outer_x());
     let text_at = ox + usize::from(space::TEXT);
     let mut starts = vec![text_at];
+    if shot.screen == "conversation" {
+        // the rows of a code block stand one indent in
+        starts.push(text_at + usize::from(space::GAP_CELL));
+    }
     if shot.home {
         let free = size.area_w().saturating_sub(size.home_w());
         starts.push(ox + usize::from(free) / 2 + usize::from(space::TEXT));

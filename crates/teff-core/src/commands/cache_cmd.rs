@@ -93,8 +93,7 @@ fn from_words(sources: &[CacheSource; 4]) -> String {
     }
 }
 
-/// The menu rows: each agent type, then `default` (the `config.toml` level), each with its
-/// lifetime in words (`off` when caching is off); a row whose values are all built-in is dim.
+/// The menu rows: each agent type, then `default`, each with its lifetime in words; a built-in row is dim.
 fn rows(layers: &cache::CacheLayers) -> Vec<MenuRow> {
     let resolved = AGENTS
         .iter()

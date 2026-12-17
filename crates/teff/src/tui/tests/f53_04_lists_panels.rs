@@ -43,6 +43,11 @@ fn fg(token: Token) -> Color {
     theme::color_at(token, theme::depth(), true).expect("a colour at this depth")
 }
 
+/// The colour a span of this token carries; plain text keeps the colour of the terminal and carries none.
+fn drawn(token: Token) -> Option<Color> {
+    theme::color_at(token, theme::depth(), true)
+}
+
 fn bg(token: Token) -> Color {
     palette::surface(token).expect("a surface colour at this depth")
 }
@@ -519,8 +524,8 @@ fn bar_line<'a>(lines: &'a [RLine<'static>]) -> (usize, &'a RLine<'static>) {
     (at[0], &lines[at[0]])
 }
 
-fn cells_in(line: &RLine<'static>, colour: Color) -> usize {
-    line.spans.iter().filter(|s| s.style.fg == Some(colour)).map(|s| s.content.chars().filter(|c| *c == BAR).count()).sum()
+fn cells_in(line: &RLine<'static>, colour: Option<Color>) -> usize {
+    line.spans.iter().filter(|s| s.style.fg == colour).map(|s| s.content.chars().filter(|c| *c == BAR).count()).sum()
 }
 
 fn tokens_of(word: &str) -> Option<f64> {
@@ -552,7 +557,7 @@ fn bar_cells_add_up() {
         }
         let bar: Vec<BarPart> =
             shares.iter().zip(TONES).enumerate().map(|(i, (s, tone))| part(&format!("Part {i}"), u64::from(*s) * 100, *s, tone)).collect();
-        let colours: Vec<Color> = bar.iter().map(|p| fg(parts::tone_token(p.tone))).collect();
+        let colours: Vec<Option<Color>> = bar.iter().map(|p| drawn(parts::tone_token(p.tone))).collect();
         for cols in [30u16, 48, 66, 84, 104] {
             let view = context_view(bar.clone(), vec![span("1k of 2k tokens", StatsTone::Plain)]);
             let lines = body_lines(&view, cols);
@@ -584,7 +589,7 @@ fn bar_colours_and_legend() {
     let (_, row) = bar_line(&lines);
     let mut edges = vec![right_edge(&rows[1])];
     for (i, p) in bar.iter().enumerate() {
-        assert_eq!(cells_in(row, fg(order[i])), parts::bar_cells(&bar, text_of(row).chars().filter(|c| *c == BAR).count())[i], "{}: the colour of the table in the bar", p.label);
+        assert_eq!(cells_in(row, drawn(order[i])), parts::bar_cells(&bar, text_of(row).chars().filter(|c| *c == BAR).count())[i], "{}: the colour of the table in the bar", p.label);
         let at = 3 + i;
         let (glyph, token) = marks::mark(Mark::Legend(parts::tone_token(p.tone)), false);
         assert_eq!(token, order[i], "{}: the legend square has the colour of the table", p.label);
@@ -595,7 +600,7 @@ fn bar_colours_and_legend() {
         let shown = tokens_of(words[words.len() - 2]).unwrap_or_else(|| panic!("{}: tokens before the percent: {:?}", p.label, trimmed[at]));
         assert!((shown - tokens[i]).abs() <= tokens[i] * 0.06, "{}: {shown} tokens against {}", p.label, tokens[i]);
         let square = lines[at].spans.iter().find(|s| s.content.contains(glyph)).expect("the square");
-        assert_eq!(square.style.fg, Some(fg(order[i])), "{}: the square is drawn in its colour", p.label);
+        assert_eq!(square.style.fg, drawn(order[i]), "{}: the square is drawn in its colour", p.label);
         edges.push(right_edge(&rows[at]));
     }
     let ends: BTreeSet<usize> = (3..11)
@@ -639,7 +644,7 @@ fn bar_without_a_window() {
     let right = rows[at].trim().trim_start_matches(BAR).trim();
     let first = right.split_whitespace().next().unwrap_or_default();
     assert_eq!(tokens_of(first), Some(40_000.0), "the tokens stand at the right of the bar: {right:?}");
-    assert_eq!(cells_in(row, fg(Token::Line)), 0, "no free part in the bar");
+    assert_eq!(cells_in(row, drawn(Token::Line)), 0, "no free part in the bar");
     let context: Vec<&String> = rows.iter().take_while(|r| !r.trim().is_empty()).collect();
     assert_eq!(context.len(), 3 + used.len(), "title, bar, text and one legend row per part: {rows:#?}");
     assert!(context.iter().all(|r| !r.contains('%')), "no percent without a window: {context:?}");

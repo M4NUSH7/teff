@@ -44,7 +44,7 @@ fn plain(line: &str) -> String {
     if lower.contains("not a git repository") {
         return NO_REPO.into();
     }
-    if ["unknown revision", "does not have any commits", "bad revision 'head'", "ambiguous argument 'head'"].iter().any(|n| lower.contains(n)) {
+    if ["does not have any commits", "bad revision 'head'", "ambiguous argument 'head'"].iter().any(|n| lower.contains(n)) {
         return NO_COMMIT.into();
     }
     let line = line.trim();

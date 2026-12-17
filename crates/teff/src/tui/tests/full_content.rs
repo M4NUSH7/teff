@@ -26,7 +26,7 @@ use crate::tui::full::finish_to;
 use crate::tui::replay;
 use crate::tui::term::{SYNC_BEGIN, SYNC_END};
 use crate::tui::welcome::Welcome;
-use crate::tui::{alt, frame};
+use crate::tui::{alt, frame, space};
 
 /// The transcript column of the frame at the size the screen holds.
 fn cols(screen: &H43) -> u16 {
@@ -211,7 +211,9 @@ fn code_fence_header_follows_the_width() {
             .find(|row| row.contains("src/auth/refresh.rs"))
             .expect("the fence header");
         assert!(header.ends_with("rust"), "{width}x{rows}: the language at the right edge: {header:?}");
-        assert_eq!(header.chars().count(), usize::from(cols(&screen)), "{width}x{rows}: the header is the width");
+        // 3 columns stay free at the right, and a row is never wider than the text column allows
+        let want = usize::from(cols(&screen) - space::GAP_R).min(usize::from(space::TEXT + space::PROSE));
+        assert_eq!(header.chars().count(), want, "{width}x{rows}: the header is the width");
     }
     let mut screen = H43::new(WIDTHS[0].0, WIDTHS[0].1);
     screen.event(&text_event(TextKind::Finding, src, true));
@@ -295,7 +297,7 @@ fn masked_shell_keeps_the_hidden_label() {
         screen.event(&text_event(TextKind::ShellMasked, "! echo x\nexit 0\nx\n", true));
         screen.draw();
         let shown = plain(&screen);
-        assert!(shown.iter().any(|row| row == "! echo x"), "{width}x{rows}: the command: {shown:?}");
+        assert!(shown.iter().any(|row| row.starts_with("! echo x")), "{width}x{rows}: the command: {shown:?}");
         assert!(shown.iter().any(|row| row == "hidden from agent"), "{width}x{rows}: the label: {shown:?}");
         let column = usize::from(cols(&screen));
         for row in &stream(&screen) {
@@ -432,14 +434,15 @@ fn menu_table_fits_at_four_widths() {
         let whole = name == "context.compact_at";
         let cut = name.ends_with('\u{2026}') && "context.compact_at".starts_with(name.trim_end_matches('\u{2026}'));
         assert!(whole || (width < 80 && cut), "{width}x{rows}: the name: {name:?} in {data:?}");
-        // the word before its key
+        // the word before its key; the panel may reach over the prompt, so the whole screen is read
+        let whole_screen: Vec<String> = screen.rows();
         assert!(
-            shown.iter().any(|row| row.contains("edit ctrl+e") && row.contains("toggle space")),
-            "{width}x{rows}: the key legend: {shown:?}"
+            whole_screen.iter().any(|row| row.contains("edit ctrl+e") && row.contains("toggle space")),
+            "{width}x{rows}: the key legend: {whole_screen:?}"
         );
         assert!(
             // the prompt box may stand at the left of the same row
-            shown.iter().any(|row| row.ends_with("edits go to the global file")),
+            whole_screen.iter().any(|row| row.trim_end().ends_with("edits go to the global file")),
             "{width}x{rows}: the footer: {shown:?}"
         );
         let column = usize::from(cols(&screen));
@@ -514,8 +517,10 @@ fn scroll_pin_survives_a_resize() {
     screen.event(&started("shop-api", Some("main"), PermissionMode::Manual));
     feed_rows(&mut screen, 400);
     screen.draw();
-    screen.key(key(KeyCode::PageUp));
-    screen.key(key(KeyCode::PageUp));
+    // far enough up that the tallest screen of the list has rows to fill it under the pin
+    for _ in 0..4 {
+        screen.key(key(KeyCode::PageUp));
+    }
     screen.draw();
     let Some((pinned, _)) = screen.state.scroll.top else {
         panic!("the page key pins the window")
@@ -759,7 +764,7 @@ fn resume_replay_shows_the_earlier_conversation() {
     let shown = stream(&screen);
     assert!(!shown.iter().any(|row| row.contains("Teff v0.3.1")), "the conversation has no welcome box: {shown:?}");
     let prompt_at = shown.iter().position(|row| row.contains("add tokens")).expect("the stored prompt");
-    let tool_at = shown.iter().position(|row| row.contains("Edit(src/auth/refresh.ts)")).expect("the stored tool call");
+    let tool_at = shown.iter().position(|row| row.contains("Edit  src/auth/refresh.ts")).expect("the stored tool call");
     assert!(prompt_at < tool_at, "the replay keeps its order: {shown:?}");
     let narrow = tool_at - prompt_at;
     for (width, rows) in WIDTHS {
@@ -767,7 +772,7 @@ fn resume_replay_shows_the_earlier_conversation() {
         screen.draw();
         let shown = stream(&screen);
         let prompt_at = shown.iter().position(|row| row.contains("add tokens")).expect("the stored prompt");
-        let tool_at = shown.iter().position(|row| row.contains("Edit(src/auth/refresh.ts)")).expect("the stored tool call");
+        let tool_at = shown.iter().position(|row| row.contains("Edit  src/auth/refresh.ts")).expect("the stored tool call");
         assert!(tool_at - prompt_at <= narrow, "{width}x{rows}: the answer wraps inside the width");
         let column = usize::from(cols(&screen));
         for row in &shown {

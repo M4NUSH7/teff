@@ -62,8 +62,10 @@ enum Plan {
     Plain,
     /// A wrapper whose content cannot be read: it asks.
     Unread,
-    /// The text after `-c`; `shell` is true for a shell, whose own segment stays when judging.
-    Text { text: String, dialect: ShellKind, shell: bool },
+    /// A wrapper whose text names a variable or a substitution: it asks, and the hard gate reads the text.
+    Dynamic(String, ShellKind),
+    /// The text after `-c`; `shell` is true for a shell, whose own segment stays when judging; `unknown` is true after a flag teff does not know.
+    Text { text: String, dialect: ShellKind, shell: bool, unknown: bool },
     /// The words of the command `rtk` runs; `unknown` is true when teff does not know its program.
     Words(Vec<String>, bool),
 }
@@ -80,14 +82,25 @@ pub fn judged_segments(command: &str, shell: ShellKind) -> Result<Vec<Segment>, 
 
 /// The segments with the wrappers that hold them; `keep` leaves shell wrappers in the list.
 pub(super) fn entries(command: &str, shell: ShellKind, keep: bool) -> Result<Vec<Seen>, Unparseable> {
-    let mut out = Vec::new();
-    for seg in parse(command, shell)? {
-        open(seg, shell, keep, 0, &[], &mut out);
-    }
-    Ok(out)
+    Ok(walk(command, shell, keep)?.0)
 }
 
-fn open(seg: Segment, shell: ShellKind, keep: bool, depth: usize, via: &[String], out: &mut Vec<Seen>) {
+/// The text and the dialect of every wrapper left unread because it names a variable or a substitution.
+pub fn dynamic_texts(command: &str, shell: ShellKind) -> Result<Vec<(String, ShellKind)>, Unparseable> {
+    Ok(walk(command, shell, false)?.1)
+}
+
+type Dynamic = Vec<(String, ShellKind)>;
+
+fn walk(command: &str, shell: ShellKind, keep: bool) -> Result<(Vec<Seen>, Dynamic), Unparseable> {
+    let (mut out, mut dynamic) = (Vec::new(), Vec::new());
+    for seg in parse(command, shell)? {
+        open(seg, shell, keep, 0, &[], &mut out, &mut dynamic);
+    }
+    Ok((out, dynamic))
+}
+
+fn open(seg: Segment, shell: ShellKind, keep: bool, depth: usize, via: &[String], out: &mut Vec<Seen>, dynamic: &mut Dynamic) {
     let unread = |seg: Segment, out: &mut Vec<Seen>| {
         out.push(Seen { seg: Segment { unknown: true, ..seg }, via: via.to_vec() });
     };
@@ -98,12 +111,19 @@ fn open(seg: Segment, shell: ShellKind, keep: bool, depth: usize, via: &[String]
             return;
         }
         Plan::Unread => return unread(seg, out),
+        Plan::Dynamic(text, dialect) => {
+            dynamic.push((text, dialect));
+            return unread(seg, out);
+        }
         Plan::Words(..) | Plan::Text { .. } if depth >= MAX_DEPTH => return unread(seg, out),
         Plan::Words(words, unknown) => {
             seg.unknown |= unknown;
             (words.iter().map(|w| quote(w, shell)).collect::<Vec<_>>().join(" "), shell, false)
         }
-        Plan::Text { text, dialect, shell: kept } => (text, dialect, kept),
+        Plan::Text { text, dialect, shell: kept, unknown } => {
+            seg.unknown |= unknown;
+            (text, dialect, kept)
+        }
     };
     if kept && keep {
         out.push(Seen { seg: seg.clone(), via: via.to_vec() });
@@ -116,7 +136,7 @@ fn open(seg: Segment, shell: ShellKind, keep: bool, depth: usize, via: &[String]
             for mut part in parts {
                 part.unknown |= seg.unknown;
                 part.redir_writes.extend(seg.redir_writes.iter().cloned());
-                open(part, dialect, keep, depth + 1, &inner_via, out);
+                open(part, dialect, keep, depth + 1, &inner_via, out, dynamic);
             }
         }
     }
@@ -133,10 +153,13 @@ fn plan_of(seg: &Segment, shell: ShellKind) -> Plan {
 }
 
 fn text_plan(text: String, kind: Kind) -> Plan {
-    if text.trim().is_empty() || kind.dynamic(&text) {
+    if text.trim().is_empty() {
         return Plan::Unread;
     }
-    Plan::Text { text, dialect: kind.dialect(), shell: true }
+    if kind.dynamic(&text) {
+        return Plan::Dynamic(text, kind.dialect());
+    }
+    Plan::Text { text, dialect: kind.dialect(), shell: true, unknown: false }
 }
 
 /// `-c`, `-lc`, `-ic`: short flags with a `c` among them.
@@ -148,7 +171,36 @@ fn posix_plan(args: &[String]) -> Plan {
     let Some(i) = args.iter().position(|a| is_posix_c(a)) else {
         return Plan::Plain;
     };
-    args.get(i + 1).map_or(Plan::Unread, |t| text_plan(t.clone(), Kind::Posix))
+    posix_command(&args[i + 1..], valued(&args[i])).map_or(Plan::Unread, |t| text_plan(t.clone(), Kind::Posix))
+}
+
+/// How many words a word of short flags takes: one for every `o` and `O` in it, wherever it stands.
+fn valued(word: &str) -> usize {
+    let flags = &word[1..];
+    if word.starts_with("--") || !flags.chars().all(|c| c.is_ascii_alphabetic()) {
+        return 0;
+    }
+    flags.chars().filter(|c| matches!(c, 'o' | 'O')).count()
+}
+
+/// The command text after `-c`: the first word that is not an option; `skip` words belong to the `-c` word, every `o` and `O` of a flag word takes one more, `--` ends the options.
+fn posix_command(words: &[String], skip: usize) -> Option<&String> {
+    let mut it = words.iter();
+    for _ in 0..skip {
+        it.next();
+    }
+    while let Some(w) = it.next() {
+        if w == "--" {
+            return it.next();
+        }
+        if !w.starts_with(['-', '+']) {
+            return Some(w);
+        }
+        for _ in 0..valued(w) {
+            it.next();
+        }
+    }
+    None
 }
 
 /// A PowerShell parameter may be shortened to any prefix of its name.
@@ -179,12 +231,28 @@ fn cmd_plan(args: &[String]) -> Plan {
 
 // The words of `rtk`: wrappers open, readers count as their program, its own safe commands stay, the rest asks.
 fn rtk_plan(args: &[String], shell: ShellKind) -> Plan {
-    let mut rest = args;
+    let (mut rest, mut unknown_flag) = (args, false);
     while let Some(flag) = rest.first()
-        && RTK_FLAGS.contains(&flag.as_str())
+        && flag.starts_with('-')
+        && !matches!(flag.as_str(), "--version" | "--help")
     {
+        unknown_flag |= !RTK_FLAGS.contains(&flag.as_str());
         rest = &rest[1..];
     }
+    let plan = rtk_word(rest, shell);
+    if !unknown_flag {
+        return plan;
+    }
+    // A flag teff does not know may change what `rtk` runs: the command is opened and asks.
+    match plan {
+        Plan::Plain => Plan::Unread,
+        Plan::Words(words, _) => Plan::Words(words, true),
+        Plan::Text { text, dialect, shell, .. } => Plan::Text { text, dialect, shell, unknown: true },
+        other => other,
+    }
+}
+
+fn rtk_word(rest: &[String], shell: ShellKind) -> Plan {
     let Some((word, tail)) = rest.split_first() else {
         return Plan::Unread;
     };
@@ -220,7 +288,7 @@ fn run_plan(tail: &[String], shell: ShellKind) -> Plan {
         [one] if one.contains(char::is_whitespace) => {
             let kind = if shell == ShellKind::Posix { Kind::Posix } else { Kind::Power };
             match text_plan(one.clone(), kind) {
-                Plan::Text { text, dialect, .. } => Plan::Text { text, dialect, shell: false },
+                Plan::Text { text, dialect, .. } => Plan::Text { text, dialect, shell: false, unknown: false },
                 other => other,
             }
         }
@@ -273,6 +341,32 @@ mod tests {
         assert_eq!(seg.program, "zzqx-nobody");
         assert_eq!(seg.args, vec!["x".to_string()]);
         assert!(seg.unknown);
+    }
+
+    #[test]
+    fn posix_options_before_the_command_are_skipped() {
+        for cmd in ["bash -c -- 'git push'", "bash -c -e 'git push'", "bash -c -o pipefail 'git push'", "sh -c +O extglob 'git push'"] {
+            let seg = one(cmd);
+            assert_eq!((seg.program.as_str(), seg.args.as_slice()), ("git", ["push".to_string()].as_slice()), "{cmd}");
+        }
+        assert!(one("bash -c -e").unknown);
+    }
+
+    #[test]
+    fn an_unknown_rtk_flag_opens_the_command_and_asks() {
+        let seg = one("rtk --skip-env rm -rf /");
+        assert_eq!(seg.program, "rm");
+        assert!(seg.unknown);
+        assert!(one("rtk --skip-env proxy rm -rf /").unknown);
+        assert!(!one("rtk -u rm -rf /").unknown);
+    }
+
+    #[test]
+    fn a_dynamic_wrapper_gives_its_text() {
+        let texts = dynamic_texts("rtk sh -c \"rm -rf $HOME\"", ShellKind::Posix).unwrap();
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].0, "rm -rf $HOME");
+        assert!(dynamic_texts("sh -c \"echo hi\"", ShellKind::Posix).unwrap().is_empty());
     }
 
     #[test]
