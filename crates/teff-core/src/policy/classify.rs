@@ -277,6 +277,14 @@ fn delete_paths(seg: &Segment, cx: &PathCx<'_>) -> Vec<PathBuf> {
     paths
 }
 
+/// Programs `deleting` judges by name, whatever their arguments.
+pub fn deleting_by_name(prog: &str) -> bool {
+    matches!(
+        prog.to_ascii_lowercase().as_str(),
+        "rm" | "rmdir" | "unlink" | "shred" | "del" | "rd" | "remove-item" | "clear-content" | "truncate" | "mv" | "move-item"
+    )
+}
+
 fn deleting(prog: &str, args: &[String]) -> bool {
     match prog {
         "rm" | "rmdir" | "unlink" | "shred" | "del" | "rd" | "remove-item" | "clear-content"

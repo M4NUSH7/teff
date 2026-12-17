@@ -1,6 +1,7 @@
 //! The command inside its wrappers (`rtk git push`, `sh -c "git push"`), as the policy judges it.
 
-use super::classify::known_program;
+use super::classify::{deleting_by_name, known_program};
+use crate::hard_gate::{DELETERS, MUTATORS};
 use super::parse::{Segment, ShellKind, Unparseable, parse};
 
 /// Wrappers opened one inside the other; a deeper one is left unread and asks.
@@ -63,8 +64,8 @@ enum Plan {
     Unread,
     /// The text after `-c`; `shell` is true for a shell, whose own segment stays when judging.
     Text { text: String, dialect: ShellKind, shell: bool },
-    /// The words of the command `rtk` runs.
-    Words(Vec<String>),
+    /// The words of the command `rtk` runs; `unknown` is true when teff does not know its program.
+    Words(Vec<String>, bool),
 }
 
 // [SOT:policy:seen] what really runs: the segments of `parse` with every wrapper replaced by the command inside it.
@@ -90,14 +91,18 @@ fn open(seg: Segment, shell: ShellKind, keep: bool, depth: usize, via: &[String]
     let unread = |seg: Segment, out: &mut Vec<Seen>| {
         out.push(Seen { seg: Segment { unknown: true, ..seg }, via: via.to_vec() });
     };
+    let mut seg = seg;
     let (text, dialect, kept) = match plan_of(&seg, shell) {
         Plan::Plain => {
             out.push(Seen { seg, via: via.to_vec() });
             return;
         }
         Plan::Unread => return unread(seg, out),
-        Plan::Words(_) | Plan::Text { .. } if depth >= MAX_DEPTH => return unread(seg, out),
-        Plan::Words(words) => (words.iter().map(|w| quote(w, shell)).collect::<Vec<_>>().join(" "), shell, false),
+        Plan::Words(..) | Plan::Text { .. } if depth >= MAX_DEPTH => return unread(seg, out),
+        Plan::Words(words, unknown) => {
+            seg.unknown |= unknown;
+            (words.iter().map(|w| quote(w, shell)).collect::<Vec<_>>().join(" "), shell, false)
+        }
         Plan::Text { text, dialect, shell: kept } => (text, dialect, kept),
     };
     if kept && keep {
@@ -184,15 +189,24 @@ fn rtk_plan(args: &[String], shell: ShellKind) -> Plan {
         return Plan::Unread;
     };
     let lower = word.to_ascii_lowercase();
-    let with = |program: &str| Plan::Words(std::iter::once(program.to_string()).chain(tail.iter().cloned()).collect());
+    let with = |program: &str, unknown: bool| {
+        Plan::Words(std::iter::once(program.to_string()).chain(tail.iter().cloned()).collect(), unknown)
+    };
     match lower.as_str() {
         "gain" | "discover" | "--version" | "--help" => Plan::Plain,
         "proxy" | "bypass" | "err" | "test" | "summary" | "run" => run_plan(tail, shell),
-        "read" | "smart" | "log" | "json" | "deps" => with("cat"),
-        "tree" | "wc" => with(&lower),
-        w if known_program(w) || RTK_PROGRAMS.contains(&w) => with(word),
-        _ => Plan::Unread,
+        "read" | "smart" | "log" | "json" | "deps" => with("cat", false),
+        "tree" | "wc" => with(&lower, false),
+        "init" | "config" | "telemetry" | "hook" | "trust" | "untrust" | "learn" => Plan::Unread,
+        // No list decides whether a check sees the program: the word is always opened.
+        w => with(word, !(known_program(w) || RTK_PROGRAMS.contains(&w) || judged_by_name(w))),
     }
+}
+
+/// Programs the classifier or the hard gate judges by name.
+fn judged_by_name(program: &str) -> bool {
+    let lower = program.to_ascii_lowercase();
+    deleting_by_name(&lower) || DELETERS.contains(&lower.as_str()) || MUTATORS.contains(&lower.as_str())
 }
 
 /// `rtk proxy [-c] <command>`: the command is words, or one text.
@@ -210,7 +224,7 @@ fn run_plan(tail: &[String], shell: ShellKind) -> Plan {
                 other => other,
             }
         }
-        _ => Plan::Words(tail.to_vec()),
+        _ => Plan::Words(tail.to_vec(), false),
     }
 }
 
@@ -234,4 +248,37 @@ fn quote(word: &str, shell: ShellKind) -> String {
     }
     out.push('"');
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one(command: &str) -> Segment {
+        let mut segs = segments(command, ShellKind::Posix).unwrap();
+        assert_eq!(segs.len(), 1);
+        segs.remove(0)
+    }
+
+    #[test]
+    fn rtk_deleter_opens_to_its_program() {
+        let seg = one("rtk rm -rf /");
+        assert_eq!(seg.program, "rm");
+        assert!(!seg.unknown);
+    }
+
+    #[test]
+    fn rtk_unknown_word_opens_and_asks() {
+        let seg = one("rtk zzqx-nobody x");
+        assert_eq!(seg.program, "zzqx-nobody");
+        assert_eq!(seg.args, vec!["x".to_string()]);
+        assert!(seg.unknown);
+    }
+
+    #[test]
+    fn rtk_init_stays_unread() {
+        let seg = one("rtk init");
+        assert_eq!(seg.program, "rtk");
+        assert!(seg.unknown);
+    }
 }

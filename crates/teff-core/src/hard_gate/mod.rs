@@ -15,8 +15,8 @@ const OS_BINARY: &str = "hard.os-binary";
 const CATASTROPHIC: &str = "hard.catastrophic-delete";
 const PERMISSIONS_FILE: &str = "hard.permissions-file";
 
-const DELETERS: &[&str] = &["rm", "rmdir", "unlink", "shred", "del", "erase", "rd", "remove-item", "ri"];
-const MUTATORS: &[&str] = &[
+pub(crate) const DELETERS: &[&str] = &["rm", "rmdir", "unlink", "shred", "del", "erase", "rd", "remove-item", "ri"];
+pub(crate) const MUTATORS: &[&str] = &[
     "rm", "rmdir", "unlink", "shred", "del", "erase", "rd", "mv", "move", "touch", "mkdir", "ln", "truncate",
     "tee", "chmod", "chown", "chgrp", "install", "remove-item", "move-item", "new-item", "set-content",
     "add-content", "out-file", "clear-content", "rename-item", "ri", "md", "ren", "rni", "ni", "mi",
