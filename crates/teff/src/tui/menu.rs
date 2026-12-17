@@ -3,7 +3,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::text::{Line as RLine, Span as RSpan};
-use teff_core::protocol::{Event, MenuEmpty, MenuKey, MenuRow, Op};
+use teff_core::protocol::{Event, MenuEmpty, MenuKey, MenuRow, MenuTab, Op};
 
 use super::menu_editor::{self, Editor, Outcome};
 use super::palette;
@@ -33,6 +33,11 @@ pub struct MenuState {
     pub pending: Vec<String>,
     #[allow(dead_code)]
     pub empty: Option<MenuEmpty>,
+    /// The tabs of the menu and the open one; empty for a menu without tabs.
+    #[allow(dead_code, reason = "the select overlay reads the tabs")]
+    pub tabs: Vec<MenuTab>,
+    #[allow(dead_code, reason = "the select overlay reads the tabs")]
+    pub tab: usize,
 }
 
 /// What a key did to the menu.
@@ -56,6 +61,8 @@ impl MenuState {
             selected,
             search,
             empty,
+            tabs,
+            tab,
         } = ev
         else {
             return None;
@@ -76,6 +83,8 @@ impl MenuState {
             search: search.as_ref().map(|s| s.query.clone()),
             pending: Vec::new(),
             empty: empty.clone(),
+            tabs: tabs.clone(),
+            tab: *tab,
         })
     }
 

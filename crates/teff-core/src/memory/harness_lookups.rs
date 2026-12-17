@@ -8,6 +8,7 @@ use teff_gate::evidence::MemoryRef;
 use teff_store::{Db, now_ms};
 
 use super::failures::{FailureFilter, failures_view};
+use super::ledger::withheld;
 use crate::config::{MemoryMode, Settings};
 use crate::gate::MemorySource;
 use crate::hooks::{Hook, HookEvent, HookKind, HookReply};
@@ -48,9 +49,16 @@ fn decisions(db: &Db, paths: &[String]) -> super::Result<Vec<Hit>> {
         let rows = stmt.query_map([now_ms()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })?;
-    Ok(rows
+    let covered: Vec<(String, String, String)> = rows
         .into_iter()
         .filter(|(_, keys, _)| keys.split_whitespace().any(|token| paths.iter().any(|p| covers(token, p))))
+        .collect();
+    // A memory the ledger does not vouch for is not named to the model.
+    let ids: Vec<String> = covered.iter().map(|(id, _, _)| id.clone()).collect();
+    let held = withheld(db, &ids);
+    Ok(covered
+        .into_iter()
+        .filter(|(id, _, _)| !held.contains(id))
         .map(|(id, _, line)| Hit { id: id.strip_prefix("mem:").unwrap_or(&id).to_string(), line })
         .collect())
 }

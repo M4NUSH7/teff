@@ -212,10 +212,11 @@ fn rows_at_80(block: &Block) -> Vec<String> {
 }
 
 #[test]
-fn a_block_without_a_gutter_uses_the_whole_frame() {
+fn a_block_without_a_marker_still_starts_after_the_gutter() {
     let word = "a".repeat(80);
     let markdown = |gutter| Block::Markdown { src: word.clone(), kind: LineKind::Finding, gutter };
-    assert_eq!(rows_at_80(&markdown(Gutter::None)), [word.as_str()]);
+    // the gutter is 3 blank columns for every kind of text: the 80 letters wrap at 77 columns
+    assert_eq!(rows_at_80(&markdown(Gutter::None)), [format!("   {}", "a".repeat(77)), "   aaa".to_owned()]);
     assert!(rows_at_80(&markdown(Gutter::Blank)).len() > 1);
 
     let header = Block::CodeHeader { info: "rust src/a.rs".into(), gutter: Gutter::None };

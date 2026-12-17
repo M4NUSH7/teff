@@ -101,7 +101,7 @@ fn store_one(
         seen.insert(sha);
         return Ok(true);
     }
-    let mut new = NewMemory::new(&content, MemoryType::Decision);
+    let mut new = NewMemory::new(&content, MemoryType::Decision).by(super::ledger::Writer::Import);
     new.sources = vec![source];
     new.trust = Trust::Imported;
     new.verify = VerifyState::Unchecked;

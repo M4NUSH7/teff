@@ -717,7 +717,7 @@ impl Manager {
             .await;
         io.emit(Event::SubagentStarted { agent: id.clone(), role: kind.role(), task: task.clone(), session: Some(session.clone()) }).await;
 
-        let run = self.execute(&mut agent, &io, brief, shape);
+        let run = self.execute(&mut agent, &io, brief, shape, &write_set.entries);
         let mut killed = kill;
         let scoped = async {
             match scope {
@@ -830,7 +830,7 @@ impl Manager {
     }
 
     /// One run with its one retry; the agent's reply is the return.
-    async fn execute(&self, agent: &mut Agent, io: &TurnIo, brief: String, shape: ReturnShape) -> Exec {
+    async fn execute(&self, agent: &mut Agent, io: &TurnIo, brief: String, shape: ReturnShape, write_set: &[String]) -> Exec {
         let mut prompt = brief;
         let mut retried = false;
         loop {
@@ -848,7 +848,19 @@ impl Manager {
                 return Exec::failed(outcome.text);
             }
             match returns::validate_shape(shape, &outcome.text) {
-                Ok(ret) => return Exec { ok: true, interrupted: false, summary: returns::summary(&ret), ret: Some(ret) },
+                Ok(mut ret) => {
+                    let roots = place_roots(&agent.shared().root, agent.session(), write_set);
+                    let changed = if has_files_changed(&ret) { changed_paths(agent) } else { Vec::new() };
+                    let (missing, total) = mark_unfound(&roots, &changed, &mut ret);
+                    let mut summary = returns::summary(&ret);
+                    if missing > 0 {
+                        summary = format!("{summary}; {missing} of {total} locations were not found");
+                        if let Some(field) = ret.get_mut("summary") {
+                            *field = Value::String(summary.clone());
+                        }
+                    }
+                    return Exec { ok: true, interrupted: false, summary, ret: Some(ret) };
+                }
                 Err(e) if !retried => {
                     retried = true;
                     prompt = returns::retry_prompt(shape, &e);
@@ -1563,6 +1575,76 @@ async fn sweep(session: &SessionId, agent: &AgentId) {
     let _ = tokio::task::spawn_blocking(move || crate::exec::owners().sweep_agent(&session, &agent)).await;
 }
 
+/// A cited `file`, `file:line`, `file:line:column` or `file:from-to` as the file and the first line.
+fn split_location(text: &str) -> (&str, Option<usize>) {
+    let Some((file, tail)) = text.rsplit_once(':') else { return (text, None) };
+    let Ok(last) = tail.split('-').next().unwrap_or_default().parse::<usize>() else { return (text, None) };
+    if let Some((outer, middle)) = file.rsplit_once(':')
+        && let Ok(line) = middle.parse::<usize>()
+    {
+        return (outer, Some(line));
+    }
+    (file, Some(last))
+}
+
+/// Where a helper agent's cited places are looked up: the worktree bound to its session, then the project root.
+fn place_roots(project: &std::path::Path, session: &SessionId, write_set: &[String]) -> Vec<PathBuf> {
+    let bound = crate::tool::read_root_for(session).or_else(|| crate::tool::unit_root_for(session, write_set));
+    bound.into_iter().chain(std::iter::once(project.to_path_buf())).collect()
+}
+
+/// Whether the place a report names exists under one of `roots`.
+fn place_exists(roots: &[PathBuf], text: &str) -> bool {
+    let (file, line) = split_location(text);
+    roots.iter().any(|root| crate::kernel::cites::check(root, file, line) == crate::kernel::cites::Cite::Ok)
+}
+
+fn has_files_changed(ret: &Value) -> bool {
+    ret.get("files_changed").and_then(Value::as_array).is_some_and(|items| !items.is_empty())
+}
+
+/// The files the facts of the helper agent's session name as changed.
+fn changed_paths(agent: &Agent) -> Vec<String> {
+    let facts = agent.shared().facts.for_session(agent.session()).unwrap_or_default();
+    facts.into_iter().filter(|f| crate::kernel::loop_guard::changed_fact(&f.fact)).flat_map(|f| f.fact.paths).collect()
+}
+
+/// Whether one of the `changed` paths is the file of the place `text`, whole or at the end of a longer path.
+fn was_changed(changed: &[String], text: &str) -> bool {
+    let file = split_location(text).0.replace('\\', "/");
+    let file = file.trim_start_matches("./");
+    !file.is_empty() && changed.iter().any(|p| {
+        let p = p.replace('\\', "/");
+        p == file || p.ends_with(&format!("/{file}"))
+    })
+}
+
+/// Puts ` (not found)` after each cited place of `ret` that does not exist; returns how many and of how many.
+/// A changed file that is gone was deleted by the agent, and a fact of its session says so.
+fn mark_unfound(roots: &[PathBuf], changed: &[String], ret: &mut Value) -> (usize, usize) {
+    let (mut missing, mut total) = (0, 0);
+    let mut mark = |text: &mut Value, deletable: bool| {
+        let Some(place) = text.as_str() else { return };
+        total += 1;
+        if !place_exists(roots, place) && !(deletable && was_changed(changed, place)) {
+            missing += 1;
+            *text = Value::String(format!("{place} (not found)"));
+        }
+    };
+    if let Some(items) = ret.get_mut("files").and_then(Value::as_array_mut) {
+        items.iter_mut().for_each(|text| mark(text, false));
+    }
+    if let Some(items) = ret.get_mut("files_changed").and_then(Value::as_array_mut) {
+        items.iter_mut().for_each(|text| mark(text, true));
+    }
+    for key in ["snippets", "issues"] {
+        if let Some(items) = ret.get_mut(key).and_then(Value::as_array_mut) {
+            items.iter_mut().filter_map(|item| item.get_mut("location")).for_each(|text| mark(text, false));
+        }
+    }
+    (missing, total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1585,6 +1667,46 @@ mod tests {
         let parked: Vec<String> = manager.take_unclaimed().iter().map(|r| r.agent.0.clone()).collect();
         assert_eq!(parked, ["worker-1", "worker-2"]);
         assert!(manager.take_unclaimed().is_empty());
+    }
+
+    #[test]
+    fn a_location_is_the_file_and_the_first_line() {
+        assert_eq!(split_location("src/lib.rs"), ("src/lib.rs", None));
+        assert_eq!(split_location("src/lib.rs:42"), ("src/lib.rs", Some(42)));
+        assert_eq!(split_location("src/lib.rs:42:7"), ("src/lib.rs", Some(42)));
+        assert_eq!(split_location("src/lib.rs:42-50"), ("src/lib.rs", Some(42)));
+        assert_eq!(split_location("C:/x.rs:3"), ("C:/x.rs", Some(3)));
+        assert_eq!(split_location("C:/x.rs:3:9"), ("C:/x.rs", Some(3)));
+        assert_eq!(split_location("C:/x.rs"), ("C:/x.rs", None));
+    }
+
+    #[test]
+    fn places_are_found_in_the_worktree_and_a_deleted_file_is_not_marked() {
+        let (project, tree) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::create_dir_all(tree.path().join("src")).unwrap();
+        std::fs::write(tree.path().join("src/a.rs"), "one\ntwo\n").unwrap();
+        std::fs::write(project.path().join("kept.rs"), "x\n").unwrap();
+        let roots = vec![tree.path().to_path_buf(), project.path().to_path_buf()];
+        let mut ret = serde_json::json!({
+            "files_changed": ["src/a.rs", "old.rs", "never.rs"],
+            "snippets": [{"location": "src/a.rs:2:5"}, {"location": "kept.rs:1"}, {"location": "old.rs:1"}],
+        });
+        let changed = vec![tree.path().join("old.rs").display().to_string()];
+        let (missing, total) = mark_unfound(&roots, &changed, &mut ret);
+        assert_eq!((missing, total), (2, 6), "{ret}");
+        assert_eq!(ret["files_changed"], serde_json::json!(["src/a.rs", "old.rs", "never.rs (not found)"]));
+        assert_eq!(ret["snippets"][2]["location"], "old.rs:1 (not found)", "a snippet of a deleted file is still missing");
+        assert_eq!(ret["snippets"][0]["location"], "src/a.rs:2:5");
+    }
+
+    #[test]
+    fn places_are_looked_up_in_the_worktree_bound_to_the_session() {
+        let session = SessionId(new_id());
+        let tree = tempfile::tempdir().unwrap();
+        let project = std::path::Path::new("project");
+        assert_eq!(place_roots(project, &session, &[]), vec![PathBuf::from("project")]);
+        let _bound = crate::tool::bind_read_root(&session, tree.path().to_path_buf());
+        assert_eq!(place_roots(project, &session, &[]), vec![tree.path().to_path_buf(), PathBuf::from("project")]);
     }
 
     #[test]

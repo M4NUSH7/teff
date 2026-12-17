@@ -18,8 +18,9 @@ use teff_store::rows::{self, Message, Session, ToolCall};
 use super::context_grid::report;
 use super::h43::{H43, WIDTHS};
 use super::vt::has;
-use super::{key, plain_key, row as menu_row, sample_events, started, text as text_event};
+use super::{frame_time, key, plain_key, row as menu_row, sample_events, started, text as text_event};
 use crate::tui::block::Keyed;
+use crate::tui::blocks::GUTTER;
 use crate::tui::dialog::Dialog;
 use crate::tui::full::finish_to;
 use crate::tui::replay;
@@ -31,22 +32,40 @@ use crate::tui::{alt, frame};
 fn cols(screen: &H43) -> u16 {
     let (width, rows) = screen.size();
     let area = Rect::new(0, 0, width, rows);
-    frame::geometry(area, screen.state.sidebar.mode(width)).map_or(width, |g| g.transcript.width)
+    frame::geometry(area).map_or(width, |g| g.body.width)
 }
 
-/// The rows between the header and the prompt box.
+/// Columns of the outer margin on the left at the size the screen holds.
+fn left(screen: &H43) -> usize {
+    let (width, rows) = screen.size();
+    frame::geometry(Rect::new(0, 0, width, rows)).map_or(0, |g| usize::from(g.body.x))
+}
+
+/// The rows from the top of the transcript to the end of the agent rows: no margin, no prompt, no foot row.
 fn body(screen: &H43) -> Vec<String> {
+    let (width, rows) = screen.size();
     let all = screen.rows();
-    all[1..all.len().saturating_sub(4)].to_vec()
+    let Some(g) = frame::geometry(Rect::new(0, 0, width, rows)) else {
+        return all;
+    };
+    let bottom = frame::bottom_height(&screen.app, &screen.state.activity, g.body.width, rows);
+    let (_, laid) = frame::arrange(&screen.app, g.body, bottom, false, frame_time());
+    all[usize::from(laid.transcript.y)..usize::from(laid.agents.bottom())].to_vec()
 }
 
 /// The transcript column of every body row, trailing spaces trimmed.
 fn stream(screen: &H43) -> Vec<String> {
     let width = usize::from(cols(screen));
+    let skip = left(screen);
     body(screen)
         .into_iter()
-        .map(|row| row.chars().take(width).collect::<String>().trim_end().to_owned())
+        .map(|row| row.chars().skip(skip).take(width).collect::<String>().trim_end().to_owned())
         .collect()
+}
+
+/// The transcript column of every body row without the gutter the markers stand in.
+fn plain(screen: &H43) -> Vec<String> {
+    stream(screen).into_iter().map(|row| row.chars().skip(usize::from(GUTTER)).collect()).collect()
 }
 
 /// Every word of the rows, in order.
@@ -115,6 +134,8 @@ fn config_menu() -> Event {
         selected: None,
         search: None,
         empty: None,
+        tabs: vec![],
+        tab: 0,
     }
 }
 
@@ -241,15 +262,18 @@ fn stacked_diff_restacks_on_resize() {
 #[test]
 fn shell_run_rule_spans_the_width_after_resize() {
     let run = "! echo hi\nexit 0\nhi\n";
+    // the block draws a panel with a bar in its first column; the rule belongs to the inline rows
+    let panel = |screen: &H43| {
+        let shown = stream(screen);
+        let at = shown.iter().position(|row| row == "\u{2503}  ! echo hi").expect("the shell panel");
+        shown[at..at + 3].to_vec()
+    };
+    let want = ["\u{2503}  ! echo hi", "\u{2503}  exit 0", "\u{2503}  hi"];
     for (width, rows) in WIDTHS {
         let mut screen = H43::new(width, rows);
         screen.event(&text_event(TextKind::Shell, run, true));
         screen.draw();
-        let rule = stream(&screen)
-            .into_iter()
-            .find(|row| row.starts_with("\u{2500}\u{2500} shell "))
-            .expect("the shell rule");
-        assert_eq!(rule.chars().count(), usize::from(cols(&screen)), "{width}x{rows}: the rule is the width");
+        assert_eq!(panel(&screen), want, "{width}x{rows}: the panel rows");
     }
     let mut screen = H43::new(WIDTHS[0].0, WIDTHS[0].1);
     screen.event(&text_event(TextKind::Shell, run, true));
@@ -257,11 +281,7 @@ fn shell_run_rule_spans_the_width_after_resize() {
     for (width, rows) in [WIDTHS[2], WIDTHS[3]] {
         screen.resize(width, rows);
         screen.draw();
-        let rule = stream(&screen)
-            .into_iter()
-            .find(|row| row.starts_with("\u{2500}\u{2500} shell "))
-            .expect("the shell rule after the resize");
-        assert_eq!(rule.chars().count(), usize::from(cols(&screen)), "after a resize to {width}x{rows}");
+        assert_eq!(panel(&screen), want, "after a resize to {width}x{rows}");
     }
 }
 
@@ -271,11 +291,11 @@ fn masked_shell_keeps_the_hidden_label() {
         let mut screen = H43::new(width, rows);
         screen.event(&text_event(TextKind::ShellMasked, "! echo x\nexit 0\nx\n", true));
         screen.draw();
-        let shown = stream(&screen);
+        let shown = plain(&screen);
         assert!(shown.iter().any(|row| row == "! echo x"), "{width}x{rows}: the command: {shown:?}");
         assert!(shown.iter().any(|row| row == "hidden from agent"), "{width}x{rows}: the label: {shown:?}");
         let column = usize::from(cols(&screen));
-        for row in &shown {
+        for row in &stream(&screen) {
             assert!(row.chars().count() <= column, "{width}x{rows}: {row:?} passes the column");
         }
     }
@@ -289,7 +309,7 @@ fn welcome_is_one_frame_at_every_width() {
         screen.event(&started("shop-api", Some("main"), PermissionMode::Manual));
         screen.draw();
         let corners = |c: char| stream(&screen).iter().map(|row| row.matches(c).count()).sum::<usize>();
-        assert_eq!((corners('\u{256d}'), corners('\u{2570}')), (1, 1), "{width}x{rows}: one box");
+        assert_eq!((corners('\u{256d}'), corners('\u{2570}')), (0, 0), "{width}x{rows}: no box, the welcome block has no rows");
     }
     let mut screen = H43::new(WIDTHS[0].0, WIDTHS[0].1);
     screen.app.set_welcome(Some(welcome()));
@@ -299,7 +319,7 @@ fn welcome_is_one_frame_at_every_width() {
         screen.resize(width, rows);
         screen.draw();
         let corners = |c: char| stream(&screen).iter().map(|row| row.matches(c).count()).sum::<usize>();
-        assert_eq!((corners('\u{256d}'), corners('\u{2570}')), (1, 1), "after a resize to {width}x{rows}");
+        assert_eq!((corners('\u{256d}'), corners('\u{2570}')), (0, 0), "after a resize to {width}x{rows}");
     }
 }
 
@@ -309,7 +329,7 @@ fn context_grid_keeps_one_hundred_cells() {
         screen
             .rows()
             .into_iter()
-            .map(|row| row.chars().take(20).collect::<String>())
+            .map(|row| row.chars().skip(left(screen)).take(20 + usize::from(GUTTER)).collect::<String>())
             .filter(|lead| lead.contains(['\u{25a0}', '\u{25a1}', '\u{22a0}']))
             .filter(|lead| lead.chars().all(|c| matches!(c, '\u{25a0}' | '\u{25a1}' | '\u{22a0}' | ' ')))
             .map(|lead| lead.chars().filter(|c| *c != ' ').count())
@@ -389,18 +409,21 @@ fn menu_table_fits_at_four_widths() {
         screen.event(&config_menu());
         screen.draw();
         let shown = stream(&screen);
-        assert!(shown.iter().any(|row| row.trim() == "Config"), "{width}x{rows}: the title: {shown:?}");
+        // the overlay: the title at the left and `esc` at the right of one row
+        assert!(shown.iter().any(|row| row.trim().starts_with("Config") && row.trim().ends_with("esc")), "{width}x{rows}: the title: {shown:?}");
+        // the name column is 60% of the room: at 60 columns the 18-character name is cut to 16
+        let name = if width < 80 { "context.compact\u{2026}" } else { "context.compact_at" };
         assert!(
-            shown.iter().any(|row| row.contains("context.compact_at") && row.contains("default")),
+            shown.iter().any(|row| row.contains(name) && row.contains("default")),
             "{width}x{rows}: a data row: {shown:?}"
+        );
+        assert!(
+            shown.iter().any(|row| row.contains("ctrl+e edit") && row.contains("space toggle")),
+            "{width}x{rows}: the key legend: {shown:?}"
         );
         assert!(
             shown.iter().any(|row| row.trim() == "edits go to the global file"),
             "{width}x{rows}: the footer: {shown:?}"
-        );
-        assert!(
-            shown.iter().any(|row| row.contains("[e] edit") && row.contains("[esc] close")),
-            "{width}x{rows}: the key legend: {shown:?}"
         );
         let column = usize::from(cols(&screen));
         for row in &shown {
@@ -446,11 +469,11 @@ fn palette_lists_the_primaries() {
         };
         let labels: Vec<String> = state.rows.iter().map(|item| item.label.clone()).collect();
         assert_eq!(
-            labels[..6].to_vec(),
-            ["Find in transcript", "Copy mode", "Toggle sidebar", "Scroll to top", "Scroll to bottom", "Cycle mode"],
-            "{width}x{rows}: the six screen actions"
+            labels[..7].to_vec(),
+            ["Find in transcript", "Copy mode", "Scroll to top", "Scroll to bottom", "Cycle mode", "Open a terminal", "Activity"],
+            "{width}x{rows}: the seven screen actions"
         );
-        assert_eq!(labels[6..].to_vec(), ["/model", "/help"], "{width}x{rows}: the visible primaries only");
+        assert_eq!(labels[7..].to_vec(), ["/model", "/help"], "{width}x{rows}: the visible primaries only");
     }
 }
 
@@ -488,7 +511,7 @@ fn scroll_pin_survives_a_resize() {
             panic!("{width}x{rows}: the pin stays")
         };
         assert_eq!(block, pinned, "{width}x{rows}: the pin stays on its block");
-        let shown = stream(&screen);
+        let shown = plain(&screen);
         assert_eq!(shown.first().map(String::as_str), Some(want.as_str()), "{width}x{rows}: the pinned block is the first row");
     }
 }
@@ -507,17 +530,17 @@ fn find_reaches_a_match_across_a_resize() {
     assert_eq!(screen.state.find.query, "needle");
     screen.draw();
     assert!(
-        stream(&screen).iter().any(|row| row == "row 010 needle"),
+        plain(&screen).iter().any(|row| row == "row 010 needle"),
         "the first match is on screen: {:?}",
-        stream(&screen)
+        plain(&screen)
     );
     for (width, rows) in WIDTHS {
         screen.resize(width, rows);
         screen.draw();
         assert!(
-            stream(&screen).iter().any(|row| row == "row 010 needle"),
+            plain(&screen).iter().any(|row| row == "row 010 needle"),
             "{width}x{rows}: the match is still found: {:?}",
-            stream(&screen)
+            plain(&screen)
         );
     }
 }
@@ -569,14 +592,14 @@ fn agent_rows_and_strip_fit_the_width() {
             current: AgentId::from("orchestrator-1"),
         });
         screen.draw();
-        let shown = stream(&screen);
+        let shown = plain(&screen);
         let agent_row = |label: &str| shown.iter().any(|row| row.starts_with(label) && row.contains("started"));
         assert!(agent_row("worker"), "{width}x{rows}: the worker row: {shown:?}");
         assert!(agent_row("review"), "{width}x{rows}: the reviewer row: {shown:?}");
         assert!(shown.iter().any(|row| row.contains("1 working O-S1")), "{width}x{rows}: the strip: {shown:?}");
         assert!(shown.iter().any(|row| row.contains("2 working O-S2")), "{width}x{rows}: the strip: {shown:?}");
         let column = usize::from(cols(&screen));
-        for row in &shown {
+        for row in &stream(&screen) {
             assert!(row.chars().count() <= column, "{width}x{rows}: {row:?} passes the column");
         }
         for row in screen.rows() {
@@ -717,10 +740,10 @@ fn resume_replay_shows_the_earlier_conversation() {
     screen.event(&started("shop-api", Some("main"), PermissionMode::Manual));
     screen.draw();
     let shown = stream(&screen);
-    let box_at = shown.iter().position(|row| row.contains("Teff v0.3.1")).expect("the welcome box");
+    assert!(!shown.iter().any(|row| row.contains("Teff v0.3.1")), "the conversation has no welcome box: {shown:?}");
     let prompt_at = shown.iter().position(|row| row.contains("add tokens")).expect("the stored prompt");
     let tool_at = shown.iter().position(|row| row.contains("Edit(src/auth/refresh.ts)")).expect("the stored tool call");
-    assert!(box_at < prompt_at && prompt_at < tool_at, "the replay follows the box: {shown:?}");
+    assert!(prompt_at < tool_at, "the replay keeps its order: {shown:?}");
     let narrow = tool_at - prompt_at;
     for (width, rows) in WIDTHS {
         screen.resize(width, rows);

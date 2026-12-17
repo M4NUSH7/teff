@@ -288,7 +288,7 @@ fn note(
         Some(sot) => tags_by_path(&sot.snapshot(), &paths),
         None => Vec::new(),
     };
-    let mut row = NewMemory::new(&text, MemoryType::Decision);
+    let mut row = NewMemory::new(&text, MemoryType::Decision).by(super::ledger::Writer::Tool);
     row.why = Some(text);
     row.sources = sources;
     row.sot_tags = sot_tags;
