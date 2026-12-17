@@ -1,5 +1,5 @@
-# Checks of one pushed branch ci/<name>: the lint and test commands listed in .ci/wave.json, tests split over shards, plus a Windows job when the file asks for it.
-# Each job writes results/<job>.tsv (command, first exit, final exit, seconds) and uploads it as the artifact gate-<job>; a red test command is re-run once.
+# Checks of one pushed branch ci/<name>: the lint and test commands listed in .ci/wave.json, tests split over shards, plus a Windows job in up to three parts when the file asks for it.
+# Each job writes results/<job>.tsv (command, first exit, final exit, seconds) and uploads it as the artifact gate-<job>; a red test command is re-run once, unless more than 10 of its tests failed.
 name: Gate
 on:
   push:
@@ -25,6 +25,8 @@ jobs:
       count: ${{ steps.plan.outputs.count }}
       tests: ${{ steps.plan.outputs.tests }}
       windows: ${{ steps.plan.outputs.windows }}
+      wmatrix: ${{ steps.plan.outputs.wmatrix }}
+      wcount: ${{ steps.plan.outputs.wcount }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,11 +43,17 @@ jobs:
           if [ "$tests" -gt 0 ] && [ "$count" -lt 1 ]; then count=1; fi
           matrix=$(jq -cn --argjson n "$count" '[range(0; $n)]')
           windows=$(jq -r '.windows // false' .ci/wave.json)
+          wcount=3
+          if [ "$wcount" -gt "$tests" ]; then wcount=$tests; fi
+          if [ "$wcount" -lt 1 ]; then wcount=1; fi
+          wmatrix=$(jq -cn --argjson n "$wcount" '[range(0; $n)]')
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "count=$count" >> "$GITHUB_OUTPUT"
           echo "tests=$tests" >> "$GITHUB_OUTPUT"
           echo "windows=$windows" >> "$GITHUB_OUTPUT"
-          echo "tests=$tests shards=$count windows=$windows"
+          echo "wmatrix=$wmatrix" >> "$GITHUB_OUTPUT"
+          echo "wcount=$wcount" >> "$GITHUB_OUTPUT"
+          echo "tests=$tests shards=$count windows=$windows parts=$wcount"
   lint:
     if: ${{ !github.event.repository.private }}
     needs: plan
@@ -137,7 +145,10 @@ jobs:
             n=$((n + 1)); start=$(date +%s)
             echo "::group::$cmd"
             bash -c "$cmd" < /dev/null 2>&1 | tee "results/$JOB.$n.log"; first=${PIPESTATUS[0]}; final=$first
-            if [ "$first" -ne 0 ] && [ "$RERUN" = 1 ]; then
+            failed=$(sed 's/\x1b\[[0-9;]*m//g' "results/$JOB.$n.log" | awk '/^test result: / { for (i = 2; i <= NF; i++) if ($i ~ /^failed/) s += $(i - 1) } END { print s + 0 }')
+            if [ "$first" -ne 0 ] && [ "$failed" -gt 10 ]; then
+              echo "$failed tests failed: not run again"
+            elif [ "$first" -ne 0 ] && [ "$RERUN" = 1 ]; then
               case "$cmd" in "cargo check "*|"cargo clippy "*) ;; *) bash -c "$cmd" < /dev/null 2>&1 | tee "results/$JOB.$n.rerun.log"; final=${PIPESTATUS[0]} ;; esac
             fi
             echo "::endgroup::"
@@ -155,11 +166,18 @@ jobs:
   windows:
     if: ${{ !github.event.repository.private && needs.plan.outputs.windows == 'true' }}
     needs: plan
+    name: windows (${{ matrix.part }})
     runs-on: windows-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.wmatrix) }}
     env:
-      JOB: windows
+      JOB: windows-${{ matrix.part }}
       RERUN: '1'
+      PART: ${{ matrix.part }}
+      PARTS: ${{ needs.plan.outputs.wcount }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -178,8 +196,12 @@ jobs:
           shared-key: windows
       - name: Commands
         shell: bash
+        # The check runs in the first part; a build command runs in every part, the other commands are dealt out round-robin.
         run: |
-          { echo 'cargo check --workspace --all-targets'; jq -r '.tests[]' .ci/wave.json; } > cmds.txt
+          {
+            if [ "$PART" = 0 ]; then echo 'cargo check --workspace --all-targets'; fi
+            jq -r --argjson s "$PART" --argjson n "$PARTS" '.tests | to_entries[] | select(.key % $n == $s or (.value | startswith("cargo build "))) | .value' .ci/wave.json
+          } > cmds.txt
           set +e
           mkdir -p results
           out="results/$JOB.tsv"; : > "$out"; bad=0; n=0
@@ -188,7 +210,10 @@ jobs:
             n=$((n + 1)); start=$(date +%s)
             echo "::group::$cmd"
             bash -c "$cmd" < /dev/null 2>&1 | tee "results/$JOB.$n.log"; first=${PIPESTATUS[0]}; final=$first
-            if [ "$first" -ne 0 ] && [ "$RERUN" = 1 ]; then
+            failed=$(sed 's/\x1b\[[0-9;]*m//g' "results/$JOB.$n.log" | awk '/^test result: / { for (i = 2; i <= NF; i++) if ($i ~ /^failed/) s += $(i - 1) } END { print s + 0 }')
+            if [ "$first" -ne 0 ] && [ "$failed" -gt 10 ]; then
+              echo "$failed tests failed: not run again"
+            elif [ "$first" -ne 0 ] && [ "$RERUN" = 1 ]; then
               case "$cmd" in "cargo check "*|"cargo clippy "*) ;; *) bash -c "$cmd" < /dev/null 2>&1 | tee "results/$JOB.$n.rerun.log"; final=${PIPESTATUS[0]} ;; esac
             fi
             echo "::endgroup::"
@@ -200,6 +225,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: gate-windows
+          name: gate-windows-${{ matrix.part }}
           path: results/
           if-no-files-found: warn

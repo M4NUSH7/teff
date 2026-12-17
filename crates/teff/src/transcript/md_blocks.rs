@@ -8,13 +8,155 @@ use super::{
     Builder, CodeFence, DEFAULT_WIDTH, Lang, Line, LineKind, MarkdownStream, Span, Style, closing, fence_start,
     markdown_lines, may_close, text_index,
 };
+use unicode_width::UnicodeWidthStr;
+
 use crate::tui::block::{Block, Gutter};
 use crate::tui::highlight::Stream;
-use crate::tui::markdown;
+use crate::tui::{markdown, parts};
 
 /// The rows of markdown `src` at `width`, each a `Line` of `kind`.
 pub fn lines(src: &str, kind: LineKind, width: u16) -> Vec<Line> {
     markdown_lines(src, kind, width)
+}
+
+/// The rows of markdown `src` for the full screen: tables are aligned columns under a rule, all else as `lines`.
+pub fn block_lines(src: &str, kind: LineKind, width: u16) -> Vec<Line> {
+    let rows: Vec<&str> = src.lines().collect();
+    if !(0..rows.len()).any(|at| table_end(&rows, at).is_some()) {
+        return lines(src, kind, width);
+    }
+    let mut segments: Vec<Vec<Line>> = Vec::new();
+    let mut text = String::new();
+    let mut at = 0;
+    while at < rows.len() {
+        if let Some(end) = table_end(&rows, at) {
+            if !text.trim().is_empty() {
+                segments.push(lines(&text, kind, width));
+            }
+            text.clear();
+            segments.push(table_lines(&rows[at..end], kind, width));
+            at = end;
+        } else {
+            text.push_str(rows[at]);
+            text.push('\n');
+            at += 1;
+        }
+    }
+    if !text.trim().is_empty() {
+        segments.push(lines(&text, kind, width));
+    }
+    let mut out = Vec::new();
+    for (i, segment) in segments.into_iter().filter(|s| !s.is_empty()).enumerate() {
+        if i > 0 {
+            out.push(Line::new(kind, Vec::new()));
+        }
+        out.extend(segment);
+    }
+    out
+}
+
+/// Where the table that starts at row `at` ends (a head, a rule of dashes, then rows), or none.
+fn table_end(rows: &[&str], at: usize) -> Option<usize> {
+    if !rows[at].trim_start().starts_with('|') || !rows.get(at + 1).copied().is_some_and(is_rule) {
+        return None;
+    }
+    let mut end = at + 2;
+    while end < rows.len() && rows[end].trim_start().starts_with('|') {
+        end += 1;
+    }
+    Some(end)
+}
+
+fn is_rule(row: &str) -> bool {
+    let row = row.trim();
+    row.starts_with('|') && row.contains('-') && row.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
+}
+
+fn cells(row: &str) -> Vec<String> {
+    let row = row.trim();
+    let row = row.strip_prefix('|').unwrap_or(row);
+    let row = row.strip_suffix('|').unwrap_or(row);
+    row.split('|').map(|c| c.trim().replace('`', "").replace("**", "")).collect()
+}
+
+/// Narrows the widest columns one column at a time until they fit `room`, keeping 6 columns, then 1.
+fn shrink(cols: &mut [usize], room: usize) {
+    for floor in [6usize, 1] {
+        while cols.iter().sum::<usize>() > room {
+            let Some(i) = (0..cols.len()).filter(|&i| cols[i] > floor).max_by_key(|&i| cols[i]) else {
+                break;
+            };
+            cols[i] -= 1;
+        }
+    }
+}
+
+// [SOT:tui:table-rows] a markdown table as aligned columns, a rule under the head, cells that wrap
+/// The rows of a table (`rows` hold the head, the rule of dashes and the body) in columns of at most `width`.
+fn table_lines(rows: &[&str], kind: LineKind, width: u16) -> Vec<Line> {
+    const GAP: usize = 2;
+    let width = usize::from(width);
+    let mut grid: Vec<Vec<String>> = rows
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != 1)
+        .map(|(_, row)| cells(row))
+        .collect();
+    let n = grid.iter().map(Vec::len).max().unwrap_or(0);
+    for row in &mut grid {
+        row.resize(n, String::new());
+    }
+    let gaps = GAP * n.saturating_sub(1);
+    let mut cols: Vec<usize> = (0..n)
+        .map(|c| grid.iter().map(|r| UnicodeWidthStr::width(r[c].as_str())).max().unwrap_or(0))
+        .collect();
+    shrink(&mut cols, width.saturating_sub(gaps));
+    let total = cols.iter().sum::<usize>() + gaps;
+    let mut out = Vec::new();
+    for (ri, row) in grid.iter().enumerate() {
+        let wrapped: Vec<Vec<String>> = row
+            .iter()
+            .zip(&cols)
+            .map(|(text, w)| parts::wrap_at(text, (*w).max(1)))
+            .collect();
+        let height = wrapped.iter().map(Vec::len).max().unwrap_or(1);
+        for i in 0..height {
+            let mut spans = Vec::new();
+            for (c, w) in cols.iter().enumerate() {
+                let text = wrapped[c].get(i).map_or("", String::as_str);
+                spans.push(Span::new(text, if ri == 0 { Style::Bold } else { Style::Plain }));
+                if c + 1 < n {
+                    spans.push(Span::plain(" ".repeat(w.saturating_sub(UnicodeWidthStr::width(text)) + GAP)));
+                }
+            }
+            out.push(Line::new(kind, spans));
+        }
+        if ri == 0 {
+            out.push(Line::new(
+                kind,
+                vec![Span::new("\u{2500}".repeat(total.min(width)), Style::Faint)],
+            ));
+        }
+    }
+    out
+}
+
+/// The language and the file of a fence info string, or none when it names neither.
+pub fn header_parts(info: &str) -> Option<(String, Option<String>)> {
+    let mut words = info.split_whitespace();
+    let first = words.next().unwrap_or("");
+    let (lang, file) = match first.split_once(':') {
+        Some((lang, file)) if !file.is_empty() => (lang.to_ascii_lowercase(), Some(file.to_owned())),
+        _ => (
+            first.to_ascii_lowercase(),
+            words.next().filter(|w| w.contains(['.', '/', '\\'])).map(str::to_owned),
+        ),
+    };
+    if lang.is_empty() && file.is_none() {
+        None
+    } else {
+        Some((lang, file))
+    }
 }
 
 /// The one header row of a code fence (info string at the left, language at the right edge), or none.

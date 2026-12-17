@@ -1,0 +1,11 @@
+{
+  "lint": [
+    "cargo --version"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo test -p teff --bin teff --no-fail-fast"
+  ],
+  "shards": 4,
+  "windows": false
+}
