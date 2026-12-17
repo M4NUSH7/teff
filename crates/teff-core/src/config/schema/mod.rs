@@ -1,6 +1,7 @@
 //! Key registry: every config and workflow key with its kind, default, lock and enforcement rules.
 
 pub mod keys;
+pub mod stops;
 mod table;
 mod tiers;
 // config/mod.rs belongs to 20/01, so the presets module hangs off the registry it validates against.
@@ -124,6 +125,8 @@ pub struct Key {
     pub help: String,
     pub why: String,
     pub example: String,
+    /// The positions of a slider over the key (the text `config::set` accepts); empty for none.
+    pub stops: Vec<String>,
 }
 
 /// How prominent a key is in the settings views.
@@ -179,6 +182,7 @@ impl Key {
             help: String::new(),
             why: String::new(),
             example: String::new(),
+            stops: Vec::new(),
         }
     }
 
@@ -298,7 +302,7 @@ pub fn path_matches(pattern: &str, key: &str) -> bool {
     }
 }
 
-static BUILTIN: LazyLock<Registry> = LazyLock::new(|| Registry::from_keys(apply_tiers(keys::all_rows(), include_str!("tiers.toml")).expect("tiers.toml is valid")));
+static BUILTIN: LazyLock<Registry> = LazyLock::new(|| Registry::from_keys(stops::apply_stops(apply_tiers(keys::all_rows(), include_str!("tiers.toml")).expect("tiers.toml is valid"))));
 
 /// Every key teff knows.
 #[derive(Debug, Clone, Default)]

@@ -15,8 +15,17 @@ pub const ENTER: &[u8] = b"\x1b[?1049h";
 /// `ESC [ ? 1 0 4 9 l`.
 pub const LEAVE: &[u8] = b"\x1b[?1049l";
 
+/// `ESC [ ? 1 0 0 0 h ESC [ ? 1 0 0 6 h`: button reports (the wheel included) in the SGR form, no motion.
+pub const MOUSE_ON: &[u8] = b"\x1b[?1000h\x1b[?1006h";
+/// `ESC [ ? 1 0 0 6 l ESC [ ? 1 0 0 0 l`.
+pub const MOUSE_OFF: &[u8] = b"\x1b[?1006l\x1b[?1000l";
+/// False turns the mouse wheel off everywhere: `mouse_on` then writes nothing.
+pub const WHEEL: bool = true;
+
 /// Set by `enter`, cleared by the `leave` that writes.
 static ENTERED: AtomicBool = AtomicBool::new(false);
+/// Set by `mouse_on`, cleared by the `mouse_off_to` that writes.
+static MOUSE: AtomicBool = AtomicBool::new(false);
 
 // [SOT:tui:alt] marks the screen entered, then writes ENTER once; false when `ansi` is false
 pub fn enter(out: &mut impl Write, ansi: bool) -> io::Result<bool> {
@@ -48,9 +57,41 @@ pub fn leave_to(out: &mut impl Write) -> io::Result<()> {
     out.flush()
 }
 
-/// `leave` on stdout; safe in a panic hook and in the guard.
+/// Turns the wheel reports on, once; nothing when `WHEEL` is false.
+pub fn mouse_on(out: &mut impl Write) -> io::Result<()> {
+    if WHEEL && !MOUSE.swap(true, Ordering::SeqCst) {
+        out.write_all(MOUSE_ON)?;
+        out.flush()?;
+        console_mouse(true);
+    }
+    Ok(())
+}
+
+/// Turns the wheel reports off if they are on, then clears the mark.
+pub fn mouse_off_to(out: &mut impl Write) -> io::Result<()> {
+    if !MOUSE.swap(false, Ordering::SeqCst) {
+        return Ok(());
+    }
+    console_mouse(false);
+    out.write_all(MOUSE_OFF)?;
+    out.flush()
+}
+
+/// A Windows console reports the wheel only in its mouse input mode; crossterm sets it without writing bytes.
+#[cfg(windows)]
+fn console_mouse(on: bool) {
+    use crossterm::Command;
+    let _ = if on { crossterm::event::EnableMouseCapture.execute_winapi() } else { crossterm::event::DisableMouseCapture.execute_winapi() };
+}
+
+#[cfg(not(windows))]
+fn console_mouse(_on: bool) {}
+
+/// The wheel reports off, then the alternate screen left; safe in a panic hook and in the guard.
 pub fn restore() {
-    let _ = leave_to(&mut io::stdout());
+    let mut out = io::stdout();
+    let _ = mouse_off_to(&mut out);
+    let _ = leave_to(&mut out);
 }
 
 // [SOT:tui:exit-print] the rows to the normal screen, in order, with SGR only and no cursor movement

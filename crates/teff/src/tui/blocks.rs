@@ -4,13 +4,27 @@
 
 use ratatui::text::Line as RLine;
 
-use super::app::{agent_line, AGENT_GUTTER};
+use super::app::{agent_line, echo, AGENT_GUTTER};
 use super::block::{Block, Gutter, SinkRef};
+use super::theme::{self, Depth};
 use super::view;
 use crate::transcript::{diff_blocks, intro_blocks, md_blocks, shell_blocks, Line};
 
 /// The widths whose rows the store keeps before dropping the least recently used one.
 const MAX_WIDTHS: usize = 4;
+
+/// Columns before every text of the conversation; the markers stand in them.
+pub const GUTTER: u16 = 3;
+
+/// The rows of a message the user sent, at `width` columns; `agent` names the agent it went to.
+pub fn user_rows(text: &str, agent: Option<&str>, width: u16) -> Vec<RLine<'static>> {
+    user_rows_at(text, agent, width, theme::depth())
+}
+
+/// [`user_rows`] for a colour depth.
+pub fn user_rows_at(_text: &str, _agent: Option<&str>, _width: u16, _depth: Depth) -> Vec<RLine<'static>> {
+    Vec::new()
+}
 
 /// The rows of every block at one width.
 struct Cached {
@@ -182,6 +196,11 @@ pub fn layout(block: &Block, width: u16) -> Vec<RLine<'static>> {
         Block::Diff { input } => view::rows_of(&diff_blocks::lines(input, width), frame),
         Block::Welcome(info) => view::rows_of(&intro_blocks::welcome_lines(info, width), frame),
         Block::Context(report) => view::rows_of(&intro_blocks::context_lines(report, width), frame),
+        Block::User { text: said, agent: _ } => {
+            let mut lines = echo(said, false);
+            lines.pop();
+            view::rows_of(&lines, frame)
+        }
     }
 }
 

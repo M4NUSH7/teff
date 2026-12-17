@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex, RwLock};
 use futures_util::future::BoxFuture;
 
 use super::primaries::{self, Child, Primary, Route};
+use super::resume::{SessionSummary, recent_sessions};
+use super::screens;
 use crate::engine::{CommandCx, Commands};
 use crate::protocol::{CommandInfo, CommandKind, Event, MenuAct, Role};
 
@@ -66,8 +68,19 @@ impl CommandSpec {
     }
 }
 
+/// One value a command offers for its first argument, with a short note.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Opt {
+    pub value: String,
+    pub note: String,
+}
+
 pub trait Command: Send + Sync {
     fn spec(&self) -> &CommandSpec;
+    /// The first-argument values offered now; by default the `args` of the spec, with no note.
+    fn options(&self, _cx: &CommandCx<'_>) -> Vec<Opt> {
+        self.spec().args.iter().map(|a| Opt { value: a.clone(), note: String::new() }).collect()
+    }
     fn run<'a>(&'a self, args: &'a str, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()>;
     /// A key pressed in a menu this command opened.
     fn menu<'a>(&'a self, _act: &'a MenuAct, _cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
@@ -127,10 +140,10 @@ impl Table {
     }
 
     /// Typed names that stand for a visible command, each with the name the list shows: the
-    /// visible primaries (their aliases show as the primary) and the skill and agent commands.
+    /// listed primaries (their aliases show as the primary) and the skill and agent commands.
     fn visible(&self) -> Vec<(String, String)> {
         let mut out = Vec::new();
-        for p in primaries::table().iter().filter(|p| self.shows(p)) {
+        for p in primaries::table().iter().filter(|p| p.listed && self.shows(p)) {
             for typed in std::iter::once(p.name).chain(p.aliases.iter().copied()) {
                 out.push((typed.to_string(), p.name.to_string()));
             }
@@ -145,11 +158,88 @@ impl Table {
     }
 }
 
+/// The settings screens by name, with what each holds (`/settings essentials`).
+const SETTINGS_GROUPS: [(&str, &str); 7] = [
+    ("essentials", "The settings most people change"),
+    ("models", "Which model each role uses, and how hard it thinks"),
+    ("work", "How agents work and what they may do"),
+    ("git", "Branches, commits and the rules around them"),
+    ("context", "What goes into the context and when it shrinks"),
+    ("screen", "How teff looks and prints"),
+    ("changed", "Settings that differ from the default"),
+];
+
+/// The models with a key, each with its provider.
+fn model_options(cx: &CommandCx<'_>) -> Vec<Opt> {
+    cx.models()
+        .choices()
+        .into_iter()
+        .filter(|c| c.has_key)
+        .map(|c| Opt { value: c.key.to_string(), note: c.key.provider.clone() })
+        .collect()
+}
+
+/// How long ago, in whole minutes, hours or days.
+fn age(ms: i64) -> String {
+    let minutes = ms.max(0) / 60_000;
+    match minutes {
+        0 => "just now".into(),
+        1..=59 => format!("{minutes} min ago"),
+        60..=1439 => format!("{} h ago", minutes / 60),
+        _ => format!("{} d ago", minutes / 1440),
+    }
+}
+
+/// The earlier sessions, each with its age and title.
+fn resume_options(sessions: &[SessionSummary]) -> Vec<Opt> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+    sessions
+        .iter()
+        .map(|s| {
+            let note = if s.title.is_empty() { age(now - s.started) } else { format!("{} · {}", age(now - s.started), s.title) };
+            Opt { value: s.id.clone(), note }
+        })
+        .collect()
+}
+
+fn settings_options() -> Vec<Opt> {
+    SETTINGS_GROUPS.iter().map(|(name, what)| Opt { value: (*name).into(), note: (*what).into() }).collect()
+}
+
+/// The providers whose models have a key (`connected`) or have none.
+fn provider_options(cx: &CommandCx<'_>, connected: bool) -> Vec<Opt> {
+    let mut seen: BTreeMap<String, bool> = BTreeMap::new();
+    for choice in cx.models().choices() {
+        *seen.entry(choice.key.provider).or_default() |= choice.has_key;
+    }
+    seen.into_iter().filter(|(_, has_key)| *has_key == connected).map(|(name, _)| Opt { value: name, note: String::new() }).collect()
+}
+
+/// What the row of a child offers after a space: `/providers add` the providers without a key.
+fn child_options(p: &Primary, c: &Child, cx: &CommandCx<'_>) -> Vec<Opt> {
+    match (p.name, c.name) {
+        ("providers", "add") => provider_options(cx, false),
+        ("providers", "remove") => provider_options(cx, true),
+        _ => Vec::new(),
+    }
+}
+
+/// The options as the values and their notes; no notes at all when none has text.
+fn split_options(options: Vec<Opt>) -> (Vec<String>, Vec<String>) {
+    let noted = options.iter().any(|o| !o.note.is_empty());
+    let notes = if noted { options.iter().map(|o| o.note.clone()).collect() } else { Vec::new() };
+    (options.into_iter().map(|o| o.value).collect(), notes)
+}
+
 #[derive(Default)]
 pub struct Registry {
     table: RwLock<Table>,
     /// Open menus: menu id to the name of the command that owns it.
     open: Mutex<HashMap<String, String>>,
+    /// The last command list sent, so a changed one is sent again.
+    sent: Mutex<Option<Vec<CommandInfo>>>,
 }
 
 impl Registry {
@@ -285,31 +375,49 @@ impl Registry {
     }
 
     // [SOT:cmd:hidden] a primary, a child, a hidden command or a skill per row; every non-primary command stays runnable.
-    fn rows(&self) -> Vec<CommandInfo> {
+    fn rows(&self, cx: &CommandCx<'_>, sessions: &[SessionSummary]) -> Vec<CommandInfo> {
         let table = self.read();
         let shown: Vec<&'static Primary> = primaries::table().iter().filter(|p| table.shows(p)).collect();
-        let mut rows: Vec<CommandInfo> = shown
+        let listed: Vec<&'static Primary> = shown.iter().copied().filter(|p| p.listed).collect();
+        let mut rows: Vec<CommandInfo> = listed
             .iter()
-            .map(|p| CommandInfo {
-                args: p.children.iter().filter(|c| table.lists(c)).map(|c| c.name.to_string()).collect(),
-                kind: CommandKind::Command,
-                keywords: p.keywords.iter().map(|k| (*k).to_string()).collect(),
-                ..CommandInfo::new(p.name, p.summary)
+            .map(|p| {
+                let kids: Vec<&Child> = p.children.iter().filter(|c| c.listed && table.lists(c)).collect();
+                let options = match p.name {
+                    "model" => model_options(cx),
+                    "resume" => resume_options(sessions),
+                    "settings" => settings_options(),
+                    _ if !kids.is_empty() => kids.iter().map(|c| Opt { value: c.name.into(), note: String::new() }).collect(),
+                    _ => table.get(p.runs()).map(|c| c.options(cx)).unwrap_or_default(),
+                };
+                let (args, arg_notes) = split_options(options);
+                CommandInfo {
+                    args,
+                    arg_notes,
+                    kind: CommandKind::Command,
+                    keywords: p.keywords.iter().map(|k| (*k).to_string()).collect(),
+                    ..CommandInfo::new(p.name, p.summary)
+                }
             })
             .collect();
-        for p in &shown {
-            rows.extend(p.children.iter().filter(|c| table.lists(c)).map(|c| CommandInfo {
-                kind: CommandKind::Child,
-                parent: Some(p.name.to_string()),
-                keywords: c.keywords.iter().map(|k| (*k).to_string()).collect(),
-                ..CommandInfo::new(c.name, c.summary)
+        for p in &listed {
+            rows.extend(p.children.iter().filter(|c| c.listed && table.lists(c)).map(|c| {
+                let (args, arg_notes) = split_options(child_options(p, c, cx));
+                CommandInfo {
+                    args,
+                    arg_notes,
+                    kind: CommandKind::Child,
+                    parent: Some(p.name.to_string()),
+                    keywords: c.keywords.iter().map(|k| (*k).to_string()).collect(),
+                    ..CommandInfo::new(c.name, c.summary)
+                }
             }));
         }
         let (skills, rest): (Vec<_>, Vec<_>) =
             table.by_name.values().map(|c| c.spec()).partition(|s| s.kind == CommandKind::Skill);
         let (agents, others): (Vec<_>, Vec<_>) =
             rest.into_iter().partition(|s| s.kind == CommandKind::Agent);
-        rows.extend(others.into_iter().filter(|s| !shown.iter().any(|p| p.name == s.name)).map(|s| CommandInfo {
+        rows.extend(others.into_iter().filter(|s| !listed.iter().any(|p| p.name == s.name)).map(|s| CommandInfo {
             args: s.args.clone(),
             hidden: true,
             canonical: primaries::place_of(&s.name).map(|(p, c)| primaries::typed(p, c)),
@@ -327,6 +435,33 @@ impl Registry {
         }));
         rows.extend(super::settings_index::command_rows());
         rows
+    }
+
+    /// The rows now, with the earlier sessions read off the runtime.
+    async fn fresh(&self, cx: &mut CommandCx<'_>) -> Vec<CommandInfo> {
+        let (db, current) = (cx.db().clone(), cx.session().0.clone());
+        let sessions = tokio::task::spawn_blocking(move || recent_sessions(&db, 20, Some(&current)))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default();
+        self.rows(cx, &sessions)
+    }
+
+    /// Sends the list again when its rows differ from the list sent last.
+    async fn refresh(&self, cx: &mut CommandCx<'_>) {
+        let fresh = self.fresh(cx).await;
+        let changed = {
+            let mut sent = self.sent.lock().unwrap_or_else(|p| p.into_inner());
+            let changed = sent.as_ref().is_some_and(|before| *before != fresh);
+            if changed {
+                *sent = Some(fresh.clone());
+            }
+            changed
+        };
+        if changed {
+            let _ = cx.events().send(Event::CommandList { commands: fresh }).await;
+        }
     }
 
     /// What `/help` says a child does: its target's own summary when that is registered.
@@ -462,13 +597,19 @@ impl Commands for Registry {
                     .await;
                 return;
             }
+            // A captured `/permissions` needs the mode in use; its printed list has the configured one.
+            if cx.screens() && name == "permissions" && screens::wants(name, &args) {
+                let _ = cx.events().send(screens::live_mode(cx.mode())).await;
+            }
             command.run(&args, cx).await;
+            self.refresh(cx).await;
         })
     }
 
     fn started<'a>(&'a self, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            let commands = self.rows();
+            let commands = self.fresh(cx).await;
+            *self.sent.lock().unwrap_or_else(|p| p.into_inner()) = Some(commands.clone());
             let _ = cx.events().send(Event::CommandList { commands }).await;
         })
     }
@@ -480,7 +621,10 @@ impl Commands for Registry {
                 self.forget_owner(&act.menu);
             }
             match command {
-                Some(command) => command.menu(act, cx).await,
+                Some(command) => {
+                    command.menu(act, cx).await;
+                    self.refresh(cx).await;
+                }
                 None if act.key != "esc" => {
                     // A menu nobody owns any more: close it on the front end.
                     let _ = cx
