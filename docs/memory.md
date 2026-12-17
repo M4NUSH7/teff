@@ -59,11 +59,12 @@ In a session, `/memory` manages the records:
 /memory accept <id>
 /memory rename <id> <text>
 /memory merge <keep> <drop>
+/memory expire <id> <days|never>
 /memory delete <id>
 /memory delete <id> --purge
 ```
 
-`delete` hides a record; `--purge` removes it and its links. `list` takes `--type`, `--tag` and `--stale`.
+`expire` keeps a record but stops giving it to the model after that many days; `0` ends it now and `never` takes the end back. `delete` hides a record; `--purge` removes it and its links. `list` takes `--type`, `--tag` and `--stale`.
 
 ## From the shell
 

@@ -110,8 +110,8 @@ fn old_answer(id: &str, judge: &str) -> String {
 /// A 0.2.x `teff.db`: every migration but the rename one, with rows under the old names.
 fn build_v02x_database(path: &Path) {
     let all = project_migration_files();
-    let (last, before) = all.split_last().expect("migration list");
-    assert_eq!(last, RENAME_MIGRATION, "the rename migration is registered last");
+    let at = all.iter().position(|f| f == RENAME_MIGRATION).expect("the rename migration is registered");
+    let before = &all[..at];
     let conn = database_at(path, before);
     conn.execute_batch(OLD_ROWS).expect("insert 0.2.x rows");
     for (id, judge) in [("a-laya", "laya"), ("a-remote", "remote"), ("a-fallback", "fallback")] {

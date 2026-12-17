@@ -1,6 +1,6 @@
 //! The step loop: model call, tool calls, results, repeat until a response has no tool call.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -77,6 +77,18 @@ pub struct TurnStats {
     pub finding_chars: u64,
     pub duplicate_reads: u32,
     pub failed_edits: u32,
+    /// Files the turn's edits changed, and the lines they added and removed.
+    pub diff_paths: BTreeSet<String>,
+    pub lines_added: u64,
+    pub lines_removed: u64,
+}
+
+/// Lines added and removed between two texts, past their shared first and last lines.
+fn changed_lines(old: &str, new: &str) -> (u64, u64) {
+    let (old, new): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+    ((new.len() - head - tail) as u64, (old.len() - head - tail) as u64)
 }
 
 #[derive(Clone, Debug)]
@@ -654,7 +666,7 @@ impl Agent {
             let mut cancelled = reply.cancelled;
             let mut plan_end = None;
             let mut halted: Option<crate::contract::Halt> = None;
-            let mut batch: Vec<(String, Value)> = Vec::new();
+            let mut batch: Vec<crate::kernel::loop_guard::BatchCall> = Vec::new();
             // [SOT:kernel:parallel-reads] Calls run range by range; a range runs together and is handled in call order.
             let kernel = &self.shared.settings.workflow.kernel;
             let cap = if kernel.enabled { kernel.parallel_reads as usize } else { 1 };
@@ -686,7 +698,7 @@ impl Agent {
                 let mut running = Vec::with_capacity(range.len());
                 for (id, name, input) in members {
                     if self.loop_guard.is_some() {
-                        batch.push((name.clone(), input.clone()));
+                        batch.push(crate::kernel::loop_guard::BatchCall { id: CallId(id.clone()), tool: name.clone(), args: input.clone() });
                     }
                     names.push(name.clone());
                     running.push(self.exec_call(io, &msg_id, id, name, input));
@@ -703,6 +715,12 @@ impl Agent {
                         }
                         if name == "edit" && out.status == ToolStatus::Failed {
                             self.stats.failed_edits += 1;
+                        }
+                        for d in &out.diffs {
+                            let (added, removed) = changed_lines(&d.old, &d.new);
+                            self.stats.diff_paths.insert(d.path.clone());
+                            self.stats.lines_added += added;
+                            self.stats.lines_removed += removed;
                         }
                         if name == "plan" {
                             plan_end = Some(out.end_run);
@@ -810,7 +828,7 @@ impl Agent {
         self.remind_next = ratio > NARRATION_LIMIT
             || (budget > 0 && s.narration_chars > u64::from(budget));
         let mut fact = Fact::new(FactKind::Turn);
-        fact.detail = Some(json!({
+        let mut detail = json!({
             "model_calls": s.model_calls,
             "tool_calls": s.tool_calls,
             "narration_chars": s.narration_chars,
@@ -821,7 +839,11 @@ impl Agent {
             "failed_edits": s.failed_edits,
             "aborted": aborted,
             "version": env!("CARGO_PKG_VERSION"),
-        }));
+        });
+        if !s.diff_paths.is_empty() {
+            detail["diff"] = json!({ "files": s.diff_paths.len(), "added": s.lines_added, "removed": s.lines_removed });
+        }
+        fact.detail = Some(detail);
         self.shared.facts.record(&self.spec.session, turn, fact);
     }
 

@@ -11,6 +11,7 @@ use crate::git::Git;
 use crate::protocol::{Event, Role};
 use crate::tool::{AgentInfo, Tool};
 
+use super::cites::{self, Cite};
 use super::types::{Finding, KernelState, Milestone, PauseReason, Severity, VerifyOutcome};
 
 /// The verifier's answer after parsing: kept findings and what was left out.
@@ -252,6 +253,37 @@ pub fn parse_reply(text: &str) -> Result<Reply, String> {
     Ok(Reply { approved, findings, dropped, repeats: 0 })
 }
 
+// Every file the diff names, on either side of a `diff --git` line.
+fn diff_files(diff: &str) -> Vec<String> {
+    let mut files = Vec::new();
+    for line in diff.lines() {
+        let Some(rest) = line.strip_prefix("diff --git a/") else { continue };
+        if let Some((from, to)) = rest.split_once(" b/") {
+            files.push(from.to_string());
+            files.push(to.to_string());
+        }
+    }
+    files
+}
+
+/// Drops the findings of `reply` whose file or line does not exist under `root`, unless the diff names the file; returns their `file:line`.
+pub fn drop_unfound(root: &Path, reply: &mut Reply, diff: &str) -> Vec<String> {
+    let named = diff_files(diff);
+    let mut bad = Vec::new();
+    reply.findings.retain(|finding| {
+        let line = usize::try_from(finding.line).ok();
+        match cites::check(root, &finding.file, line) {
+            Cite::Ok => return true,
+            Cite::NoFile if named.contains(&finding.file) => return true,
+            _ => {}
+        }
+        bad.push(format!("{}:{}", finding.file, finding.line));
+        false
+    });
+    reply.dropped += bad.len();
+    bad
+}
+
 // [SOT:kernel:finding-key] SHA-256 hex of the file, a newline and the claim lowercased with whitespace collapsed.
 pub fn finding_key(file: &str, claim: &str) -> String {
     let claim = claim.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
@@ -408,32 +440,57 @@ pub async fn run(t: &mut Turn<'_>, st: &mut KernelState, milestone: &Milestone, 
              \"claim\": \"what is wrong\", \"evidence\": \"why it is wrong\"}]}. \
              Every finding needs a file, a line above 0 and a claim.\n",
         );
-        let info = AgentInfo { role: Role::Reviewer, depth: 1, writes: false, mcp: Vec::new(), skills: None };
-        let shared = t.shared().clone();
-        let (tools, _) = shared.tools_for(&info);
-        let tools: Vec<Arc<dyn Tool>> = tools.into_iter().filter(|tool| tool.def().read_only).collect();
-        let spec = AgentSpec { role: Role::Reviewer, info, session: t.session().clone(), agent: None, write_set: None };
-        let prefix = t.agent().context().prefix().clone();
-        let mut agent = Agent::new(spec, prefix, tools, shared.clone());
-        if let Some(key) = shared.models.current(Role::Implementor) {
-            agent.avoid_model(key);
-        }
-        agent.continue_seq_from(t.agent());
-        let ran = agent.run(brief, t.io()).await;
-        t.agent().continue_seq_from(&agent);
-        let Ok(outcome) = ran else {
-            return VerifyOutcome::Pause { reason: PauseReason::Failure, open: std::mem::take(&mut side.open) };
+        let mut asked = brief.clone();
+        let mut asked_again = false;
+        let (outcome, reply, approved, all_dropped) = loop {
+            let info = AgentInfo { role: Role::Reviewer, depth: 1, writes: false, mcp: Vec::new(), skills: None };
+            let shared = t.shared().clone();
+            let (tools, _) = shared.tools_for(&info);
+            let tools: Vec<Arc<dyn Tool>> = tools.into_iter().filter(|tool| tool.def().read_only).collect();
+            let spec = AgentSpec { role: Role::Reviewer, info, session: t.session().clone(), agent: None, write_set: None };
+            let prefix = t.agent().context().prefix().clone();
+            let mut agent = Agent::new(spec, prefix, tools, shared.clone());
+            if let Some(key) = shared.models.current(Role::Implementor) {
+                agent.avoid_model(key);
+            }
+            agent.continue_seq_from(t.agent());
+            let ran = agent.run(asked.clone(), t.io()).await;
+            t.agent().continue_seq_from(&agent);
+            let Ok(outcome) = ran else {
+                return VerifyOutcome::Pause { reason: PauseReason::Failure, open: std::mem::take(&mut side.open) };
+            };
+            let Ok(mut reply) = parse_reply(&outcome.text) else {
+                return VerifyOutcome::Pause { reason: PauseReason::Failure, open: std::mem::take(&mut side.open) };
+            };
+            let parsed_dropped = reply.dropped;
+            let all_dropped = parsed_dropped > 0 && reply.findings.is_empty();
+            let mut approved = reply.approved;
+            let bad = drop_unfound(&root, &mut reply, &diff);
+            if parsed_dropped > 0 {
+                let text = format!("{parsed_dropped} finding(s) dropped: no file, line or claim");
+                let _ = t.io().emit(Event::StatusNote { key: "verify".into(), text }).await;
+            }
+            if !bad.is_empty() {
+                let text = format!("{} finding(s) dropped: {} not found", bad.len(), bad.join(", "));
+                let _ = t.io().emit(Event::StatusNote { key: "verify".into(), text }).await;
+            }
+            let only_unfound = !bad.is_empty() && parsed_dropped == 0 && reply.findings.is_empty() && !approved && !outcome.cancelled;
+            if only_unfound && !asked_again {
+                asked_again = true;
+                asked = format!(
+                    "{brief}\nYour last answer named places that do not exist: {}. Check the files and answer again, citing only lines you have read.\n",
+                    bad.join(", ")
+                );
+                continue;
+            }
+            if only_unfound {
+                approved = true;
+                let text = "verify: approved with a note: every finding named a place that was not found".to_string();
+                let _ = t.io().emit(Event::StatusNote { key: "verify".into(), text }).await;
+            }
+            break (outcome, reply, approved, all_dropped);
         };
-        let Ok(reply) = parse_reply(&outcome.text) else {
-            return VerifyOutcome::Pause { reason: PauseReason::Failure, open: std::mem::take(&mut side.open) };
-        };
-        let all_dropped = reply.dropped > 0 && reply.findings.is_empty();
-        let approved = reply.approved;
         let reply = side.filter(reply);
-        if reply.dropped > 0 {
-            let text = format!("{} finding(s) dropped: no file, line or claim", reply.dropped);
-            let _ = t.io().emit(Event::StatusNote { key: "verify".into(), text }).await;
-        }
         if !outcome.cancelled {
             side.open.extend(reply.findings);
         }
