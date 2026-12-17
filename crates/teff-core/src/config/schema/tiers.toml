@@ -1402,6 +1402,13 @@ why = "Turn it off if you need the raw output of commands."
 example = 'harness.rtk = false'
 
 [[key]]
+path = "harness.rtk_update"
+tier = "advanced"
+help = "Once a day, download a newer RTK from its project on GitHub"
+why = "Turn it off if this machine must not download programs by itself."
+example = 'harness.rtk_update = false'
+
+[[key]]
 path = "harness.cut"
 tier = "advanced"
 help = "Trim very long tool and command output to fixed limits"
