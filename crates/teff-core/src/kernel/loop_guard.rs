@@ -13,7 +13,7 @@ use crate::agent::Agent;
 use crate::engine::{Shared, Turn, TurnIo};
 use crate::facts::{Fact, FactKind};
 use crate::gate::GateBridge;
-use crate::protocol::Event;
+use crate::protocol::{CallId, Event};
 
 use super::plan_file;
 use super::types::KernelState;
@@ -45,14 +45,22 @@ pub enum LoopStep {
     Remind(String),
 }
 
+/// One call of a tool batch.
+#[derive(Clone, Debug)]
+pub struct BatchCall {
+    pub id: CallId,
+    pub tool: String,
+    pub args: Value,
+}
+
 // [SOT:kernel:loop-wiring] Feeds a batch and its results to the guard; the first loop it reports is judged and acted on.
-pub async fn after_batch(agent: &mut Agent, io: &TurnIo, turn: u32, calls: &[(String, Value)], results: &[Part]) -> LoopStep {
+pub async fn after_batch(agent: &mut Agent, io: &TurnIo, turn: u32, calls: &[BatchCall], results: &[Part]) -> LoopStep {
     let Some(mut guard) = agent.loop_guard_mut().take() else {
         return LoopStep::Continue;
     };
     let mut repeat = None;
-    for (tool, args) in calls {
-        let seen = guard.observe_call(tool, args);
+    for call in calls {
+        let seen = guard.observe_call(&call.tool, &call.args);
         repeat = repeat.or(seen);
     }
     let new_result = guard.observe_results(results);

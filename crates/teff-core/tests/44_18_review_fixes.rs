@@ -5,7 +5,7 @@ mod support;
 use std::sync::Arc;
 use std::time::Duration;
 
-use commands_common::{Env, command, finish, menu_action, menu_event, menu_rows, override_session, start};
+use commands_common::{Env, SETTINGS_MENU, finish, menu_event, open_setting, override_session, row_shows, setting_row, start};
 use futures_util::future::BoxFuture;
 use support::{FakeClock, FakeSleep};
 use teff_core::commands::settings_index;
@@ -122,15 +122,14 @@ async fn a_probe_with_one_good_reply_closes_the_breaker() {
 }
 
 #[tokio::test]
-async fn the_decision_menu_row_is_labelled_gateway() {
+async fn the_gateway_setting_is_named_gateway_in_the_search() {
     let env = Env::new();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
-    command(&mut front, "model", "").await;
-    let opened = menu_action(&mut front, "models", Some("decision"), "enter", None).await;
-    let rows = menu_rows(menu_event(&opened, "models.decision").unwrap());
-    let row = rows.iter().find(|r| r.0 == "source").unwrap();
-    assert_eq!(row.1, ["Gateway", "auto (none in use)"]);
+    let opened = open_setting(&mut front, "judge.jev_gateway").await;
+    let row = setting_row(menu_event(&opened, SETTINGS_MENU).expect("the search"), "judge.jev_gateway");
+    assert_eq!(row.cells[0], "Decision judge gateway");
+    assert!(row_shows(row, "auto"), "{row:?}");
     finish(front, handle).await;
 }
 

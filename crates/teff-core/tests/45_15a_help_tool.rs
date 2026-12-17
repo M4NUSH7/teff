@@ -18,8 +18,9 @@ use teff_core::tokens;
 use teff_core::tool::{AgentInfo, Tool, ToolProvider};
 
 const FOOTER: &str = "call help(\"<topic>\") for one item";
-const PRIMARIES: [&str; 12] = [
-    "model", "settings", "session", "context", "agents", "workflow", "memory", "skills", "mcp", "providers", "permissions", "help",
+const PRIMARIES: [&str; 16] = [
+    "new", "resume", "model", "settings", "compact", "providers", "agents", "context", "permissions", "memory", "skills", "mcp",
+    "workflow", "handoff", "help", "quit",
 ];
 
 fn help_tool() -> Arc<dyn Tool> {
@@ -146,13 +147,13 @@ async fn an_agent_key_topic_prints_the_doc() {
 }
 
 #[tokio::test]
-async fn command_lists_the_twelve_primaries() {
+async fn command_lists_the_sixteen_commands() {
     let text = ok_text(json!({"topic": "command"})).await;
     for name in PRIMARIES {
         assert!(text.lines().any(|l| l.trim_start().starts_with(name)), "/{name} has no line:\n{text}");
     }
-    assert!(text.lines().any(|l| l.contains("Choose the main and role models")), "the summary comes from the primaries table:\n{text}");
-    assert!(text.lines().count() >= 12 && text.lines().count() <= 14, "{text}");
+    assert!(text.lines().any(|l| l.contains("Choose the models")), "the summary comes from the primaries table:\n{text}");
+    assert!(text.lines().count() >= 16 && text.lines().count() <= 18, "{text}");
 }
 
 #[test]

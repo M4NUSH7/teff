@@ -11,11 +11,13 @@ use teff_gate::protocol::{Decoded, Kind, Question};
 
 use super::ask::{AskAnswer, AskPipeline, AskRequest};
 use super::keywords::{has_short_word, keywords_with};
+use super::ledger::{self, Known};
 use super::recall::RecallIndex;
 use super::store::{MemoryStore, VerifyState};
 use super::verify::{PROMPT_GIT_CHECKS, Verifier};
 use crate::config::RecallWeights;
 use crate::context::{DynamicSection, TurnInfo, TurnPart};
+use teff_store::now_ms;
 
 /// Tokens of the gate card.
 const CARD_TOKENS: usize = 800;
@@ -122,10 +124,18 @@ fn verified(verifier: &Verifier, mut answer: AskAnswer, budget: usize) -> Option
     Some(answer.packet.render_marked(budget, exhaustive))
 }
 
-/// Whether the record `id` may be injected: a record that is no stored memory carries no citations to check.
+/// Whether the record `id` may be injected: a stored memory needs the ledger's word, a live `valid_to` and fresh citations.
 fn holds(verifier: &Verifier, store: &MemoryStore, id: &str) -> bool {
     let Some(key) = id.strip_prefix("mem:") else { return true };
-    matches!(store.get(key), Ok(None)) || verifier.check_id(id).is_ok_and(|state| state != VerifyState::Stale)
+    match store.get(key) {
+        Ok(None) => true,
+        Ok(Some(m)) => {
+            m.valid_to.is_none_or(|t| t > now_ms())
+                && ledger::known(store.db(), key) == Known::Yes
+                && verifier.check_id(id).is_ok_and(|state| state != VerifyState::Stale)
+        }
+        Err(_) => false,
+    }
 }
 
 /// True when the prompt has a keyword the index can match; the first call also indexes older rows.

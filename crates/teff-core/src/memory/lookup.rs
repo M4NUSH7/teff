@@ -7,6 +7,7 @@ use rusqlite::types::Value;
 use teff_store::{Db, now_ms};
 
 use super::cards::MemCard;
+use super::ledger::withheld;
 use super::route::Scope;
 use super::{MemoryError, Result};
 
@@ -98,7 +99,7 @@ fn rows(db: &Db, scope: &Scope, live_only: bool) -> Result<Vec<Row>> {
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })?;
-    Ok(found
+    let in_scope: Vec<Row> = found
         .into_iter()
         .filter(|r| {
             let tag_hit = scope.tags.iter().any(|t| r.tag.split_whitespace().any(|w| w == t));
@@ -107,7 +108,11 @@ fn rows(db: &Db, scope: &Scope, live_only: bool) -> Result<Vec<Row>> {
                 .is_some_and(|g| r.path.split_whitespace().any(|token| g.is_match(token)));
             tag_hit || path_hit
         })
-        .collect())
+        .collect();
+    // A memory the ledger does not vouch for never reaches a prompt.
+    let ids: Vec<String> = in_scope.iter().map(|r| r.id.clone()).collect();
+    let held = withheld(db, &ids);
+    Ok(in_scope.into_iter().filter(|r| !held.contains(&r.id)).collect())
 }
 
 /// The `n` newest live in-scope records.
