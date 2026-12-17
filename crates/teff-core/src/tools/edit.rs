@@ -12,7 +12,7 @@ use crate::tool::{
 };
 
 use super::guard::check_write;
-use super::{Core, line_count, opt_bool, short, str_arg, write_atomically};
+use super::{Core, opt_bool, short, str_arg, write_atomically};
 
 pub(crate) struct EditTool {
     def: ToolDef,
@@ -126,12 +126,9 @@ impl Tool for EditTool {
                 return ToolOutput::failed(format!("cannot write {shown}: {e}"));
             }
 
-            let replaced = if replace_all { count } else { 1 };
-            let added = line_count(&new) * replaced;
-            let removed = line_count(&old) * replaced;
+            let (added, removed) = diff_counts(&text, &updated);
             let rel = cx.rel(&abs).unwrap_or_else(|| shown.clone());
-            let mut out = ToolOutput::ok(format!("edited {shown} (+{added} -{removed} lines)"))
-                .with_summary(format!("{shown} +{added} -{removed}"));
+            let mut out = ToolOutput::ok(format!("edited {shown} (+{added} -{removed} lines)")).with_summary(shown.clone());
             out.touched = vec![Touched {
                 path: rel.clone(),
                 change: Change::Modified,
@@ -144,4 +141,10 @@ impl Tool for EditTool {
             out
         })
     }
+}
+
+/// The lines of `new` that `old` lacks and the lines of `old` that `new` lacks: the one count of an edit.
+fn diff_counts(old: &str, new: &str) -> (usize, usize) {
+    let (before, after): (std::collections::HashSet<&str>, std::collections::HashSet<&str>) = (old.lines().collect(), new.lines().collect());
+    (new.lines().filter(|l| !before.contains(l)).count(), old.lines().filter(|l| !after.contains(l)).count())
 }

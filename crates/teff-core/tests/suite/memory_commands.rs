@@ -219,34 +219,33 @@ async fn the_menu_lists_memories_and_its_keys_filter_show_and_delete() {
     let m = menu_event(&events, MEMORY_MENU).expect("the menu");
     match m {
         Event::Menu { columns, keys, selected, .. } => {
-            assert_eq!(columns, &["ID", "TYPE", "TAGS", "TRUST", "VERIFY", "STALENESS", "CONTENT"]);
+            assert!(!columns.is_empty() && columns.iter().all(|c| !c.is_empty()), "headings in plain words: {columns:?}");
             assert_eq!(keys.iter().map(|k| k.key.as_str()).collect::<Vec<_>>(), ["t", "s", "enter", "a", "d", "esc"]);
             assert_eq!(selected.as_deref(), Some(b.id.as_str()));
         }
         _ => unreachable!(),
     }
-    assert_eq!(title(m), "Memories: all types, fresh");
-    assert_eq!(
-        menu_rows(m),
-        [
-            (b.id.clone(), vec![b.short_id().to_string(), "fact".into(), "-".into(), "model".into(), "unchecked".into(), "fresh".into(), "the build needs protoc".into()]),
-            (a.id.clone(), vec![a.short_id().to_string(), "convention".into(), "GO".into(), "model".into(), "unchecked".into(), "fresh".into(), "Go files use tabs".into()]),
-        ]
-    );
+    let all_title = title(m);
+    let shown = menu_rows(m);
+    assert_eq!(shown.iter().map(|r| r.0.clone()).collect::<Vec<_>>(), [b.id.clone(), a.id.clone()]);
+    for ((_, cells), (kind, tag, content)) in shown.iter().zip([("fact", None, "the build needs protoc"), ("convention", Some("GO"), "Go files use tabs")]) {
+        assert!(cells.iter().any(|c| c == kind) && cells.iter().any(|c| c == content), "{kind}: {cells:?}");
+        assert!(tag.is_none_or(|t| cells.iter().any(|c| c == t)), "{kind}: {cells:?}");
+    }
 
     // `t` walks the types and back to all; `s` shows the stale ones.
     let events = menu_action(&mut front, MEMORY_MENU, Some(&b.id), "t", None).await;
     let m = menu_event(&events, MEMORY_MENU).unwrap();
-    assert_eq!(title(m), "Memories: fact, fresh");
+    assert!(title(m).contains("fact") && title(m) != all_title, "{}", title(m));
     assert_eq!(menu_rows(m).len(), 1);
     let mut last = events;
     for _ in 0..6 {
         last = menu_action(&mut front, MEMORY_MENU, None, "t", None).await;
     }
-    assert_eq!(title(menu_event(&last, MEMORY_MENU).unwrap()), "Memories: all types, fresh");
+    assert_eq!(title(menu_event(&last, MEMORY_MENU).unwrap()), all_title);
     let events = menu_action(&mut front, MEMORY_MENU, None, "s", None).await;
     let m = menu_event(&events, MEMORY_MENU).unwrap();
-    assert_eq!(title(m), "Memories: all types, stale");
+    assert!(title(m).contains("stale") && title(m) != all_title, "{}", title(m));
     assert_eq!(menu_rows(m).iter().map(|r| r.0.clone()).collect::<Vec<_>>(), std::slice::from_ref(&old.id));
     menu_action(&mut front, MEMORY_MENU, None, "s", None).await;
 

@@ -65,7 +65,10 @@ async fn the_menu_has_one_row_per_workflow_key_and_edits_a_scalar_into_the_proje
         assert!(keys.iter().any(|k| k == want), "{want} in {keys:?}");
     }
     assert!(!keys.iter().any(|k| k == "workflow.version" || k.starts_with("workflow.hooks") || k.starts_with("workflow.cache")));
-    assert_eq!(cells(&opened, "workflow", "workflow.gate.pass")[1..], ["0.85", "(0-1)", "default"], "21/02 adds the from column");
+    let pass = setting_row(menu, "workflow.gate.pass");
+    assert_eq!(pass.cells[1], "85%", "the value in words");
+    assert!(pass.control.is_some(), "a control, not a range: {pass:?}");
+    assert!(pass.help.as_deref().is_some_and(|h| h.ends_with("workflow.gate.pass")), "the help line ends with the key: {pass:?}");
 
     assert!(!project_file(&env).exists());
     let bad = menu_action(&mut front, "workflow", Some("workflow.gate.pass"), "e", Some("1.5")).await;
@@ -80,7 +83,7 @@ async fn the_menu_has_one_row_per_workflow_key_and_edits_a_scalar_into_the_proje
     assert!(findings(&ok).contains(&want), "{want} in {ok:?}");
     assert!(!findings(&ok).iter().any(|l| l.contains(".teff") || l.contains("workflow.toml") || l.contains(" = ")), "{ok:?}");
     assert_eq!(read(&project_file(&env))["gate"]["pass"], json!(0.9), "created on first write");
-    assert_eq!(cells(&ok, "workflow", "workflow.gate.pass")[1], "0.9");
+    assert_eq!(cells(&ok, "workflow", "workflow.gate.pass")[1], "90%");
     assert!(!env.home().join("workflow.toml").exists(), "the global file is untouched");
     finish(front, handle).await;
 }

@@ -48,6 +48,7 @@ pub fn phase_word(phase: ActivityPhase) -> &'static str {
         ActivityPhase::Editing => "editing",
         ActivityPhase::Orchestrating => "orchestrating",
         ActivityPhase::Compacting => "compacting",
+        ActivityPhase::HandingOff => "handing off",
         ActivityPhase::Waiting => "waiting",
         ActivityPhase::Retrying => "retrying",
         ActivityPhase::Paused => "paused",
