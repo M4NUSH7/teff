@@ -545,9 +545,10 @@ fn every_group_key_is_in_the_registry() {
     }
 }
 
-/// The keys the config files hold alone: `workflow.version`, the stages, the hooks, the effort keys and the text keys of the file tier.
+/// The keys the config files hold alone: `workflow.version`, the update check that does nothing yet, the stages, the hooks, the effort keys and the text keys of the file tier.
 fn file_only(key: &Key) -> bool {
     key.path == "workflow.version"
+        || key.path == "general.update_check"
         || path_matches("workflow.stage.*", key.path)
         || key.path.starts_with("hooks.")
         || key.path.starts_with("workflow.effort.")

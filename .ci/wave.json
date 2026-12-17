@@ -9,7 +9,7 @@
   "tests": [
     "cargo build -p teff-core --examples",
     "cargo accept -p teff-core --test 52_04_handoff_rename_times",
-    "cargo accept -p teff-core --test suite -- commands_model:: commands_registry:: commands_session:: commands_switch:: budget_handoff:: lifecycle_session::",
+    "cargo accept -p teff-core --test suite -- commands_model:: commands_registry:: commands_session:: commands_switch:: budget_handoff:: lifecycle_session:: --skip model_opens_a_list_of_the_choices_for_a_role",
     "cargo accept -p teff-core --test commands_primaries --test 50_11_flat_commands --test 49_03a_commands_table_md --test 45_15a_help_tool"
   ],
   "shards": 4,

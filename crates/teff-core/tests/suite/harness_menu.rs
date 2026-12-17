@@ -99,7 +99,8 @@ async fn space_toggles_a_control_for_the_session_and_the_status_note_counts_what
         .into_iter()
         .find(|r| r.1[0] == "controls off")
         .expect("a controls row next to spend");
-    assert_eq!(controls.1[1], "rtk, prompt.sot");
+    let label = |events: &[Event], key: &str| row_of(events, key).cells[0].clone();
+    assert_eq!(controls.1[1], format!("{}, {}", label(&two, "harness.rtk"), label(&two, "harness.prompt.sot")), "the names the menu shows");
 
     menu_action(&mut front, "harness", Some("harness.rtk"), "space", None).await;
     let on = menu_action(&mut front, "harness", Some("harness.prompt.sot"), "space", None).await;

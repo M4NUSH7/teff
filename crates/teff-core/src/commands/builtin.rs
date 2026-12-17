@@ -10,7 +10,7 @@ use super::menu::{close_menu, complain, menu_key, menu_row, open_menu, say, say_
 use super::primaries::{self, Child, Primary};
 use super::registry::{Command, CommandSpec, Registry};
 use crate::engine::CommandCx;
-use crate::protocol::{Menu, MenuAct, OutputStyle, PermissionMode};
+use crate::protocol::{Menu, MenuAct, OutputStyle, PermissionMode, RowMark};
 
 /// The key of the per-project output style in `project_settings`.
 pub const OUTPUT_STYLE_KEY: &str = "output_style";
@@ -264,11 +264,10 @@ impl Command for OutputStyleMenu {
             ]
             .into_iter()
             .map(|(style, what)| {
-                let mark = if style == current { "*" } else { "" };
-                menu_row(
-                    style_name(style),
-                    vec![style_name(style).into(), what.into(), mark.into()],
-                )
+                let mut row = menu_row(style_name(style), vec![style_name(style).into()]);
+                row.hint = Some(what.into());
+                row.mark = if style == current { RowMark::On } else { RowMark::None };
+                row
             })
             .collect();
             open_menu(
@@ -277,7 +276,6 @@ impl Command for OutputStyleMenu {
                 Menu {
                     menu: STYLE_MENU.into(),
                     title: "Output style".into(),
-                    columns: vec!["style".into(), "shows".into(), "current".into()],
                     rows,
                     keys: vec![menu_key("enter", "choose"), menu_key("esc", "close")],
                     footer: Some("stored for this project".into()),
