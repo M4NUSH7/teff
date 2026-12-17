@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::policy::paths::{is_inside, looks_like_path, rel_path, resolve};
-use crate::policy::{Class, PathCx, Segment, ShellKind, classify_command, parse};
+use crate::policy::{Class, PathCx, Segment, ShellKind, classify_command, seen_segments};
 use crate::tool::{Action, ActionKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,8 +131,13 @@ fn shell_signature(cmd: &str, shell: ShellKind, cx: &PathCx<'_>) -> Option<Signa
             _ => return None,
         }
     }
-    let segs = parse(cmd, shell).ok()?;
-    let exact = format!("shell: {}", normalise(cmd, shell));
+    let segs = seen_segments(cmd, shell).ok()?;
+    // A single command inside wrappers is learned as the command it runs, so `git status` also covers `rtk git status`.
+    let line = match segs.as_slice() {
+        [one] if one.redir_writes.is_empty() && !one.unknown && one.raw != cmd.trim() => one.raw.as_str(),
+        _ => cmd,
+    };
+    let exact = format!("shell: {}", normalise(line, shell));
     if delete {
         return Some(Signature { exact, general: None, class: Learnable::DeleteIn });
     }

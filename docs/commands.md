@@ -12,6 +12,12 @@ Start a fresh session
 
 Open an earlier session
 
+## /rename
+
+Give this session a name
+
+Aliases: `/name`, `/title`
+
 ## /model
 
 Choose the models
@@ -116,6 +122,7 @@ Type `/` to list the commands and keep typing to narrow the list. Words after a 
 |---|---|
 | `/new` | nothing |
 | `/resume` | nothing; opens the earlier sessions |
+| `/rename` | the new name of the session |
 | `/model` | `main`, `orchestrator`, `implementor`, `worker`, `reviewer`, `utility` or `decision`, to choose that role's model |
 | `/settings` | a tab name (`essentials`, `models`, `work`, `git`, `context`, `screen`, `changed`), a key or any words to search; the older screens `harness`, `output`, `workflow`, `cache` and `hooks` |
 | `/compact` | nothing |
@@ -173,6 +180,11 @@ Every command name of earlier versions still runs, so scripts and habits keep wo
 | `ctrl+p` | open the command palette |
 | `ctrl+f` | find in the conversation |
 | `ctrl+y` | copy from the conversation |
+| `ctrl+o` | read the whole text of a row |
+| `PageUp and PageDown` | scroll the conversation by a page |
+| `Home and End` | jump to the start or the end of the conversation |
+| `mouse wheel` | scroll the conversation |
+| `shift + mouse` | select text with the terminal's own selection |
 | `/` | list the commands; keep typing to narrow the list |
 | `! ... &` | run a shell command in the background, like `! npm run dev &` |
 

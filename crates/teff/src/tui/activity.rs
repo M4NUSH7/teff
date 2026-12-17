@@ -2,6 +2,7 @@
 
 #![allow(dead_code, reason = "the full screen opens the panel")]
 
+use std::cell::Cell;
 use std::cmp::Reverse;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -9,6 +10,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style as RStyle;
+use ratatui::text::{Line as RLine, Span as RSpan};
 use ratatui::widgets::Paragraph;
 use teff_core::protocol::{
     AgentId, Decision, JobId, JobInfo, JobOrigin, JobState, MessageKind, Op, OrchestratorInfo, OrchestratorState,
@@ -19,15 +21,14 @@ use teff_core::subagents::display::display_id;
 use super::agents::AgentLine;
 use super::app::App;
 use super::block::Action;
+use super::marks::{self, Mark};
+use super::palette;
+use super::parts;
+use super::space::{self, Size};
 use super::theme::Token;
-use super::view::{clip, elapsed, spread, to_rline, width_of};
-use super::{overlay, palette};
+use super::view::{clip, elapsed, to_rline, width_of};
 use crate::transcript::{Span, Style};
 
-/// Columns between the panel's edge and the bar of a row; the text starts two columns after the bar.
-const MARGIN: u16 = 1;
-/// The widest a row grows.
-const MAX_ROW: u16 = 104;
 /// Rows a page key moves.
 const PAGE: usize = 5;
 /// Rows of the list the keys assume the panel shows.
@@ -36,13 +37,8 @@ const WINDOW: usize = 5;
 const MIN_BODY: usize = 4;
 /// The column of an agent's name: wide enough for `implementor-12`.
 const NAME_COLS: usize = 14;
-/// From this many panel rows a padding row stands above and below.
-const PAD_FROM: u16 = 9;
 
 const TABS: [(Tab, &str); 3] = [(Tab::Subagents, "Subagents"), (Tab::Shell, "Shell"), (Tab::Sessions, "Sessions")];
-
-/// The left and the right part of a row.
-type Cells = (Vec<Span>, Vec<Span>);
 
 /// The three lists of the panel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -76,6 +72,8 @@ pub struct ActivityState {
     pub polled: Option<Instant>,
     /// The open job had ended when it was opened: that first ask is already the last.
     pub opened_ended: bool,
+    /// The rows of the terminal at the last `height`: the padding of the panel follows them.
+    rows: Cell<u16>,
 }
 
 /// What a key did to the panel.
@@ -158,7 +156,7 @@ impl ActivityState {
         match self.tab {
             Tab::Subagents => app.agents.items().len(),
             Tab::Shell => app.jobs.len() + 1,
-            Tab::Sessions => app.orchestrators.len(),
+            Tab::Sessions => app.orchestrators.len() + 1,
         }
     }
 
@@ -253,9 +251,10 @@ impl ActivityState {
                 None if self.cursor == app.jobs.len() => ActivityKey::Do(Action::Terminal),
                 None => ActivityKey::Taken,
             },
-            Tab::Sessions => app.orchestrators.get(self.cursor).map_or(ActivityKey::Taken, |o| {
-                ActivityKey::Ops(vec![Op::SwitchOrchestrator { agent: o.agent.clone() }])
-            }),
+            Tab::Sessions => match app.orchestrators.get(self.cursor) {
+                Some(o) => ActivityKey::Ops(vec![Op::SwitchOrchestrator { agent: o.agent.clone() }]),
+                None => ActivityKey::Do(Action::Slash("orchestrator".to_owned())),
+            },
         }
     }
 
@@ -346,25 +345,57 @@ impl ActivityState {
     }
 }
 
-/// Rows the panel takes on a terminal of `rows` rows.
-pub fn height(_app: &App, _state: &ActivityState, rows: u16) -> u16 {
-    u16::max(8, rows / 3)
+/// Rows the panel takes on a terminal of `rows` rows; the rows are kept for the draw, which pads by them.
+pub fn height(_app: &App, state: &ActivityState, rows: u16) -> u16 {
+    state.rows.set(rows);
+    Size::of(0, rows).act_h()
 }
 
 fn wall_ms() -> u64 {
     u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()).unwrap_or(u64::MAX)
 }
 
-fn agent_cells(app: &App, l: &AgentLine, now: Instant) -> Cells {
-    let (dot, style) = if l.pending.is_some() {
-        ("?", Style::Agent)
+fn tone(token: Token) -> RStyle {
+    parts::style(token)
+}
+
+fn dim_span(text: impl Into<String>) -> RSpan<'static> {
+    RSpan::styled(text.into(), tone(Token::Dim))
+}
+
+/// One row of a list: its mark, its left part and its right part (flush right).
+struct Item {
+    mark: Option<Mark>,
+    left: Vec<RSpan<'static>>,
+    right: Vec<RSpan<'static>>,
+}
+
+/// One line of the list: a note, or a row with the index it has among the rows that can be chosen.
+enum Entry {
+    Note(String),
+    Row(usize, Item),
+}
+
+/// `m:ss left` with the clock yellow, or `no limit`.
+fn time_left(due: Option<Instant>, now: Instant) -> Vec<RSpan<'static>> {
+    let Some(due) = due else {
+        return vec![dim_span("no limit")];
+    };
+    let left = due.saturating_duration_since(now);
+    let seconds = left.as_secs() + u64::from(left.subsec_nanos() > 0);
+    vec![RSpan::styled(format!("{}:{:02}", seconds / 60, seconds % 60), tone(Token::Warn)), dim_span(" left")]
+}
+
+fn agent_item(app: &App, l: &AgentLine, now: Instant) -> Item {
+    let mark = if l.pending.is_some() {
+        Mark::Ask
     } else {
         match l.state {
-            AgentState::Queued => ("\u{25cc}", Style::Dim),
-            AgentState::Running => ("\u{25d0}", Style::Agent),
-            AgentState::Done => ("\u{2713}", Style::Ok),
-            AgentState::Failed => ("\u{2717}", Style::Err),
-            AgentState::Interrupted => ("\u{25a0}", Style::Dim),
+            AgentState::Queued => Mark::Waiting,
+            AgentState::Running => Mark::Running,
+            AgentState::Done => Mark::Chosen,
+            AgentState::Failed => Mark::Failed,
+            AgentState::Interrupted => Mark::Stopped,
         }
     };
     let name = l.agent.0.as_str();
@@ -380,46 +411,71 @@ fn agent_cells(app: &App, l: &AgentLine, now: Instant) -> Cells {
             format!("{verb}: {}", p.subject)
         },
     );
-    let mut left = vec![Span::new(dot, style), Span::plain("  "), Span::plain(format!("{name}{} ", " ".repeat(pad)))];
+    let mut left = vec![RSpan::styled(format!("{name}{} ", " ".repeat(pad)), tone(Token::Text))];
     if let Some(id) = app.agents.display_of(&l.agent) {
-        left.push(Span::new(format!("{id}  "), Style::Dim));
+        left.push(dim_span(format!("{id}  ")));
     }
-    left.push(Span::new(activity, Style::Dim));
-    let span = l.ended.unwrap_or(now).saturating_duration_since(l.started);
-    (left, vec![Span::new(elapsed(span), Style::Dim)])
+    left.push(dim_span(activity));
+    let right = match &l.pending {
+        Some(p) => time_left(p.due, now),
+        None => {
+            let span = l.ended.unwrap_or(now).saturating_duration_since(l.started);
+            vec![dim_span(elapsed(span))]
+        }
+    };
+    Item { mark: Some(mark), left, right }
 }
 
-fn job_cells(job: &JobInfo, now_ms: u64) -> Cells {
-    let (dot, style) = match &job.state {
-        JobState::Running => ("\u{25d0}", Style::Agent),
-        JobState::Done { exit: 0 } => ("\u{2713}", Style::Ok),
-        JobState::Killed => ("\u{25a0}", Style::Dim),
-        _ => ("\u{2717}", Style::Err),
-    };
+/// How a job stands, in words and the colour of the words.
+fn job_words(job: &JobInfo) -> (String, Token) {
+    match &job.state {
+        JobState::Running => ("running".to_owned(), Token::Agent),
+        JobState::Done { exit: 0 } => ("exit 0".to_owned(), Token::Ok),
+        JobState::Done { exit } => (format!("exit {exit}"), Token::Err),
+        JobState::Killed => ("stopped by you".to_owned(), Token::Dim),
+        JobState::TimedOut => ("ran out of time".to_owned(), Token::Err),
+        JobState::Failed { .. } => ("failed".to_owned(), Token::Err),
+    }
+}
+
+fn job_mark(job: &JobInfo) -> Mark {
+    match &job.state {
+        JobState::Running => Mark::Running,
+        JobState::Done { exit: 0 } => Mark::Chosen,
+        JobState::Killed => Mark::Stopped,
+        _ => Mark::Failed,
+    }
+}
+
+/// The time a job has run or ran.
+fn job_time(job: &JobInfo, now_ms: u64) -> String {
+    let end = job.ended_ms.unwrap_or(now_ms);
+    elapsed(Duration::from_millis(end.saturating_sub(job.started_ms)))
+}
+
+fn job_item(job: &JobInfo, now_ms: u64) -> Item {
     let command = if job.masked {
-        Span::new("hidden command", Style::Dim)
+        dim_span("hidden command")
     } else {
-        Span::plain(job.command.lines().next().unwrap_or(""))
+        RSpan::styled(job.command.lines().next().unwrap_or("").to_owned(), tone(Token::Text))
     };
-    let left = vec![Span::new(dot, style), Span::plain("  "), command];
     let who = match &job.origin {
         JobOrigin::User => "you".to_owned(),
         JobOrigin::Agent(Some(agent)) => agent.0.clone(),
         JobOrigin::Agent(None) => "lead".to_owned(),
     };
-    let mut right = vec![Span::new(who, Style::Dim), Span::plain("  ")];
-    match &job.state {
-        JobState::Done { exit } if *exit != 0 => right.push(Span::new(format!("exit {exit}  "), Style::Err)),
-        JobState::TimedOut => right.push(Span::new("timed out  ", Style::Err)),
-        JobState::Failed { .. } => right.push(Span::new("failed  ", Style::Err)),
-        _ => {}
-    }
-    let end = job.ended_ms.unwrap_or(now_ms);
-    right.push(Span::new(elapsed(Duration::from_millis(end.saturating_sub(job.started_ms))), Style::Dim));
-    (left, right)
+    let (words, token) = job_words(job);
+    let right = vec![
+        dim_span(who),
+        RSpan::raw("  "),
+        RSpan::styled(words, tone(token)),
+        RSpan::raw("  "),
+        dim_span(job_time(job, now_ms)),
+    ];
+    Item { mark: Some(job_mark(job)), left: vec![command], right }
 }
 
-fn session_cells(info: &OrchestratorInfo, current: bool, peers: &[teff_core::protocol::SessionId]) -> Cells {
+fn session_item(info: &OrchestratorInfo, current: bool, peers: &[teff_core::protocol::SessionId]) -> Item {
     let word = match info.state {
         OrchestratorState::Working => "working",
         OrchestratorState::Verifying => "verifying",
@@ -428,44 +484,51 @@ fn session_cells(info: &OrchestratorInfo, current: bool, peers: &[teff_core::pro
         OrchestratorState::Expired => "expired",
     };
     let id = display_id('O', &info.session, peers);
-    let mark = if current { "\u{25aa}" } else { " " };
-    let left = vec![Span::new(mark, Style::Primary), Span::plain("  "), Span::plain(format!("{} {word} {id}", info.n))];
-    (left, Vec::new())
+    let left = vec![RSpan::styled(format!("{} {word} {id}", info.n), tone(Token::Text))];
+    Item { mark: current.then_some(Mark::Chosen), left, right: Vec::new() }
 }
 
-/// What a tab lists: a note above, the selectable rows, a note below.
-struct Listing {
-    lead: Option<&'static str>,
-    cells: Vec<Cells>,
-    trail: Option<&'static str>,
+/// The row that starts something: the plus in the mark column and its words.
+fn plus_item(words: &str) -> Item {
+    Item { mark: Some(Mark::Plus), left: vec![RSpan::styled(words.to_owned(), tone(Token::Text))], right: Vec::new() }
 }
 
-fn listing(app: &App, tab: Tab, now: Instant) -> Listing {
-    match tab {
+/// What a tab lists, in order: the rows that can be chosen carry their index.
+fn entries(app: &App, tab: Tab, now: Instant) -> Vec<Entry> {
+    let mut out = Vec::new();
+    let mut rows: Vec<Item> = Vec::new();
+    let (mut lead, mut trail): (Option<&str>, Option<&str>) = (None, None);
+    let plus = match tab {
         Tab::Subagents => {
-            let cells: Vec<Cells> = sorted_agents(app).into_iter().map(|l| agent_cells(app, l, now)).collect();
-            Listing { lead: cells.is_empty().then_some("No subagents"), cells, trail: None }
+            rows.extend(sorted_agents(app).into_iter().map(|l| agent_item(app, l, now)));
+            lead = rows.is_empty().then_some("No subagents. Start one: ask for work in parallel");
+            None
         }
         Tab::Shell => {
             let ms = wall_ms();
-            let mut cells: Vec<Cells> = sorted_jobs(app).into_iter().map(|j| job_cells(j, ms)).collect();
-            let lead = cells.is_empty().then_some("No shell commands");
-            cells.push((vec![Span::plain("+ Open a terminal")], Vec::new()));
-            Listing { lead, cells, trail: None }
+            rows.extend(sorted_jobs(app).into_iter().map(|j| job_item(j, ms)));
+            lead = rows.is_empty().then_some("No shell commands. Start one with ! and a command");
+            Some("Open a terminal")
         }
         Tab::Sessions => {
             let peers = app.agents.peers();
-            let cells: Vec<Cells> = app
-                .orchestrators
-                .iter()
-                .map(|o| session_cells(o, app.current_orchestrator.as_ref() == Some(&o.agent), &peers))
-                .collect();
+            rows.extend(
+                app.orchestrators
+                    .iter()
+                    .map(|o| session_item(o, app.current_orchestrator.as_ref() == Some(&o.agent), &peers)),
+            );
             let note = "One session. /orchestrator starts another";
-            let lead = cells.is_empty().then_some(note);
-            let trail = (cells.len() == 1).then_some(note);
-            Listing { lead, cells, trail }
+            lead = rows.is_empty().then_some(note);
+            trail = (rows.len() == 1).then_some(note);
+            Some("Start another session")
         }
-    }
+    };
+    out.extend(lead.map(|t| Entry::Note(t.to_owned())));
+    let count = rows.len();
+    out.extend(rows.into_iter().enumerate().map(|(i, item)| Entry::Row(i, item)));
+    out.extend(plus.map(|words| Entry::Row(count, plus_item(words))));
+    out.extend(trail.map(|t| Entry::Note(t.to_owned())));
+    out
 }
 
 /// The keys that act on the selected row, as `(key, what it does)`.
@@ -503,7 +566,7 @@ fn hints(app: &App, state: &ActivityState) -> Vec<(&'static str, &'static str)> 
             None => vec![("enter", "open")],
         },
         Tab::Sessions if app.orchestrators.get(state.cursor).is_some() => vec![("enter", "switch")],
-        Tab::Sessions => none,
+        Tab::Sessions => vec![("enter", "start")],
     }
 }
 
@@ -515,16 +578,77 @@ fn note(text: &str, width: usize) -> Vec<Span> {
     clip(vec![Span::new(text, Style::Dim)], width)
 }
 
-/// The output of the open job: its command, then the last rows that fit, following the end.
+/// A row of `width` columns from its spans; the tint of a chosen row covers all of it.
+fn full_row(mut spans: Vec<RSpan<'static>>, width: usize, chosen: bool) -> RLine<'static> {
+    let used = parts::spans_width(&spans);
+    spans.push(RSpan::raw(" ".repeat(width.saturating_sub(used))));
+    if chosen {
+        let pick = palette::selected();
+        for span in &mut spans {
+            span.style = span.style.patch(pick);
+        }
+    }
+    RLine::from(spans)
+}
+
+/// The columns of a text from the text column to `end`.
+fn text_cols(end: usize) -> usize {
+    end.saturating_sub(usize::from(space::TEXT))
+}
+
+/// A row of the list: bar, mark, blank, then the text from the text column to `end`.
+fn item_line(item: &Item, chosen: bool, width: usize, end: usize) -> RLine<'static> {
+    let bar = if chosen { RSpan::styled("\u{2503}", tone(Token::Path)) } else { RSpan::raw(" ") };
+    let mark = match item.mark {
+        Some(m) => {
+            let (glyph, token) = marks::mark(m, marks::plain());
+            RSpan::styled(glyph, tone(token))
+        }
+        None => RSpan::raw(" "),
+    };
+    let room = text_cols(end);
+    let content = if item.right.is_empty() {
+        parts::cut_spans(item.left.clone(), room).0
+    } else {
+        parts::spread(item.left.clone(), item.right.clone(), room)
+    };
+    let mut spans = vec![bar, mark, RSpan::raw(" ")];
+    spans.extend(content);
+    full_row(spans, width, chosen)
+}
+
+/// The words after a job's command in its head: how it stands and for how long.
+fn job_head(app: &App, job: JobId, width: usize) -> Vec<Span> {
+    let Some(info) = app.jobs.iter().find(|j| j.id == job) else {
+        return Vec::new();
+    };
+    let (words, token) = job_words(info);
+    let style = match token {
+        Token::Agent => Style::Agent,
+        Token::Ok => Style::Ok,
+        Token::Err => Style::Err,
+        _ => Style::Dim,
+    };
+    let command = if info.masked { "hidden command" } else { info.command.lines().next().unwrap_or("") };
+    let tail = vec![
+        Span::new(words, style),
+        Span::plain("  "),
+        Span::new(job_time(info, wall_ms()), Style::Dim),
+    ];
+    let tail_w: usize = tail.iter().map(|s| width_of(&s.text)).sum();
+    let mut head = clip(vec![Span::new(command, Style::Bold)], width.saturating_sub(tail_w + 2));
+    head.push(Span::plain("  "));
+    head.extend(tail);
+    head
+}
+
+/// The output of the open job: its command and how it stands, then the last rows that fit, following the end.
 fn draw_output(frame: &mut Frame, app: &App, state: &ActivityState, job: JobId, at: Rect) {
     if at.height == 0 {
         return;
     }
     let width = usize::from(at.width);
-    let masked = app.jobs.iter().any(|j| j.id == job && j.masked);
-    let title = app.jobs.iter().find(|j| j.id == job).map_or("", |j| j.command.lines().next().unwrap_or(""));
-    let title = if masked { "hidden command" } else { title };
-    put(frame, &clip(vec![Span::new(title, Style::Bold)], width), Rect::new(at.x, at.y, at.width, 1));
+    put(frame, &job_head(app, job, width), Rect::new(at.x, at.y, at.width, 1));
     let lines = output_lines(app, job);
     let body = usize::from(at.height - 1);
     if lines.is_empty() {
@@ -542,40 +666,35 @@ fn draw_output(frame: &mut Frame, app: &App, state: &ActivityState, job: JobId, 
     }
 }
 
-/// The rows of the open tab in `at`, the selected one barred; the window follows the cursor.
-fn draw_list(frame: &mut Frame, app: &App, state: &ActivityState, now: Instant, at: Rect) {
-    let list = listing(app, state.tab, now);
-    let lead = usize::from(list.lead.is_some());
-    let total = lead + list.cells.len() + usize::from(list.trail.is_some());
+/// The rows of the open tab in `at`: the chosen one barred and tinted over the full width.
+fn draw_list(frame: &mut Frame, app: &App, state: &ActivityState, now: Instant, at: Rect, end: usize) {
+    let list = entries(app, state.tab, now);
     let rows = usize::from(at.height);
-    let cursor = state.cursor.min(list.cells.len().saturating_sub(1));
-    let shown = cursor + lead;
-    let mut first = state.top.min(total.saturating_sub(rows));
+    let width = usize::from(at.width);
+    let count = list.iter().filter(|e| matches!(e, Entry::Row(..))).count();
+    let cursor = state.cursor.min(count.saturating_sub(1));
+    let shown = list.iter().position(|e| matches!(e, Entry::Row(i, _) if *i == cursor)).unwrap_or(0);
+    let mut first = state.top.min(list.len().saturating_sub(rows));
     if shown < first {
         first = shown;
     } else if shown >= first + rows {
         first = shown + 1 - rows;
     }
-    let text = usize::from(at.width.saturating_sub(2));
-    for (k, i) in (first..total.min(first + rows)).enumerate() {
-        let y = at.y + u16::try_from(k).unwrap_or(0);
-        let rect = Rect::new(at.x, y, at.width, 1);
-        let line = match i.checked_sub(lead).and_then(|c| list.cells.get(c).map(|cells| (c, cells))) {
-            Some((c, (left, right))) => {
-                overlay::row(to_rline(left).spans, to_rline(right).spans, at.width, c == cursor)
-            }
-            None => {
-                let words = if i < lead { list.lead } else { list.trail };
-                let mut spans = vec![Span::plain("  ")];
-                spans.extend(note(words.unwrap_or(""), text));
-                to_rline(&spans)
+    for (k, entry) in list.iter().enumerate().skip(first).take(rows) {
+        let y = at.y + u16::try_from(k - first).unwrap_or(0);
+        let line = match entry {
+            Entry::Row(i, item) => item_line(item, *i == cursor, width, end),
+            Entry::Note(words) => {
+                let mut spans = vec![RSpan::raw(" ".repeat(usize::from(space::TEXT)))];
+                spans.push(dim_span(parts::cut_end(words, text_cols(end)).text));
+                full_row(spans, width, false)
             }
         };
-        frame.render_widget(Paragraph::new(line), rect);
+        frame.render_widget(Paragraph::new(line), Rect::new(at.x, y, at.width, 1));
     }
 }
 
-/// Draws the panel in `area`.
+/// Draws the panel in `area`: padding, tabs with `esc`, the list or the output, the keys.
 pub fn draw(frame: &mut Frame, area: Rect, app: &App, state: &ActivityState, now: Instant) {
     if area.width < 8 || area.height < 4 {
         return;
@@ -583,36 +702,33 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, state: &ActivityState, now
     if let Some(bg) = palette::surface(Token::Raised) {
         frame.buffer_mut().set_style(area, RStyle::default().bg(bg));
     }
-    let pad = u16::from(area.height >= PAD_FROM);
+    let rows_seen = state.rows.get();
+    let size = Size::of(area.width, if rows_seen == 0 { area.height } else { rows_seen });
+    let pad = if area.height >= 2 * size.act_pad() + 4 { size.act_pad() } else { 0 };
     let top = area.y + pad;
     let rows = area.height - 2 * pad;
-    let list_width = (area.width - 2 * MARGIN).min(MAX_ROW);
-    let (lx, tx, tw) = (area.x + MARGIN, area.x + MARGIN + 2, list_width - 2);
-    let mut tabs = Vec::new();
-    for (i, (tab, name)) in TABS.iter().enumerate() {
-        if i > 0 {
-            tabs.push(Span::plain("  "));
-        }
-        tabs.push(Span::new(*name, if *tab == state.tab { Style::Bold } else { Style::Dim }));
-    }
-    let header = spread(tabs, vec![Span::new("esc", Style::Dim)], usize::from(tw));
-    put(frame, &header, Rect::new(tx, top, tw, 1));
+    let width = usize::from(area.width);
+    let text_x = area.x + space::TEXT;
+    // rows end at the prose width or three columns before the edge; `esc` always ends three columns before it
+    let end = width.saturating_sub(usize::from(space::GAP_R)).min(usize::from(space::TEXT + space::ACT_ROW));
+    let tw = u16::try_from(text_cols(end)).unwrap_or(0);
+    let head_w = width.saturating_sub(usize::from(space::ACT_ESC + space::TEXT));
+    let labels: Vec<&str> = TABS.iter().map(|(_, name)| *name).collect();
+    let open = TABS.iter().position(|(t, _)| *t == state.tab);
+    let tabs = parts::tabs(&labels, open, head_w).spans;
+    let header = parts::spread(tabs, vec![dim_span("esc")], head_w);
+    let head_rect = Rect::new(text_x, top, u16::try_from(head_w).unwrap_or(0), 1);
+    frame.render_widget(Paragraph::new(RLine::from(header)), head_rect);
     let list_rows = rows.saturating_sub(3);
     if list_rows > 0 {
         match state.output {
-            Some(job) => draw_output(frame, app, state, job, Rect::new(tx, top + 2, tw, list_rows)),
-            None => draw_list(frame, app, state, now, Rect::new(lx, top + 2, list_width, list_rows)),
+            Some(job) => draw_output(frame, app, state, job, Rect::new(text_x, top + 2, tw, list_rows)),
+            None => draw_list(frame, app, state, now, Rect::new(area.x, top + 2, area.width, list_rows), end),
         }
     }
-    let mut keys = Vec::new();
-    for (key, what) in hints(app, state) {
-        if !keys.is_empty() {
-            keys.push(Span::plain("  "));
-        }
-        keys.push(Span::new(key, Style::Primary));
-        keys.push(Span::new(format!(" {what}"), Style::Dim));
-    }
-    put(frame, &clip(keys, usize::from(tw)), Rect::new(tx, top + rows - 1, tw, 1));
+    let pairs: Vec<(&str, &str)> = hints(app, state).into_iter().map(|(key, what)| (what, key)).collect();
+    let keys = parts::keys_row(&pairs, usize::from(tw));
+    frame.render_widget(Paragraph::new(keys), Rect::new(text_x, top + rows - 1, tw, 1));
 }
 
 /// What runs now, as the foot row shows it: `2 subagents · 1 shell`; empty when nothing runs.

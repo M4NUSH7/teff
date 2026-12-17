@@ -3,12 +3,15 @@
 use futures_util::future::BoxFuture;
 use teff_store::Db;
 
-use super::menu::{close_menu, complain, menu_key, menu_row, open_menu, say, say_sections};
+use super::menu::{close_menu, complain, menu_key, menu_key_prompt, menu_row, open_menu, say, say_sections};
 use super::registry::{Command, CommandSpec};
 use crate::engine::CommandCx;
-use crate::protocol::{Menu, MenuAct, SessionId};
+use crate::protocol::{Event, Menu, MenuAct, MenuPrompt, MenuRow, SessionId};
 
 pub const RESUME_MENU: &str = "resume";
+pub const RENAME_MENU: &str = "rename";
+/// The longest name of a session, in characters.
+const NAME_LIMIT: usize = 60;
 
 /// One earlier session of a project.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,7 +53,10 @@ pub fn recent_sessions(
                 Ok(SessionSummary {
                     id: r.get(0)?,
                     started: r.get(1)?,
-                    title: one_line(title.filter(|t| !t.trim().is_empty()).or(prompt).as_deref().unwrap_or("")),
+                    title: match title.filter(|t| !t.trim().is_empty()) {
+                        Some(name) => one_line(&name, NAME_LIMIT),
+                        None => one_line(prompt.as_deref().unwrap_or(""), 50),
+                    },
                     turns: r.get::<_, i64>(4)? as u32,
                     cost_usd: r.get(5)?,
                 })
@@ -60,14 +66,29 @@ pub fn recent_sessions(
     })
 }
 
-/// The first line, cut to 50 characters.
-fn one_line(text: &str) -> String {
+/// The first line, cut to `max` characters.
+fn one_line(text: &str, max: usize) -> String {
     let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
-    let mut out: String = line.chars().take(50).collect();
-    if line.chars().count() > 50 {
+    let mut out: String = line.chars().take(max).collect();
+    if line.chars().count() > max {
         out.push('~');
     }
     out
+}
+
+/// A name as it is stored: line breaks become spaces, spaces at the ends go, at most 60 characters.
+pub fn clean_name(text: &str) -> String {
+    let joined = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
+    joined.chars().take(NAME_LIMIT).collect::<String>().trim_end().to_string()
+}
+
+// [SOT:session:rename] The name of a session is `sessions.title`; an empty name removes it.
+pub fn set_title(db: &Db, session: &str, name: &str) -> teff_store::Result<()> {
+    let (id, title) = (session.to_string(), (!name.is_empty()).then(|| name.to_string()));
+    db.write(move |tx| {
+        tx.execute("UPDATE sessions SET title = ?1 WHERE id = ?2", (title, id))?;
+        Ok(())
+    })
 }
 
 /// `YYYY-MM-DD HH:MM` in UTC.
@@ -112,14 +133,16 @@ pub fn resolve_session(db: &Db, text: &str) -> Result<String, String> {
 /// `/resume list`: the earlier sessions as text, one section per day they started.
 pub fn session_groups(sessions: &[SessionSummary]) -> Vec<(String, Vec<String>)> {
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    let now = crate::when::now_ms();
     for s in sessions {
-        let started = format_time(s.started);
-        let (day, time) = started.split_once(' ').unwrap_or((started.as_str(), ""));
+        let offset = crate::when::offset_at(s.started);
+        let day = crate::when::day(s.started, now, offset);
+        let time = crate::when::clock(s.started, offset);
         let id = crate::hexid::short(&s.id);
         let line = format!("{time}  {id}  {}  {} turns  ${:.2}", s.title, s.turns, s.cost_usd);
         match groups.last_mut() {
-            Some((title, lines)) if title == day => lines.push(line),
-            _ => groups.push((day.to_string(), vec![line])),
+            Some((title, lines)) if *title == day => lines.push(line),
+            _ => groups.push((day, vec![line])),
         }
     }
     groups
@@ -177,7 +200,7 @@ impl Command for ResumeCommand {
                     menu_row(
                         &s.id,
                         vec![
-                            format_time(s.started),
+                            crate::when::local_now(s.started),
                             s.title.clone(),
                             s.turns.to_string(),
                             format!("${:.2}", s.cost_usd),
@@ -193,9 +216,101 @@ impl Command for ResumeCommand {
                     title: "Resume a session".into(),
                     columns: vec!["started".into(), "session".into(), "turns".into(), "cost".into()],
                     rows,
-                    keys: vec![menu_key("enter", "resume"), menu_key("esc", "close")],
+                    keys: vec![
+                        menu_key("enter", "resume"),
+                        menu_key_prompt("ctrl+r", "rename", MenuPrompt { label: "Name".into(), initial: String::new(), secret: false, choices: Vec::new() }),
+                        menu_key("esc", "close"),
+                    ],
                     footer: None,
                     selected: None,
+                    ..Menu::default()
+                },
+            );
+        })
+    }
+
+    fn menu<'a>(&'a self, act: &'a MenuAct, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let Some(id) = act.row.clone() else { return };
+            match act.key.as_str() {
+                "enter" => {
+                    close_menu(cx, &act.menu);
+                    cx.switch_session(Some(SessionId(id)));
+                }
+                "ctrl+r" => {
+                    let name = clean_name(act.input.as_deref().unwrap_or(""));
+                    let db = cx.db().clone();
+                    let saved = tokio::task::spawn_blocking(move || set_title(&db, &id, &name)).await;
+                    match saved {
+                        Ok(Ok(())) => self.run("", cx).await,
+                        Ok(Err(e)) => complain(cx, &crate::trouble::build("The name was not saved", &e.to_string(), "ctrl+r on the session to try again")),
+                        Err(e) => complain(cx, &crate::trouble::build("The name was not saved", &e.to_string(), "ctrl+r on the session to try again")),
+                    }
+                }
+                _ => {}
+            }
+        })
+    }
+}
+
+/// `/rename`: the name of this session; bare, a menu with one row.
+pub struct RenameCommand {
+    spec: CommandSpec,
+}
+
+impl Default for RenameCommand {
+    fn default() -> Self {
+        let mut spec = CommandSpec::new("rename", "Give this session a name", "/rename [name]");
+        spec.aliases = vec!["name".into(), "title".into()];
+        RenameCommand { spec }
+    }
+}
+
+impl RenameCommand {
+    /// Writes the name and sends it; the empty name removes it.
+    async fn apply(cx: &mut CommandCx<'_>, text: &str) {
+        let name = clean_name(text);
+        let (db, id, shown) = (cx.db().clone(), cx.session().0.clone(), name.clone());
+        let saved = tokio::task::spawn_blocking(move || set_title(&db, &id, &name)).await;
+        match saved {
+            Ok(Ok(())) => {
+                let _ = cx.events().send(Event::StatusNote { key: "session.name".into(), text: shown }).await;
+            }
+            Ok(Err(e)) => complain(cx, &crate::trouble::build("The name was not saved", &e.to_string(), "/rename to try again")),
+            Err(e) => complain(cx, &crate::trouble::build("The name was not saved", &e.to_string(), "/rename to try again")),
+        }
+    }
+}
+
+impl Command for RenameCommand {
+    fn spec(&self) -> &CommandSpec {
+        &self.spec
+    }
+
+    fn run<'a>(&'a self, args: &'a str, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if !args.trim().is_empty() {
+                return Self::apply(cx, args).await;
+            }
+            let (db, id) = (cx.db().clone(), cx.session().0.clone());
+            let read = tokio::task::spawn_blocking(move || {
+                db.read(|c| teff_store::rows::session(c, &id)).ok().flatten().and_then(|row| row.title).unwrap_or_default()
+            })
+            .await;
+            let current = read.unwrap_or_default();
+            let prompt = MenuPrompt { label: "Name".into(), initial: current.clone(), secret: false, choices: Vec::new() };
+            let row = MenuRow { key: "name".into(), cells: vec!["Name".into(), current], prompt: Some(prompt), ..MenuRow::default() };
+            open_menu(
+                cx,
+                "rename",
+                Menu {
+                    menu: RENAME_MENU.into(),
+                    title: "Name this session".into(),
+                    columns: vec!["setting".into(), "value".into()],
+                    rows: vec![row],
+                    keys: vec![menu_key("enter", "save"), menu_key("esc", "close")],
+                    footer: Some("an empty name removes it".into()),
+                    selected: Some("name".into()),
                     ..Menu::default()
                 },
             );
@@ -207,9 +322,9 @@ impl Command for ResumeCommand {
             if act.key != "enter" {
                 return;
             }
-            let Some(id) = act.row.clone() else { return };
+            let Some(text) = act.input.clone() else { return };
             close_menu(cx, &act.menu);
-            cx.switch_session(Some(SessionId(id)));
+            Self::apply(cx, &text).await;
         })
     }
 }

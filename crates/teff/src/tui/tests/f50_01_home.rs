@@ -15,7 +15,7 @@ use super::menu::config_menu;
 use super::{app, finished, key, text, tool, turn_ended, turn_started, type_text};
 use crate::transcript::{Builder, Line, LineKind, Span, Style};
 use crate::tui::app::App;
-use crate::tui::block::{Block, Gutter};
+use crate::tui::block::{Block, Gutter, UserState};
 use crate::tui::blocks::{self, GUTTER, Store, ingest};
 use crate::tui::copy::Copy;
 use crate::tui::home::{self, GLYPHS};
@@ -288,7 +288,7 @@ fn home_shows_until_the_first_turn() {
     said_store.push(Block::Lines(vec![said("hello")]));
     assert!(!home::shows(&app(), &said_store), "a line of text in the store");
     let mut user_store = Store::new();
-    user_store.push(Block::User { text: "hello".into(), agent: None });
+    user_store.push(Block::User { text: "hello".into(), agent: None, state: UserState::Sent });
     assert!(!home::shows(&app(), &user_store), "a message in the store");
 
     let mut running = app();
@@ -440,8 +440,13 @@ fn one_blank_row_between_blocks() {
     assert_eq!(reply, second + 2, "one blank row between the calls and the reply: {rows:?}");
     assert!(rows[second + 1].trim().is_empty(), "{rows:?}");
     assert!(first > user, "{rows:?}");
-    assert!(rows[user + 1..first].iter().all(|r| r.trim().is_empty()), "{rows:?}");
+    let bar = '\u{2503}';
+    assert!(rows[user + 1..first].iter().all(|r| r.trim_matches(|c| c == ' ' || c == bar).is_empty()), "{rows:?}");
+    assert!(rows[user + 1].starts_with(bar), "the padding row of your message keeps the bar: {rows:?}");
     assert_eq!(first - user - 1, 2, "the padding row of your message and one blank row: {rows:?}");
+    let between = rig.store.rows(100)[user + 1..first].to_vec();
+    let without_ground = between.iter().filter(|r| r.spans.iter().all(|s| s.style.bg.is_none())).count();
+    assert_eq!(without_ground, 1, "one row without a ground between the blocks: {rows:?}");
 }
 
 #[test]
@@ -483,7 +488,10 @@ fn user_block_is_raised_with_a_bar() {
         assert!(cells.chars().skip(usize::from(GUTTER)).collect::<String>().starts_with(words), "{cells:?}");
     }
     for y in [0u16, 3] {
-        assert!(cells_text(&buf, y).trim().is_empty(), "a padding row: {:?}", cells_text(&buf, y));
+        let cells = cells_text(&buf, y);
+        assert_eq!(buf[(0, y)].symbol(), "\u{2503}", "the padding row keeps the bar: {cells:?}");
+        assert_eq!(buf[(0, y)].fg, fg_of(Token::Path), "the bar of the padding row is cyan");
+        assert!(cells.trim_start_matches('\u{2503}').trim().is_empty(), "a padding row: {cells:?}");
     }
 }
 
@@ -519,25 +527,18 @@ fn no_colour_user_block_has_no_padding() {
 fn shell_block_is_a_panel() {
     let block = Block::Shell { text: "! ls\nexit 0\nfile_one_with_a_long_name\n".into(), hidden: false };
     let rows = blocks::layout(&block, 80);
-    assert!(rows.len() >= 5, "a padding row above and below the text rows: {rows:?}");
+    assert!(rows.len() >= 4, "a padding row above and below the text rows: {rows:?}");
     let buf = paint(&rows, 80);
     let panel = bg_of(Token::Panel);
     let panel_width = |y: u16| (0..80u16).take_while(|x| buf[(*x, y)].bg == panel).count();
     let last = buf.area.height - 1;
-    let width = panel_width(0);
-    assert!(width > 0, "the block stands on the panel colour: {:?}", cells_text(&buf, 0));
     for y in 0..=last {
-        assert_eq!(panel_width(y), width, "row {y} is as wide as the block: {:?}", cells_text(&buf, y));
-    }
-    assert!(cells_text(&buf, 0).trim().is_empty() && cells_text(&buf, last).trim().is_empty(), "padding rows above and below");
-    let longest = (0..=last).map(|y| width_of(cells_text(&buf, y).trim_end())).max().unwrap_or(0);
-    assert_eq!(width, longest + 2, "as wide as its longest row plus 2");
-    for y in 1..last {
-        if cells_text(&buf, y).trim().is_empty() {
-            continue;
-        }
-        assert_ne!(buf[(0, y)].symbol(), " ", "the bar of row {y}");
+        assert_eq!(panel_width(y), 80, "row {y} reaches the edge: {:?}", cells_text(&buf, y));
+        assert_eq!(buf[(0, y)].symbol(), "\u{2503}", "the bar of row {y}");
         assert_eq!(buf[(0, y)].fg, fg_of(Token::Shell), "the bar of row {y} is magenta");
+    }
+    for y in [0, last] {
+        assert!(cells_text(&buf, y).trim_start_matches('\u{2503}').trim().is_empty(), "padding rows above and below");
     }
 }
 

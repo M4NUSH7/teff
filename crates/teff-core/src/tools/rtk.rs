@@ -37,7 +37,7 @@ impl Rewrite {
     }
 }
 
-/// Runs `rtk rewrite <command>` as an argument vector with a two-second timeout.
+/// Runs `rtk rewrite -- <command>` as an argument vector with a two-second timeout.
 ///
 /// | exit | output | result |
 /// |---|---|---|
@@ -51,6 +51,7 @@ pub fn rewrite(rtk: &Path, command: &str) -> Rewrite {
     }
     let mut cmd = Command::new(rtk);
     cmd.arg("rewrite")
+        .arg("--")
         .arg(command)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

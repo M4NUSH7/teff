@@ -3,7 +3,8 @@ use crate::engine::{Compactor, EngineError, Turn, wait_cancel};
 use crate::facts::{Fact, FactKind, codec};
 use crate::hooks::HookEvent;
 use crate::kernel::milestone::BRIEF_MARK;
-use crate::protocol::Event;
+use crate::protocol::{ActivityPhase, Event, TextKind};
+use crate::trouble;
 use futures_util::future::BoxFuture;
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -45,6 +46,7 @@ impl Lifecycle {
         let number = t.number();
         let role = t.agent().role();
         let before = t.agent().context_used();
+        let before_tokens: u64 = t.agent().context().breakdown().rows.iter().map(|(_, n)| n).sum();
         if shared.settings.workflow.kernel.enabled {
             return rewrite_from_log(t).await;
         }
@@ -190,6 +192,7 @@ impl Lifecycle {
         } else {
             tokens as f64 / window as f64
         };
+        let (after_tokens, known) = (tokens, window != 0);
         let rotated = if after >= f64::from(self.compact_at) {
             let file = write_handoff(&shared, &session, None).await?;
             replacement = vec![Message::user(std::fs::read_to_string(&file)?)];
@@ -208,7 +211,7 @@ impl Lifecycle {
                 role,
                 task: None,
                 verb: "compacted".into(),
-                target: format!("{:.0}% -> {:.0}%", before * 100.0, after * 100.0),
+                target: change(known, before, after, before_tokens, after_tokens),
                 reason: None,
             })
             .await;
@@ -234,6 +237,7 @@ async fn rewrite_from_log(t: &mut Turn<'_>) -> Result<(), LifecycleError> {
     let number = t.number();
     let role = t.agent().role();
     let before = t.agent().context_used();
+    let before_tokens: u64 = t.agent().context().breakdown().rows.iter().map(|(_, n)| n).sum();
     let mut cancel = t.io().cancel_rx();
     let event = HookEvent::PreCompact { session: session.clone(), context_used: before };
     tokio::select! {
@@ -273,7 +277,7 @@ async fn rewrite_from_log(t: &mut Turn<'_>) -> Result<(), LifecycleError> {
                 role,
                 task: None,
                 verb: "compacted".into(),
-                target: format!("{:.0}% -> {:.0}%", before * 100.0, after * 100.0),
+                target: change(window != 0, before, after, before_tokens, tokens),
                 reason: None,
             })
             .await;
@@ -294,6 +298,16 @@ fn text(message: &Message) -> String {
         .join("\n")
 }
 
+/// `62% -> 18%` when the window is known, else `31k -> 9k tokens`.
+fn change(known: bool, before: f32, after: f64, before_tokens: u64, after_tokens: u64) -> String {
+    let thousands = |n: u64| if n >= 1000 { format!("{}k", (n + 500) / 1000) } else { n.to_string() };
+    if known {
+        format!("{:.0}% -> {:.0}%", before * 100.0, after * 100.0)
+    } else {
+        format!("{} -> {} tokens", thousands(before_tokens), thousands(after_tokens))
+    }
+}
+
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -306,11 +320,22 @@ impl Compactor for Lifecycle {
     fn due(&self, context_used: f32) -> bool {
         !self.kernel && context_used >= if self.harness.get().compaction { self.compact_at } else { ROTATE_AT }
     }
+    // `Compacting` at the start and `Idle` at the end, also when it fails or is stopped.
     fn compact<'a>(&'a self, t: &'a mut Turn<'_>) -> BoxFuture<'a, Result<(), EngineError>> {
         Box::pin(async move {
-            self.rewrite(t)
-                .await
-                .map_err(|e| EngineError::Internal(e.to_string()))
+            t.io().activity(ActivityPhase::Compacting, None).await;
+            let done = self.rewrite(t).await;
+            let stopped = done.is_err() && t.io().cancelled();
+            t.io().activity(ActivityPhase::Idle, None).await;
+            match done {
+                Ok(()) => Ok(()),
+                Err(_) if stopped => {
+                    let text = trouble::build("Compaction stopped", "nothing was changed", "/compact to try again");
+                    t.io().emit(Event::Text { kind: TextKind::Finding, text, done: true }).await;
+                    Ok(())
+                }
+                Err(e) => Err(EngineError::Internal(e.to_string())),
+            }
         })
     }
 }

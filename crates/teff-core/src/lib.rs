@@ -85,6 +85,8 @@ pub mod tokens;
 pub mod tool;
 pub mod tools;
 pub mod trace;
+pub mod trouble;
 pub mod user_shell;
 pub mod utility;
+pub mod when;
 pub mod workflow;
