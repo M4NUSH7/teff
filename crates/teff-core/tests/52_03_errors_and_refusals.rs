@@ -476,9 +476,11 @@ async fn one_count_per_edit() {
     let env = loop_common::Env::new();
     configure(&env, OPEN);
     std::fs::write(env.root.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    std::fs::write(env.root.join("c.txt"), "one\ntwo\n").unwrap();
     let calls = [
         ("e1", "edit", json!({"path": "a.txt", "old": "two", "new": "2a\n2b"})),
         ("w1", "write", json!({"path": "b.txt", "content": "x\ny\n"})),
+        ("e2", "edit", json!({"path": "c.txt", "old": "two", "new": "two\none"})),
     ];
     let run = call(&env, Approvals::Interactive, true, "go", &calls, None).await;
     let summary = |id: &str| {
@@ -503,6 +505,7 @@ async fn one_count_per_edit() {
     let (added, removed) = counted(&old, &new);
     let sent = results_sent(&run.script);
     assert!(sent[0].0.contains(&format!("(+{added} -{removed} lines)")), "{sent:?}");
+    assert!(sent.iter().any(|s| s.0.contains("c.txt (+1 -0 lines)")), "a line that was there before counts too: {sent:?}");
 }
 
 #[tokio::test]

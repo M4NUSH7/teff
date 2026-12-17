@@ -10,6 +10,7 @@ use serde_json::Value;
 use super::agent_config::scope_menu;
 use super::confirm::{self, Scope};
 use super::menu::{applied, close_menu, complain, menu_key, menu_key_prompt, menu_row, open_menu, say};
+use super::settings_first;
 use super::model::DEFAULT_ROLE;
 use super::registry::{Command, CommandSpec};
 use crate::config::cache::{self, CacheSource, ResolvedCache, ttl_str};
@@ -70,18 +71,30 @@ fn setting(key: &str) -> String {
     format!("cache.{key}")
 }
 
+/// The four values in words: on or off, the lifetime, the breakpoints, the smallest prefix.
 fn values(r: &ResolvedCache) -> [String; 4] {
     let p = &r.policy;
     [
         if p.enabled { "on" } else { "off" }.to_string(),
-        ttl_str(p.ttl),
+        settings_first::value_text("cache.ttl", &Value::String(ttl_str(p.ttl))),
         p.breakpoints.as_str().to_string(),
-        p.min_prefix_tokens.map_or_else(|| "provider".to_string(), |n| n.to_string()),
+        p.min_prefix_tokens.map_or_else(|| "the provider's own".to_string(), |n| n.to_string()),
     ]
 }
 
-/// The menu rows: each agent type, then `default` (the `config.toml` level); each cell
-/// `{value} ({source})`, a row whose values are all built-in dim.
+/// Where the values come from, in a sentence.
+fn from_words(sources: &[CacheSource; 4]) -> String {
+    let set = |wanted: CacheSource| sources.contains(&wanted);
+    match (set(CacheSource::Project), set(CacheSource::Global)) {
+        (true, true) => "set in the project file and the user file".to_string(),
+        (true, false) => "set in the project file".to_string(),
+        (false, true) => "set in the user file".to_string(),
+        (false, false) => "built in".to_string(),
+    }
+}
+
+/// The menu rows: each agent type, then `default` (the `config.toml` level), each with its
+/// lifetime in words (`off` when caching is off); a row whose values are all built-in is dim.
 fn rows(layers: &cache::CacheLayers) -> Vec<MenuRow> {
     let resolved = AGENTS
         .iter()
@@ -89,11 +102,11 @@ fn rows(layers: &cache::CacheLayers) -> Vec<MenuRow> {
         .chain([(DEFAULT_ROLE, cache::resolve_default(layers))]);
     resolved
         .map(|(name, r)| {
-            let mut cells = vec![name.to_string()];
-            for (value, source) in values(&r).into_iter().zip(r.sources) {
-                cells.push(format!("{value} ({})", source.label()));
-            }
-            let mut row = menu_row(name, cells);
+            let [enabled, ttl, breakpoints, prefix] = values(&r);
+            let value = if r.policy.enabled { ttl } else { enabled };
+            let mut row = menu_row(name, vec![sentence_case(name), value]);
+            row.hint = Some(format!("marks at {breakpoints}, smallest prefix {prefix}"));
+            row.help = Some(from_words(&r.sources));
             row.dim = r.sources.iter().all(|s| *s == CacheSource::BuiltIn);
             row
         })
@@ -135,10 +148,10 @@ impl CacheCommand {
             Menu {
                 menu: CACHE_MENU.into(),
                 title: "Prompt caching".into(),
-                columns: ["agent", "cache", "ttl", "breakpoints", "min prefix"].map(String::from).to_vec(),
+                columns: Vec::new(),
                 rows: rows(&layers),
-                keys: vec![menu_key("c", "customize"), menu_key("d", "clear"), menu_key("esc", "close")],
-                footer: Some("one setting for every agent type; a value not set takes the type's built-in".into()),
+                keys: vec![menu_key("c", "customize"), menu_key("d", "back to default"), menu_key("esc", "close")],
+                footer: Some("One setting for every agent type; a value not set takes the type's built-in".into()),
                 selected,
                 ..Menu::default()
             },
@@ -154,7 +167,7 @@ impl CacheCommand {
             key: None,
         }));
         let verb = match action {
-            Action::Inherit => "Clear",
+            Action::Inherit => "Back to default for",
             Action::Customize => "Customize",
         };
         open_menu(cx, &self.spec.name, scope_menu(SCOPE_MENU, format!("{verb} {DEFAULT_ROLE} caching: where"), "config.toml"));
@@ -257,7 +270,8 @@ impl CacheCommand {
         match config::set(&self.home, cx.project(), &setting, value, target) {
             Ok(_) => {
                 let label = format!("{} {}", caching_label(), KEYS[index].0);
-                say(cx, &confirm::set(&label, value, Scope::from(target)));
+                let shown = settings_first::value_text(&setting, &typed);
+                say(cx, &confirm::saved(&label, &shown, Scope::from(target), false));
                 applied(cx);
             }
             Err(e) => complain(cx, &e.to_string()),

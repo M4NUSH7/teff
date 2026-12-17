@@ -220,7 +220,8 @@ async fn no_menu_shows_a_raw_key() {
     for menu in &menus {
         let id = &menu.menu;
         for row in &menu.rows {
-            for cell in &row.cells {
+            // a list of file patterns is the user's own value, not a key
+            for cell in row.cells.iter().filter(|c| !c.starts_with('[')) {
                 assert!(!raw.is_match(cell) && !range.is_match(cell), "{id}: `{cell}` is a raw key or a raw range in {row:?}");
             }
         }
@@ -342,7 +343,7 @@ async fn session_and_unsaved_values_are_said() {
 #[tokio::test]
 async fn cache_hooks_rows() {
     let env = Env::new();
-    global_file(&env, "config.toml", "[cache]\nttl = \"36m\"\n\n[[hooks]]\nevent = \"turn_end\"\nrun = \"echo hi\"\n\n[[hooks]]\nevent = \"turn_end\"\nrun = \"exit 1\"\n");
+    global_file(&env, "config.toml", "[cache]\nttl = \"36m\"\n\n[[hooks]]\nevent = \"turn_end\"\nrun = \"echo {}\"\n\n[[hooks]]\nevent = \"turn_end\"\nrun = \"exit 1\"\n");
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![text_reply("done")]));
     start(&mut front).await;
 
@@ -616,10 +617,10 @@ async fn custom_value_names_its_file() {
     assert!(help.ends_with("config.toml"), "the help line ends with the file: {help}");
     assert!(help.contains("teff-home") || help.contains("~/.teff"), "the user file: {help}");
 
-    set(&env, key, "0.7", Target::Project);
+    set(&env, key, "0.75", Target::Project);
     let menu = menu_at(&command(&mut front, "settings", key).await, "settings");
     let row = row_for(&menu, key);
-    assert_eq!(value_of(row), "70%");
+    assert_eq!(value_of(row), "75%");
     let help = help_of(row).replace('\\', "/");
     assert!(help.ends_with(".teff/config.toml"), "{help}");
     assert!(!help.contains("teff-home") && !help.contains("~/.teff"), "the file that wins is the project's: {help}");

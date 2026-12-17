@@ -60,7 +60,7 @@ pub fn accepted(entry: &ModelEntry, provider: &ProviderEntry) -> &'static [Cache
     }
     let host = host_of(provider.base_for(entry));
     match KNOWN_HOSTS.iter().find(|(known, _)| *known == host) {
-        Some((_, lifetimes)) => *lifetimes,
+        Some((_, lifetimes)) => lifetimes,
         None => &[],
     }
 }

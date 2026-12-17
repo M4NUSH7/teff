@@ -1,6 +1,7 @@
 //! `tool(pattern)` rules of plan 14.
 
 use super::parse::Segment;
+use super::seen::Seen;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
@@ -40,17 +41,30 @@ pub fn glob_match(pat: &str, text: &str, case_insensitive: bool) -> bool {
     glob(&p, &t)
 }
 
-/// Deny: any segment (or the whole line) matches. Allow: every segment matches.
-pub fn shell_deny(pat: &str, whole: &str, segments: &[Segment]) -> bool {
-    glob_match(pat, whole, false)
-        || segments.iter().any(|s| glob_match(pat, &s.raw, false))
+/// One command of an action: the line, its segments as written and the segments that really run.
+pub struct Line {
+    pub whole: String,
+    pub written: Vec<Segment>,
+    pub seen: Vec<Seen>,
 }
 
-pub fn shell_allow(pat: &str, whole: &str, segments: &[Segment]) -> bool {
-    if segments.is_empty() {
-        return glob_match(pat, whole, false);
-    }
-    segments.iter().all(|s| glob_match(pat, &s.raw, false))
+/// Deny: the line, a segment as written or a segment that runs (or a wrapper around it) of either command matches.
+pub fn shell_deny(pat: &str, lines: &[Line]) -> bool {
+    lines.iter().any(|l| {
+        glob_match(pat, &l.whole, false)
+            || l.written.iter().any(|s| glob_match(pat, &s.raw, false))
+            || l.seen.iter().any(|e| e.names().any(|n| glob_match(pat, n, false)))
+    })
+}
+
+/// Allow: every segment that runs, of both commands, is named by the pattern, itself or through a wrapper the pattern spells out.
+pub fn shell_allow(pat: &str, lines: &[Line]) -> bool {
+    lines.iter().all(|l| {
+        if l.seen.is_empty() {
+            return glob_match(pat, &l.whole, false);
+        }
+        l.seen.iter().all(|e| e.names().any(|n| glob_match(pat, n, false)))
+    })
 }
 
 fn glob(pat: &[char], text: &[char]) -> bool {

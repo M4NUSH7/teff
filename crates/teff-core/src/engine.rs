@@ -316,6 +316,11 @@ impl TurnIo {
     }
 
     async fn send(&self, event: Event) -> bool {
+        let event = match event {
+            // A pause ends at the time on the user's clock.
+            Event::Paused { reason, until: Some(until) } => Event::Paused { reason, until: Some(crate::when::rfc3339_local(&until)) },
+            other => other,
+        };
         let event = match (&self.agent, &self.slot) {
             (Some(agent), _) if wraps(&event) => Event::Agent { agent: agent.clone(), event: Box::new(event) },
             (None, Some((agent, current))) if !current.load(Ordering::SeqCst) => {
@@ -1225,7 +1230,15 @@ pub(crate) async fn run(launch: Launch, mut ops: Receiver<Op>, events: Sender<Ev
                 Some(Op::Interrupt) => {
                     if host.cur().running.is_some() {
                         host.cur().cancel.send_replace(true);
+                    } else {
+                        rt.stop_plain_handoff(&mut host).await;
                     }
+                }
+                Some(Op::Compact) if host.cur().running.is_none() && host.cur().state.is_some() => {
+                    rt.start_compaction(&mut host).await;
+                }
+                Some(Op::SlashCommand { name, args }) if args.trim().is_empty() && rt.is_compact(&name) && host.cur().running.is_none() && host.cur().state.is_some() => {
+                    rt.start_compaction(&mut host).await;
                 }
                 Some(Op::Approval { request, decision }) => rt.approval(request, decision).await,
                 Some(Op::AgentPrompt { agent, text }) => match rt.shared().get::<crate::subagents::Manager>() {
@@ -1270,7 +1283,7 @@ pub(crate) async fn run(launch: Launch, mut ops: Receiver<Op>, events: Sender<Ev
                     }
                 }
                 Some(Op::KillOrchestrator { agent }) => rt.kill(&mut host, &agent).await,
-                Some(Op::SlashCommand { name, args }) if rt.host_name(&name).is_some() => {
+                Some(Op::SlashCommand { name, args }) if rt.host_name(&name).is_some_and(|n| n != "handoff" || (host.cur().running.is_none() && host.cur().state.is_some())) => {
                     let name = rt.host_name(&name).unwrap_or(name);
                     if rt.host_command(&mut host, &name, &args).await {
                         deferred.clear();
@@ -1293,8 +1306,15 @@ pub(crate) async fn run(launch: Launch, mut ops: Receiver<Op>, events: Sender<Ev
 
     // Turns still running (shutdown, or a failure): let them finish their cancelled selves.
     host.cancel_all();
-    if let Some(handoff) = host.handoff.take() {
-        handoff.task.abort();
+    match host.handoff.take() {
+        // A headless run has no one to ask again: it waits for the handoff and prints its result.
+        Some(handoff) if handoff.plain && rt.approvals == Approvals::DenyAll => {
+            if let Ok(step) = handoff.task.await {
+                rt.plain_done(step).await;
+            }
+        }
+        Some(handoff) => handoff.task.abort(),
+        None => {}
     }
     if let Some(stopping) = host.stopping.take() {
         let _ = stopping.task.await;
@@ -1419,6 +1439,14 @@ impl Runtime {
         .await;
         if let Some(text) = harness_note(&shared.harness.get()) {
             self.emit(Event::StatusNote { key: "harness".into(), text }).await;
+        }
+        // The name of a session goes out with its start.
+        if resumed {
+            let id = st.session.0.clone();
+            let found = shared.db.flush().and_then(|()| shared.db.read(|c| teff_store::rows::session(c, &id)));
+            if let Some(name) = found.ok().flatten().and_then(|row| row.title).filter(|name| !name.trim().is_empty()) {
+                self.emit(Event::StatusNote { key: "session.name".into(), text: name }).await;
+            }
         }
         let note = crate::memory::check::start_note(shared.db.clone(), st.project.root.clone(), self.events.clone());
         self.background.retain(|(t, _)| !t.is_finished());
@@ -1681,6 +1709,33 @@ impl Runtime {
         }
         self.ending.retain(|t| !t.is_finished());
         self.ending.push(tokio::spawn(async move { end_session(&shared, &old).await }));
+    }
+
+    /// Whether `name` is `/compact`.
+    fn is_compact(&self, name: &str) -> bool {
+        self.shared().get::<crate::commands::Registry>().is_some_and(|r| r.canonical(name).as_deref() == Some("compact"))
+    }
+
+    // A manual compaction runs as a task of the slot, so `Op::Interrupt` can stop it.
+    async fn start_compaction(&self, host: &mut Host) {
+        let Some(compactor) = self.built.compactor.clone() else {
+            self.emit(Event::Error { message: "no compactor installed".into() }).await;
+            return;
+        };
+        let link = host.cur().link();
+        let Some(mut st) = host.cur_mut().state.take() else { return };
+        link.cancel.send_replace(false);
+        let io = self.make_io(st.turn, &link);
+        let shared = self.built.shared.clone();
+        host.cur_mut().running = Some(tokio::spawn(async move {
+            {
+                let mut turn = Turn::new(st.turn, &mut st.agent, &io, &shared);
+                if let Err(e) = compactor.compact(&mut turn).await {
+                    io.emit(Event::Error { message: e.to_string() }).await;
+                }
+            }
+            st
+        }));
     }
 
     pub(crate) async fn compact(&mut self, st: &mut SessionState, link: &SlotIo) {
