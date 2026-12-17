@@ -175,6 +175,21 @@ async fn picking_then_choosing_a_scope_writes_that_file_and_says_one_sentence() 
 }
 
 #[tokio::test]
+async fn a_model_typed_after_the_command_is_the_lead_pick() {
+    let env = Env::new();
+    let (mut front, handle, _models) = override_session(&env);
+    start(&mut front).await;
+    let asked = command(&mut front, "model", SCRIPTED).await;
+    assert!(errors(&asked).is_empty(), "{asked:?}");
+    assert!(menu_event(&asked, "models.scope").is_some(), "where to save it: {asked:?}");
+    assert_eq!(saved(&user_dir(&env), "default"), None, "nothing is written before the scope is chosen");
+    let done = menu_action(&mut front, "models.scope", Some("user"), "enter", None).await;
+    assert_eq!(findings(&done)[0], "Set Main model to scripted/scripted-1 (saved to user)");
+    assert_eq!(saved(&user_dir(&env), "default").as_deref(), Some(SCRIPTED));
+    finish(front, handle).await;
+}
+
+#[tokio::test]
 async fn the_saved_model_takes_over_from_a_session_pick() {
     let env = Env::new();
     let (mut front, handle, models) = override_session(&env);

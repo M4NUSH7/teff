@@ -28,7 +28,7 @@ pub(crate) const ROLES: [(&str, Role); 5] = [
 pub(crate) const DEFAULT_ROLE: &str = "default";
 
 const USAGE: &str =
-    "/model [main | orchestrator | implementor | worker | reviewer | utility | decision | list] [provider/model | -]";
+    "/model [provider/model] | /model [main | orchestrator | implementor | worker | reviewer | utility | decision | list] [provider/model | -]";
 
 /// `/model list`: every role's model in text, for terminals without menus.
 const LIST: &str = "list";
@@ -200,7 +200,10 @@ impl Command for ModelCommand {
                 [LIST] => self.list(cx).await,
                 [role] => match row_for(role) {
                     Some(row) => self.screen.open(cx, Some(row)),
-                    None => complain(cx, &format!("unknown role `{role}`; usage: {USAGE}")),
+                    None => match parse_key(role) {
+                        Some(key) => self.screen.pick_lead(cx, key),
+                        None => complain(cx, &format!("unknown role `{role}`; usage: {USAGE}")),
+                    },
                 },
                 [role, _] if row_for(role) == Some(MAIN) => complain(
                     cx,

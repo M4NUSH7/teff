@@ -128,7 +128,7 @@ impl Screen {
             .map(|(key, _)| {
                 let found = own(key);
                 let effective = found.clone().or_else(|| main.clone());
-                RowData { key: *key, own: found, effective }
+                RowData { key, own: found, effective }
             })
             .collect())
     }
@@ -244,6 +244,12 @@ impl Screen {
         let data = self.data(cx).ok()?;
         let settings = self.settings(cx).ok()?;
         Some(decision_cells(cx, &settings, Self::reviewer_model(&data).as_deref()).join("  "))
+    }
+
+    /// A model typed after `/model`: the lead pick, with the scope still to choose.
+    pub(super) fn pick_lead(&self, cx: &CommandCx<'_>, key: ModelKey) {
+        self.set_flow(Some(Flow { row: MAIN.to_string(), chosen: Some(Some(key)) }));
+        self.open_scope(cx, MAIN);
     }
 
     fn open_scope(&self, cx: &CommandCx<'_>, row: &str) {

@@ -154,7 +154,7 @@ pub fn look(style: Style) -> Look {
 pub fn surface_at(token: Token, depth: Depth) -> Option<Color> {
     match depth {
         Depth::TrueColor | Depth::Ansi256 => theme::color_at(token, depth, false),
-        Depth::Ansi16 if token == Token::Ground => Some(Color::Black),
+        Depth::Ansi16 if token == Token::Ground => Some(theme::BLACK),
         Depth::Ansi16 | Depth::None => None,
     }
 }
