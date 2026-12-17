@@ -7,10 +7,11 @@ use teff_core::commands::table_md::render;
 const BEGIN: &str = "<!-- commands:begin -->";
 const END: &str = "<!-- commands:end -->";
 
-/// The 16 listed commands in table order, with their summary and the number of listed children each shows.
-const PRIMARIES: [(&str, &str, usize); 16] = [
+/// The 17 listed commands in table order, with their summary and the number of listed children each shows.
+const PRIMARIES: [(&str, &str, usize); 17] = [
     ("new", "Start a fresh session", 0),
     ("resume", "Open an earlier session", 0),
+    ("rename", "Give this session a name", 0),
     ("model", "Choose the models", 0),
     ("settings", "Change how teff works", 0),
     ("compact", "Shrink the context now", 0),

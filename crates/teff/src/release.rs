@@ -53,16 +53,16 @@ mod tests {
     #[test]
     fn rtk_url_defaults_to_the_rtk_release() {
         assert_eq!(
-            rtk_url(None, "https://github.com/rtk-ai/rtk/", "v0.51.0", "rtk-x86_64-pc-windows-msvc.zip"),
-            "https://github.com/rtk-ai/rtk/releases/download/v0.51.0/rtk-x86_64-pc-windows-msvc.zip"
+            rtk_url(None, "https://github.com/rtk-ai/rtk/", "v1.4.0", "rtk-oss-x86_64-pc-windows-msvc.zip"),
+            "https://github.com/rtk-ai/rtk/releases/download/v1.4.0/rtk-oss-x86_64-pc-windows-msvc.zip"
         );
     }
 
     #[test]
     fn rtk_url_follows_the_mirror_when_set() {
         assert_eq!(
-            rtk_url(Some("http://127.0.0.1:9"), "https://github.com/rtk-ai/rtk", "v0.51.0", "rtk.zip"),
-            "http://127.0.0.1:9/releases/download/v0.51.0/rtk.zip"
+            rtk_url(Some("http://127.0.0.1:9"), "https://github.com/rtk-ai/rtk", "v1.4.0", "rtk.zip"),
+            "http://127.0.0.1:9/releases/download/v1.4.0/rtk.zip"
         );
     }
 

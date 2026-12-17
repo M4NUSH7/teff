@@ -24,7 +24,7 @@ use super::dialog::{self, Dialog, DialogStack};
 use super::find::{self, Find};
 use super::frame::{self, FrameParts, Geometry, Rows};
 use super::handover::{self, Keys};
-use super::prompt::{self, AskKey};
+use super::prompt_box::{self, QuestionKey};
 use super::scroll::{self, ScrollState};
 use super::term::{self, SizeState};
 use super::welcome::Welcome;
@@ -54,6 +54,15 @@ pub struct FullState {
     terminal: bool,
     /// The folder a handed-over terminal starts in.
     root: PathBuf,
+    /// Where the conversation of a resumed session is read; `None` in a run without a store.
+    pub history: Option<History>,
+}
+
+/// The place of the stored conversations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct History {
+    pub db: PathBuf,
+    pub folder: PathBuf,
 }
 
 /// What a key came to at the screen.
@@ -247,16 +256,12 @@ impl FullState {
         if self.copy.is_open() {
             return self.copy.on_key(key, &mut self.store, width, height, &mut self.scroll, &mut copy::system_clip).into();
         }
-        if let Some(front) = app.approvals.front() {
+        if let Some(question) = app.question() {
             let mut ops = Vec::new();
-            match prompt::ask_key(app.ask_choice, key) {
-                AskKey::Decide(decision) => {
-                    ops.push(Op::Approval { request: front.request.clone(), decision });
-                    app.approvals.pop_front();
-                    app.ask_choice = None;
-                }
-                AskKey::Move(choice) => app.ask_choice = Some(choice),
-                AskKey::Ignored => {}
+            match prompt_box::question_key(&question, app.ask_choice, app.ask_since, key, Instant::now()) {
+                QuestionKey::Press(button) => ops = app.answer(button),
+                QuestionKey::Move(choice) => app.ask_choice = Some(choice),
+                QuestionKey::Ignored => {}
             }
             return Routed::Ops(ops);
         }

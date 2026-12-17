@@ -54,15 +54,20 @@ pub fn cleared(label: &str, scope: Scope) -> String {
     format!("Cleared {label} ({})", scope_phrase(scope))
 }
 
-/// `Turned RTK off for this project`.
-pub fn toggled(label: &str, on: bool, scope: Scope) -> String {
-    let state = if on { "on" } else { "off" };
+/// `Split large plans is now on, for all projects, from the next session`; `later` adds the last part.
+pub fn saved(label: &str, value: &str, scope: Scope, later: bool) -> String {
     let place = match scope {
-        Scope::User => "for all your projects",
+        Scope::User => "for all projects",
         Scope::Project => "for this project",
-        Scope::Session => "for this session",
+        Scope::Session => "for this session only",
     };
-    format!("Turned {label} {state} {place}")
+    let next = if later { ", from the next session" } else { "" };
+    format!("{label} is now {value}, {place}{next}")
+}
+
+/// `RTK is now off, for this project`.
+pub fn toggled(label: &str, on: bool, scope: Scope) -> String {
+    saved(label, if on { "on" } else { "off" }, scope, false)
 }
 
 /// `API key saved for acme (ends a1b2), stored in the system keychain`; never the key itself.

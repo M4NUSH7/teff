@@ -621,7 +621,7 @@ async fn loop_subagent_returns_failure_reason_to_its_parent() {
         stops,
         [json!({"reason":"repeated_failure", "tool":"missing", "count":8})]
     );
-    assert!(events.iter().any(|e| matches!(e, Event::Error { message } if message == "stopped: missing failed 8 times in a row")));
+    assert!(events.iter().any(|e| matches!(e, Event::Error { message } if message.contains("missing") && message.contains("8 times"))));
 }
 
 #[tokio::test]

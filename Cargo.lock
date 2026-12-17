@@ -3972,7 +3972,7 @@ dependencies = [
 
 [[package]]
 name = "teff"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "arboard",
  "clap",
@@ -4026,7 +4026,7 @@ dependencies = [
 
 [[package]]
 name = "teff-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4039,6 +4039,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "similar",
  "teff-core",
  "teff-gate",
  "teff-provider",
@@ -4062,7 +4063,7 @@ dependencies = [
 
 [[package]]
 name = "teff-gate"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -4072,7 +4073,7 @@ dependencies = [
 
 [[package]]
 name = "teff-provider"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "base64 0.22.1",
  "eventsource-stream",
@@ -4089,7 +4090,7 @@ dependencies = [
 
 [[package]]
 name = "teff-store"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "rusqlite",
  "rusqlite_migration",

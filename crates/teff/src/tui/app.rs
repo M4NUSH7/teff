@@ -13,14 +13,16 @@ use teff_core::protocol::{
 use super::ShellInfo;
 use super::agents::{AgentList, Pending};
 use super::attach::{self, AttachError, ClipboardFn};
-use super::block::{Block, PlanNote};
+use super::block::{Block, NoteTone, PlanNote, UserState};
 use super::complete;
 use super::focus::{self, Focus};
 use super::input::Input;
 use super::menu::{MenuState, Reaction};
+use super::prompt_box::Question;
 use super::select::SelectState;
 use super::shell_mode::{self, ShellSubmit};
 use super::stats_view;
+use super::theme::Token;
 use super::view::MARKER;
 use super::welcome::{self, Welcome};
 use super::{orb, phrases};
@@ -48,6 +50,7 @@ pub fn phase_word(phase: ActivityPhase) -> &'static str {
         ActivityPhase::Editing => "editing",
         ActivityPhase::Orchestrating => "orchestrating",
         ActivityPhase::Compacting => "compacting",
+        ActivityPhase::HandingOff => "handing off",
         ActivityPhase::Waiting => "waiting",
         ActivityPhase::Retrying => "retrying",
         ActivityPhase::Paused => "paused",
@@ -172,6 +175,10 @@ pub struct App {
     /// The choice made with the arrow keys on the first waiting question.
     #[allow(dead_code, reason = "the prompt box reads it")]
     pub ask_choice: Option<usize>,
+    /// When the first waiting question came up; `None`: long ago.
+    pub ask_since: Option<Instant>,
+    /// A question of the screen itself, which is asked before those of the engine.
+    pub asking: Option<Question>,
     /// The state of the menu overlay.
     #[allow(dead_code, reason = "the select overlay reads it")]
     pub select: SelectState,
@@ -183,6 +190,9 @@ pub struct App {
     /// The app runs in the full screen.
     #[allow(dead_code, reason = "the full screen sets it")]
     pub full: bool,
+    /// Messages sent while an answer runs, in order, until their turn starts.
+    #[allow(dead_code, reason = "the full screen draws them under the answer")]
+    pub queued: Vec<String>,
 }
 
 impl App {
@@ -237,11 +247,38 @@ impl App {
             jobs: Vec::new(),
             job_text: None,
             ask_choice: None,
+            ask_since: None,
+            asking: None,
             select: SelectState::default(),
             select_tabs: Vec::new(),
             menu_note: None,
             full: false,
+            queued: Vec::new(),
         }
+    }
+
+    /// The short answer of a command and its tone, until a few seconds pass or the next key.
+    #[allow(dead_code, reason = "the notice under the prompt reads it")]
+    pub fn notice_of(&self, _now: Instant) -> Option<(String, NoteTone)> {
+        None
+    }
+
+    /// Whether the working line says that `ctrl+c` stops the answer, after an `esc` during it.
+    #[allow(dead_code, reason = "the working line reads it")]
+    pub fn stop_hint(&self, _now: Instant) -> bool {
+        false
+    }
+
+    /// The title of the terminal: `teff`, or `teff: {name}` once the session has a name.
+    #[allow(dead_code, reason = "the loop writes it to the terminal")]
+    pub fn title(&self) -> String {
+        "teff".to_owned()
+    }
+
+    /// The answer to the trust question of the first screen: `Some(true)` for Trust; `None` until it is answered.
+    #[allow(dead_code, reason = "the launch reads it")]
+    pub fn trust_answer(&self) -> Option<bool> {
+        None
     }
 
     /// The project's name, empty until `SessionStarted`.
@@ -254,6 +291,48 @@ impl App {
     #[allow(dead_code, reason = "read by the prompt box")]
     pub fn branch(&self) -> Option<&str> {
         self.branch.as_deref()
+    }
+
+    /// The question that stands in place of the prompt, when there is one.
+    pub fn question(&self) -> Option<Question> {
+        if self.asking.is_some() {
+            return self.asking.clone();
+        }
+        let first = self.approvals.front()?;
+        let helper = first.action.split_once(": ").filter(|_| first.from_agent);
+        let (title, subject) = match helper {
+            Some((name, action)) => (format!("{name} asks"), action),
+            None => ("Allow this?".to_owned(), first.action.as_str()),
+        };
+        let due = helper
+            .and_then(|(name, _)| self.agents.get(&AgentId(name.to_owned())))
+            .and_then(|line| line.pending.as_ref())
+            .and_then(|pending| pending.due);
+        Some(Question {
+            title,
+            subject: subject.to_owned(),
+            reason: first.reason.clone(),
+            buttons: vec![('y', "Once".to_owned()), ('a', "Always".to_owned()), ('n', "No".to_owned())],
+            due,
+            accent: if helper.is_some() { Token::Agent } else { Token::Warn },
+        })
+    }
+
+    /// Answers the question with the button of this key; returns what the engine is told.
+    pub fn answer(&mut self, button: char) -> Vec<Op> {
+        self.ask_choice = None;
+        self.ask_since = None;
+        if self.asking.take().is_some() {
+            return Vec::new();
+        }
+        let decision = match button {
+            'y' => ApprovalDecision::AllowOnce,
+            'a' => ApprovalDecision::AllowAlways,
+            _ => ApprovalDecision::Deny,
+        };
+        let Some(first) = self.approvals.pop_front() else { return Vec::new() };
+        self.ask_since = self.approvals.front().map(|_| Instant::now());
+        vec![Op::Approval { request: first.request, decision }]
     }
 
     /// The welcome box printed at the first `SessionStarted` and again for a fresh session.
@@ -677,6 +756,7 @@ impl App {
         }
         if self.approvals.front().map(|a| &a.request) != asking.as_ref() {
             self.ask_choice = None;
+            self.ask_since = self.approvals.front().map(|_| Instant::now());
         }
         let mut pushed = self.builder.push(ev);
         if let Some(focus) = self.focus.as_mut()
@@ -842,7 +922,7 @@ impl App {
             if gap {
                 out.lines.push(Line::new(LineKind::Status, Vec::new()));
             }
-            out.lines.push(sink.borrow_mut().put(LineKind::Status, Block::User { text: text.clone(), agent }));
+            out.lines.push(sink.borrow_mut().put(LineKind::Status, Block::User { text: text.clone(), agent, state: UserState::Sent }));
             out.lines.push(Line::new(LineKind::Status, Vec::new()));
         } else {
             out.lines.extend(echo(&text, gap));
