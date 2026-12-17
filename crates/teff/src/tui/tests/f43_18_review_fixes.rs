@@ -162,5 +162,5 @@ fn an_undecodable_user_row_is_shown_from_its_content() {
             _ => Vec::new(),
         })
         .collect();
-    assert_eq!(text, ["add tokens"]);
+    assert_eq!(text, ["add tokens", ""]);
 }

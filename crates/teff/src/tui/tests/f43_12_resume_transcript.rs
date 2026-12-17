@@ -169,8 +169,9 @@ fn user_text_becomes_a_user_block() {
     let project = Project::new();
     project.user(1, "add tokens");
     let blocks = project.load("s1").unwrap();
-    assert_eq!(blocks.len(), 1, "{:?}", dump(&blocks));
+    assert_eq!(blocks.len(), 2, "{:?}", dump(&blocks));
     assert_eq!(user_of(&blocks[0]), "add tokens");
+    assert_eq!(lines_of(&blocks[1]), [""], "an empty line follows");
 }
 
 #[test]
@@ -178,8 +179,30 @@ fn multi_line_user_text_keeps_its_lines() {
     let project = Project::new();
     project.user(1, "first line\nsecond line");
     let blocks = project.load("s1").unwrap();
-    assert_eq!(blocks.len(), 1, "{:?}", dump(&blocks));
+    assert_eq!(blocks.len(), 2, "{:?}", dump(&blocks));
     assert_eq!(user_of(&blocks[0]), "first line\nsecond line");
+}
+
+#[test]
+fn one_empty_line_stands_on_each_side_of_a_user_message() {
+    let project = Project::new();
+    project.user(1, "first");
+    project.user(2, "second");
+    project.assistant(3, &[call_part("call1", "src/a.rs")]);
+    project.user(4, "third");
+    project.assistant(5, &[text_part("done")]);
+    let shape: Vec<String> = project
+        .load("s1")
+        .unwrap()
+        .iter()
+        .map(|block| match block {
+            Block::User { text, .. } => format!("user {text}"),
+            Block::Markdown { src, .. } => format!("text {src}"),
+            other => lines_of(other).join("|"),
+        })
+        .collect();
+    let want = ["user first", "", "user second", "", "\u{25cf} Edit(src/a.rs)", "", "user third", "", "text done"];
+    assert_eq!(shape, want);
 }
 
 #[test]
@@ -285,10 +308,10 @@ fn long_history_is_capped() {
     })
     .unwrap();
     let blocks = project.load("s1").unwrap();
-    assert_eq!(blocks.len(), 501, "the note and 500 user blocks");
+    assert_eq!(blocks.len(), 1002, "the note, 500 user blocks and the empty lines around them");
     assert_eq!(lines_of(&blocks[0]), ["... 100 earlier messages not shown"]);
-    assert_eq!(user_of(&blocks[1]), "q101", "the newest 500 are kept");
-    assert_eq!(user_of(&blocks[500]), "q600");
+    assert_eq!(user_of(&blocks[2]), "q101", "the newest 500 are kept");
+    assert_eq!(user_of(&blocks[1000]), "q600");
 }
 
 #[test]

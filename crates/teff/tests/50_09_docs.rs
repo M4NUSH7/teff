@@ -41,9 +41,9 @@ fn missing<'a>(text: &str, words: &[&'a str]) -> Vec<&'a str> {
 fn commands_page_lists_every_bound_key() {
     let keys = bound_keys();
     assert!(keys.len() >= 9, "the key table was not read: {keys:?}");
-    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-    let absent = missing(&read("docs/commands.md"), &keys);
-    assert!(absent.is_empty(), "docs/commands.md does not name these keys: {absent:?}");
+    let page = read("docs/commands.md");
+    let absent: Vec<&String> = keys.iter().filter(|key| !page.contains(&format!("\n| `{key}` |"))).collect();
+    assert!(absent.is_empty(), "docs/commands.md has no table row for these keys: {absent:?}");
 }
 
 #[test]
@@ -70,7 +70,7 @@ fn agents_page_names_the_three_tabs() {
 fn commands_page_lists_the_sixteen() {
     let listed = listed_commands();
     assert_eq!(listed.len(), 16, "{listed:?}");
-    let listed: Vec<&str> = listed.iter().map(String::as_str).collect();
-    let absent = missing(&read("docs/commands.md"), &listed);
-    assert!(absent.is_empty(), "docs/commands.md does not name these commands: {absent:?}");
+    let page = read("docs/commands.md");
+    let absent: Vec<&String> = listed.iter().filter(|name| !page.contains(&format!("\n## {name}\n")) || !page.contains(&format!("\n| `{name}` |"))).collect();
+    assert!(absent.is_empty(), "docs/commands.md has no section or no table row for these commands: {absent:?}");
 }
