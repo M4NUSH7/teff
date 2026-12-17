@@ -351,9 +351,12 @@ fn spend_lines(spent: f64, limit: Option<f64>) -> Vec<StatsViewLine> {
 
 fn numbers(r: &Report, selected: Option<String>, look: &Look) -> StatsView {
     let mut lines = Vec::new();
+    let merged = look.context.is_some() && r.sections.iter().any(|s| s.name == "spend");
     if let Some(context) = &look.context {
         lines.extend(context_lines(context));
-        lines.extend(look.spend.iter().cloned());
+        if !merged {
+            lines.extend(look.spend.iter().cloned());
+        }
     }
     for section in &r.sections {
         lines.push(StatsViewLine {
@@ -362,6 +365,9 @@ fn numbers(r: &Report, selected: Option<String>, look: &Look) -> StatsView {
             label: section.name.into(),
             value: Vec::new(),
         });
+        if merged && section.name == "spend" {
+            lines.extend(look.spend.iter().filter(|l| !l.section).cloned());
+        }
         for l in &section.lines {
             lines.push(StatsViewLine {
                 key: l.key.clone(),

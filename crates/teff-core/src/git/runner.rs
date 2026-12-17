@@ -21,6 +21,37 @@ pub enum GitError {
     Io(#[from] std::io::Error),
 }
 
+const NO_REPO: &str = "This folder is not a git repository";
+const NO_COMMIT: &str = "This repository has no commit yet";
+
+impl GitError {
+    /// The failure in the form `{what}; next: {step}`; a failure of the command itself keeps its own sentence as `what`.
+    pub fn trouble(&self) -> String {
+        let text = self.to_string();
+        let next = match text.as_str() {
+            NO_REPO => "run git init here, or open teff in a git repository",
+            NO_COMMIT => "make a first commit, then try again",
+            _ if matches!(self, GitError::Timeout) => "try again, or run the git command in a terminal",
+            _ => "run git status in a terminal to see what git says",
+        };
+        crate::trouble::build(&text, "", next)
+    }
+}
+
+/// One plain sentence for a line of git's own words: no `fatal:` and no `error:`.
+fn plain(line: &str) -> String {
+    let lower = line.to_ascii_lowercase();
+    if lower.contains("not a git repository") {
+        return NO_REPO.into();
+    }
+    if ["unknown revision", "does not have any commits", "bad revision 'head'", "ambiguous argument 'head'"].iter().any(|n| lower.contains(n)) {
+        return NO_COMMIT.into();
+    }
+    let line = line.trim();
+    let line = line.strip_prefix("fatal:").or_else(|| line.strip_prefix("error:")).unwrap_or(line);
+    line.trim().to_string()
+}
+
 pub fn branch_name(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with(['-', '/', '.'])
@@ -328,7 +359,7 @@ impl Git {
                         .find(|l| l.starts_with("error:") || l.starts_with("fatal:") || l.starts_with(" ! "))
                         .or_else(|| error.lines().next())
                         .unwrap_or("git failed");
-                    return Err(GitError::Failed(line.to_string()));
+                    return Err(GitError::Failed(plain(line)));
                 }
                 Ok(String::from_utf8_lossy(&out).into_owned())
             }

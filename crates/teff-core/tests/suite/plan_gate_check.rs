@@ -86,8 +86,9 @@ async fn plan_gate_refuses_before_later_write_check_or_manual_approval() {
     assert!(
         !events
             .iter()
-            .any(|e| matches!(e, Event::ApprovalRequested { .. } | Event::Denied { .. }))
+            .any(|e| matches!(e, Event::ApprovalRequested { .. }))
     );
+    assert_eq!(events.iter().filter(|e| matches!(e, Event::Denied { .. })).count(), 1, "the person sees the refusal");
     assert!(
         !events
             .iter()

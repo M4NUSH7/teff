@@ -54,8 +54,37 @@ fn io(path: &Path) -> impl FnOnce(std::io::Error) -> FetchError + '_ {
     }
 }
 
+/// An HTTP client with a user agent and the two timeouts a start-time task needs.
+pub fn timed_client(
+    user_agent: &str,
+    connect: std::time::Duration,
+    total: std::time::Duration,
+) -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent(user_agent)
+        .connect_timeout(connect)
+        .timeout(total)
+        .build()
+}
+
+/// Renames `from` over `to`; on Windows a file in use is tried 5 times over 1 second.
+pub fn rename_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    let tries = if cfg!(windows) { 5 } else { 1 };
+    let mut last = Ok(());
+    for attempt in 0..tries {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        last = std::fs::rename(from, to);
+        if last.is_ok() {
+            break;
+        }
+    }
+    last
+}
+
 /// The SHA-256 of a file as lower-case hex.
-fn sha256_file(path: &Path) -> std::io::Result<String> {
+pub fn sha256_file(path: &Path) -> std::io::Result<String> {
     let mut f = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
@@ -319,6 +348,6 @@ pub fn unpack_binary(archive_path: &Path, dest_dir: &Path, binary_name: &str) ->
         let _ = std::fs::set_permissions(&tmp_dest, std::fs::Permissions::from_mode(0o755));
     }
 
-    std::fs::rename(&tmp_dest, &target_file).map_err(io(&target_file))?;
+    rename_retry(&tmp_dest, &target_file).map_err(io(&target_file))?;
     Ok(target_file)
 }
