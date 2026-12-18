@@ -347,15 +347,29 @@ pub struct HandoffWriter;
 impl HandoffWriter {
     /// The path as the user reads it: relative to the project inside it, `~` for the home folder.
     pub fn shown(path: &Path, root: &Path) -> String {
-        if let Ok(inside) = path.strip_prefix(root) {
+        if let Some(inside) = Self::below(path, root) {
             return inside.display().to_string();
         }
         if let Some(home) = std::env::home_dir()
-            && let Ok(inside) = path.strip_prefix(&home)
+            && let Some(inside) = Self::below(path, &home)
         {
             return format!("~{}{}", std::path::MAIN_SEPARATOR, inside.display());
         }
         path.display().to_string()
+    }
+
+    /// `path` below `folder`, as given or else with the links of both resolved.
+    fn below(path: &Path, folder: &Path) -> Option<PathBuf> {
+        if let Ok(inside) = path.strip_prefix(folder) {
+            return Some(inside.to_path_buf());
+        }
+        let folder = std::fs::canonicalize(folder).ok()?;
+        let resolved = match std::fs::canonicalize(path) {
+            Ok(resolved) => resolved,
+            // A file not written yet: resolve its folder and keep its name.
+            Err(_) => std::fs::canonicalize(path.parent()?).ok()?.join(path.file_name()?),
+        };
+        resolved.strip_prefix(&folder).ok().map(Path::to_path_buf)
     }
 
     /// The result of a handoff that wrote its file; `without` says why the paragraph is missing.
@@ -397,5 +411,27 @@ impl Handoff for HandoffWriter {
                 .await
                 .map_err(|e| e.to_string())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn a_path_through_a_link_is_shown_relative_to_the_project() {
+        use super::HandoffWriter;
+
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("project");
+        std::fs::create_dir(&folder).unwrap();
+        let resolved = std::fs::canonicalize(&folder).unwrap();
+        let link = temp.path().join("link");
+        std::os::unix::fs::symlink(&resolved, &link).unwrap();
+        std::fs::write(resolved.join("notes.md"), "notes").unwrap();
+
+        for name in ["notes.md", "not-written-yet.md"] {
+            assert_eq!(HandoffWriter::shown(&link.join(name), &resolved), name);
+            assert_eq!(HandoffWriter::shown(&resolved.join(name), &link), name);
+        }
     }
 }
