@@ -1,0 +1,10 @@
+{
+  "lint": [
+    "cargo --version"
+  ],
+  "tests": [
+    "cargo test -p teff-core --lib lifecycle::handoff"
+  ],
+  "shards": 4,
+  "windows": false
+}
