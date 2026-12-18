@@ -321,6 +321,23 @@ pub fn color_at(token: Token, depth: Depth, foreground: bool) -> Option<Color> {
     }
 }
 
+/// `color` with every channel times `factor`, each rounded; a colour that is not RGB stays as it is.
+pub fn scaled(color: Color, factor: f32) -> Color {
+    match color {
+        Color::Rgb(r, g, b) => {
+            let at = |c: u8| (f32::from(c) * factor).round().clamp(0.0, 255.0) as u8;
+            Color::Rgb(at(r), at(g), at(b))
+        }
+        other => other,
+    }
+}
+
+/// The colour of the text token at truecolor: the ink of a cell that sets none.
+pub fn text_color() -> Color {
+    let (r, g, b) = rgb(Token::Text);
+    Color::Rgb(r, g, b)
+}
+
 /// The SGR parameters of a colour (`38`/`48` prefixed for foreground/background).
 pub fn sgr_color(color: Color, foreground: bool) -> String {
     let (base, ext) = if foreground { (30, "38") } else { (40, "48") };

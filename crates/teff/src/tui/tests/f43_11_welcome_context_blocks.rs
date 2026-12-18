@@ -82,7 +82,7 @@ fn context_rows_equal_inline_at_four_widths() {
     for w in WIDTHS {
         let rows = context_lines(&r, w);
         assert!(rows.len() > 10, "width {w}");
-        assert_eq!(rows, context_grid::lines(&r, w), "width {w}");
+        assert_eq!(rows, context_grid::lines(&r, w), "width {w}: the rows of the inline screen");
     }
 }
 

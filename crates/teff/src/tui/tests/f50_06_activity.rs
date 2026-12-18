@@ -19,6 +19,8 @@ use super::{app, key, started};
 use crate::tui::activity::{self, ActivityKey, ActivityState, Tab};
 use crate::tui::app::App;
 use crate::tui::block::Action;
+use crate::tui::marks::{self, Mark};
+use crate::tui::space::{self, Size};
 use crate::tui::theme::{self, Token};
 
 fn ctrl(c: char) -> KeyEvent {
@@ -103,7 +105,7 @@ fn opened(app: &App, tab: Tab) -> ActivityState {
 fn paint(app: &App, state: &ActivityState, width: u16, rows: u16) -> Buffer {
     let height = activity::height(app, state, rows);
     assert!(height > 0, "an open panel takes rows");
-    assert!(height <= 8u16.max(rows / 3), "at most a third of the terminal, 8 rows at least: {height} of {rows}");
+    assert_eq!(height, Size::of(width, rows).act_h(), "the height of the table: {height} of {rows}");
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|f| activity::draw(f, Rect::new(0, 0, width, height), app, state, Instant::now())).unwrap();
     terminal.backend().buffer().clone()
@@ -182,7 +184,8 @@ fn header_and_hints_per_tab() {
         let buf = paint(&a, &state, 100, 15);
         let rows = rows_of(&buf);
         let first = rows[0].trim();
-        assert!(first.starts_with("Subagents  Shell  Sessions"), "{tab:?}: {first:?}");
+        let tabs = ["Subagents", "Shell", "Sessions"].join(&" ".repeat(usize::from(space::CELL)));
+        assert!(first.starts_with(&tabs), "{tab:?}: {first:?}");
         assert!(first.ends_with("esc"), "{tab:?}: {first:?}");
         for (word, open) in [("Subagents", tab == Tab::Subagents), ("Shell", tab == Tab::Shell), ("Sessions", tab == Tab::Sessions)] {
             let text = cells(&buf, 0);
@@ -202,9 +205,10 @@ fn header_and_hints_per_tab() {
     }
     let state = opened(&a, Tab::Subagents);
     let rows = panel(&a, &state, 100, 40);
-    assert!(rows[0].is_empty() && rows[rows.len() - 1].is_empty(), "a padding row above and below from 20 rows: {rows:?}");
-    assert!(rows[1].contains("Subagents") && rows[1].trim_end().ends_with("esc"), "{rows:?}");
-    assert!(rows[rows.len() - 2].contains("enter"), "{rows:?}");
+    let pad = usize::from(Size::of(100, 40).act_pad());
+    assert!(rows[..pad].iter().all(String::is_empty) && rows[rows.len() - pad..].iter().all(String::is_empty), "the padding rows of the table: {rows:?}");
+    assert!(rows[pad].contains("Subagents") && rows[pad].trim_end().ends_with("esc"), "{rows:?}");
+    assert!(rows[rows.len() - 1 - pad].contains("enter"), "{rows:?}");
 }
 
 #[test]
@@ -307,7 +311,7 @@ fn jobs_list_and_marks() {
     let rows = panel(&a, &state, 100, 40);
     let (running, killed, failed, done) = (at(&rows, "sleep 60"), at(&rows, "tail -f log"), at(&rows, "make test"), at(&rows, "make lint"));
     assert!(running < killed && killed < failed && failed < done, "running first, then newest first: {rows:?}");
-    assert!(rows[running].contains('\u{25d0}'), "{:?}", rows[running]);
+    assert!(rows[running].contains(marks::mark(Mark::Running, false).0), "{:?}", rows[running]);
     assert!(rows[killed].contains('\u{25a0}'), "{:?}", rows[killed]);
     assert!(rows[failed].contains('\u{2717}') && rows[failed].contains('2'), "the mark and the exit code: {:?}", rows[failed]);
     assert!(rows[done].contains('\u{2713}'), "{:?}", rows[done]);
@@ -433,8 +437,9 @@ fn sessions_switch() {
     let rows = panel(&a, &state, 100, 40);
     let current = at(&rows, "working");
     let other = at(&rows, "verifying");
-    assert!(rows[current].contains('\u{25aa}'), "the current session is marked: {rows:?}");
-    assert!(!rows[other].contains('\u{25aa}'), "{rows:?}");
+    let chosen = marks::mark(Mark::Chosen, false).0;
+    assert!(rows[current].contains(chosen), "the current session is marked: {rows:?}");
+    assert!(!rows[other].contains(chosen), "{rows:?}");
     assert!(rows[current].contains('1') && rows[other].contains('2'), "the numbers: {rows:?}");
     assert_ne!(state.on_key(&a, key(KeyCode::Down)), ActivityKey::Pass);
     assert_eq!(

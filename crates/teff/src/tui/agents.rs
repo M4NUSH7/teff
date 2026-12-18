@@ -17,6 +17,13 @@ const NAME_COLS: usize = 14;
 /// The hint under the list while nothing in it is selected.
 const HINT: &str = "    \u{2193} select \u{b7} enter to talk to an agent";
 
+/// The moment `ms` (milliseconds since 1970 in UTC) on this process's clock; a past one is now.
+fn due_at(ms: i64) -> Instant {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as i128;
+    let left = (i128::from(ms) - now).clamp(0, i128::from(i64::MAX)) as u64;
+    Instant::now() + Duration::from_millis(left)
+}
+
 #[derive(Clone, Debug)]
 pub struct Pending {
     pub id: i64,
@@ -125,15 +132,7 @@ impl AgentList {
                     && message.blocking
                     && message.to == "orchestrator"
                 {
-                    let now_ms = SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_millis();
-                    let due = message.due_ms.map(|due| {
-                        let left =
-                            (i128::from(due) - now_ms as i128).clamp(0, u64::MAX as i128) as u64;
-                        Instant::now() + Duration::from_millis(left)
-                    });
+                    let due = message.due_ms.map(due_at);
                     self.messages.push((
                         message.from.clone(),
                         Pending {
@@ -152,6 +151,14 @@ impl AgentList {
                         .iter()
                         .find(|(a, _)| *a == message.from)
                         .map(|(_, p)| p.clone());
+                }
+            }
+            Event::ReplyDeadline { id, until_ms } => {
+                let due = Some(due_at(*until_ms));
+                let asked = self.messages.iter_mut().map(|(_, p)| p);
+                let shown = self.lines.iter_mut().filter_map(|l| l.pending.as_mut());
+                for pending in asked.chain(shown).filter(|p| p.id.to_string() == *id) {
+                    pending.due = due;
                 }
             }
             Event::SubagentQueued { agent, role, session, .. } => {

@@ -39,7 +39,7 @@ async fn help_keys_shows_the_trailing_background_form() {
     start(&mut front).await;
     let events = command(&mut front, "help", "keys").await;
     let all = texts(&events).join("\n");
-    assert!(all.contains("! ... &  run a shell command in the background, like ! npm run dev &"), "{all}");
+    assert!(all.contains("!  shell command; end with & for the background"), "{all}");
     assert!(!all.contains("&npm run dev"), "the leading form is not offered: {all}");
     finish(front, handle).await;
 }

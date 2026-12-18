@@ -5,13 +5,15 @@
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Style as RStyle;
+use ratatui::style::{Modifier, Style as RStyle};
 use ratatui::text::{Line as RLine, Span as RSpan};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 use teff_core::protocol::MenuTab;
 
 use super::palette;
-use super::theme::{self, Token};
+use super::parts;
+use super::space::{self, Size};
+use super::theme::{self, Depth, Token};
 use super::view::width_of;
 use crate::transcript::Style;
 
@@ -95,10 +97,54 @@ pub fn surface(frame: &mut Frame, area: Rect, title: &str, width: u16, height: u
     Rect::new(at.x + INSET, at.y + 3, text_width, h.saturating_sub(4))
 }
 
-/// Draws every cell of `area` in the dim colour; the panel is cleared over it. Nothing without colour.
+/// A panel that stands from row 0: a tiny screen with colour has no blank row above the title.
+pub fn compact(size: Size) -> bool {
+    size.tiny() && palette::surface(Token::Panel).is_some()
+}
+
+// [SOT:tui:menu-panel] the panel of a menu: as wide as asked, as high as the table allows, centred on the whole screen
+pub fn panel(frame: &mut Frame, area: Rect, title: &str, width: u16, height: u16) -> Rect {
+    dim_behind(frame, area);
+    let size = Size::of(area.width, area.height);
+    let w = width.min(area.width);
+    let h = size.panel_h(height);
+    let at = Rect::new(area.x + (area.width - w) / 2, area.y + size.panel_y(h), w, h).intersection(area);
+    frame.render_widget(Clear, at);
+    match palette::surface(Token::Panel) {
+        Some(bg) => frame.buffer_mut().set_style(at, RStyle::default().bg(bg)),
+        None => frame.render_widget(Block::bordered().border_type(BorderType::Rounded), at),
+    }
+    let lead = if compact(size) { 0 } else { space::PAD };
+    let text_width = at.width.saturating_sub(2 * space::IN);
+    if at.height > lead && text_width > 0 {
+        let title_row = fit(
+            vec![RSpan::styled(title.to_owned(), palette::style(Style::Bold))],
+            vec![RSpan::styled("esc", palette::style(Style::Dim))],
+            usize::from(text_width),
+        );
+        frame.render_widget(Paragraph::new(RLine::from(title_row)), Rect::new(at.x + space::IN, at.y + lead, text_width, 1));
+    }
+    at
+}
+
+/// Dims what stands behind a panel
 pub fn dim_behind(frame: &mut Frame, area: Rect) {
-    if let Some(color) = theme::color_at(Token::Dim, theme::depth(), true) {
-        frame.buffer_mut().set_style(area, RStyle::default().fg(color));
+    if theme::depth() != Depth::TrueColor {
+        if let Some(color) = theme::color_at(Token::Dim, theme::depth(), true) {
+            frame.buffer_mut().set_style(area, RStyle::default().fg(color));
+        }
+        return;
+    }
+    let text = theme::text_color();
+    let buf = frame.buffer_mut();
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let cell = &mut buf[(x, y)];
+            let ink = if theme::is_unset(cell.fg) { text } else { cell.fg };
+            cell.fg = theme::scaled(ink, space::DIM_TEXT);
+            cell.bg = theme::scaled(cell.bg, space::DIM_GROUND);
+            cell.modifier = Modifier::empty();
+        }
     }
 }
 
@@ -123,27 +169,10 @@ pub fn row(left: Vec<RSpan<'static>>, right: Vec<RSpan<'static>>, width: u16, se
     RLine::from(spans)
 }
 
-/// The tab names two spaces apart, the open one bold and the others dim, cut from the far side so that the open one shows.
-pub fn tabs(tabs: &[MenuTab], at: usize, width: u16) -> RLine<'static> {
-    let width = usize::from(width);
-    let open = at.min(tabs.len().saturating_sub(1));
-    let mut from = 0;
-    while from < open {
-        let shown: usize = tabs[from..=open].iter().map(|t| width_of(&t.label)).sum::<usize>() + 2 * (open - from);
-        if shown <= width {
-            break;
-        }
-        from += 1;
-    }
-    let mut spans = Vec::new();
-    for (i, tab) in tabs.iter().enumerate().skip(from) {
-        if i > from {
-            spans.push(RSpan::raw("  "));
-        }
-        let style = if i == open { Style::Bold } else { Style::Dim };
-        spans.push(RSpan::styled(tab.label.clone(), palette::style(style)));
-    }
-    RLine::from(cut(spans, width))
+/// The tab names three apart, the open one cyan and bold; `at` is `None` while no tab is open. When they do not fit the open one shows and `+N` counts the rest.
+pub fn tabs(tabs: &[MenuTab], at: Option<usize>, width: u16) -> RLine<'static> {
+    let labels: Vec<&str> = tabs.iter().map(|t| t.label.as_str()).collect();
+    parts::tabs(&labels, at, usize::from(width))
 }
 
 /// The search row: the typed text and a block cursor, or the cursor and the placeholder dim.

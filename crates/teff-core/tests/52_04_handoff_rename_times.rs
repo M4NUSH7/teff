@@ -478,7 +478,7 @@ async fn help_lists_the_screen_keys() {
     let events = quiet(&mut front, 700).await;
     finish(front, handle).await;
     let shown = format!("{events:?}");
-    for key in ["PageUp and PageDown", "Home and End", "mouse wheel", "shift + mouse", "ctrl+o", "ctrl+d"] {
+    for key in ["Screen", "ctrl+p", "ctrl+t", "ctrl+f", "ctrl+y", "pageup pagedown", "ctrl+d"] {
         assert!(shown.contains(key), "`{key}` is listed: {shown}");
     }
 }

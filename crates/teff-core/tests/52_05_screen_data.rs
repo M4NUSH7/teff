@@ -784,7 +784,7 @@ async fn each_menu_has_its_search_words() {
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
     let mut menus = menus_of(&mut front, &OWN).await;
-    menus.extend(menus_in(&command(&mut front, "help", "").await));
+    menus.extend(menus_in(&command(&mut front, "help", "commands").await));
     menus.extend(menus_in(&command(&mut front, "help", "keys").await));
     let hint_of = |menu: &Menu| menu.search.as_ref().map(|s| s.hint.clone());
     for menu in &menus {
