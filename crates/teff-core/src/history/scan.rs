@@ -161,9 +161,7 @@ pub fn scan(index: &CodeIndex, want: Want<'_>) -> Result<ScanReport> {
         });
     }
     let added = new_rows.len();
-    let (new_skip, new_complete, new_watermark) = if complete {
-        (0u32, true, Some(head))
-    } else if page_len < LOG_PAGE as usize {
+    let (new_skip, new_complete, new_watermark) = if complete || page_len < LOG_PAGE as usize {
         (0u32, true, Some(head))
     } else {
         (skip + page_len as u32, false, watermark)
@@ -418,7 +416,7 @@ fn compare_symbols(old: Option<&Extraction>, new: Option<&Extraction>) -> Vec<(S
         };
         out.push((key.0.clone(), key.1.clone(), change.to_string()));
     }
-    for (key, _) in &old {
+    for key in old.keys() {
         if !new.contains_key(key) {
             out.push((key.0.clone(), key.1.clone(), "removed".to_string()));
         }
@@ -444,7 +442,7 @@ fn parse_log(output: &str) -> Vec<LogCommit> {
         let Some(at) = at.checked_mul(1000) else {
             continue;
         };
-        let end = rest.find(|c| c == '\0' || c == '\n').unwrap_or(rest.len());
+        let end = rest.find(['\0', '\n']).unwrap_or(rest.len());
         let subject = rest[..end].to_string();
         let tail = rest[end..].trim_start_matches(['\0', '\n', '\r']);
         let files = parse_files(tail);
