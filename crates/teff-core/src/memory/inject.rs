@@ -39,8 +39,7 @@ pub async fn for_turn(shared: &Shared, session: &SessionId, prompt: &str) -> Opt
         .get(&session.0)
         .cloned()
         .unwrap_or_default();
-    let index = RecallIndex::new(shared.db.clone(), settings.config.memory.recall.weights)
-        .with_floor(settings.config.memory.recall.floor);
+    let index = RecallIndex::new(shared.db.clone(), settings.config.memory.recall.weights);
     let text = prompt.to_string();
     let session_branch = crate::git::branch_kind::head_branch(&shared.root);
     let default_branch = settings.workflow.git.base.clone();
@@ -60,7 +59,7 @@ pub async fn for_turn(shared: &Shared, session: &SessionId, prompt: &str) -> Opt
             limit: CANDIDATES,
             ..Query::default()
         };
-        let mut hits = index.query_with(&query, &MatchOpts::recall()).ok()?;
+        let mut hits = index.query_with(&query, &MatchOpts { floor: false, ..MatchOpts::recall() }).ok()?;
         hits.retain(|hit| hit.kind == RecallKind::Memory && !shown.contains(&hit.id));
         if hits.is_empty() {
             return None;
