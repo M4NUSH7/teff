@@ -1,4 +1,5 @@
 use super::{LifecycleError, handoff, stubs, write_handoff};
+use crate::agent::join_text;
 use crate::engine::{Compactor, EngineError, Turn, wait_cancel};
 use crate::facts::{Fact, FactKind, codec};
 use crate::hooks::HookEvent;
@@ -45,8 +46,25 @@ impl Lifecycle {
         let session = t.session().clone();
         let number = t.number();
         let role = t.agent().role();
+        let last_window = t.agent().last_call().map(|c| c.window);
         let before = t.agent().context_used();
         let before_tokens: u64 = t.agent().context().breakdown().rows.iter().map(|(_, n)| n).sum();
+        let window = last_window
+            .or_else(|| shared.models.pick(role).ok().map(|p| p.entry.context))
+            .unwrap_or(0);
+        // The last call can report less than the history now holds, so the larger of the two counts.
+        let reported_before = if window > 0 { before.max(before_tokens as f32 / window as f32) } else { before };
+        let has_assistant = t.agent().context().history().iter().any(|m| m.role == MsgRole::Assistant);
+        if !has_assistant || (window > 0 && reported_before < 0.05) {
+            t.io()
+                .emit(Event::Text {
+                    kind: TextKind::Finding,
+                    text: "Nothing to compact yet.".into(),
+                    done: true,
+                })
+                .await;
+            return Ok(());
+        }
         if shared.settings.workflow.kernel.enabled {
             return rewrite_from_log(t).await;
         }
@@ -62,32 +80,26 @@ impl Lifecycle {
         }
         let had_synthetic = t.agent().context().epoch() > 0;
         let history = t.agent().context().history().to_vec();
-        let starts: Vec<_> = history
+        shared.db.flush()?;
+        let stored: Vec<UserRow> = shared.db.read(|c| {
+            let mut query = c.prepare("SELECT turn, origin, content FROM messages WHERE session_id=?1 AND role='user' ORDER BY turn, seq")?;
+            let rows = query.query_map([&session.0], |r| {
+                let origin: Option<String> = r.get(1)?;
+                let content: Option<String> = r.get(2)?;
+                Ok((r.get(0)?, origin.as_deref() == Some("harness"), content.unwrap_or_default()))
+            })?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        })?;
+        let found = turn_starts(&history, had_synthetic, &stored);
+        let starts: Vec<usize> = found.iter().map(|(i, _)| *i).collect();
+        let turn_numbers: Vec<u32> = stored.iter().map(|row| row.0).collect();
+        let fallback_start = number.saturating_sub(starts.len().saturating_sub(1) as u32);
+        let turns: Vec<u32> = found
             .iter()
             .enumerate()
-            .filter_map(|(i, message)| {
-                (message.role == MsgRole::User
-                    && !message
-                        .parts
-                        .iter()
-                        .any(|p| matches!(p, Part::ToolResult { .. }))
-                    && !(i == 0 && had_synthetic && synthetic(message)))
-                .then_some(i)
-            })
+            .map(|(i, (_, turn))| turn.unwrap_or(fallback_start + i as u32))
             .collect();
-        shared.db.flush()?;
-        let turn_numbers = shared.db.read(|c| {
-            let mut query = c.prepare("SELECT DISTINCT turn FROM messages WHERE session_id=?1 AND role='user' ORDER BY turn")?;
-            Ok(query.query_map([&session.0], |r| r.get::<_, u32>(0))?.collect::<Result<Vec<_>, _>>()?)
-        })?;
-        let fallback_start = number.saturating_sub(starts.len().saturating_sub(1) as u32);
-        let turns: Vec<_> = if turn_numbers.len() >= starts.len() {
-            turn_numbers[turn_numbers.len() - starts.len()..].to_vec()
-        } else {
-            (0..starts.len())
-                .map(|i| fallback_start + i as u32)
-                .collect()
-        };
+        let old_count = starts.len().saturating_sub(2);
         let deadline = Instant::now() + COMPILER_WAIT;
         let mut cancel = t.io().cancel_rx();
         let compile = async {
@@ -95,12 +107,13 @@ impl Lifecycle {
                 .hooks
                 .fire(&HookEvent::PreCompact {
                     session: session.clone(),
-                    context_used: before,
+                    context_used: reported_before,
                 })
                 .await;
             loop {
                 let mut complete = true;
-                for turn in &turns {
+                // Only a summarised turn needs its summary, and a numbered fallback turn may not exist.
+                for turn in turns[..old_count].iter().filter(|turn| turn_numbers.contains(turn)) {
                     if shared.facts.summary(&session, *turn)?.is_none() {
                         complete = false;
                     }
@@ -123,7 +136,6 @@ impl Lifecycle {
             .iter()
             .filter_map(|d| d.understanding.as_ref().map(|u| (d.turn as u32, u)))
             .collect();
-        let old_count = starts.len().saturating_sub(2);
         let has_summary = had_synthetic && history.first().is_some_and(synthetic);
         let mut summary = if has_summary {
             text(&history[0])
@@ -172,30 +184,25 @@ impl Lifecycle {
             replacement.push(Message::user(summary));
         }
         replacement.extend(kept);
-        let window = t
-            .agent()
-            .last_call()
-            .map(|c| c.window)
-            .or_else(|| {
-                shared
-                    .models
-                    .pick(t.agent().role())
-                    .ok()
-                    .map(|p| p.entry.context)
-            })
-            .unwrap_or(0);
         let mut estimate = t.agent().context().clone();
         estimate.replace_history(replacement.clone());
-        let tokens: u64 = estimate.breakdown().rows.iter().map(|(_, n)| n).sum();
-        let after = if window == 0 {
+        let mut after_tokens: u64 = estimate.breakdown().rows.iter().map(|(_, n)| n).sum();
+        let mut after = if window == 0 {
             0.0
         } else {
-            tokens as f64 / window as f64
+            after_tokens as f64 / window as f64
         };
-        let (after_tokens, known) = (tokens, window != 0);
+        let known = window != 0;
         let rotated = if after >= f64::from(self.compact_at) {
             let file = write_handoff(&shared, &session, None).await?;
             replacement = vec![Message::user(std::fs::read_to_string(&file)?)];
+            estimate.replace_history(replacement.clone());
+            after_tokens = estimate.breakdown().rows.iter().map(|(_, n)| n).sum();
+            after = if window == 0 {
+                0.0
+            } else {
+                after_tokens as f64 / window as f64
+            };
             Some(file)
         } else {
             None
@@ -203,7 +210,7 @@ impl Lifecycle {
         t.agent().context_mut().replace_history(replacement);
         let mut fact = Fact::new(FactKind::Turn);
         fact.detail = Some(
-            json!({"compaction":{"before":before,"after":after,"stubs":stub_count,"summarised_turns":old_count}}),
+            json!({"compaction":{"before":reported_before,"after":after,"stubs":stub_count,"summarised_turns":old_count}}),
         );
         shared.facts.record(&session, number, fact);
         t.io()
@@ -211,7 +218,7 @@ impl Lifecycle {
                 role,
                 task: None,
                 verb: "compacted".into(),
-                target: change(known, before, after, before_tokens, after_tokens),
+                target: change(known, reported_before, after, before_tokens, after_tokens),
                 reason: None,
             })
             .await;
@@ -230,12 +237,44 @@ impl Lifecycle {
     }
 }
 
+/// A stored user message: its turn, whether the harness wrote it, and its text.
+type UserRow = (u32, bool, String);
+
+// [SOT:lifecycle:turn-starts] The first message the user wrote in each turn, as (history index, stored turn).
+fn turn_starts(history: &[Message], had_synthetic: bool, stored: &[UserRow]) -> Vec<(usize, Option<u32>)> {
+    let mut before = stored.len();
+    let mut starts = Vec::new();
+    // Newest first: the history is the tail of the log, so each message matches the last unused row with its text.
+    for (i, message) in history.iter().enumerate().rev() {
+        if message.role != MsgRole::User
+            || message.parts.iter().any(|p| matches!(p, Part::ToolResult { .. }))
+            || (i == 0 && had_synthetic && synthetic(message))
+        {
+            continue;
+        }
+        let said = join_text(&message.parts);
+        let at = stored[..before].iter().rposition(|row| row.2 == said);
+        if let Some(at) = at {
+            before = at;
+            if stored[at].1 {
+                continue;
+            }
+        }
+        starts.push((i, at.map(|at| stored[at].0)));
+    }
+    starts.reverse();
+    // A message queued during a turn does not start another one.
+    starts.dedup_by(|later, earlier| later.1.is_some() && later.1 == earlier.1);
+    starts
+}
+
 /// Kernel mode: the history is rebuilt from the log with the softest cut that fits.
 async fn rewrite_from_log(t: &mut Turn<'_>) -> Result<(), LifecycleError> {
     let shared = t.shared().clone();
     let session = t.session().clone();
     let number = t.number();
     let role = t.agent().role();
+    let last_window = t.agent().last_call().map(|c| c.window);
     let before = t.agent().context_used();
     let before_tokens: u64 = t.agent().context().breakdown().rows.iter().map(|(_, n)| n).sum();
     let mut cancel = t.io().cancel_rx();
@@ -251,6 +290,13 @@ async fn rewrite_from_log(t: &mut Turn<'_>) -> Result<(), LifecycleError> {
         .map(|c| c.window)
         .or_else(|| shared.models.pick(t.agent().role()).ok().map(|p| p.entry.context))
         .unwrap_or(0);
+    let reported_before = if last_window.is_some_and(|w| w > 0) {
+        before
+    } else if window > 0 {
+        before_tokens as f32 / window as f32
+    } else {
+        before
+    };
     let hard_limit = shared.settings.config.context.compact_hard;
     for (name, cut) in [("soft", Cut::soft()), ("hard", Cut::hard()), ("harder", Cut::harder(3))] {
         let (history, stubbed) =
@@ -269,7 +315,7 @@ async fn rewrite_from_log(t: &mut Turn<'_>) -> Result<(), LifecycleError> {
         t.agent().context_mut().replace_history(history);
         let mut fact = Fact::new(FactKind::Turn);
         fact.detail = Some(
-            json!({"compaction":{"before":before,"after":after,"stubs":stubbed.len(),"summarised_turns":0,"cut":name}}),
+            json!({"compaction":{"before":reported_before,"after":after,"stubs":stubbed.len(),"summarised_turns":0,"cut":name}}),
         );
         shared.facts.record(&session, number, fact);
         t.io()
@@ -277,7 +323,7 @@ async fn rewrite_from_log(t: &mut Turn<'_>) -> Result<(), LifecycleError> {
                 role,
                 task: None,
                 verb: "compacted".into(),
-                target: change(window != 0, before, after, before_tokens, tokens),
+                target: change(window != 0, reported_before, after, before_tokens, tokens),
                 reason: None,
             })
             .await;

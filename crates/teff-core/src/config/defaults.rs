@@ -40,6 +40,7 @@ max = 3
 # batch_timeout_ms = 10000      # 1000-120000, one batch request
 # cooldown_s = 60               # 0-3600, pause after a source fails
 # concurrency = 8               # 1-32, requests of one call sent at once
+# decide_per_turn = 3           # 0-20, decide calls of the model in one turn; 0 removes the tool
 # context_tokens = 1500         # 200-4000, harness context block size
 # unsure_low = 0.30             # 0-1, a yes/no answer at or below this P(true) is no
 # unsure_high = 0.90            # 0-1, at or above this is yes; between is unsure

@@ -131,6 +131,8 @@ async fn a_failed_verification_keeps_the_old_orchestrator_and_ends_the_new_sessi
     let o = open(&env.home(), &env.root, Fleet::single(router.clone()), direct_ask(), Approvals::DenyAll, |_| {});
     let (mut front, handle) = (o.front, o.handle);
     started(&mut front).await;
+    let turn = run_turn(&mut front, "first").await;
+    assert!(error_messages(&turn).is_empty(), "{turn:?}");
 
     command(&mut front, "handoff-next", "").await;
     let events = until(&mut front, |e| matches!(e, Event::Error { message } if message.to_lowercase().contains("handoff to orchestrator-2 failed"))).await;
@@ -157,6 +159,8 @@ async fn a_second_handoff_is_refused_while_one_is_in_progress() {
     let o = open(&env.home(), &env.root, Fleet::single(router.clone()), direct_ask(), Approvals::DenyAll, |_| {});
     let (mut front, handle) = (o.front, o.handle);
     started(&mut front).await;
+    let turn = run_turn(&mut front, "first").await;
+    assert!(error_messages(&turn).is_empty(), "{turn:?}");
 
     command(&mut front, "handoff-next", "first").await;
     until(&mut front, |e| orchestrators(e).is_some_and(|(l, _)| l.len() == 2)).await;

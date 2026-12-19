@@ -10,6 +10,9 @@ use serde_json::Value;
 use teff_gate::judge::{Judge, JudgeError, JudgeReply, JudgeRequest, Limits, Tier};
 use teff_gate::protocol::{Answer, Card, Decoded, Question};
 
+/// `origin` of a verdict the main model asked for, stored with its template and record ids.
+pub const ASKED_BY_MODEL: &str = "asked-by-model";
+
 /// The hash of a question's kind, text and options.
 pub fn question_hash(q: &Question) -> String {
     let mut text = String::from(q.kind.type_name());

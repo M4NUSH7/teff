@@ -10,6 +10,8 @@ use teff_core::config::{Config, Instructions, Settings, TrustState, Workflow};
 use teff_core::memory::c2::{C2Store, generate_c2};
 use teff_core::memory::c2_questions::{c2_questions, to_toml};
 use teff_core::memory::eval::{Category, EvalSet, Phrasing, wilson};
+use teff_core::memory::ledger::Writer;
+use teff_core::memory::{MemoryStore, MemoryType, NewMemory};
 use teff_core::memory::eval_tiers::{
     AnsweredQuestion, EvalCtx, GATES, Rate, Stage, Tier, TierReport, run, run_against, score_t3,
 };
@@ -43,7 +45,42 @@ fn setup(
     budget: u32,
 ) -> Setup {
     let tmp = tempfile::tempdir().unwrap();
-    let store = generate_c2(&tmp.path().join("store"), 47, SIZE).unwrap_or_else(|e| panic!("generate_c2 failed: {e}"));
+    let mut store = generate_c2(&tmp.path().join("store"), 47, SIZE).unwrap_or_else(|e| panic!("generate_c2 failed: {e}"));
+    store.db.flush().unwrap();
+    let memories = MemoryStore::new(store.db.clone()).with_root(store.dir.clone());
+    let decisions = store
+        .db
+        .read(|c| {
+            let mut stmt = c.prepare("SELECT id, input, understanding, created_at FROM prompts")?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, i64>(3)?,
+                ))
+            })?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        })
+        .unwrap();
+    for (id, input, understanding, at) in decisions {
+        let content = match understanding {
+            Some(text) if !text.is_empty() => format!("{text} {input}"),
+            _ => input,
+        };
+        let mut memory = NewMemory::new(&content, MemoryType::Fact).by(Writer::Tool);
+        memory.id = Some(id);
+        memory.created_at = Some(at);
+        memories.insert(&memory).unwrap();
+    }
+    for event in &mut store.plan.events {
+        for gold in &mut event.gold {
+            if let Some(id) = gold.strip_prefix("dec:") {
+                *gold = format!("mem:{id}");
+            }
+        }
+    }
+    store.db.flush().unwrap();
     let set = build(&store);
     let path = tmp.path().join("set.toml");
     std::fs::write(&path, to_toml(&set)).unwrap();

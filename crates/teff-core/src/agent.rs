@@ -84,6 +84,76 @@ pub struct TurnStats {
     pub lines_removed: u64,
 }
 
+/// The automatic answer in the same turn for a refused action.
+const DENIED_AGAIN: &str = "you said no to this in this turn. Do not ask again; do something else or stop and say what is blocked.";
+/// The automatic answer after three user refusals of one action in the session.
+const DENIED_THRICE: &str = "you refused this 3 times. /permissions shows how to allow it.";
+
+/// One action the user refused: tool, target and the command the permission check compares.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct DenialKey {
+    tool: String,
+    target: String,
+    command: String,
+}
+
+// [SOT:perm:denied-repeat] A refused action is not asked again in the same turn, and stops asking after three refusals.
+#[derive(Default)]
+struct DenialMemory {
+    turn: Option<u32>,
+    counts: BTreeMap<DenialKey, u32>,
+    denied_now: BTreeSet<DenialKey>,
+    repeats: u32,
+    stop: Option<String>,
+}
+
+impl DenialMemory {
+    fn sync(&mut self, turn: u32) {
+        if self.turn != Some(turn) {
+            self.turn = Some(turn);
+            self.denied_now.clear();
+            self.repeats = 0;
+            self.stop = None;
+        }
+    }
+
+    fn answer(&mut self, turn: u32, key: &DenialKey) -> Option<String> {
+        self.sync(turn);
+        if self.counts.get(key).copied().unwrap_or(0) >= 3 {
+            return Some(DENIED_THRICE.to_string());
+        }
+        if self.denied_now.contains(key) {
+            self.repeats += 1;
+            if self.repeats >= 2 && self.stop.is_none() {
+                let command = if key.command.is_empty() { key.target.as_str() } else { key.command.as_str() };
+                self.stop = Some(trouble::build(
+                    "teff stopped asking",
+                    &format!("The model asked for {command} again after you said no."),
+                    "tell teff what to do in its place",
+                ));
+            }
+            return Some(DENIED_AGAIN.to_string());
+        }
+        None
+    }
+
+    fn refused(&mut self, turn: u32, key: DenialKey) {
+        self.sync(turn);
+        *self.counts.entry(key.clone()).or_insert(0) += 1;
+        self.denied_now.insert(key);
+    }
+
+    fn allowed(&mut self, turn: u32, key: &DenialKey) {
+        self.sync(turn);
+        self.counts.remove(key);
+        self.denied_now.remove(key);
+    }
+
+    fn take_stop(&mut self) -> Option<String> {
+        self.stop.take()
+    }
+}
+
 /// Lines added and removed between two texts, past their shared first and last lines.
 fn changed_lines(old: &str, new: &str) -> (u64, u64) {
     let (old, new): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
@@ -156,6 +226,8 @@ pub struct Agent {
     boundary_scheduled: bool,
     /// The files listed for this user turn; set only while `index.candidates` is above 0.
     candidates: Option<crate::index::candidates::CandidateSet>,
+    /// Refused actions of this session and the repeats of this turn.
+    denials: Mutex<DenialMemory>,
 }
 
 /// What one agent entry caps: model calls per run, and the spend over the agent's life.
@@ -292,6 +364,7 @@ impl Agent {
             recover: Recover::default(),
             boundary_scheduled: false,
             candidates: None,
+            denials: Mutex::new(DenialMemory::default()),
         }
     }
 
@@ -405,6 +478,23 @@ impl Agent {
         Ok(id)
     }
 
+    /// [`Self::push_message`] for a message the harness wrote for the model.
+    pub fn push_harness_message(&mut self, turn: u32, msg: Message) -> Result<String, EngineError> {
+        let id = self.push_message(turn, msg)?;
+        self.mark_harness(turn, self.next_seq - 1);
+        Ok(id)
+    }
+
+    /// [`Self::run`] with a prompt the harness wrote: stored as its own, and no memory is placed for it.
+    pub async fn run_harness(&mut self, prompt: String, io: &TurnIo) -> Result<AgentOutcome, EngineError> {
+        self.run_from(prompt, io, true).await
+    }
+
+    fn mark_harness(&self, turn: u32, seq: u32) {
+        let session = self.spec.session.0.clone();
+        self.shared.db.submit(move |tx| rows::set_harness_origin(tx, &session, i64::from(turn), i64::from(seq)));
+    }
+
     /// Replaces the history with `history` loaded from the store (resume). Nothing is written.
     pub fn restore_history(&mut self, history: Vec<Message>) {
         for m in history {
@@ -492,6 +582,10 @@ impl Agent {
     }
 
     pub async fn run(&mut self, prompt: String, io: &TurnIo) -> Result<AgentOutcome, EngineError> {
+        self.run_from(prompt, io, false).await
+    }
+
+    async fn run_from(&mut self, prompt: String, io: &TurnIo, harness: bool) -> Result<AgentOutcome, EngineError> {
         if let Some(message) = &self.config_error {
             return Err(EngineError::Build(message.clone()));
         }
@@ -502,16 +596,29 @@ impl Agent {
             self.failure_turn = turn;
         }
         self.render_turn_parts(turn, &prompt, io).await;
+        let users_own = self.spec.info.depth == 0 && !harness;
+        let placed = if users_own {
+            crate::memory::inject::for_turn(&self.shared, &self.spec.session, &prompt).await
+        } else {
+            None
+        };
         let mut message = Message::user(prompt);
-        if self.spec.info.depth == 0 {
+        if users_own {
             message.parts.extend(io.take_images().into_iter().map(Part::Image));
         }
         let mut image_message = if message.parts.iter().any(|p| matches!(p, Part::Image(_))) {
             Some(message)
         } else {
-            self.push_message(turn, message)?;
+            if harness {
+                self.push_harness_message(turn, message)?;
+            } else {
+                self.push_message(turn, message)?;
+            }
             None
         };
+        if let Some(text) = placed {
+            self.push_harness_message(turn, Message::user(text))?;
+        }
 
         let mut outcome = AgentOutcome {
             text: String::new(),
@@ -629,7 +736,7 @@ impl Agent {
                         self.spec.role,
                         continue_done,
                     ) {
-                        self.push_message(turn, Message::user(crate::output::CONTINUE_TEXT))?;
+                        self.push_harness_message(turn, Message::user(crate::output::CONTINUE_TEXT))?;
                         continue_done += 1;
                         self.stats.continued += 1;
                         continue;
@@ -764,6 +871,12 @@ impl Agent {
                     parts: results,
                 },
             )?;
+            if let Some(note) = self.denial_stop() {
+                io.emit(Event::Error { message: note.clone() }).await;
+                outcome.stop = StopReason::Other("denied_repeat".into());
+                outcome.text = note;
+                break;
+            }
             match crate::kernel::loop_guard::after_batch(self, io, turn, &batch, &seen).await {
                 LoopStep::Continue => {}
                 LoopStep::EndTurn(line) => {
@@ -999,6 +1112,10 @@ impl Agent {
 
     async fn call_model(&mut self, io: &TurnIo, image_message: &mut Option<Message>) -> Next {
         let mut retries = 0u32;
+        let mut limit_pauses = 0u32;
+        let mut limit_wait = Duration::ZERO;
+        let mut reset_none = false;
+        let mut quota = false;
         loop {
             if io.cancelled() {
                 return Next::Cancelled;
@@ -1013,19 +1130,42 @@ impl Agent {
                     self.report_error(io, "provider", Some("no_model"), &hint, Value::Null).await;
                     return Next::Failed;
                 }
+                // [SOT:limit:retry-cap] A limit pause retries at most 3 times or 10 minutes for one request, then stops.
                 Err(PickError::Exhausted { until }) => {
+                    let cap = Duration::from_secs(600);
+                    if limit_pauses >= 3 || limit_wait >= cap {
+                        let reason = limit_stop_reason(&self.limited_providers(), quota);
+                        io.emit(Event::Error { message: reason }).await;
+                        return Next::Failed;
+                    }
+                    let wait = if reset_none {
+                        Duration::from_secs(match limit_pauses {
+                            0 => 20,
+                            1 => 40,
+                            _ => 80,
+                        })
+                    } else {
+                        until.duration_since(SystemTime::now()).unwrap_or(Duration::ZERO)
+                    };
+                    let wait = wait.min(cap.saturating_sub(limit_wait));
                     io.emit(Event::Paused {
                         reason: limit_reason(&self.limited_providers()),
-                        until: Some(rfc3339(until)),
+                        until: Some(rfc3339(SystemTime::now() + wait)),
                     })
                     .await;
-                    let wait = until.duration_since(SystemTime::now()).unwrap_or(Duration::ZERO);
                     let mut cancel = io.cancel_rx();
                     tokio::select! {
                         () = tokio::time::sleep(wait) => {}
                         () = wait_cancel(&mut cancel) => return Next::Cancelled,
                     }
+                    limit_pauses += 1;
+                    limit_wait += wait;
                     io.emit(Event::Resumed).await;
+                    if limit_wait >= cap {
+                        let reason = limit_stop_reason(&self.limited_providers(), quota);
+                        io.emit(Event::Error { message: reason }).await;
+                        return Next::Failed;
+                    }
                     continue;
                 }
             };
@@ -1106,6 +1246,10 @@ impl Agent {
                         Some(Recovery::Pause) => return Next::Paused(PauseReason::ContextTooLong),
                         None => {}
                     }
+                    if let Some((none, is_quota)) = limit_error(&e) {
+                        reset_none = none;
+                        quota = is_quota;
+                    }
                     match self.provider_failure(io, &picked.key, &picked.entry, used.as_deref(), &e, (retries, started, None)).await {
                         Failure::Retry => {
                             retries += 1;
@@ -1145,6 +1289,10 @@ impl Agent {
                         Some(Recovery::Retry) => continue,
                         Some(Recovery::Pause) => return Next::Paused(PauseReason::ContextTooLong),
                         None => {}
+                    }
+                    if let Some((none, is_quota)) = limit_error(&e) {
+                        reset_none = none;
+                        quota = is_quota;
                     }
                     match self.provider_failure(io, &picked.key, &picked.entry, used.as_deref(), &e, (retries, started, Some(arrived))).await {
                         Failure::Retry => {
@@ -1570,6 +1718,22 @@ impl Agent {
         self.shared.db.submit(move |tx| rows::insert_tool_call(tx, &row));
     }
 
+    fn denial_answer(&self, turn: u32, key: &DenialKey) -> Option<String> {
+        self.denials.lock().unwrap_or_else(|p| p.into_inner()).answer(turn, key)
+    }
+
+    fn denial_refused(&self, turn: u32, key: DenialKey) {
+        self.denials.lock().unwrap_or_else(|p| p.into_inner()).refused(turn, key);
+    }
+
+    fn denial_allowed(&self, turn: u32, key: &DenialKey) {
+        self.denials.lock().unwrap_or_else(|p| p.into_inner()).allowed(turn, key);
+    }
+
+    fn denial_stop(&self) -> Option<String> {
+        self.denials.lock().unwrap_or_else(|p| p.into_inner()).take_stop()
+    }
+
     /// The refusal as the person reads it; the model reads its own text.
     async fn refused(&self, io: &TurnIo, action: &str, reason: &str) {
         io.emit(Event::Denied { action: action.to_string(), reason: plain_reason(reason) }).await;
@@ -1800,16 +1964,28 @@ impl Agent {
         }
 
         // 5. Ask.
+        let key = denial_key(&name, &target, &actions);
         let approval = match verdict {
-            Verdict::Allow { by } => by,
+            Verdict::Allow { by } => {
+                self.denial_allowed(turn, &key);
+                by
+            }
             Verdict::Deny { .. } => unreachable!("deny returned above"),
             Verdict::Ask { reason } => {
+                if let Some(answer) = self.denial_answer(turn, &key) {
+                    return self.denied(io, msg_id, &id, &name, &target, &input, started, answer, ctx).await;
+                }
                 if io.approvals() == Approvals::DenyAll {
                     let reason = "no one to approve (headless)".to_string();
+                    self.denial_refused(turn, key);
                     return self.denied(io, msg_id, &id, &name, &target, &input, started, reason, ctx).await;
                 }
                 let action = actions.iter().map(|a| a.display.as_str()).collect::<Vec<_>>().join("; ");
                 let prompting = self.approval_lock.lock().await;
+                // A parallel call of the same action may have been refused while this one waited.
+                if let Some(answer) = self.denial_answer(turn, &key) {
+                    return self.denied(io, msg_id, &id, &name, &target, &input, started, answer, ctx).await;
+                }
                 let wait = keepalive::watch(&self.shared, &self.spec.session, io.events_tx());
                 // A call that waited for another prompt shows none after an interrupt.
                 let decision = if io.cancelled() {
@@ -1835,12 +2011,17 @@ impl Agent {
                 }
                 self.shared.permissions.observe(&req, decision);
                 match decision {
-                    ApprovalDecision::AllowOnce => Approval::AllowOnce,
+                    ApprovalDecision::AllowOnce => {
+                        self.denial_allowed(turn, &key);
+                        Approval::AllowOnce
+                    }
                     ApprovalDecision::AllowAlways => {
                         self.shared.permissions.remember(&req);
+                        self.denial_allowed(turn, &key);
                         Approval::AllowAlways
                     }
                     ApprovalDecision::Deny => {
+                        self.denial_refused(turn, key);
                         let reason = "denied by user".to_string();
                         return self.denied(io, msg_id, &id, &name, &target, &input, started, reason, ctx).await;
                     }
@@ -2048,7 +2229,62 @@ fn limit_reason(providers: &[String]) -> String {
         [one] => (one.clone(), "allows"),
         many => (many.join(" and "), "allow"),
     };
-    trouble::build(&format!("{who} {verb} no more requests before then. teff goes on by itself."), "", "wait, or /model to use another model")
+    trouble::build(&format!("{who} {verb} no more requests before then. teff goes on by itself."), "", "wait")
+}
+
+/// The stop state after a pause by a limit used its retries: used up, else paused by a limit.
+fn limit_stop_reason(providers: &[String], quota: bool) -> String {
+    let (who, verb) = match providers {
+        [] => ("Every model".to_string(), "allows"),
+        [one] => (one.clone(), "allows"),
+        many => (many.join(" and "), "allow"),
+    };
+    if quota {
+        trouble::build(&format!("Your {who} allowance is used up"), "The account has no allowance left.", "/model to use another model")
+    } else {
+        trouble::build(
+            "Paused by a limit",
+            &format!("{who} {verb} no more requests before then. teff stopped retrying."),
+            "/model to use another model",
+        )
+    }
+}
+
+/// Whether `e` is a rate limit or quota error, whether it names no reset, and whether it is a quota error.
+fn limit_error(e: &ProviderError) -> Option<(bool, bool)> {
+    match e {
+        ProviderError::RateLimited { reset } => Some((reset.is_none(), false)),
+        ProviderError::QuotaExhausted { reset } => Some((reset.is_none(), true)),
+        _ => None,
+    }
+}
+
+/// The normalised command the permission check compares: a wrapper replaced by the command inside it.
+fn normalized_command(command: &str) -> String {
+    match crate::policy::seen_segments(command, crate::policy::ShellKind::native()) {
+        Ok(segs) if segs.len() == 1 && segs[0].redir_writes.is_empty() && !segs[0].unknown => segs[0].raw.clone(),
+        _ => command.to_string(),
+    }
+}
+
+/// The key of one refused action: tool, target and the normalised command.
+fn denial_key(tool: &str, target: &str, actions: &[crate::tool::Action]) -> DenialKey {
+    let mut commands: Vec<String> = Vec::new();
+    for action in actions {
+        for command in [action.command.as_deref(), action.source_command.as_deref()].into_iter().flatten() {
+            let norm = normalized_command(command);
+            if !commands.contains(&norm) {
+                commands.push(norm);
+            }
+        }
+    }
+    let command = commands.join(" && ");
+    let target = if command.is_empty() { target.to_string() } else { command.clone() };
+    DenialKey {
+        tool: tool.to_string(),
+        target,
+        command,
+    }
 }
 
 /// A refusal in words for the person; a rule is named, the user and the plan gate say so.
@@ -2059,7 +2295,11 @@ fn plain_reason(reason: &str) -> String {
     } else if let Some(rule) = head.strip_prefix("deny rule ") {
         deny_sentence(rule)
     } else if reason.starts_with("plan first:") {
-        "teff asks for a plan before it changes a file.".into()
+        let shown = "teff asks for a plan before it changes a file.";
+        match reason.split_once(" (rule: ").and_then(|(_, r)| r.split_once("), then retry.")) {
+            Some((rule, _)) => format!("{shown} rule: {rule}"),
+            None => shown.into(),
+        }
     } else {
         reason.to_string()
     }
@@ -2316,7 +2556,8 @@ fn add_usage(total: &mut Usage, u: &Usage) {
     }
 }
 
-fn join_text(parts: &[Part]) -> String {
+/// The text stored in the `content` column of a message.
+pub(crate) fn join_text(parts: &[Part]) -> String {
     parts
         .iter()
         .filter_map(|p| match p {
@@ -2347,7 +2588,7 @@ mod limit_pause {
     /// Fails before the unit: the reason began `Paused by a limit` and said `No model`, naming no provider.
     #[test]
     fn a_pause_by_a_limit_names_the_providers() {
-        let next = "wait, or /model to use another model";
+        let next = "wait";
         assert_eq!(
             limit_reason(&["Acme".to_string()]),
             trouble::build("Acme allows no more requests before then. teff goes on by itself.", "", next)
