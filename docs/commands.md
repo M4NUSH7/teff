@@ -269,6 +269,7 @@ Every problem is a note in the conversation with three parts: what happened in b
 | `You stopped this answer` | you pressed `ctrl+c` | send a message to go on |
 | `Stopped after {2 minutes}: {command}` | `A command may run for {2 minutes}.` | end the command with `&` to run it in the background |
 | `Paused until {14:32}` | `{Provider} allows no more requests before then. teff goes on by itself.` | wait, or `/model` to use another model |
+| `Paused for {31 s}` (a wait under two minutes) | `{Provider} allows no more requests before then. teff goes on by itself.` | wait, or `/model` to use another model |
 | `Paused: this run has used its budget` | `{$5.00} of {$5.00} is spent.` | `/settings budget` to raise it, then send a message |
 | `The model sent an empty answer` | `It ended without text and without a tool.` | send the message again, or `/model` to use another one |
 | `The connection broke while the answer came in` | `The text above is what arrived. teff tried {3} times.` | check the network, then send "go on" |

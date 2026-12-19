@@ -973,6 +973,7 @@ impl Builder {
                 | Event::CommandList { .. }
                 | Event::Menu { .. }
                 | Event::MenuClosed { .. }
+                | Event::PromptDraft { .. }
                 | Event::StatsView { .. }
                 | Event::Job { .. }
                 | Event::JobOutput { .. }
