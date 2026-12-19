@@ -67,12 +67,20 @@ pub(crate) fn schema_ok(c: &Connection) -> Result<bool> {
     if meta == 0 {
         return Ok(false);
     }
-    Ok(meta_get(c, "schema")?.as_deref() == Some(SCHEMA))
+    Ok(meta_get(c, "schema")?.as_deref() == Some(SCHEMA)
+        && c.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'symbols_view_qual_rev'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? > 0)
 }
 
 /// Clears an older layout once and marks the current schema, so it is rebuilt.
 pub(crate) fn migrate(tx: &Transaction) -> Result<()> {
-    tx.execute_batch("DELETE FROM edges; DELETE FROM symbols; DELETE FROM index_files;")?;
+    tx.execute_batch(
+        "DELETE FROM edges; DELETE FROM symbols; DELETE FROM index_files;
+         CREATE INDEX IF NOT EXISTS symbols_view_qual_rev ON symbols(view, qual_rev);",
+    )?;
     meta_set(tx, "rank_dirty", "0")?;
     meta_set(tx, "collisions", "0")?;
     meta_set(tx, "schema", SCHEMA)
@@ -254,11 +262,14 @@ fn tier_query(tier: u8, view: i64, q: &str, raw: &str, limit: usize) -> (String,
             );
             (
                 format!(
-                    "WHERE s.view = {view} AND (s.qual_rev = ?1 OR (s.qual_rev >= ?2 AND s.qual_rev < ?3)
-                        OR (s.qual_rev >= ?4 AND s.qual_rev < ?5))
-                 ORDER BY s.rank DESC, s.id LIMIT ?6"
+                    "WHERE s.view = {view} AND s.qual_rev >= ?1 AND s.qual_rev < ?2
+                        AND (s.qual_rev = ?3 OR (s.qual_rev >= ?4 AND s.qual_rev < ?5)
+                            OR (s.qual_rev >= ?6 AND s.qual_rev < ?7))
+                 ORDER BY s.rank DESC, s.id LIMIT ?8"
                 ),
                 vec![
+                    text(&eq),
+                    text(&prefix_end(&eq)),
                     text(&eq),
                     text(&colons),
                     text(&prefix_end(&colons)),
