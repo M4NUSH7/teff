@@ -246,6 +246,7 @@ impl Command for AgentsCommand {
                         None => {}
                     }
                     say_lines(cx, &lines).await;
+                    close_menu(cx, MENU);
                 }
                 ("i", Some(("agent", id))) => {
                     let lines = match self.manager.resolved_of(&AgentId(id.to_string())) {

@@ -344,6 +344,7 @@ impl RecallIndex {
                 }
             }
         }
+        super::stale::order(&self.db, &mut hits);
         Ok(hits)
     }
 
@@ -552,7 +553,7 @@ impl RecallIndex {
             for tags in stmt.query_map([], |r| r.get::<_, String>(0))? {
                 out.extend(tags?.split_whitespace().filter(|t| t.chars().count() == 2).map(str::to_lowercase));
             }
-            let mut stmt = c.prepare("SELECT DISTINCT lower(name) FROM symbols WHERE length(name) = 2")?;
+            let mut stmt = c.prepare("SELECT DISTINCT lower(name) FROM cited_symbols WHERE length(name) = 2")?;
             for name in stmt.query_map([], |r| r.get::<_, String>(0))? {
                 out.insert(name?);
             }
