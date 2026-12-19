@@ -89,6 +89,7 @@ pub enum Source {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fence {
     None,
+    Once,
     UntilNone,
 }
 
@@ -445,7 +446,7 @@ static TABLE: [Template; 25] = [
     Template::new(
         TemplateId::MemorySupport,
         Use::MemoryRelevant,
-        &[list("text", "lines", "{item}", "\n", 1, 750).fenced(Fence::UntilNone, "<<<CARD\n")],
+        &[list("text", "lines", "{item}", "\n", 1, 750).fenced(Fence::Once, "<<<CARD\n")],
         &[QuestionShape::noul("Do the records support this claim: {item}?").each("claims")],
     ),
     Template::new(
@@ -625,6 +626,13 @@ fn line(field: &Field, label: String, value: Option<String>, count: &Counter) ->
     let (text, cut) = match value {
         None => (field.fallback.to_string(), false),
         Some(mut value) => {
+            if field.fence == Fence::Once {
+                value = value.replace("<<<", "<<").replace(">>>", ">>");
+                // One pass can leave a marker behind; only the two marker strings are broken further.
+                while value.contains("<<<CARD") || value.contains("CARD>>>") {
+                    value = value.replace("<<<CARD", "<<CARD").replace("CARD>>>", "CARD>>");
+                }
+            }
             while field.fence == Fence::UntilNone && (value.contains("<<<") || value.contains(">>>")) {
                 value = value.replace("<<<", "<<").replace(">>>", ">>");
             }
