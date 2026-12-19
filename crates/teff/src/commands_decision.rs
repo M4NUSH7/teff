@@ -22,7 +22,7 @@ type EnvFn = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 type Vault = Arc<dyn KeyVault + Send + Sync>;
 
 const MENU: &str = "decisions-source";
-const USAGE: &str = "/providers-decisions [auto | openrouter | vercel | typesafe]";
+const USAGE: &str = "/providers-decisions [auto | vercel | openrouter | typesafe | opencode-go | opencode]";
 
 // [SOT:judge:source-cmd] Adds /providers-decisions; only the interactive launch calls it.
 pub fn register(b: &mut EngineBuilder, home: TeffHome, launch: PathBuf) {
@@ -74,7 +74,7 @@ impl DecisionSource {
                 "Choose the typed-decision source and its key",
                 USAGE,
             )
-            .with_args(&["auto", "openrouter", "vercel", "typesafe"]),
+            .with_args(&["auto", "vercel", "openrouter", "typesafe", "opencode-go", "opencode"]),
             home,
             launch,
             vault,
@@ -166,7 +166,7 @@ impl DecisionSource {
     async fn refresh(&self, cx: &mut CommandCx<'_>) -> Option<Resolution> {
         let settings = self.settings().ok()?;
         let deps = (self.deps)();
-        let pin = judge_source::pin_from(&settings, &deps.data);
+        let pin = judge_source::pin_from(&settings);
         let resolution = judge_source::probe_sources(&deps.inputs(&settings, pin, true)).await;
         judge_source::use_resolution(cx, &settings, &resolution, &deps);
         Some(resolution)
@@ -176,13 +176,13 @@ impl DecisionSource {
     /// (a probe a moment ago) instead of probing that source again.
     async fn refresh_reusing(&self, cx: &mut CommandCx<'_>, settings: &Settings, id: &str, known: &Resolution) {
         let deps = (self.deps)();
-        let pin = judge_source::pin_from(settings, &deps.data);
+        let pin = judge_source::pin_from(settings);
         let resolution = if pin.is_some() {
             // Pinned to another source: only that one is probed, so `id` is not probed twice.
             judge_source::probe_sources(&deps.inputs(settings, pin, true)).await
         } else {
             let (mut tried, mut chosen) = (Vec::new(), None);
-            for source in &deps.data.sources {
+            for source in &judge_source::jev_sources() {
                 let one = match (&chosen, source.provider == id) {
                     (Some(_), _) => None,
                     (None, true) => Some(known.clone()),
@@ -210,7 +210,7 @@ impl DecisionSource {
             return complain(cx, "the configuration could not be read");
         };
         let deps = (self.deps)();
-        let pinned_here = judge_source::pin_from(&settings, &deps.data).as_deref() == Some(id);
+        let pinned_here = judge_source::pin_from(&settings).as_deref() == Some(id);
         let probed = self.probe_one(&settings, id, pinned_here).await;
         match probed.chosen() {
             Some(chosen) => say(
@@ -294,7 +294,7 @@ impl DecisionSource {
         let Some(chosen) = probed.chosen().cloned() else {
             return say(cx, &format!("Not saved: {}", probed.reason()));
         };
-        if let Err(e) = self.write("judge.jev_gateway", id) {
+        if let Err(e) = self.write("judge.provider", id) {
             return complain(cx, &format!("Not saved: {e}"));
         }
         applied(cx);
@@ -313,7 +313,7 @@ impl DecisionSource {
 
     /// `a` and `/providers-decisions auto`.
     async fn use_auto(&self, cx: &mut CommandCx<'_>) {
-        if let Err(e) = self.write("judge.jev_gateway", "auto") {
+        if let Err(e) = self.write("judge.provider", "auto") {
             return complain(cx, &format!("Not saved: {e}"));
         }
         applied(cx);
@@ -342,9 +342,7 @@ impl DecisionSource {
         let cache = judge_source::read_cache(&deps.cache_dir);
         let now = unix_now();
         let explicit = !settings.workflow.judge_models().is_empty();
-        let rows = deps
-            .data
-            .sources
+        let rows = judge_source::jev_sources()
             .iter()
             .map(|source| {
                 let id = &source.provider;
@@ -459,7 +457,7 @@ impl Command for DecisionSource {
     fn run<'a>(&'a self, args: &'a str, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let words: Vec<&str> = args.split_whitespace().collect();
-            let table = (self.deps)().data.sources;
+            let table = judge_source::jev_sources();
             match words.as_slice() {
                 [] => self.open(cx, None),
                 ["auto"] => self.use_auto(cx).await,
@@ -507,12 +505,15 @@ mod tests {
     use std::time::Duration;
 
     use serde_json::json;
+    use teff_core::judge_discover::PickFn;
     use teff_core::protocol::{Event, FrontEnd, Op, TextKind};
     use teff_core::session::Approvals;
     use teff_core::testing::{ScriptedProvider, engine_with, test_home};
     use teff_provider::catalogue::Catalogue;
-    use teff_provider::decisions::DecisionsData;
+    use teff_provider::decision_family::ListEntry;
+    use teff_provider::decisions::{DecisionsData, Family, Picked};
     use teff_provider::keys::{KeyStore, Stored};
+    use teff_provider::model_list::ListFile;
     use teff_provider::probe::CapabilityFile;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -600,6 +601,32 @@ mod tests {
         (base, seen)
     }
 
+    /// The highest `<family>[-<digits.dots>]` or `-latest` id of the list.
+    fn fake_pick() -> PickFn {
+        Arc::new(|family: Family, entries: &[ListEntry]| -> Option<Picked> {
+            entries
+                .iter()
+                .filter_map(|e| {
+                    let tail = e.id.rsplit('/').next()?.to_ascii_lowercase();
+                    let tail = tail.strip_prefix(family.as_str())?;
+                    let version = match tail {
+                        "" | "-latest" => "",
+                        t => t.strip_prefix('-').filter(|v| v.split('.').all(|p| p.parse::<u32>().is_ok()))?,
+                    };
+                    Some(Picked { id: e.id.clone(), family, version: version.to_string(), alias: tail == "-latest" })
+                })
+                .max_by_key(|p| p.version.split('.').map(|n| n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>())
+        })
+    }
+
+    /// The cached model list of each provider the picks read.
+    fn write_lists(cache_dir: &std::path::Path) {
+        for (id, model) in [("openrouter", "typesafe/jev-1.14"), ("vercel", "typesafe-ai/jev"), ("typesafe", "jev-latest")] {
+            let file = ListFile { fetched_at: 1, models: vec![model.to_string()] };
+            teff_provider::model_list::write(cache_dir, id, &file).unwrap();
+        }
+    }
+
     fn catalogue(base: &str) -> Catalogue {
         let providers: Vec<_> = [
             ("openrouter", "OpenRouter", "OPENROUTER_API_KEY"),
@@ -651,6 +678,7 @@ mod tests {
             let root = tmp.path().join("proj");
             std::fs::create_dir_all(&root).unwrap();
             let home = TeffHome::at(test_home(&root));
+            write_lists(&home.cache());
             let vault = Arc::new(FakeVault::default());
             let status = Arc::new(AtomicU16::new(status));
             let (base, seen) = serve(status.clone()).await;
@@ -669,6 +697,8 @@ mod tests {
                     data: DecisionsData::default(),
                     cache_dir: home.cache(),
                     key: key_fn(vault.clone(), env.clone()),
+                    row_key: Arc::new(|_| None),
+                    pick: fake_pick(),
                     now: Arc::new(unix_now),
                 })
             };
@@ -848,16 +878,16 @@ mod tests {
         assert!(keys[0].prompt.as_ref().unwrap().secret, "the key is typed hidden");
         let rows = rows_of(menu);
         let ids: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
-        assert_eq!(ids, ["openrouter", "vercel", "typesafe"]);
+        assert_eq!(ids, ["vercel", "openrouter", "typesafe", "opencode-go", "opencode"]);
+        assert_eq!(rows[0].1, ["Vercel AI Gateway", "none", "no key"]);
         assert_eq!(
-            rows[0].1,
+            rows[1].1,
             [
                 "OpenRouter".to_string(),
                 format!("env OPENROUTER_API_KEY {}", keys::mask(LONG_KEY)),
                 "not probed".to_string()
             ]
         );
-        assert_eq!(rows[1].1, ["Vercel AI Gateway", "none", "no key"]);
         assert_eq!(rows[2].1, ["TypeSafe", "none", "no key"]);
         let footer = footer_of(menu);
         assert_eq!(footer, "no source in use yet; k sets a key, p probes");
@@ -873,7 +903,7 @@ mod tests {
             "{:?}",
             lines(&probed)
         );
-        assert_eq!(rows_of(menu_of(&probed))[0].1[2], "in use");
+        assert_eq!(rows_of(menu_of(&probed))[1].1[2], "in use");
         assert_eq!(s.in_use().as_deref(), Some("openrouter/typesafe/jev-1.14"));
         let again = s.command("").await;
         assert_eq!(
@@ -950,7 +980,7 @@ mod tests {
         s.command("").await;
         let out = s.menu("typesafe", "enter", None).await;
         assert!(lines(&out).contains(&"Not saved: auth".to_string()), "{:?}", lines(&out));
-        assert!(!s.config().contains("jev_gateway"), "{}", s.config());
+        assert!(!s.config().contains("provider = "), "{}", s.config());
         assert!(s.in_use().is_none());
         s.finish().await;
     }
@@ -966,14 +996,14 @@ mod tests {
             lines(&out)
         );
         assert!(
-            s.config().contains("jev_gateway = \"typesafe\""),
+            s.config().contains("provider = \"typesafe\""),
             "{}",
             s.config()
         );
         assert_eq!(s.in_use().as_deref(), Some("typesafe/jev-latest"));
         let auto = s.menu("typesafe", "a", None).await;
         assert!(
-            s.config().contains("jev_gateway = \"auto\""),
+            s.config().contains("provider = \"auto\""),
             "{}",
             s.config()
         );
@@ -992,21 +1022,21 @@ mod tests {
         let unknown = s.command("nowhere").await;
         assert_eq!(
             errors(&unknown),
-            ["usage: /providers-decisions [auto | openrouter | vercel | typesafe]"]
+            ["usage: /providers-decisions [auto | vercel | openrouter | typesafe | opencode-go | opencode]"]
         );
         assert!(s.requests().is_empty());
         let no_key = s.command("vercel").await;
         assert!(lines(&no_key).contains(&"Not saved: no key".to_string()));
-        assert!(!s.config().contains("jev_gateway"));
+        assert!(!s.config().contains("provider = "));
         let good = s.command("typesafe").await;
         assert!(lines(&good).contains(&"Decisions now come from typesafe/jev-latest (saved to user config)".to_string()));
-        assert!(s.config().contains("jev_gateway = \"typesafe\""));
+        assert!(s.config().contains("provider = \"typesafe\""));
         s.status.store(401, Ordering::SeqCst);
         let failing = s.command("typesafe").await;
         assert!(lines(&failing).contains(&"Not saved: auth".to_string()));
         let auto = s.command("auto").await;
         assert!(
-            s.config().contains("jev_gateway = \"auto\""),
+            s.config().contains("provider = \"auto\""),
             "{:?}",
             lines(&auto)
         );

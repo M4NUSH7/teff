@@ -81,10 +81,6 @@ impl Harness {
     pub fn inside(&self) -> PathBuf {
         self.root.join("inside.txt")
     }
-
-    pub fn relink_root(&self) -> PathBuf {
-        self.tmp.path().join("moved")
-    }
 }
 
 pub fn input() -> Value {

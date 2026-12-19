@@ -152,8 +152,8 @@ mod tests {
         let home = TeffHome::at(tmp.path().join("home"));
         home.ensure().unwrap();
         let library = Library::open(&home).unwrap();
-        let folder = library.touch(&teff_store::project::discover(&root).unwrap()).unwrap();
-        let db = Db::open(&folder.join("teff.db")).unwrap();
+        library.touch(&teff_store::project::discover(&root).unwrap()).unwrap();
+        let db = Db::open(&teff_store::memory_db(&root.join(".teff").join("state"))).unwrap();
         let now = now_ms();
         db.write(move |tx| {
             for (id, at) in [("old", 1000), ("new", now)] {
@@ -228,9 +228,7 @@ mod tests {
     #[test]
     fn a_database_error_is_reported_not_read_as_no_sessions() {
         let f = fixture();
-        let library = Library::open(&f.home).unwrap();
-        let folder = library.folder(&library.get("shop").unwrap().unwrap());
-        let db = Db::open(&folder.join("teff.db")).unwrap();
+        let db = Db::open(&teff_store::memory_db(&f.root.join(".teff").join("state"))).unwrap();
         db.write(|tx| {
             tx.execute_batch("DELETE FROM usage_log; DROP TABLE sessions;")?;
             Ok(())

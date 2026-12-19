@@ -1175,8 +1175,8 @@ mod live_rows {
     fn a_note_that_names_a_file_and_a_command_have_the_path_colour() {
         let home = std::env::home_dir();
         let path = home.as_ref().map_or_else(
-            || "~/.teff/handoff/notes.md".to_owned(),
-            |h| h.join(".teff").join("handoff").join("notes.md").display().to_string(),
+            || "~/.teff/state/handoffs/notes.md".to_owned(),
+            |h| h.join(".teff").join("state").join("handoffs").join("notes.md").display().to_string(),
         );
         let note = Block::Note {
             tone: NoteTone::Ok,

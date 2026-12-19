@@ -451,6 +451,16 @@ impl GitPolicy {
             )?;
             Ok(())
         });
+        let root = &t.shared().root;
+        let format = crate::links::blob::object_format(root);
+        let files: Vec<(String, String)> = paths
+            .iter()
+            .filter_map(|path| {
+                let bytes = std::fs::read(root.join(path)).ok()?;
+                Some((path.clone(), crate::links::blob::blob_of(&bytes, format)))
+            })
+            .collect();
+        let _ = crate::provenance::match_commit(t.db(), sha, &files);
     }
 
     async fn push(&self, t: &Turn<'_>) -> Result<(), super::GitError> {

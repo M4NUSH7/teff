@@ -368,7 +368,7 @@ impl Verifier {
             }
             Cite::Adr(n) => Some(adr_exists(&self.root, &[], n)),
             Cite::Path { path, line, hash } => self.path(path, *line, hash.as_deref(), capped),
-            Cite::Symbol(name) => self.row("SELECT 1 FROM symbols WHERE id = ?1 OR name = ?1 OR qualified = ?1", [name]),
+            Cite::Symbol(name) => self.row("SELECT 1 FROM cited_symbols WHERE symbol_id = ?1 OR name = ?1 OR qualified = ?1", [name]),
             Cite::Broken => Some(false),
             Cite::Opaque => None,
         }

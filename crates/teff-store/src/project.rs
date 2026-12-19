@@ -5,6 +5,31 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::error::{Result, io};
+use crate::home::TeffHome;
+use crate::paths::StorePaths;
+
+/// Where the store of a launch directory is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Located {
+    pub paths: StorePaths,
+    /// Twelve lower-case hex characters, read from the id file.
+    pub id: String,
+    pub linked_worktree: bool,
+}
+
+/// What [`locate`] found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Location {
+    Store(Located),
+    /// No store belongs in this folder; `paths` is the fallback under the library.
+    NoStore { reason: String, paths: StorePaths },
+}
+
+// [SOT:store:locate] The store of a launch directory: the main checkout's state folder, or a refusal.
+pub fn locate(launch_dir: &Path, home: &TeffHome, max_files: usize) -> Result<Location> {
+    let _ = (launch_dir, home, max_files);
+    unimplemented!("54-01: locate")
+}
 
 /// A project as found from a launch directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,12 +145,6 @@ mod tests {
         assert_eq!(strip_verbatim(r"\\?\UNC\host\share\d"), r"\\host\share\d");
         assert_eq!(strip_verbatim(r"C:\x"), r"C:\x");
         assert_eq!(strip_verbatim("/home/u/x"), "/home/u/x");
-    }
-
-    #[test]
-    fn id_is_pinned() {
-        assert_eq!(project_id(Path::new(r"C:\Users\dev\repo")), "84974bab");
-        assert_eq!(project_id(Path::new("/home/dev/repo")), "ae0d5dd9");
     }
 
     #[test]

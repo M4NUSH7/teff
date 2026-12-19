@@ -32,7 +32,7 @@ pub const TABLE: &[Renamed] = &[
     Renamed { key: "local.judge_unsure_low", value: None, to: Some("judge.unsure_low"), text: "use judge.unsure_low" },
     Renamed { key: "local.judge_unsure_high", value: None, to: Some("judge.unsure_high"), text: "use judge.unsure_high" },
     Renamed { key: "local.judge_cascade", value: None, to: Some("judge.cascade"), text: "use judge.cascade" },
-    Renamed { key: "local.judge_source", value: None, to: Some("judge.jev_gateway"), text: "use judge.jev_gateway" },
+    Renamed { key: "local.judge_source", value: None, to: Some("judge.provider"), text: "use judge.provider" },
     Renamed { key: "judge.consent.*", value: None, to: None, text: "no longer used: decision sources need no consent step" },
     Renamed { key: "workflow.agents.*", value: None, to: None, text: "agents live in agent files; see docs/agents.md, \"Old agent tables\", or /help" },
 ];
