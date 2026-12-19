@@ -145,21 +145,6 @@ fn a_duplicate_name_drops_both_files() {
 }
 
 #[test]
-fn a_table_beside_a_file_is_refused() {
-    let rig = Rig::new();
-    put(
-        &rig.home.root().join("workflow.toml"),
-        "version = 2\n[agents.docs-writer]\nbase = \"worker\"\ndescription = \"from the table\"\n",
-    );
-    rig.global("worker.docs-writer.toml", "description = \"from the file\"\n");
-    let loaded = config::load_with_session(&rig.home, &rig.project, &rig.library, &rig.project.root, &[]);
-    let message = loaded.expect_err("the table was loaded").to_string();
-    assert!(message.contains("docs/agents.md"), "{message}");
-    assert!(message.contains("/help"), "{message}");
-    assert!(!message.contains("agents migrate"), "{message}");
-}
-
-#[test]
 fn the_bundled_files_are_the_lowest_layer() {
     let rig = Rig::new();
     let settings = rig.load();

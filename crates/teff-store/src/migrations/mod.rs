@@ -1,76 +1,71 @@
-//! A migration's version is its position in the list, not its file number. New migrations
-//! are appended; earlier entries and SQL files are never edited. `0005_gate.sql` is version 7
-//! because `0010_mcp.sql` and `0012_cache_miss.sql` shipped first.
+//! One schema file per store line. A file carries its line's `user_version`; a file at another version is refused, never upgraded.
 
-use rusqlite_migration::{M, Migrations};
+use std::path::Path;
+
+use rusqlite::{Connection, TransactionBehavior};
+
+use crate::error::{Result, StoreError};
+
+/// The schema of one store line and the `user_version` its files carry.
+pub(crate) struct Schema {
+    sql: &'static str,
+    pub(crate) version: i64,
+}
 
 /// A project's `memory.teffdb`.
-const PROJECT: &[M<'static>] = &[
-    M::up(include_str!("0001_core.sql")),
-    M::up(include_str!("0003_turns.sql")),
-    M::up(include_str!("0004_sot.sql")),
-    M::up(include_str!("0010_mcp.sql")),
-    M::up(include_str!("0012_cache_miss.sql")),
-    M::up(include_str!("0005_gate.sql")),
-    M::up(include_str!("0008_memory.sql")),
-    M::up(include_str!("0011_context.sql")),
-    M::up(include_str!("0006_routing.sql")),
-    M::up(include_str!("0013_usage_detail.sql")),
-    M::up(include_str!("0007_subagents.sql")),
-    M::up(include_str!("0014_orchestrators.sql")),
-    M::up(include_str!("0009_skills.sql")),
-    M::up(include_str!("0015_judge.sql")),
-    M::up(include_str!("0016_overrides.sql")),
-    M::up(include_str!("0017_agent_messages.sql")),
-    M::up(include_str!("0018_turn_state.sql")),
-    M::up(include_str!("0019_batches.sql")),
-    M::up(include_str!("0020_lineage.sql")),
-    M::up(include_str!("0021_turn_state_harness.sql")),
-    M::up(include_str!("0022_recall_index.sql")),
-    M::up(include_str!("0023_memory_provenance.sql")),
-    M::up(include_str!("0024_judge_cascade.sql")),
-    M::up(include_str!("0025_evidence.sql")),
-    M::up(include_str!("0026_memory_why_hashes.sql")),
-    M::up(include_str!("0027_kernel_state.sql")),
-    M::up(include_str!("0028_judge_source.sql")),
-    M::up(include_str!("0029_kernel_lease.sql")),
-    M::up(include_str!("0030_rename_batch.sql")),
-    M::up(include_str!("0031_failures_and_ledger.sql")),
-    M::up(include_str!("0032_links.sql")),
-    M::up(include_str!("0033_links_all.sql")),
-    M::up(include_str!("0034_changes.sql")),
-    M::up(include_str!("0035_reasons.sql")),
-];
+pub(crate) const PROJECT: Schema = Schema { sql: include_str!("0001_schema.sql"), version: 34 };
 
 /// A project's `code.teffdb`; deleting the file loses nothing.
-const CODE: &[M<'static>] = &[
-    M::up(include_str!("code/0001_index.sql")),
-    M::up(include_str!("code/0002_graph.sql")),
-    M::up(include_str!("code/0003_tags.sql")),
-    M::up(include_str!("code/0004_history.sql")),
-];
+pub(crate) const CODE: Schema = Schema { sql: include_str!("code/0001_schema.sql"), version: 4 };
 
 /// `library/index.db`.
-const LIBRARY: &[M<'static>] = &[M::up(include_str!("library/0001_index.sql"))];
+pub(crate) const LIBRARY: Schema = Schema { sql: include_str!("library/0001_schema.sql"), version: 1 };
 
-pub(crate) fn project() -> Migrations<'static> {
-    Migrations::from_slice(PROJECT)
-}
+impl Schema {
+    /// Writes the schema into a file that has none; `path` names the file in the refusal of another version.
+    pub(crate) fn apply(&self, conn: &mut Connection, path: &Path) -> Result<()> {
+        if self.is_current(conn, path)? {
+            return Ok(());
+        }
+        // Asked again under the write lock: another process may have written the schema since.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !self.is_current(&tx, path)? {
+            tx.execute_batch(self.sql)?;
+            tx.pragma_update(None, "user_version", self.version)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
 
-pub(crate) fn code() -> Migrations<'static> {
-    Migrations::from_slice(CODE)
-}
-
-pub(crate) fn library() -> Migrations<'static> {
-    Migrations::from_slice(LIBRARY)
+    /// `true` at this schema, `false` in a file with none; any other version is refused.
+    fn is_current(&self, conn: &Connection, path: &Path) -> Result<bool> {
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if version != 0 && version != self.version {
+            return Err(StoreError::Invalid(format!(
+                "{} holds schema {version} and this teff reads schema {}; a store of another teff is not upgraded",
+                path.display(),
+                self.version
+            )));
+        }
+        Ok(version == self.version)
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use rusqlite::Connection;
+
     #[test]
-    fn migrations_are_valid() {
-        super::project().validate().unwrap();
-        super::library().validate().unwrap();
-        super::code().validate().unwrap();
+    fn each_schema_applies_once_and_refuses_another_version() {
+        for schema in [&super::PROJECT, &super::LIBRARY, &super::CODE] {
+            let mut conn = Connection::open_in_memory().unwrap();
+            schema.apply(&mut conn, Path::new("a store")).unwrap();
+            schema.apply(&mut conn, Path::new("a store")).unwrap();
+            conn.pragma_update(None, "user_version", schema.version + 1).unwrap();
+            let refused = schema.apply(&mut conn, Path::new("a store")).unwrap_err().to_string();
+            assert!(refused.starts_with("a store holds schema"), "{refused}");
+        }
     }
 }

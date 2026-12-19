@@ -27,9 +27,6 @@ impl Default for InitCommand {
     }
 }
 
-#[allow(unused_imports)]
-pub use crate::project_init::{teff_md, workflow_json};
-
 // Opening a session makes `state/` and `.gitignore` itself, so neither is the user's content.
 fn has_user_files(dir: &Path) -> bool {
     std::fs::read_dir(dir).is_ok_and(|entries| {

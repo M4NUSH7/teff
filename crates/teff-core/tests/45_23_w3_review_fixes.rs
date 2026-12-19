@@ -8,7 +8,7 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 use tempfile::TempDir;
-use teff_core::agents::{migrate, trust, trust_cmd};
+use teff_core::agents::{trust, trust_cmd};
 use teff_core::commands::{Command, CommandSpec, Registry, complain};
 use teff_core::config::{self, Library, ProjectRef, Settings, TeffHome, TrustState};
 use teff_core::engine::{CommandCx, DirectPipeline, EngineError, Pipeline, Shared, Turn};
@@ -298,26 +298,4 @@ fn custom_may_spawn_skips_user_only_agents() {
         .map(|names| names.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
     assert_eq!(names, ["loud"]);
-}
-
-// Behaviour 8: the rewrite goes through a temporary file, so a failed one leaves the original whole.
-#[test]
-fn migrate_leaves_no_temp_file() {
-    const TABLE: &str = "version = 2\n[agents.scout]\nbase = \"explore\"\ndescription = \"finds things\"\n";
-
-    let rig = Rig::new();
-    let workflow = rig.global("workflow.toml", TABLE);
-    let temp = workflow.with_file_name(".workflow.toml.tmp");
-    let report = migrate::run(rig.home.root(), &rig.project.root, false);
-    assert_eq!(report.code, 0, "{:?}", report.lines);
-    assert!(!fs::read_to_string(&workflow).unwrap().contains("agents.scout"));
-    assert!(!temp.exists());
-
-    let rig = Rig::new();
-    let workflow = rig.global("workflow.toml", TABLE);
-    // A folder in the temporary file's place makes its write fail.
-    fs::create_dir_all(workflow.with_file_name(".workflow.toml.tmp")).unwrap();
-    let report = migrate::run(rig.home.root(), &rig.project.root, false);
-    assert_eq!(report.code, 1, "{:?}", report.lines);
-    assert_eq!(fs::read_to_string(&workflow).unwrap(), TABLE);
 }

@@ -113,17 +113,6 @@ pub(crate) fn choice_rows(choices: &[ModelChoice], _effort: Option<Effort>) -> V
     choices.iter().map(model_row).collect()
 }
 
-/// The first model of `workflow.roles.<role>` as the files hold it now.
-#[allow(dead_code)] // frozen signature (PHASE.md); the screen reads the files itself
-pub(crate) fn saved_model(home: &TeffHome, cx: &CommandCx<'_>, role: &str) -> Option<String> {
-    let settings = config::load(home, cx.project(), cx.library()).ok()?;
-    let key = format!("workflow.roles.{role}");
-    config::leaves(&settings, &config::Sources::default())
-        .into_iter()
-        .find(|l| l.key == key)
-        .and_then(|l| l.value.as_array()?.first()?.as_str().map(String::from))
-}
-
 /// Writes `[key]` as `workflow.roles.<role>` in the chosen file.
 pub(crate) fn write_role(
     home: &TeffHome,

@@ -10,7 +10,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use commands_common::{Env, command, errors, findings, finish, start};
-use rusqlite::Connection;
 use support::{asker, count, open_db, yes};
 use teff_core::config::RecallWeights;
 use teff_core::memory::ask::{AskAnswer, AskPipeline, AskRequest, Coverage, Packet, PacketItem};
@@ -206,62 +205,6 @@ async fn changed_content_is_not_injected() {
     assert_eq!(known(&db, &id), Known::Yes, "a change through teff is signed again");
     assert!(injected(&store, &[&id]).await.is_some());
     assert_eq!(ledger(&db, &id).len(), 2, "an insert row and an update row");
-}
-
-/// The migration files of the project database, in order, from the store crate.
-fn project_files() -> Vec<String> {
-    let src = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../teff-store/src/migrations/mod.rs")).unwrap();
-    let list = src.split("const PROJECT").nth(1).unwrap().split("];").next().unwrap();
-    list.split("include_str!(\"").skip(1).map(|rest| rest.split('"').next().unwrap().to_string()).collect()
-}
-
-/// A database as v0.3.0 left it: migrated through 0030, three memories written without a ledger.
-fn build_old(path: &Path) {
-    let files = project_files();
-    let last = files.iter().position(|f| f == "0030_rename_batch.sql").expect("the last migration of v0.3.0 is registered") + 1;
-    let conn = Connection::open(path).unwrap();
-    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
-    for file in &files[..last] {
-        let sql = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../teff-store/src/migrations").join(file)).unwrap();
-        conn.execute_batch(&sql).unwrap();
-    }
-    conn.pragma_update(None, "user_version", last as i64).unwrap();
-    conn.execute_batch(
-        "INSERT INTO memories (id, content, type, sources, created_at, updated_at, trust) VALUES ('old-0001', 'Go files use tabs', 'convention', '[]', 1000, 1000, 'user');
-         INSERT INTO memories (id, content, type, sources, created_at, updated_at, trust, origin) VALUES ('old-0002', 'Tests run with cargo accept', 'decision', '[]', 2000, 2000, 'imported', 'other-project');
-         INSERT INTO memories (id, content, type, sources, created_at, updated_at, trust, why) VALUES ('old-0003', 'The cache lives in one file', 'fact', '[\"init\"]', 3000, 3000, 'model', 'one file is easy to copy');",
-    )
-    .unwrap();
-}
-
-#[tokio::test]
-async fn old_rows_still_work() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("teff.db");
-    build_old(&path);
-    let db = Arc::new(Db::open(&path).unwrap());
-    let old = ["old-0001", "old-0002", "old-0003"];
-    for id in old {
-        assert_eq!(known(&db, id), Known::Yes, "{id} was written by v0.3.0 and stays usable");
-        let rows = ledger(&db, id);
-        assert_eq!(rows.len(), 1, "{rows:?}");
-        assert_eq!((rows[0][0].as_str(), rows[0][1].as_str(), rows[0][4].as_str()), ("import", "import", "NULL"), "the migration imported {id}: {rows:?}");
-    }
-    let store = Arc::new(MemoryStore::new(db.clone()));
-    let all = injected(&store, &old).await.expect("every old memory is given to the model");
-    assert!(old.iter().all(|id| all.contains(&format!("mem:{id}"))), "{all}");
-
-    // The import row is not a blanket pass: a row written past teff after the upgrade is refused.
-    raw(&db, "new-0001", "Go files use spaces", "GATE", "model");
-    assert_eq!(known(&db, "new-0001"), Known::No, "a row added after the upgrade needs its own ledger row");
-    assert_eq!(injected(&store, &["new-0001"]).await, None);
-
-    // Teff's own change to an old row signs it again.
-    store.rename("old-0002", "Tests run with cargo accept and clippy").unwrap();
-    assert_eq!(known(&db, "old-0002"), Known::Yes);
-    let rows = ledger(&db, "old-0002");
-    assert_eq!(rows.iter().map(|r| r[0].as_str()).collect::<Vec<_>>(), ["import", "update"], "{rows:?}");
-    assert_eq!(rows[1][4], sha256_hex("Tests run with cargo accept and clippy".as_bytes()), "{rows:?}");
 }
 
 #[tokio::test]

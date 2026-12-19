@@ -1,38 +1,11 @@
 //! Migration 0024 and the cascade columns of `judge_answers` (phase 32 unit 05).
 
-use std::path::Path;
 use std::sync::Arc;
 use teff_core::gate::DecisionSink;
 use teff_gate::ask::{AnswerSink, Use};
 use teff_gate::judge::{AnswerMeta, CascadeMeta, Tier};
 use teff_gate::protocol::{Answer, Card, Decoded, Kind, Question};
 use teff_store::Db;
-
-// The first twenty-two entries of the project list, in list order.
-const V22: [&str; 22] = [
-    include_str!("../../../teff-store/src/migrations/0001_core.sql"),
-    include_str!("../../../teff-store/src/migrations/0003_turns.sql"),
-    include_str!("../../../teff-store/src/migrations/0004_sot.sql"),
-    include_str!("../../../teff-store/src/migrations/0010_mcp.sql"),
-    include_str!("../../../teff-store/src/migrations/0012_cache_miss.sql"),
-    include_str!("../../../teff-store/src/migrations/0005_gate.sql"),
-    include_str!("../../../teff-store/src/migrations/0008_memory.sql"),
-    include_str!("../../../teff-store/src/migrations/0011_context.sql"),
-    include_str!("../../../teff-store/src/migrations/0006_routing.sql"),
-    include_str!("../../../teff-store/src/migrations/0013_usage_detail.sql"),
-    include_str!("../../../teff-store/src/migrations/0007_subagents.sql"),
-    include_str!("../../../teff-store/src/migrations/0014_orchestrators.sql"),
-    include_str!("../../../teff-store/src/migrations/0009_skills.sql"),
-    include_str!("../../../teff-store/src/migrations/0015_judge.sql"),
-    include_str!("../../../teff-store/src/migrations/0016_overrides.sql"),
-    include_str!("../../../teff-store/src/migrations/0017_agent_messages.sql"),
-    include_str!("../../../teff-store/src/migrations/0018_turn_state.sql"),
-    include_str!("../../../teff-store/src/migrations/0019_batches.sql"),
-    include_str!("../../../teff-store/src/migrations/0020_lineage.sql"),
-    include_str!("../../../teff-store/src/migrations/0021_turn_state_harness.sql"),
-    include_str!("../../../teff-store/src/migrations/0022_recall_index.sql"),
-    include_str!("../../../teff-store/src/migrations/0023_memory_provenance.sql"),
-];
 
 type Cols = (Option<String>, Option<String>, Option<String>);
 
@@ -42,21 +15,6 @@ fn question() -> Question {
 
 fn answer(p: f32, decoded: Decoded, checkpoint: &str) -> Answer {
     Answer { probabilities: vec![p], decoded, checkpoint: checkpoint.into(), cached: false }
-}
-
-fn version_22(path: &Path) {
-    let c = rusqlite::Connection::open(path).unwrap();
-    for sql in V22 {
-        c.execute_batch(sql).unwrap();
-    }
-    c.execute(
-        "INSERT INTO laya_answers (id,session_id,use_no,card_sha,card,question,kind,options,
-        probabilities,decoded,checkpoint,cached,created_at,judge)
-        VALUES ('old',NULL,2,'sha','card','q','noul','[]','[0.7]','{\"noul\":true}','remote-model',0,1,'remote')",
-        [],
-    )
-    .unwrap();
-    c.pragma_update(None, "user_version", 22).unwrap();
 }
 
 fn columns(db: &Db, card: &str) -> Cols {
@@ -76,32 +34,6 @@ fn record(sink: &DecisionSink, card: &str, a: &Answer, cascade: Option<CascadeMe
     meta.model = Some("judge-model".into());
     meta.cascade = cascade;
     sink.record_judged(Use::Coverage, &Card { text: card.into() }, &question(), a, &meta);
-}
-
-#[test]
-fn migration_24_adds_three_nullable_columns_and_keeps_old_rows_readable() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("teff.db");
-    version_22(&path);
-    let db = Arc::new(Db::open(&path).unwrap());
-    let version: i64 = db.read(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?)).unwrap();
-    assert!(version >= 25, "{version}");
-    assert_eq!(columns(&db, "card"), (None, None, None));
-    let (probabilities, decoded): (String, String) = db
-        .read(|c| Ok(c.query_row("SELECT probabilities, decoded FROM judge_answers WHERE id='old'", [], |r| Ok((r.get(0)?, r.get(1)?)))?))
-        .unwrap();
-    assert_eq!((probabilities.as_str(), decoded.as_str()), ("[0.7]", "{\"noul\":true}"));
-    let notnull: i64 = db
-        .read(|c| {
-            Ok(c.query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('judge_answers')
-                 WHERE name IN ('first_probabilities','cascade','reviewer_model') AND \"notnull\" = 0",
-                [],
-                |r| r.get(0),
-            )?)
-        })
-        .unwrap();
-    assert_eq!(notnull, 3);
 }
 
 #[test]

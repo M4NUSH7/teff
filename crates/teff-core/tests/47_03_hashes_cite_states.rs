@@ -17,34 +17,6 @@ use teff_core::memory::{
 use teff_core::sha::sha256_hex;
 use teff_store::Db;
 
-// The first twenty-four entries of the project list, in list order.
-const V25: [&str; 24] = [
-    include_str!("../../teff-store/src/migrations/0001_core.sql"),
-    include_str!("../../teff-store/src/migrations/0003_turns.sql"),
-    include_str!("../../teff-store/src/migrations/0004_sot.sql"),
-    include_str!("../../teff-store/src/migrations/0010_mcp.sql"),
-    include_str!("../../teff-store/src/migrations/0012_cache_miss.sql"),
-    include_str!("../../teff-store/src/migrations/0005_gate.sql"),
-    include_str!("../../teff-store/src/migrations/0008_memory.sql"),
-    include_str!("../../teff-store/src/migrations/0011_context.sql"),
-    include_str!("../../teff-store/src/migrations/0006_routing.sql"),
-    include_str!("../../teff-store/src/migrations/0013_usage_detail.sql"),
-    include_str!("../../teff-store/src/migrations/0007_subagents.sql"),
-    include_str!("../../teff-store/src/migrations/0014_orchestrators.sql"),
-    include_str!("../../teff-store/src/migrations/0009_skills.sql"),
-    include_str!("../../teff-store/src/migrations/0015_judge.sql"),
-    include_str!("../../teff-store/src/migrations/0016_overrides.sql"),
-    include_str!("../../teff-store/src/migrations/0017_agent_messages.sql"),
-    include_str!("../../teff-store/src/migrations/0018_turn_state.sql"),
-    include_str!("../../teff-store/src/migrations/0019_batches.sql"),
-    include_str!("../../teff-store/src/migrations/0020_lineage.sql"),
-    include_str!("../../teff-store/src/migrations/0021_turn_state_harness.sql"),
-    include_str!("../../teff-store/src/migrations/0022_recall_index.sql"),
-    include_str!("../../teff-store/src/migrations/0023_memory_provenance.sql"),
-    include_str!("../../teff-store/src/migrations/0024_judge_cascade.sql"),
-    include_str!("../../teff-store/src/migrations/0025_evidence.sql"),
-];
-
 const THREE_LINES: &str = "fn one() {}\nfn two() {}\nfn three() {}\n";
 
 struct Rig {
@@ -89,58 +61,6 @@ impl Rig {
             .read(|c| Ok(c.query_row("SELECT body FROM recall_rows WHERE id = ?1", [id], |r| r.get::<_, String>(0))?))
             .unwrap()
     }
-}
-
-fn columns(db: &Db) -> i64 {
-    db.flush().unwrap();
-    db.read(|c| {
-        Ok(c.query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('memories') WHERE name IN ('why','norm_sha','file_sha')",
-            [],
-            |r| r.get(0),
-        )?)
-    })
-    .unwrap()
-}
-
-#[test]
-fn migration_adds_columns_and_keeps_old_rows() {
-    let tmp = tempfile::tempdir().unwrap();
-    let path = tmp.path().join("teff.db");
-    {
-        let c = rusqlite::Connection::open(&path).unwrap();
-        for sql in V25 {
-            c.execute_batch(sql).unwrap();
-        }
-        c.execute(
-            "INSERT INTO memories (id, content, type, sources, created_at, updated_at)
-             VALUES ('m-old', 'an old fact', 'fact', '[]', 1, 1)",
-            [],
-        )
-        .unwrap();
-        c.pragma_update(None, "user_version", 24).unwrap();
-    }
-    let db = Arc::new(Db::open(&path).unwrap());
-    let version: i64 = db.read(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?)).unwrap();
-    assert!(version >= 25, "0026 applied, got {version}");
-    assert_eq!(columns(&db), 3, "why, norm_sha and file_sha exist");
-    let nulls: i64 = db
-        .read(|c| {
-            Ok(c.query_row(
-                "SELECT COUNT(*) FROM memories WHERE id = 'm-old' AND why IS NULL AND norm_sha IS NULL AND file_sha IS NULL",
-                [],
-                |r| r.get(0),
-            )?)
-        })
-        .unwrap();
-    assert_eq!(nulls, 1, "the old row keeps NULL in the new columns");
-    let indexes: i64 = db
-        .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'memories_norm_sha'", [], |r| r.get(0))?))
-        .unwrap();
-    assert_eq!(indexes, 1);
-    let old = MemoryStore::new(db.clone()).get("m-old").unwrap().unwrap();
-    assert_eq!(old.content, "an old fact");
-    assert_eq!((old.why, old.norm_sha, old.file_sha), (None, None, None));
 }
 
 #[test]

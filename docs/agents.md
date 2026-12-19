@@ -100,33 +100,6 @@ While you follow an agent, the prompt reads `Message <agent>...` and what you ty
 
 `Open a terminal`, the last row of the Shell tab and also in the command palette (`ctrl+p`), gives the screen to a shell started in the project folder. Type `exit` and teff takes the screen back.
 
-## Old agent tables
-
-Earlier versions wrote agents as `[agents.name]` tables in `workflow.toml`. That form is refused now, with a message that names the key and the line. Move each table into a file by hand:
-
-1. Make the agent file. A table in `~/.teff/workflow.toml` goes to `~/.teff/agents/`, and one in `.teff/workflow.toml` goes to `.teff/agents/`. Name the file `<base>.<name>.toml`. `<base>` is the table's `base` key; for a table named after a built-in, it is that name.
-2. Write the table's keys as top-level keys of the file, and leave out `base`. Rename `prompt`, which is a file path, to `prompt_file`. Rename `prompt_text` to `prompt`. A sub-table such as `[agents.scout.deviation]` becomes `[deviation]`.
-3. Delete the table from `workflow.toml`. In a table named after a built-in, `mcp` and `models` are role settings, so leave those two keys there.
-4. For a project file, run `teff agents trust`.
-
-Before, in `.teff/workflow.toml`:
-
-```toml
-[agents.scout]
-base = "explore"
-description = "Finds where something lives."
-max_turns = 4
-```
-
-After, in `.teff/agents/explore.scout.toml`:
-
-```toml
-description = "Finds where something lives."
-max_turns = 4
-```
-
-`teff agents migrate` does the same for every table at once.
-
 ## Presets
 
 A preset is the starting set of workflow settings. Set it with `preset` in `workflow.toml`; the default is `classic`.
