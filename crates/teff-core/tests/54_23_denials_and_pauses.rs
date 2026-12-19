@@ -22,6 +22,12 @@ const RM: &str = "rm -r dist";
 const AGAIN: &str = "denied: you said no to this in this turn. Do not ask again; do something else or stop and say what is blocked.";
 const THRICE: &str = "denied: you refused this 3 times. /permissions shows how to allow it.";
 
+/// The plan-first write check refuses a mutating call before the approval step; these tests need the ask.
+fn unplanned(env: &Env) {
+    std::fs::create_dir_all(env.home()).unwrap();
+    std::fs::write(env.home().join("config.toml"), "[plan]\nenforce=false\n").unwrap();
+}
+
 fn shell(id: &str, command: &str) -> Vec<StreamEvent> {
     tool_reply("", &[(id, "shell", json!({"command": command}))])
 }
@@ -55,6 +61,7 @@ fn results(env: &Env, session: &str) -> String {
 #[tokio::test]
 async fn a_denied_action_is_not_asked_again() {
     let env = Env::new();
+    unplanned(&env);
     let calls: Vec<(&str, &str, serde_json::Value)> =
         ["a", "b", "c", "d", "e"].iter().map(|id| (*id, "shell", json!({"command": RM}))).collect();
     let script = ScriptedProvider::new(vec![tool_reply("", &calls), text_reply("I stopped.")]);
@@ -70,6 +77,7 @@ async fn a_denied_action_is_not_asked_again() {
 #[tokio::test]
 async fn the_same_command_through_a_wrapper_is_the_same() {
     let env = Env::new();
+    unplanned(&env);
     let script = ScriptedProvider::new(vec![shell("a", RM), shell("b", "rtk rm -r dist"), text_reply("I stopped.")]);
     let (mut front, handle) = session(&env, script);
     let (id, _) = start(&mut front).await;
@@ -82,6 +90,7 @@ async fn the_same_command_through_a_wrapper_is_the_same() {
 #[tokio::test]
 async fn a_new_turn_asks_once_more() {
     let env = Env::new();
+    unplanned(&env);
     let mut script = Vec::new();
     for id in ["a", "b", "c", "d"] {
         script.push(shell(id, RM));
@@ -102,6 +111,7 @@ async fn a_new_turn_asks_once_more() {
 #[tokio::test]
 async fn the_turn_ends_after_two_repeats() {
     let env = Env::new();
+    unplanned(&env);
     let script = ScriptedProvider::new(vec![shell("a", RM), shell("b", RM), shell("c", RM), text_reply("never asked for")]);
     let (mut front, handle) = session(&env, script.clone());
     start(&mut front).await;
@@ -128,6 +138,7 @@ fn blocked(turn: &[Event]) -> Option<String> {
 #[tokio::test]
 async fn headless_exit_is_4_when_blocked() {
     let env = Env::new();
+    unplanned(&env);
     let script = ScriptedProvider::new(vec![
         shell("a", RM),
         text_reply("I could not do it."),
