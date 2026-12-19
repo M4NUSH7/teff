@@ -1,4 +1,4 @@
-//! The search box of a menu: the query keys, the steering keys, Esc clearing before it closes,
+//! The search box of a menu: the query keys, the steering keys, one Esc closing it,
 //! the local movement and the line under the title.
 
 use std::time::Instant;
@@ -114,20 +114,18 @@ fn tab_left_right_and_ctrl_g_send_their_names_with_the_selected_row() {
 }
 
 #[test]
-fn esc_clears_a_query_and_keeps_the_menu_then_the_next_esc_closes_it() {
+fn one_esc_closes_a_menu_with_typed_text() {
     let mut app = open("", 5);
     type_text(&mut app, "ju");
-    assert_eq!(press(&mut app, KeyCode::Esc), [action("k00", "search", Some(""))]);
-    assert!(app.menu.is_some(), "the first Esc only clears the search");
     assert_eq!(press(&mut app, KeyCode::Esc), [action("k00", "esc", None)]);
-    assert!(app.menu.is_none(), "the second closes it");
+    assert!(app.menu.is_none(), "the first Esc closes it");
 }
 
 #[test]
-fn esc_on_a_menu_opened_with_a_query_clears_it_first() {
+fn one_esc_closes_a_menu_opened_with_a_query() {
     let mut app = open("judge", 5);
-    assert_eq!(press(&mut app, KeyCode::Esc), [action("k00", "search", Some(""))]);
-    assert!(app.menu.is_some());
+    assert_eq!(press(&mut app, KeyCode::Esc), [action("k00", "esc", None)]);
+    assert!(app.menu.is_none());
 }
 
 #[test]

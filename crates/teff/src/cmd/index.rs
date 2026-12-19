@@ -1,7 +1,6 @@
 //! `teff index`: rebuild the project's code index from the shell.
 
 use std::process::ExitCode;
-use std::sync::Arc;
 
 use teff_core::index::CodeIndex;
 use teff_core::session;
@@ -24,7 +23,7 @@ fn run_inner() -> Result<(), String> {
     let launch =
         std::env::current_dir().map_err(|e| format!("cannot read the current folder: {e}"))?;
     let prepared = session::prepare(&launch).map_err(|e| e.to_string())?;
-    let db = Arc::new(Db::open(&prepared.folder.join("teff.db")).map_err(|e| e.to_string())?);
+    let db = teff_core::index::open_code(&prepared.paths).map_err(|e| e.to_string())?.db;
     let index =
         CodeIndex::open(db.clone(), prepared.project.root.clone()).map_err(|e| e.to_string())?;
     let report = index.rebuild().map_err(|e| e.to_string())?;

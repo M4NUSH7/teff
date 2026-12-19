@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use teff_core::commands;
 use teff_core::trouble;
 use teff_core::protocol::{
     ActivityPhase, AgentId, ApprovalDecision, CallId, CommandInfo, Event, ImageInput, JobId, JobInfo, MenuTab, Op,
@@ -19,6 +20,7 @@ use super::complete;
 use super::focus::{self, Focus};
 use super::input::Input;
 use super::menu::{MenuState, Reaction};
+use super::prompt::{self, Room};
 use super::prompt_box::Question;
 use super::select::SelectState;
 use super::shell_mode::{self, ShellSubmit};
@@ -252,6 +254,8 @@ pub struct App {
     stopped: bool,
     /// The answer to the trust question of the first screen.
     trust: Option<bool>,
+    /// The room left in the model's window.
+    room: Room,
 }
 
 impl App {
@@ -321,6 +325,7 @@ impl App {
             turn_content: false,
             stopped: false,
             trust: None,
+            room: Room::default(),
         }
     }
 
@@ -563,6 +568,7 @@ impl App {
 
     /// Takes in one engine event; returns the lines it finished.
     pub fn on_event(&mut self, ev: &Event) -> Vec<Line> {
+        self.room.observe(ev);
         let mut lines = self.apply(ev);
         let mut fresh = self.builder.take_diff();
         if let Some(focus) = self.focus.as_mut()
@@ -968,6 +974,10 @@ impl App {
                     }
                 }
             }
+            Event::PromptDraft { text } => {
+                self.input.clear();
+                self.input.insert_str(text);
+            }
             Event::MenuClosed { menu } => {
                 if self.menu.as_ref().is_some_and(|m| m.id == *menu) {
                     self.menu = None;
@@ -1157,8 +1167,7 @@ impl App {
             if let Some(path) = attach::looks_like_image_path(text) {
                 self.attached(attach::from_path(&path), Instant::now());
             } else {
-                self.input
-                    .insert_str(&text.replace("\r\n", "\n").replace('\r', "\n"));
+                prompt::paste(&mut self.input, text);
             }
         }
     }
@@ -1206,13 +1215,19 @@ impl App {
             ));
             return out;
         }
+        if !text.starts_with(['/', '!']) && let Some(why) = self.room.refusal(&text) {
+            self.input.insert_str(&text);
+            out.lines.push(Line::new(LineKind::Status, vec![Span::new(why, Style::Dim)]));
+            return out;
+        }
         out.lines = self.commit_diff();
         let command = self.full && text.starts_with('/');
         if command {
             let rest = text.strip_prefix('/').unwrap_or_default();
             let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
             let target = complete::target(&self.commands, name, args);
-            let quits = matches!(name.to_lowercase().as_str(), "quit" | "exit") || target.as_deref() == Some("quit");
+            let quits = !commands::refuses_args(name, args)
+                && (matches!(name.to_lowercase().as_str(), "quit" | "exit") || target.as_deref() == Some("quit"));
             if quits && let Some(question) = self.quit_question() {
                 self.asking = Some(question);
                 self.ask_since = Some(Instant::now());
@@ -1256,7 +1271,7 @@ impl App {
             Some(rest) => {
                 let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
                 let target = complete::target(&self.commands, name, args);
-                if matches!(target.as_deref(), Some("new" | "clear")) {
+                if matches!(target.as_deref(), Some("new" | "clear")) && !commands::refuses_args(name, args) {
                     self.fresh_pending = true;
                 }
                 if target.as_deref() == Some("reply") || name == "reply" {
@@ -1335,6 +1350,10 @@ impl App {
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         // the short answer of a command goes with the next key
         self.answered = None;
+
+        if ctrl && !alt && key.code == KeyCode::Char('o') && prompt::open_chip(self) {
+            return out;
+        }
 
         if ctrl && key.code == KeyCode::Char('c') {
             if self.turn_running || self.working_apart() {

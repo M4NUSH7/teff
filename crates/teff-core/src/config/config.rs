@@ -277,7 +277,7 @@ pub struct JudgeConfig {
     /// `auto`, `google` or `jev`.
     pub source: String,
     /// Which gateway serves Jev: `auto`, `openrouter`, `vercel` or `typesafe`.
-    pub jev_gateway: String,
+    pub provider: String,
     /// Regular expressions removed from cards before they leave the machine.
     pub redact: Vec<String>,
     pub timeout_ms: u64,
@@ -299,7 +299,7 @@ impl Default for JudgeConfig {
         Self {
             mode: JudgeMode::Auto,
             source: "auto".to_string(),
-            jev_gateway: "auto".to_string(),
+            provider: "auto".to_string(),
             redact: Vec::new(),
             timeout_ms: 2000,
             batch_timeout_ms: 10_000,

@@ -300,7 +300,7 @@ async fn a_new_conversation_leaves_running_agents_alone_and_shutdown_stops_them(
     until(&mut front, |e| matches!(e, Event::TurnEnded { .. })).await;
     let manager = slot.lock().unwrap().clone().unwrap();
 
-    front.ops.send(Op::SlashCommand { name: "clear".into(), args: String::new() }).await.unwrap();
+    front.ops.send(Op::SlashCommand { name: "new".into(), args: String::new() }).await.unwrap();
     until(&mut front, |e| matches!(e, Event::CommandList { .. })).await;
     barrier(&mut front).await;
     for _ in 0..50 {
@@ -311,7 +311,7 @@ async fn a_new_conversation_leaves_running_agents_alone_and_shutdown_stops_them(
     }
     let snapshot = manager.snapshot();
     assert!(!snapshot.is_empty(), "expected an agent, snapshot length: {}", snapshot.len());
-    assert_eq!(manager.snapshot()[0].state, AgentState::Running, "/clear is not the end of the engine");
+    assert_eq!(manager.snapshot()[0].state, AgentState::Running, "/new is not the end of the engine");
 
     let agent = snapshot[0].agent.clone();
     finish(front, handle).await;

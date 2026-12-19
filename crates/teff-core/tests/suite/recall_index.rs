@@ -56,13 +56,7 @@ fn rig() -> Rig {
     let (tmp, db) = open_db();
     session(&db, "s1", None, "orchestrator");
     session(&db, "s2", None, "builder");
-    exec(&db, "INSERT INTO index_files (path) VALUES ('src/gate.rs')", vec![]);
-    exec(
-        &db,
-        "INSERT INTO symbols (id, file, name, qualified, kind, signature, start_line, end_line, exported)
-         VALUES ('sym1', 'src/gate.rs', 'run_gate', 'gate::run_gate', 'fn', 'fn run_gate()', 1, 2, 1)",
-        vec![],
-    );
+    exec(&db, "INSERT INTO cited_symbols (symbol_id, file, name, qualified) VALUES ('sym1', 'src/gate.rs', 'run_gate', 'gate::run_gate')", vec![]);
     decision(&db, "d1", "s1", 1, "plan gate refused request type", &["gate"], T0);
     for i in 0..6 {
         decision(&db, &format!("f{i}"), "s1", 10 + i, &format!("filler number {i}"), &[], T0 - DAY);
@@ -304,12 +298,7 @@ fn a_two_letter_word_that_names_a_tag_or_symbol_is_kept() {
     session(&db, "s1", None, "orchestrator");
     decision(&db, "d1", "s1", 1, "CI fails on the Go build", &["CI"], T0);
     decision(&db, "d2", "s1", 2, "docs are fine in the repo", &[], T0);
-    exec(&db, "INSERT INTO index_files (path) VALUES ('a.go')", vec![]);
-    exec(
-        &db,
-        "INSERT INTO symbols (id, file, name, qualified, kind, signature, start_line, end_line, exported) VALUES ('s1', 'a.go', 'Go', 'Go', 'type', 'type Go', 1, 2, 1)",
-        vec![],
-    );
+    exec(&db, "INSERT INTO cited_symbols (symbol_id, file, name, qualified) VALUES ('s1', 'a.go', 'Go', 'Go')", vec![]);
     let index = RecallIndex::new(db, RecallWeights::default());
     let short = index.short_keys().unwrap();
     assert!(short.contains("ci") && short.contains("go"), "{short:?}");
@@ -345,9 +334,8 @@ fn reindex_fills_a_database_that_has_rows_but_no_index_and_keeps_watermarks() {
 }
 
 /// The migrations of a v0.1.0 database, in the order `migrations/mod.rs` lists them.
-const UP_TO_0021: [&str; 21] = [
+const UP_TO_0021: [&str; 20] = [
     include_str!("../../../teff-store/src/migrations/0001_core.sql"),
-    include_str!("../../../teff-store/src/migrations/0002_code_index.sql"),
     include_str!("../../../teff-store/src/migrations/0003_turns.sql"),
     include_str!("../../../teff-store/src/migrations/0004_sot.sql"),
     include_str!("../../../teff-store/src/migrations/0010_mcp.sql"),
@@ -378,7 +366,7 @@ fn migrations_apply_on_a_database_at_0021_and_reindex_fills_it() {
         for sql in UP_TO_0021 {
             conn.execute_batch(sql).unwrap();
         }
-        conn.pragma_update(None, "user_version", 21).unwrap();
+        conn.pragma_update(None, "user_version", 20).unwrap();
         conn.execute(
             "INSERT INTO sessions (id, role, agent_name, mode, output_style, created_at, updated_at) VALUES ('s1', 'orchestrator', NULL, 'auto', 'efficient', 0, 0)",
             [],
