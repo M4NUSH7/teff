@@ -32,10 +32,11 @@ pub enum TemplateId {
     MemorySupport,
     MemoryCompile,
     Reviewer,
+    ChangeReason,
 }
 
 impl TemplateId {
-    pub const ALL: [TemplateId; 25] = [
+    pub const ALL: [TemplateId; 26] = [
         Self::NeedsPlan,
         Self::ShellRisk,
         Self::SotKeywordItem,
@@ -61,6 +62,7 @@ impl TemplateId {
         Self::MemorySupport,
         Self::MemoryCompile,
         Self::Reviewer,
+        Self::ChangeReason,
     ];
 }
 
@@ -227,7 +229,7 @@ const PLAN_TASK: &[Field] = &[
 ];
 
 // [SOT:judge:templates] The table of decision templates, in `TemplateId` order.
-static TABLE: [Template; 25] = [
+static TABLE: [Template; 26] = [
     Template::new(
         TemplateId::NeedsPlan,
         Use::NeedsPlan,
@@ -482,6 +484,17 @@ static TABLE: [Template; 25] = [
         budget: BUDGET,
         open_to_model: false,
     },
+    // One question per candidate; the card never holds a diff or file content.
+    Template::new(
+        TemplateId::ChangeReason,
+        Use::MemoryRelevant,
+        &[
+            text("subject", "{subject}", 1, 200),
+            list("paths", "paths", "{item}", ", ", 2, 300),
+            list("symbols", "symbols", "{item}", "; ", 3, 250),
+        ],
+        &[QuestionShape::noul("Does this explain the change? {header}").each("candidates")],
+    ),
 ];
 
 pub fn template(id: TemplateId) -> &'static Template {

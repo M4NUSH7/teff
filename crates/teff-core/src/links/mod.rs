@@ -4,7 +4,10 @@ use rusqlite::{Connection, params};
 use teff_store::Db;
 
 pub mod blob;
+pub mod header;
 pub mod resolve;
+
+pub use header::{HeadLink, Rec, header};
 
 pub use resolve::resolve;
 

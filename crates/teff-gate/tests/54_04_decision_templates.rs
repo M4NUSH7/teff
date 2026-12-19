@@ -79,6 +79,7 @@ fn shapes() -> Vec<(TemplateId, Vec<Slot>)> {
         (T::MemorySupport, vec![List("lines")]),
         (T::MemoryCompile, vec![Value("new"), Value("old")]),
         (T::Reviewer, vec![Value("card")]),
+        (T::ChangeReason, vec![Value("subject"), List("paths"), List("symbols")]),
     ]
 }
 
