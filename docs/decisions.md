@@ -12,7 +12,7 @@ A decision is a short typed question that teff asks while it works, such as whet
 
 A source is on when you have a key for it (see [providers.md](providers.md)). With one source, it answers every question. With two, each question has a primary source, and the other answers only when the primary is unavailable. One call goes whole to one source.
 
-`judge.source` chooses the primary: `auto` (default), `google` or `jev`. Under `auto`, questions that gate an action (shell risk, override intent, scope, contradiction, requirement) go to Jev and every other question to Gemini Decision. `judge.jev_gateway` picks the service for Jev: `auto`, `openrouter`, `vercel` or `typesafe`.
+`judge.source` chooses the primary: `auto` (default), `google` or `jev`. Under `auto`, questions that gate an action (shell risk, override intent, scope, contradiction, requirement) go to Jev and every other question to Gemini Decision. `judge.provider` names the one decision provider to use; `auto` takes the family's own provider first, then the list order.
 
 `judge.mode` is the switch:
 

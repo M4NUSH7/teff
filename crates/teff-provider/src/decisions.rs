@@ -120,10 +120,9 @@ pub struct DecisionSource {
 #[derive(Debug, Clone, Deserialize)]
 pub struct DecisionsData {
     pub default_path: String,
+    /// The path of a provider whose endpoint differs from the default.
+    #[serde(rename = "paths")]
     pub providers: BTreeMap<String, String>,
-    // [SOT:judge:source] Probe order of the typed-decision sources; absent in older data files.
-    #[serde(default)]
-    pub sources: Vec<DecisionSource>,
 }
 
 impl Default for DecisionsData {
@@ -133,38 +132,84 @@ impl Default for DecisionsData {
     }
 }
 
-impl DecisionsData {
-    pub fn source(&self, provider: &str) -> Option<&DecisionSource> {
-        self.sources.iter().find(|s| s.provider == provider)
+/// A supported family of decision models.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Family {
+    GeminiDecision,
+    Jev,
+}
+
+impl Family {
+    pub const ALL: [Family; 2] = [Family::GeminiDecision, Family::Jev];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Family::GeminiDecision => "gemini-decision",
+            Family::Jev => "jev",
+        }
     }
 }
 
-/// The most candidate models probed for a source that names none.
-pub const MAX_SOURCE_CANDIDATES: usize = 3;
+/// The decision model taken from a provider's list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Picked {
+    /// The id as the provider lists it.
+    pub id: String,
+    pub family: Family,
+    /// Digits and dots; empty for an alias.
+    pub version: String,
+    pub alias: bool,
+}
+
+/// The request shape a family is asked with by its direct provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DecisionWire {
+    Gemini,
+    Typed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FamilyDef {
+    pub wire: DecisionWire,
+    /// The catalogue id of the family's own provider.
+    pub direct: String,
+}
+
+/// One entry of the decision-provider list.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ListedProvider {
+    /// The catalogue id.
+    pub id: String,
+    /// The decisions endpoint of each family it serves.
+    #[serde(default)]
+    pub paths: BTreeMap<Family, String>,
+}
+
+// [SOT:judge:provider-list] The decision providers in their order, and the families.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DecisionProviders {
+    pub providers: Vec<ListedProvider>,
+    pub families: BTreeMap<Family, FamilyDef>,
+}
+
+impl Default for DecisionProviders {
+    fn default() -> Self {
+        serde_json::from_str(include_str!("../catalogue/decisions.json"))
+            .expect("valid decision providers")
+    }
+}
+
+impl DecisionProviders {
+    pub fn provider(&self, id: &str) -> Option<&ListedProvider> {
+        self.providers.iter().find(|p| p.id == id)
+    }
+}
 
 /// The ids in `cache/models/<provider>.json` (`{"fetched_at":..,"models":[..]}`); unreadable reads as none.
 pub fn cached_model_ids(cache_dir: &Path, provider: &str) -> Vec<String> {
     crate::model_list::cached(cache_dir, provider).map(|f| f.models).unwrap_or_default()
-}
-
-/// The models to probe for `source`: its own, else the capable ones plus cached ids naming `jev`.
-pub fn source_candidates(
-    source: &DecisionSource,
-    capable: &[String],
-    cached: &[String],
-) -> Vec<String> {
-    if let Some(model) = &source.model {
-        return vec![model.clone()];
-    }
-    let mut out: Vec<String> = Vec::new();
-    let jev = cached.iter().filter(|id| id.to_lowercase().contains("jev"));
-    for id in capable.iter().chain(jev) {
-        if !out.contains(id) {
-            out.push(id.clone());
-        }
-    }
-    out.truncate(MAX_SOURCE_CANDIDATES);
-    out
 }
 
 pub fn resolve_url(

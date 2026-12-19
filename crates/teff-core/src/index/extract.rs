@@ -78,6 +78,32 @@ pub(crate) struct RawSymbol {
     pub start_byte: usize,
     pub end_byte: usize,
     pub exported: bool,
+    /// SHA-256 of the symbol's lines, so a change of its body is seen.
+    #[serde(default)]
+    pub body_hash: String,
+}
+
+/// A type named by a symbol, or at the top level of the file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RawTypeUse {
+    pub user_idx: Option<usize>,
+    pub name: String,
+    pub line: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RawImpl {
+    pub type_name: String,
+    pub trait_name: String,
+    pub line: u32,
+}
+
+/// One test; `symbol_idx` is empty for a test that is a call and not a definition.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RawTest {
+    pub name: String,
+    pub symbol_idx: Option<usize>,
+    pub start_line: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -100,6 +126,15 @@ pub(crate) struct FileFacts {
     pub symbols: Vec<RawSymbol>,
     pub calls: Vec<RawCall>,
     pub imports: Vec<RawImport>,
+    #[serde(default)]
+    pub type_uses: Vec<RawTypeUse>,
+    #[serde(default)]
+    pub impls: Vec<RawImpl>,
+    #[serde(default)]
+    pub tests: Vec<RawTest>,
+    /// `(line, name)` of each SOT tag.
+    #[serde(default)]
+    pub tags: Vec<(u32, String)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -185,6 +220,10 @@ impl StoredRefs {
             symbols,
             calls,
             imports,
+            type_uses: Vec::new(),
+            impls: Vec::new(),
+            tests: Vec::new(),
+            tags: Vec::new(),
         }
     }
 }
@@ -207,10 +246,20 @@ pub(crate) fn extract(source: &str, lang: Lang) -> Extracted {
     if tree.root_node().has_error() {
         return failed("parse");
     }
-    Extracted {
-        facts: collect(query_for(lang), &tree, source, lang),
-        error: None,
+    let mut facts = collect(query_for(lang), &tree, source, lang);
+    facts.tags = super::tags::scan(source);
+    let lines: Vec<&str> = source.lines().collect();
+    for s in &mut facts.symbols {
+        let start = (s.start_line as usize).saturating_sub(1);
+        let end = (s.end_line as usize).min(lines.len());
+        s.body_hash = body_hash(&lines.get(start..end).unwrap_or_default().join("\n"));
     }
+    Extracted { facts, error: None }
+}
+
+/// The hash kept per symbol: its lines joined by newlines, as `CodeIndex::source` returns them.
+pub fn body_hash(text: &str) -> String {
+    crate::sha::sha256_hex(text.as_bytes())
 }
 
 fn failed(msg: &str) -> Extracted {
@@ -219,6 +268,10 @@ fn failed(msg: &str) -> Extracted {
             symbols: Vec::new(),
             calls: Vec::new(),
             imports: Vec::new(),
+            type_uses: Vec::new(),
+            impls: Vec::new(),
+            tests: Vec::new(),
+            tags: Vec::new(),
         },
         error: Some(msg.into()),
     }
@@ -297,6 +350,7 @@ fn collect(q: &Query, tree: &Tree, source: &str, lang: Lang) -> FileFacts {
             start_byte: node.start_byte(),
             end_byte: node.end_byte(),
             exported,
+            body_hash: String::new(),
         });
     }
 
@@ -312,6 +366,10 @@ fn collect(q: &Query, tree: &Tree, source: &str, lang: Lang) -> FileFacts {
         symbols,
         calls: pending,
         imports,
+        type_uses: Vec::new(),
+        impls: Vec::new(),
+        tests: Vec::new(),
+        tags: Vec::new(),
     }
 }
 
