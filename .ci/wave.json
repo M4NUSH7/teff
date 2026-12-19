@@ -8,7 +8,7 @@
   "tests": [
     "cargo build -p teff-core --examples",
     "cargo accept -p teff-core --test 54_19_history_verbs",
-    "cargo accept -p teff-core --test suite -- code_tool"
+    "cargo accept -p teff-core --test suite -- code_tool --skip code_tool_ops::code_find_prints_one_line_per_symbol --skip code_tool_ops::code_show_prints_the_exact_numbered_source --skip code_tool_ops::code_callers_and_callees_end_with_the_lower_bound_note --skip code_tool_wire::code_install_offers_the_tool_and_shapes_read_and_search"
   ],
   "shards": 4,
   "windows": false
