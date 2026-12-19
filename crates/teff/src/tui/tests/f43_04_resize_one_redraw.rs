@@ -212,6 +212,7 @@ fn ctrl_p_opens_the_palette_and_run_sends_the_op() {
 #[test]
 fn replay_follows_the_welcome() {
     let mut h = H43::new(80, 24);
+    h.app.full = true;
     h.app.set_welcome(Some(Welcome {
         version: "0.3.1".into(),
         model: None,

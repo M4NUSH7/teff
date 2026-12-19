@@ -128,12 +128,6 @@ fn running_job(app: &App, job: JobId) -> bool {
     app.jobs.iter().any(|j| j.id == job && j.state == JobState::Running)
 }
 
-/// A key the panel swallows so that it is not typed into the hidden prompt.
-fn typed(key: KeyEvent) -> ActivityKey {
-    let held = key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-    if matches!(key.code, KeyCode::Char(_)) && !held { ActivityKey::Taken } else { ActivityKey::Pass }
-}
-
 impl ActivityState {
     /// Opens the panel on the tab that has something running.
     pub fn open(&mut self, app: &App) {
@@ -204,12 +198,8 @@ impl ActivityState {
                 ActivityKey::Taken
             }
             KeyCode::Up => {
-                if self.cursor == 0 {
-                    self.open = false;
-                } else {
-                    self.cursor -= 1;
-                    self.follow();
-                }
+                self.cursor = self.cursor.saturating_sub(1);
+                self.follow();
                 ActivityKey::Taken
             }
             KeyCode::Down => {
@@ -230,7 +220,7 @@ impl ActivityState {
             KeyCode::Enter => self.enter(app),
             KeyCode::Char('d') if ctrl => self.stop(app),
             KeyCode::Char(c @ ('r' | 'y' | 'n')) if !ctrl && self.tab == Tab::Subagents => self.answer(app, c),
-            _ => typed(key),
+            _ => ActivityKey::Taken,
         }
     }
 
@@ -320,8 +310,7 @@ impl ActivityState {
             KeyCode::Char('d') if ctrl => {
                 if running_job(app, job) { ActivityKey::Ops(vec![Op::JobKill { job }]) } else { ActivityKey::Taken }
             }
-            KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab | KeyCode::Enter => ActivityKey::Taken,
-            _ => typed(key),
+            _ => ActivityKey::Taken,
         }
     }
 

@@ -17,10 +17,9 @@ use teff_core::memory::{
 use teff_core::sha::sha256_hex;
 use teff_store::Db;
 
-// The first twenty-five entries of the project list, in list order.
-const V25: [&str; 25] = [
+// The first twenty-four entries of the project list, in list order.
+const V25: [&str; 24] = [
     include_str!("../../teff-store/src/migrations/0001_core.sql"),
-    include_str!("../../teff-store/src/migrations/0002_code_index.sql"),
     include_str!("../../teff-store/src/migrations/0003_turns.sql"),
     include_str!("../../teff-store/src/migrations/0004_sot.sql"),
     include_str!("../../teff-store/src/migrations/0010_mcp.sql"),
@@ -119,11 +118,11 @@ fn migration_adds_columns_and_keeps_old_rows() {
             [],
         )
         .unwrap();
-        c.pragma_update(None, "user_version", 25).unwrap();
+        c.pragma_update(None, "user_version", 24).unwrap();
     }
     let db = Arc::new(Db::open(&path).unwrap());
     let version: i64 = db.read(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?)).unwrap();
-    assert!(version >= 26, "0026 applied, got {version}");
+    assert!(version >= 25, "0026 applied, got {version}");
     assert_eq!(columns(&db), 3, "why, norm_sha and file_sha exist");
     let nulls: i64 = db
         .read(|c| {

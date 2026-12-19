@@ -32,7 +32,7 @@ fn fixture(typed: bool) -> Fixture {
     let env = Env::new();
     env.write("src/auth.rs", AUTH);
     env.write("src/lib.rs", LIB);
-    let index = Arc::new(CodeIndex::open(env.db.clone(), env.root.clone()).unwrap());
+    let index = Arc::new(CodeIndex::open(env.code_db(), env.root.clone()).unwrap());
     index.set_typed_ids(typed);
     index.rebuild().unwrap();
     let code = CodeTools::new(None).tools(&session_agent()).remove(0);
@@ -101,18 +101,20 @@ async fn show_callers_callees_print_prefixed() {
 
     let callers = f.run(json!({"op": "callers", "id": rotate})).await;
     assert_eq!(callers.status, ToolStatus::Ok, "{}", callers.content);
-    assert!(callers.content.starts_with(&format!("sym:{helper}  ")), "{}", callers.content);
+    assert!(callers.content.starts_with(&format!("sym:{helper} | symbol | ")), "{}", callers.content);
     assert!(callers.content.ends_with(LOWER_BOUND), "{}", callers.content);
 
     let callees = f.run(json!({"op": "callees", "id": rotate})).await;
     assert_eq!(callees.status, ToolStatus::Ok, "{}", callees.content);
-    assert!(callees.content.starts_with(&format!("sym:{sign}  ")), "{}", callees.content);
+    assert!(callees.content.starts_with(&format!("sym:{sign} | symbol | ")), "{}", callees.content);
     assert!(callees.content.ends_with(LOWER_BOUND), "{}", callees.content);
 
     // `show` prints the source and its place: whatever id it prints carries the prefix.
     let show = f.run(json!({"op": "show", "id": sign})).await;
     assert_eq!(show.status, ToolStatus::Ok, "{}", show.content);
-    assert!(show.content.starts_with("src/auth.rs:5-7\n5\tpub fn sign"), "{}", show.content);
+    let (head, source) = show.content.split_once('\n').unwrap();
+    assert!(head.starts_with(&format!("sym:{sign} | symbol | ")) && head.contains("| f:src/auth.rs:5-7"), "{head}");
+    assert!(source.starts_with("5\tpub fn sign"), "{source}");
     assert!(no_bare_id(&show.content, &f.ids()), "{}", show.content);
 }
 
@@ -181,7 +183,7 @@ fn stored_ids_unchanged() {
     let f = fixture(true);
     let stored: Vec<(String, String)> = f
         .env
-        .db
+        .code_db()
         .read(|c| {
             let mut stmt = c.prepare("SELECT file, id FROM symbols ORDER BY file, id")?;
             let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -211,19 +213,24 @@ async fn off_equals_previous_output() {
     let f = fixture(false);
     assert!(!f.index.typed_ids());
     let found = f.run(json!({"op": "find", "query": "add"})).await;
-    assert_eq!(found.content, format!("{ADD_ID}  * pub fn add(a: i32, b: i32) -> i32  src/lib.rs:1-3"));
+    let row = |id: &str, signature: &str, at: &str| format!("{id} | symbol | - | {signature} | f:{at}");
+    assert!(found.content.starts_with(&row(ADD_ID, "pub fn add(a: i32, b: i32) -> i32", "src/lib.rs:1-3")), "{}", found.content);
+    assert_eq!(found.content.lines().count(), 1, "{}", found.content);
     let shown_text = f.run(json!({"op": "show", "id": ADD_ID})).await;
-    assert_eq!(shown_text.content, "src/lib.rs:1-3\n1\tpub fn add(a: i32, b: i32) -> i32 {\n2\t    a + b\n3\t}");
+    let (head, source) = shown_text.content.split_once('\n').unwrap();
+    assert!(head.starts_with(&row(ADD_ID, "pub fn add(a: i32, b: i32) -> i32", "src/lib.rs:1-3")), "{head}");
+    assert_eq!(source, "1\tpub fn add(a: i32, b: i32) -> i32 {\n2\t    a + b\n3\t}");
     assert_eq!(f.run(json!({"op": "callers", "id": ADD_ID})).await.content, "no symbols");
     assert_eq!(f.run(json!({"op": "callees", "id": ADD_ID})).await.content, "no symbols");
 
     let (rotate, sign, helper) = (f.id("rotate"), f.id("sign"), f.id("helper"));
     let rotated = f.run(json!({"op": "find", "query": "rotate"})).await;
-    assert_eq!(rotated.content, format!("{rotate}  * pub fn rotate(token: &str) -> String  src/auth.rs:1-3"));
+    assert!(rotated.content.starts_with(&row(&rotate, "pub fn rotate(token: &str) -> String", "src/auth.rs:1-3")), "{}", rotated.content);
     let callers = f.run(json!({"op": "callers", "id": rotate})).await;
-    assert_eq!(callers.content, format!("{helper}    fn helper()  src/auth.rs:9-11\n{LOWER_BOUND}"));
+    assert!(callers.content.starts_with(&row(&helper, "fn helper()", "src/auth.rs:9-11")), "{}", callers.content);
+    assert!(callers.content.ends_with(&format!("\n{LOWER_BOUND}")) && callers.content.lines().count() == 2, "{}", callers.content);
     let callees = f.run(json!({"op": "callees", "id": rotate})).await;
-    assert!(callees.content.starts_with(&format!("{sign}  * pub fn sign(t: &str) -> String  src/auth.rs:5-7")), "{}", callees.content);
+    assert!(callees.content.starts_with(&row(&sign, "pub fn sign(t: &str) -> String", "src/auth.rs:5-7")), "{}", callees.content);
     assert!(!callees.content.contains("sym:"), "{}", callees.content);
 }
 

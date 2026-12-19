@@ -112,7 +112,7 @@ fn open() -> Result<(Prepared, Arc<Db>), String> {
     let home = TeffHome::resolve().map_err(|e| e.to_string())?;
     let launch = std::env::current_dir().map_err(|e| format!("cannot read the current folder: {e}"))?;
     let prepared = session::prepare_in(home, &launch).map_err(|e| e.to_string())?;
-    let db = Arc::new(Db::open(&prepared.folder.join("teff.db")).map_err(|e| e.to_string())?);
+    let db = Arc::new(Db::open(&prepared.paths.memory_db()).map_err(|e| e.to_string())?);
     Ok((prepared, db))
 }
 

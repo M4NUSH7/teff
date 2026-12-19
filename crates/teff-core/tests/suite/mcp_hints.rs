@@ -149,7 +149,7 @@ async fn a_pin_saved_under_the_legacy_hash_is_unchanged() {
     assert_ne!(legacy, t.hash);
     drop(hub);
     let p = env.prepare();
-    let db = Db::open(&p.folder.join("teff.db")).unwrap();
+    let db = Db::open(&p.paths.memory_db()).unwrap();
     let description = t.description.clone();
     db.write(move |tx| {
         tx.execute(

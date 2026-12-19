@@ -4,15 +4,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use teff_gate::ask::{Asker, Use};
-use teff_gate::card::CardBuilder;
-use teff_gate::protocol::{Card, Decoded, Kind, Question};
+use teff_gate::protocol::{Card, Decoded, Question};
+use teff_gate::templates::{self, TemplateId, Vars};
 
 use super::{ActionRow, StepJudge, cut};
 
-const QUESTION: &str = "Do the recorded actions carry out this step?";
 const MAX_STEPS: usize = 10;
 const MAX_LINES: usize = 20;
-const CARD_TOKENS: usize = 800;
 const TEXT_MAX: usize = 100;
 /// Tools that only look; the card lists the others first.
 const LOOKING: &[&str] = &["read", "search"];
@@ -44,7 +42,7 @@ impl AskerSteps {
         if actions.is_empty() || steps.is_empty() || !self.0.available() {
             return out;
         }
-        let items: Vec<(Card, Vec<Question>)> = steps.iter().map(|s| (self.card(s, actions), vec![question()])).collect();
+        let items: Vec<(Card, Vec<Question>)> = steps.iter().map(|s| self.rendered(s, actions)).collect();
         for (step, answers) in steps.iter().zip(self.0.ask_batch(Use::StepDone, &items)) {
             let verdict = match answers.first().map(|a| &a.decoded) {
                 Some(Decoded::Noul(yes)) => Some(*yes),
@@ -55,15 +53,19 @@ impl AskerSteps {
         out
     }
 
-    fn card(&self, step: &str, actions: &[ActionRow]) -> Card {
+    fn rendered(&self, step: &str, actions: &[ActionRow]) -> (Card, Vec<Question>) {
         let acting = actions.iter().filter(|a| !LOOKING.contains(&a.tool.as_str()));
         let mut lines: Vec<String> = acting.take(MAX_LINES).map(line).collect();
         if lines.is_empty() {
             lines = actions.iter().take(MAX_LINES).map(line).collect();
         }
-        let mut b = CardBuilder::new(self.0.counter(), CARD_TOKENS);
-        b.field("step", &one_line(step), 3).field("actions", &lines.join("\n"), 2);
-        b.build()
+        let rendered = templates::render(
+            TemplateId::StepDonePlan,
+            &Vars::new(self.0.counter())
+                .set("step", one_line(step))
+                .list("actions", lines),
+        );
+        (rendered.card, rendered.questions)
     }
 }
 
@@ -71,10 +73,6 @@ impl StepJudge for AskerSteps {
     fn carried_out(&self, step: &str, actions: &[ActionRow]) -> Option<bool> {
         self.batch(&[step.to_string()], actions).answer(step)
     }
-}
-
-fn question() -> Question {
-    Question { kind: Kind::Noul, text: QUESTION.into(), options: Vec::new() }
 }
 
 fn line(a: &ActionRow) -> String {
