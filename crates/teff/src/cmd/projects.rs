@@ -199,8 +199,8 @@ fn run_export(library: &Library, name_or_id: &str, out: Option<&Path>) -> ExitCo
     }
 
     // 1. Export teff.db using VACUUM INTO
-    let src_db = src_dir.join("teff.db");
-    let dest_db = target_dir.join("teff.db");
+    let src_db = teff_store::memory_db(&src_dir);
+    let dest_db = teff_store::memory_db(&target_dir);
     if src_db.exists() {
         if dest_db.exists() {
             let _ = std::fs::remove_file(&dest_db);

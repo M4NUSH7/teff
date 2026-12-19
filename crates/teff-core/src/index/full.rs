@@ -190,6 +190,10 @@ pub(crate) fn apply_full(
                 symbols: Vec::new(),
                 calls: Vec::new(),
                 imports: Vec::new(),
+                type_uses: Vec::new(),
+                impls: Vec::new(),
+                tests: Vec::new(),
+                tags: Vec::new(),
             }
         } else {
             let syms = by_file.remove(&row.path).unwrap_or_default();
@@ -246,6 +250,10 @@ pub(crate) fn apply_full(
     sql::replace_all(tx, &files, &edges, true)?;
     for path in removed {
         tx.execute("DELETE FROM index_files WHERE path = ?1", [path])?;
+        super::tags::replace(tx, 0, path, &[])?;
+    }
+    for p in parsed {
+        super::tags::replace(tx, 0, &p.rel, &p.facts.tags)?;
     }
     for (path, names) in &mentioned {
         save_mentions(tx, path, names)?;

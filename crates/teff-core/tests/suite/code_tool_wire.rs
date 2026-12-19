@@ -52,7 +52,7 @@ async fn code_install_offers_the_tool_and_shapes_read_and_search() {
     let (mut front, handle) =
         engine_with(&env.root, script.clone(), Approvals::Interactive, |_| {});
     started(&mut front).await;
-    let index = CodeIndex::open(std::sync::Arc::new(env.db()), env.root.clone()).unwrap();
+    let index = CodeIndex::open(env.code_db(), env.root.clone()).unwrap();
     wait_indexed(&index, "src/big.rs").await;
 
     let events = run_turn(&mut front, "look around").await;
@@ -95,7 +95,7 @@ async fn code_install_offers_the_tool_and_shapes_read_and_search() {
         results[1]
     );
     assert!(
-        results[2].contains("pub fn step_7(a: u32) -> u32  src/big.rs:64-71"),
+        results[2].contains("| symbol | - | pub fn step_7(a: u32) -> u32 | f:src/big.rs:64-71"),
         "{}",
         results[2]
     );

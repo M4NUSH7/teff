@@ -8,6 +8,7 @@ use teff_core::gate::DecisionSink;
 use teff_core::gate::store::RequestStatus;
 use teff_core::gate::view::judge::{LaneState, set_retry, source_rows};
 use teff_core::judge_avail::Lane;
+use teff_core::judge_discover::PickFn;
 use teff_core::judge_dispatch::DispatchCfg;
 use teff_core::judge_router::{LaneInfo, LaneReportState, RequestLog, RouterCfg, SourcePref, SourceRouter};
 use teff_core::judge_source::{self, Deps, SourceState, activate, jev_configured};
@@ -15,7 +16,9 @@ use teff_core::judge_transport::{DecisionTransport, Source, TransportError, Tran
 use teff_gate::ask::Asker;
 use teff_gate::judge::JudgeRequest;
 use teff_provider::catalogue::Catalogue;
-use teff_provider::decisions::DecisionsData;
+use teff_provider::decision_family::ListEntry;
+use teff_provider::decisions::{DecisionsData, Family, Picked};
+use teff_provider::model_list::ListFile;
 use teff_provider::probe::CapabilityFile;
 use teff_provider::{ProviderEntry, Registry, Secret};
 use teff_store::Db;
@@ -49,13 +52,42 @@ fn settings() -> Settings {
     }
 }
 
+/// The highest `<family>[-<digits.dots>]` or `-latest` id of the list.
+fn fake_pick() -> PickFn {
+    Arc::new(|family: Family, entries: &[ListEntry]| -> Option<Picked> {
+        entries
+            .iter()
+            .filter_map(|e| {
+                let tail = e.id.rsplit('/').next()?.to_ascii_lowercase();
+                let tail = tail.strip_prefix(family.as_str())?;
+                let version = match tail {
+                    "" | "-latest" => "",
+                    t => t.strip_prefix('-').filter(|v| v.split('.').all(|p| p.parse::<u32>().is_ok()))?,
+                };
+                Some(Picked { id: e.id.clone(), family, version: version.to_string(), alias: tail == "-latest" })
+            })
+            .max_by_key(|p| p.version.split('.').map(|n| n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>())
+    })
+}
+
+/// The cached model list of each provider the picks read.
+fn write_lists(cache_dir: &std::path::Path) {
+    for (id, model) in [("google", "gemini-decision-1")] {
+        let file = ListFile { fetched_at: 1, models: vec![model.to_string()] };
+        teff_provider::model_list::write(cache_dir, id, &file).unwrap();
+    }
+}
+
 fn deps(tmp: &tempfile::TempDir, catalogue: Catalogue, keys: Keys) -> Deps {
+    write_lists(&tmp.path().join("cache"));
     Deps {
         catalogue,
         caps: CapabilityFile::default(),
         data: DecisionsData::default(),
         cache_dir: tmp.path().join("cache"),
         key: keys,
+        row_key: Arc::new(|_| None),
+        pick: fake_pick(),
         now: Arc::new(|| 1_000_000),
     }
 }

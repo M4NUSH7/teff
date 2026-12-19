@@ -1,4 +1,4 @@
-//! `/new` and `/clear` are instant: the new session begins first and the old one ends in the
+//! `/new` is instant: the new session begins first and the old one ends in the
 //! background; a failed begin keeps the old session (ADR 0008 A.7).
 
 use crate::commands_common;
@@ -105,11 +105,6 @@ async fn switch_is_instant(name: &str) {
 #[tokio::test]
 async fn new_starts_a_fresh_session_without_waiting_for_the_old_ones_end_hook() {
     switch_is_instant("new").await;
-}
-
-#[tokio::test]
-async fn clear_starts_a_fresh_session_without_waiting_for_the_old_ones_end_hook() {
-    switch_is_instant("clear").await;
 }
 
 #[tokio::test]

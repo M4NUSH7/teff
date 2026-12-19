@@ -17,22 +17,35 @@ use tools_common::*;
 
 const AUTH: &str = "pub fn rotate(token: &str) -> String {\n    sign(token)\n}\n\npub fn sign(t: &str) -> String {\n    format!(\"{t}\")\n}\n\nfn helper() {\n    rotate(\"x\");\n}\n";
 
-/// The description of the `code` tool as the previous release wrote it.
-const PREVIOUS_DESCRIPTION: &str = "Query the code index with one operation: map, find, show, \
-                              callers, callees or pattern. Example: {\"op\": \"find\", \
-                              \"query\": \"main\"}.";
+/// The description of the `code` tool with `index.nav_tools` off.
+const PREVIOUS_DESCRIPTION: &str = "Query the code index with one operation: map, find, show, callers, callees or pattern.\n\
+                              path: the shortest chain from id to `to`, at most 8 steps.\n\
+                              affected: what reaches id, then the tests to run.\n\
+                              explain: one card for a symbol.\n\
+                              file: one card for a file.\n\
+                              query: the best nodes for a topic within budget tokens.\n\
+                              hubs: the most connected nodes by in, out or total.\n\
+                              history: every change of a file or symbol.\n\
+                              diff: the hunks of a file in a commit, or the uncommitted change.\n\
+                              Rows start with an id that code and memory open accept; find also takes tag:<name>. \
+                              Example: {\"op\": \"find\", \"query\": \"main\"}.";
 
-/// The schema of the `code` tool as the previous release wrote it.
+/// The schema of the `code` tool with `index.nav_tools` off.
 fn previous_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "op": {"type": "string", "enum": ["map", "find", "show", "callers", "callees", "pattern"]},
-            "path": {"type": "string", "description": "map: folder or file to map"},
+            "op": {"type": "string", "enum": ["map", "find", "show", "callers", "callees", "pattern", "path", "affected", "explain", "file", "query", "hubs", "history", "diff"]},
+            "path": {"type": "string", "description": "map: folder or file to map; file, diff: the file"},
             "budget": {"type": "integer", "minimum": 100, "maximum": 8000,
-                       "description": "map: token budget, default 1500"},
-            "query": {"type": "string", "description": "find: name or signature text"},
-            "id": {"type": "string", "description": "show, callers, callees: symbol id"},
+                       "description": "map: token budget, default 1500; query: default 600, at most 2000"},
+            "query": {"type": "string", "description": "find: name, signature text or tag:<name>; query: the topic"},
+            "id": {"type": "string", "description": "show, callers, callees: symbol id; path, affected, explain, history: id, path or name"},
+            "to": {"type": "string", "description": "path: where the chain ends"},
+            "by": {"type": "string", "enum": ["in", "out", "total"], "description": "hubs: edges counted, default total"},
+            "commit": {"type": "string", "description": "diff: the commit; none shows the uncommitted change"},
+            "before": {"type": "string", "description": "history: only changes older than this commit"},
+            "from_line": {"type": "integer", "minimum": 1, "description": "diff: first line of a long diff to show"},
             "limit": {"type": "integer", "minimum": 1, "maximum": 100,
                       "description": "find: most symbols, default 20"},
             "pattern": {"type": "string", "description": "pattern: code with $X, $$$X and $_; exclusive with rule"},
@@ -56,7 +69,7 @@ fn fixture(nav_tools: bool) -> Fixture {
     let env = Env::new();
     env.write("src/auth.rs", AUTH);
     env.write("src/web/page.rs", "pub fn render() -> String {\n    String::new()\n}\n");
-    let index = Arc::new(CodeIndex::open(env.db.clone(), env.root.clone()).unwrap());
+    let index = Arc::new(CodeIndex::open(env.code_db(), env.root.clone()).unwrap());
     index.rebuild().unwrap();
     let builtin = Arc::new(env.provider(env.no_rtk(), &[]));
     let code = CodeTools::with_nav_tools(Some(builtin.clone()), nav_tools)

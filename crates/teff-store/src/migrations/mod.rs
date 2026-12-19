@@ -4,10 +4,9 @@
 
 use rusqlite_migration::{M, Migrations};
 
-/// A project's `teff.db`.
+/// A project's `memory.teffdb`.
 const PROJECT: &[M<'static>] = &[
     M::up(include_str!("0001_core.sql")),
-    M::up(include_str!("0002_code_index.sql")),
     M::up(include_str!("0003_turns.sql")),
     M::up(include_str!("0004_sot.sql")),
     M::up(include_str!("0010_mcp.sql")),
@@ -37,17 +36,29 @@ const PROJECT: &[M<'static>] = &[
     M::up(include_str!("0029_kernel_lease.sql")),
     M::up(include_str!("0030_rename_batch.sql")),
     M::up(include_str!("0031_failures_and_ledger.sql")),
+    M::up(include_str!("0032_links.sql")),
+    M::up(include_str!("0033_links_all.sql")),
+    M::up(include_str!("0034_changes.sql")),
+    M::up(include_str!("0035_reasons.sql")),
+];
+
+/// A project's `code.teffdb`; deleting the file loses nothing.
+const CODE: &[M<'static>] = &[
+    M::up(include_str!("code/0001_index.sql")),
+    M::up(include_str!("code/0002_graph.sql")),
+    M::up(include_str!("code/0003_tags.sql")),
+    M::up(include_str!("code/0004_history.sql")),
 ];
 
 /// `library/index.db`.
-const LIBRARY: &[M<'static>] = &[
-    M::up(include_str!("library/0001_index.sql")),
-    M::up(include_str!("library/0002_permissions.sql")),
-    M::up(include_str!("library/0003_project_settings.sql")),
-];
+const LIBRARY: &[M<'static>] = &[M::up(include_str!("library/0001_index.sql"))];
 
 pub(crate) fn project() -> Migrations<'static> {
     Migrations::from_slice(PROJECT)
+}
+
+pub(crate) fn code() -> Migrations<'static> {
+    Migrations::from_slice(CODE)
 }
 
 pub(crate) fn library() -> Migrations<'static> {
@@ -60,5 +71,6 @@ mod tests {
     fn migrations_are_valid() {
         super::project().validate().unwrap();
         super::library().validate().unwrap();
+        super::code().validate().unwrap();
     }
 }

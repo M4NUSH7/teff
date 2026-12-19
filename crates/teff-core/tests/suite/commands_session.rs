@@ -16,6 +16,7 @@ use teff_core::session::{Approvals, SessionOptions, open, prepare_in};
 use teff_core::testing::{
     ScriptedProvider, StaticModels, engine_with, text_reply, tool_reply,
 };
+use teff_provider::StreamEvent;
 
 fn mode_changes(events: &[Event]) -> Vec<PermissionMode> {
     events
@@ -146,7 +147,7 @@ async fn the_stored_style_is_the_one_the_next_start_uses() {
 }
 
 #[test]
-fn settings_survive_a_relink() {
+fn settings_round_trip() {
     let env = Env::new();
     let library = env.library();
     let old = env.project();
@@ -156,13 +157,6 @@ fn settings_survive_a_relink() {
     library.set_setting(&old.id, "output_style", "efficient").unwrap();
     assert_eq!(library.setting(&old.id, "output_style").unwrap().as_deref(), Some("efficient"));
     assert_eq!(library.setting(&old.id, "nothing").unwrap(), None);
-
-    let moved = env.tmp.path().join("moved");
-    std::fs::create_dir_all(&moved).unwrap();
-    let row = library.relink(&old.id, &moved).unwrap();
-    assert_ne!(row.id, old.id);
-    assert_eq!(library.setting(&row.id, "output_style").unwrap().as_deref(), Some("efficient"));
-    assert_eq!(library.setting(&old.id, "output_style").unwrap(), None);
 }
 
 // ---- /stats ----
@@ -221,21 +215,34 @@ async fn handoff_result(front: &mut FrontEnd, events: Vec<Event>) -> Vec<String>
 #[tokio::test]
 async fn compact_asks_for_a_compaction_and_handoff_waits_for_its_slot() {
     let env = Env::new();
-    let (mut front, handle) = session(&env, ScriptedProvider::new(vec![text_reply("Continue the work.")]));
+    // one long answered message first: an empty or nearly empty session is not compacted or handed over
+    let mut first = text_reply(&"word ".repeat(2_000));
+    for event in &mut first {
+        if let StreamEvent::Usage(usage) = event {
+            usage.input = 18_000;
+        }
+    }
+    let next = || text_reply("Continue the work.");
+    let script = ScriptedProvider::new(vec![first, next(), next(), next()]);
+    let models = script.clone();
+    let (mut front, handle) = engine_with(&env.root, script, Approvals::Interactive, move |b| {
+        b.models(Arc::new(StaticModels::new(Arc::new(models)).with_window(60_000)));
+    });
     start(&mut front).await;
+    turn(&mut front, &"a first question ".repeat(1_000)).await;
 
     let compact = command(&mut front, "compact", "").await;
     assert!(errors(&compact).is_empty(), "{compact:?}");
     assert!(compact.iter().any(|event| matches!(event,
         Event::Status { verb, target, .. }
-            if verb == "compacted" && target.starts_with("0% -> ") && target.ends_with('%')
+            if verb == "compacted" && target.contains(" -> ") && target.ends_with('%')
     )), "{compact:?}");
 
     let handoff = command(&mut front, "handoff", "").await;
     assert!(errors(&handoff).is_empty(), "{handoff:?}");
     let lines = handoff_result(&mut front, handoff).await;
     assert_eq!(lines.len(), 1, "{lines:?}");
-    let dir = env.home().join("library").join(env.project().folder_name()).join("handoffs");
+    let dir = env.paths().handoffs();
     let written: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
     assert_eq!(written.len(), 1, "{written:?}");
     let path = written[0].clone();
@@ -273,10 +280,10 @@ async fn handoff_prints_the_path_the_slot_wrote() {
     finish(front, handle).await;
 }
 
-// ---- /clear, /resume, /quit ----
+// ---- /new, /resume, /quit ----
 
 #[tokio::test]
-async fn clear_starts_a_fresh_session_and_ends_the_old_one() {
+async fn new_starts_a_fresh_session_and_ends_the_old_one() {
     let env = Env::new();
     let (mut front, handle) = session(&env, one_turn());
     let (first, _) = start(&mut front).await;
@@ -284,7 +291,7 @@ async fn clear_starts_a_fresh_session_and_ends_the_old_one() {
 
     front
         .ops
-        .send(Op::SlashCommand { name: "clear".into(), args: String::new() })
+        .send(Op::SlashCommand { name: "new".into(), args: String::new() })
         .await
         .unwrap();
     let events = until(&mut front, |e| matches!(e, Event::CommandList { .. })).await;
@@ -319,7 +326,7 @@ async fn resume_lists_earlier_sessions_and_enter_continues_one() {
 
     front
         .ops
-        .send(Op::SlashCommand { name: "clear".into(), args: String::new() })
+        .send(Op::SlashCommand { name: "new".into(), args: String::new() })
         .await
         .unwrap();
     until(&mut front, |e| matches!(e, Event::CommandList { .. })).await;
@@ -368,7 +375,7 @@ async fn resume_with_an_id_goes_straight_there_and_an_unknown_id_is_an_error() {
     turn(&mut front, "hello").await;
     front
         .ops
-        .send(Op::SlashCommand { name: "clear".into(), args: String::new() })
+        .send(Op::SlashCommand { name: "new".into(), args: String::new() })
         .await
         .unwrap();
     until(&mut front, |e| matches!(e, Event::CommandList { .. })).await;

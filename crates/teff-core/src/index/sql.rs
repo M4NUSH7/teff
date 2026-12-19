@@ -49,7 +49,7 @@ pub(crate) fn meta_set(c: &Connection, key: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
-/// `Ok(true)` at the current layout, `Ok(false)` when `migrate` must run, an error when the base tables are missing.
+/// `Ok(true)` at the current layout, `Ok(false)` when `migrate` must run.
 pub(crate) fn schema_ok(c: &Connection) -> Result<bool> {
     let n: i64 = c.query_row(
         "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='index_files'",
@@ -57,9 +57,7 @@ pub(crate) fn schema_ok(c: &Connection) -> Result<bool> {
         |r| r.get(0),
     )?;
     if n == 0 {
-        return Err(teff_store::StoreError::Invalid(
-            "index_files table missing".into(),
-        ));
+        return Ok(false);
     }
     let meta: i64 = c.query_row(
         "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='index_meta'",
@@ -110,6 +108,25 @@ pub(crate) fn migrate(tx: &Transaction) -> Result<()> {
     if meta_get(tx, "schema")?.as_deref() == Some(SCHEMA) {
         return Ok(());
     }
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS index_files (
+           path TEXT PRIMARY KEY, lang TEXT, hash TEXT, lines INTEGER, dirty INTEGER NOT NULL DEFAULT 0,
+           refs TEXT, error TEXT, indexed_at INTEGER
+         );
+         CREATE TABLE IF NOT EXISTS symbols (
+           id TEXT PRIMARY KEY, file TEXT NOT NULL REFERENCES index_files(path) ON DELETE CASCADE,
+           name TEXT NOT NULL, qualified TEXT NOT NULL, kind TEXT NOT NULL, signature TEXT NOT NULL,
+           start_line INTEGER NOT NULL, end_line INTEGER NOT NULL, exported INTEGER NOT NULL, rank REAL NOT NULL DEFAULT 0
+         );
+         CREATE TABLE IF NOT EXISTS edges (
+           caller TEXT NOT NULL REFERENCES symbols(id) ON DELETE CASCADE,
+           callee TEXT NOT NULL REFERENCES symbols(id) ON DELETE CASCADE,
+           PRIMARY KEY (caller, callee)
+         );
+         CREATE INDEX IF NOT EXISTS symbols_file ON symbols(file, start_line);
+         CREATE INDEX IF NOT EXISTS symbols_name ON symbols(name);
+         CREATE INDEX IF NOT EXISTS edges_callee ON edges(callee);",
+    )?;
     tx.execute_batch(
         "DROP TRIGGER IF EXISTS symbols_tri_ai;
          DROP TRIGGER IF EXISTS symbols_tri_ad;
@@ -454,7 +471,7 @@ pub(crate) fn recompute_ranks(tx: &Transaction) -> Result<()> {
 pub(crate) fn mark_dirty_path(tx: &Transaction, path: &str) -> Result<()> {
     tx.execute(
         "INSERT INTO index_files (path, dirty) VALUES (?1, 1)
-         ON CONFLICT(path) DO UPDATE SET dirty = 1",
+         ON CONFLICT DO UPDATE SET dirty = 1",
         [path],
     )?;
     Ok(())
@@ -491,7 +508,7 @@ pub(crate) fn upsert_file(tx: &Transaction, f: &WriteFile, now: i64) -> Result<(
     tx.prepare_cached(
         "INSERT INTO index_files (path, lang, hash, lines, dirty, refs, error, indexed_at, mtime, size)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-         ON CONFLICT(path) DO UPDATE SET lang = excluded.lang, hash = excluded.hash,
+         ON CONFLICT DO UPDATE SET lang = excluded.lang, hash = excluded.hash,
            lines = excluded.lines, dirty = excluded.dirty, refs = excluded.refs,
            error = excluded.error, indexed_at = excluded.indexed_at,
            mtime = excluded.mtime, size = excluded.size",
@@ -505,7 +522,7 @@ pub(crate) fn upsert_symbol(tx: &Transaction, s: &Symbol) -> Result<()> {
     tx.prepare_cached(
         "INSERT INTO symbols (id, file, name, qualified, kind, signature, start_line, end_line, exported, rank, name_lc, qual_rev)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, ?11)
-         ON CONFLICT(id) DO UPDATE SET file = excluded.file, name = excluded.name,
+         ON CONFLICT DO UPDATE SET file = excluded.file, name = excluded.name,
            qualified = excluded.qualified, kind = excluded.kind, signature = excluded.signature,
            start_line = excluded.start_line, end_line = excluded.end_line,
            exported = excluded.exported, name_lc = excluded.name_lc, qual_rev = excluded.qual_rev",
@@ -674,6 +691,7 @@ pub(crate) fn raw_from_symbol(s: &Symbol) -> RawSymbol {
         start_byte: 0,
         end_byte: 0,
         exported: s.exported,
+        body_hash: String::new(),
     }
 }
 

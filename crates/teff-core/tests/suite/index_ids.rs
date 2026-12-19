@@ -1,7 +1,5 @@
-use std::sync::Arc;
-
-use teff_core::index::CodeIndex;
-use teff_store::Db;
+use teff_core::index::{CodeIndex, open_code};
+use teff_store::StorePaths;
 
 fn index_files(files: &[(&str, &str)]) -> (tempfile::TempDir, CodeIndex) {
     let dir = tempfile::tempdir().unwrap();
@@ -12,8 +10,8 @@ fn index_files(files: &[(&str, &str)]) -> (tempfile::TempDir, CodeIndex) {
         }
         std::fs::write(&p, src).unwrap();
     }
-    let db = Db::open(&dir.path().join("teff.db")).unwrap();
-    let idx = CodeIndex::open(Arc::new(db), dir.path().to_path_buf()).unwrap();
+    let db = open_code(&StorePaths::at(dir.path())).unwrap().db;
+    let idx = CodeIndex::open(db, dir.path().to_path_buf()).unwrap();
     idx.rebuild().unwrap();
     (dir, idx)
 }

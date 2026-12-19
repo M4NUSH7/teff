@@ -1,5 +1,6 @@
 //! Symbol index and call graph, stored in the project's `teff.db`.
 
+mod edge;
 mod error;
 mod extract;
 mod full;
@@ -14,20 +15,26 @@ mod sql;
 mod walk;
 
 pub mod candidates;
+pub mod facts;
 pub mod gitblob;
 pub mod parse_cache;
+pub mod tags;
 pub mod touch;
+pub mod view;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::{Mutex, OnceLock, PoisonError};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+pub use edge::{Edge, EdgeKind, EdgeOrigin, edges_in};
 pub use error::{IndexError, Result};
+pub use extract::body_hash;
+pub use facts::facts_of;
 pub use guard::{Verdict, check_cheap, check_count, check_root};
 pub use ids::{shown, strip};
 pub use lang::{Lang, SymbolKind};
@@ -119,6 +126,23 @@ pub struct CodeIndex {
     is_git: AtomicBool,
     /// Held for the whole of one update, so two never reconcile at the same time.
     updating: Mutex<()>,
+    /// The `views` row this session reads; 0 until a view is opened.
+    view: AtomicI64,
+    /// The project store, where memories and reasons live.
+    memory: OnceLock<Arc<teff_store::Db>>,
+}
+
+/// The database of the code index, and whether it had to be made again.
+pub struct CodeStore {
+    pub db: Arc<teff_store::Db>,
+    pub rebuilt: bool,
+}
+
+/// Opens the code store of `paths`.
+pub fn open_code(paths: &teff_store::StorePaths) -> teff_store::Result<CodeStore> {
+    // Until the code line has its tables, the index shares the session's file.
+    let db = Arc::new(teff_store::Db::open(&paths.memory_db())?);
+    Ok(CodeStore { db, rebuilt: false })
 }
 
 impl CodeIndex {
@@ -149,7 +173,34 @@ impl CodeIndex {
             blob_maps: AtomicU64::new(0),
             is_git: AtomicBool::new(true),
             updating: Mutex::new(()),
+            view: AtomicI64::new(0),
+            memory: OnceLock::new(),
         })
+    }
+
+    /// The code store this index reads and writes.
+    pub fn db(&self) -> &teff_store::Db {
+        &self.db
+    }
+
+    /// The view every read filters by.
+    pub fn view(&self) -> i64 {
+        self.view.load(Ordering::Relaxed)
+    }
+
+    /// Set by the reconcile of a view.
+    #[doc(hidden)]
+    pub fn set_view(&self, view: i64) {
+        self.view.store(view, Ordering::Relaxed);
+    }
+
+    /// Attaches the project store once; a second call is ignored.
+    pub fn attach_memory(&self, memory: Arc<teff_store::Db>) {
+        let _ = self.memory.set(memory);
+    }
+
+    pub fn memory(&self) -> Option<&teff_store::Db> {
+        self.memory.get().map(|m| &**m)
     }
 
     /// Turns the handle into a no-op: the guard refused this folder.

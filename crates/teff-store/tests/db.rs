@@ -131,9 +131,8 @@ fn exactly_the_core_tables_exist() {
         "prompts",
         "prompts_fts",
         "blobs",
-        "index_files",
-        "symbols",
-        "edges",
+        "cited_symbols",
+        "links",
         "turn_facts",
         "turn_summaries",
         "sot_untagged",
@@ -165,6 +164,8 @@ fn exactly_the_core_tables_exist() {
         "kernel_lease",
         "failure_registry",
         "memory_ledger",
+        "reasons",
+        "reason_state",
     ]
     .into_iter()
     .map(String::from)
