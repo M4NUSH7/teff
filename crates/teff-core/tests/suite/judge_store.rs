@@ -8,10 +8,9 @@ use teff_gate::judge::{AnswerMeta, JudgeReply, JudgeUsage, Tier};
 use teff_gate::protocol::{Answer, Card, Decoded, Kind, Question};
 use teff_store::Db;
 
-// The first fourteen entries of the project list, in list order.
-const V14: [&str; 14] = [
+// The first thirteen entries of the project list, in list order.
+const V13: [&str; 13] = [
     include_str!("../../../teff-store/src/migrations/0001_core.sql"),
-    include_str!("../../../teff-store/src/migrations/0002_code_index.sql"),
     include_str!("../../../teff-store/src/migrations/0003_turns.sql"),
     include_str!("../../../teff-store/src/migrations/0004_sot.sql"),
     include_str!("../../../teff-store/src/migrations/0010_mcp.sql"),
@@ -36,9 +35,9 @@ fn answer() -> Answer {
     Answer { probabilities: vec![0.9], decoded: Decoded::Noul(true), checkpoint: "model-x".into(), cached: false }
 }
 
-fn version_14(path: &Path) {
+fn version_13(path: &Path) {
     let c = rusqlite::Connection::open(path).unwrap();
-    for sql in V14 {
+    for sql in V13 {
         c.execute_batch(sql).unwrap();
     }
     for (id, checkpoint) in [("old-scripted", "typed-decisions"), ("old-none", "none")] {
@@ -50,7 +49,7 @@ fn version_14(path: &Path) {
         )
         .unwrap();
     }
-    c.pragma_update(None, "user_version", 14).unwrap();
+    c.pragma_update(None, "user_version", 13).unwrap();
 }
 
 fn judge_of(db: &Db, id: &str) -> String {
@@ -62,7 +61,7 @@ fn judge_of(db: &Db, id: &str) -> String {
 fn migration_15_tags_old_rows_and_stores_new_tier_fields() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("teff.db");
-    version_14(&path);
+    version_13(&path);
     let db = Arc::new(Db::open(&path).unwrap());
     assert_eq!(judge_of(&db, "old-scripted"), "scripted");
     assert_eq!(judge_of(&db, "old-none"), "fallback");

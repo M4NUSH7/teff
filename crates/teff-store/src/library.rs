@@ -1,17 +1,18 @@
-//! `library/index.db`: the project registry and trust pins, and one folder per project.
+//! `library/index.db`: the project registry and trust pins, keyed by the id in each project.
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::db::connect;
 use crate::error::{Result, StoreError, io};
 use crate::home::TeffHome;
 use crate::migrations;
 use crate::now_ms;
+use crate::paths::StorePaths;
 use crate::project::{self, ProjectRef};
 
-/// The folders every project folder holds.
+/// The folders every library project folder holds.
 const PROJECT_SUBDIRS: [&str; 2] = ["blobs", "handoffs"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +33,7 @@ impl ProjectRow {
 
 pub struct Library {
     dir: PathBuf,
+    user_home: Option<PathBuf>,
     conn: Connection,
 }
 
@@ -39,9 +41,12 @@ impl Library {
     pub fn open(home: &TeffHome) -> Result<Self> {
         let dir = home.library();
         std::fs::create_dir_all(&dir).map_err(io("create", &dir))?;
-        let mut conn = connect(&dir.join("index.db"))?;
+        let index = dir.join("index.db");
+        set_aside_old(&index)?;
+        let mut conn = connect(&index)?;
         migrations::library().to_latest(&mut conn)?;
-        Ok(Self { dir, conn })
+        let user_home = home.user_home().map(Path::to_path_buf);
+        Ok(Self { dir, user_home, conn })
     }
 
     /// The folder of a project: `library/<name>-<id>/`.
@@ -49,18 +54,50 @@ impl Library {
         self.dir.join(row.folder_name())
     }
 
-    /// Registers the project or updates `last_opened`, creates its folder, returns the folder.
+    /// Registers the project or updates `last_opened`; returns its state folder, else `library/<name>-<id>/`.
     pub fn touch(&self, p: &ProjectRef) -> Result<PathBuf> {
+        let (main, linked) = project::main_checkout(&p.root);
+        let id = self.claim(&p.id, &main)?;
+        let name = if linked { project::project_name(&main) } else { p.name.clone() };
         let now = now_ms();
         self.conn.execute(
             "INSERT INTO projects (id, name, path, created_at, last_opened) VALUES (?1, ?2, ?3, ?4, ?4)
              ON CONFLICT(id) DO UPDATE SET name = excluded.name, path = excluded.path,
                last_opened = excluded.last_opened",
-            params![p.id, p.name, path_str(&p.root), now],
+            params![id, name, path_str(&main), now],
         )?;
-        let folder = self.dir.join(p.folder_name());
+        let is_home = project::is_user_home(&main, self.user_home.as_deref());
+        if main.is_dir() && main.parent().is_some() && !is_home {
+            project::keep_id(&main, &id)?;
+        }
+        let state = StorePaths::at(project::state_dir(&main));
+        if state.blobs().is_dir() {
+            return Ok(state.state().to_path_buf());
+        }
+        let folder = self.dir.join(project::folder_name(&name, &id));
         create_project_folder(&folder)?;
         Ok(folder)
+    }
+
+    // [SOT:store:registry] An id at a new path is a move; while the old path still holds it, the new one is a copy and gets its own.
+    pub(crate) fn claim(&self, id: &str, main: &Path) -> Result<String> {
+        match self.row(id)? {
+            Some(row) if !same_dir(&row.path, main) && project::holds_id(&row.path, id) => {
+                project::renew_id(main)
+            }
+            _ => Ok(id.to_string()),
+        }
+    }
+
+    fn row(&self, id: &str) -> Result<Option<ProjectRow>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, name, path, created_at, last_opened FROM projects WHERE id = ?1",
+                [id],
+                project_row,
+            )
+            .optional()?)
     }
 
     /// Every project, most recently opened first.
@@ -78,14 +115,7 @@ impl Library {
     /// An exact id first (`proj:` optional), then an exact name. Two projects with that name is an error.
     pub fn get(&self, name_or_id: &str) -> Result<Option<ProjectRow>> {
         let key = project::strip(name_or_id);
-        let by_id = self
-            .conn
-            .query_row(
-                "SELECT id, name, path, created_at, last_opened FROM projects WHERE id = ?1",
-                [key],
-                project_row,
-            )
-            .optional()?;
+        let by_id = self.row(key)?;
         if by_id.is_some() {
             return Ok(by_id);
         }
@@ -102,77 +132,6 @@ impl Library {
                 ids: rows.into_iter().map(|r| project::shown(&r.id)).collect(),
             }),
         }
-    }
-
-    /// Points a project at a new root: new id and name, folder renamed, pins kept.
-    pub fn relink(&self, name_or_id: &str, new_root: &Path) -> Result<ProjectRow> {
-        let old = self
-            .get(name_or_id)?
-            .ok_or_else(|| StoreError::NotFound(name_or_id.to_string()))?;
-        let root = project::canonical(new_root)?;
-        let new = ProjectRow {
-            id: project::project_id(&root),
-            name: project::project_name(&root),
-            path: root,
-            created_at: old.created_at,
-            last_opened: now_ms(),
-        };
-        if new.id == old.id {
-            return Ok(old);
-        }
-        if self.get(&new.id)?.is_some() {
-            return Err(StoreError::Invalid(format!(
-                "{} is already registered as project {}",
-                new.path.display(),
-                project::shown(&new.id)
-            )));
-        }
-        let (from, to) = (self.folder(&old), self.folder(&new));
-        if to.exists() {
-            return Err(StoreError::Invalid(format!(
-                "{} already exists",
-                to.display()
-            )));
-        }
-        let renamed = from.exists();
-        if renamed {
-            std::fs::rename(&from, &to).map_err(io("rename", &from))?;
-        }
-        if let Err(e) = self.relink_rows(&old.id, &new) {
-            if renamed {
-                let _ = std::fs::rename(&to, &from);
-            }
-            return Err(e);
-        }
-        create_project_folder(&to)?;
-        Ok(new)
-    }
-
-    fn relink_rows(&self, old_id: &str, new: &ProjectRow) -> Result<()> {
-        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        tx.execute(
-            "INSERT INTO projects (id, name, path, created_at, last_opened) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![new.id, new.name, path_str(&new.path), new.created_at, new.last_opened],
-        )?;
-        tx.execute(
-            "UPDATE trust_pins SET project_id = ?1 WHERE project_id = ?2",
-            params![new.id, old_id],
-        )?;
-        tx.execute(
-            "UPDATE project_modes SET project_id = ?1 WHERE project_id = ?2",
-            params![new.id, old_id],
-        )?;
-        tx.execute(
-            "UPDATE permission_rules SET project_id = ?1 WHERE project_id = ?2",
-            params![new.id, old_id],
-        )?;
-        tx.execute(
-            "UPDATE project_settings SET project_id = ?1 WHERE project_id = ?2",
-            params![new.id, old_id],
-        )?;
-        tx.execute("DELETE FROM projects WHERE id = ?1", [old_id])?;
-        tx.commit()?;
-        Ok(())
     }
 
     /// Deletes the project folder, then the row and its pins; a folder that stays keeps its row.
@@ -305,6 +264,33 @@ fn project_row(r: &Row<'_>) -> rusqlite::Result<ProjectRow> {
 
 fn path_str(p: &Path) -> String {
     p.to_string_lossy().into_owned()
+}
+
+/// Renames a registry of another schema version to `index.db.old-<unix seconds>`; no row is carried over.
+fn set_aside_old(index: &Path) -> Result<()> {
+    if !index.exists() || !is_old(index)? {
+        return Ok(());
+    }
+    let mut name = index.as_os_str().to_owned();
+    name.push(format!(".old-{}", now_ms() / 1000));
+    match std::fs::rename(index, PathBuf::from(name)) {
+        Ok(()) => eprintln!("the project registry was started again"),
+        // Another process set it aside first.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(io("set aside", index)(e)),
+    }
+    Ok(())
+}
+
+/// Holds tables at a version other than the current one; the connection is closed on return.
+fn is_old(index: &Path) -> Result<bool> {
+    let conn = Connection::open(index)?;
+    let tables: i64 = conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;
+    Ok(tables > 0 && migrations::library().pending_migrations(&conn)? != 0)
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    a == b || matches!((project::canonical(a), project::canonical(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 /// Deletes the folder; one already gone counts as removed.

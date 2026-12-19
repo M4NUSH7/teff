@@ -188,7 +188,7 @@ pub fn resolve(db: &Db, id: &str) -> Result<Option<String>> {
         TypedId::Msg(n) => Ok(exists(db, "SELECT count(*) FROM messages WHERE rowid = ?1", &n.to_string())?
             .then(|| format!("msg:{n}"))),
         TypedId::Md { path, anchor } => resolve_md(db, &path, anchor.as_deref()),
-        TypedId::Sym(raw) => Ok(exists(db, "SELECT count(*) FROM symbols WHERE id = ?1", &raw)?
+        TypedId::Sym(raw) => Ok(exists(db, "SELECT count(*) FROM cited_symbols WHERE symbol_id = ?1", &raw)?
             .then(|| format!("sym:{raw}"))),
     }
 }

@@ -12,8 +12,7 @@ use teff_gate::ask::{AnswerSink, Asker};
 use teff_gate::judge::JudgeMode;
 use teff_provider::catalogue::Catalogue;
 use teff_provider::decisions::{
-    DecisionSource, DecisionsClient, DecisionsData, cached_model_ids, capable_models, probe,
-    resolve_url, source_candidates,
+    DecisionProviders, DecisionSource, DecisionsClient, DecisionsData, Family, probe, resolve_url,
 };
 use teff_provider::gemini_decision::GeminiClient;
 use teff_provider::probe::{CAPABILITIES_FILE, CapabilityFile};
@@ -29,6 +28,7 @@ use crate::judge_avail::Lane;
 use crate::judge_band::band_for_source;
 use crate::judge_cache::{AnswerCache, DbAnswerCache};
 use crate::judge_dispatch::DispatchCfg;
+use crate::judge_discover::{self, PickFn};
 use crate::judge_gemini::GeminiTransport;
 use crate::judge_router::{LaneInfo, LaneReport, RouterCfg, SourcePref, SourceRouter};
 use crate::judge_transport::{JevTransport, Source};
@@ -88,7 +88,7 @@ impl Chosen {
 pub enum Why {
     /// A non-empty `workflow.roles.judge` list wins: nothing is probed.
     Explicit,
-    /// `judge.jev_gateway` names one source: no fall through.
+    /// `judge.provider` names one source: no fall through.
     Pinned,
     Auto,
 }
@@ -123,7 +123,11 @@ pub struct Deps {
     pub caps: CapabilityFile,
     pub data: DecisionsData,
     pub cache_dir: PathBuf,
+    /// The key of `/providers`.
     pub key: KeyFn,
+    /// The key typed on the decision-provider row; it comes first.
+    pub row_key: KeyFn,
+    pub pick: PickFn,
     pub now: Arc<dyn Fn() -> u64 + Send + Sync>,
 }
 
@@ -136,6 +140,8 @@ impl Deps {
             data: DecisionsData::default(),
             cache_dir,
             key: Arc::new(|e| teff_provider::keys::lookup(&e.id, &e.key_env).map(|(key, _)| key)),
+            row_key: Arc::new(|_| None),
+            pick: judge_discover::default_pick(),
             now: Arc::new(unix_now),
         }
     }
@@ -153,6 +159,8 @@ impl Deps {
             caps: &self.caps,
             cache_dir: &self.cache_dir,
             key: &*self.key,
+            row_key: &*self.row_key,
+            pick: &self.pick,
             now: (self.now)(),
             force,
             write_cache: true,
@@ -168,6 +176,8 @@ pub struct Inputs<'a> {
     pub caps: &'a CapabilityFile,
     pub cache_dir: &'a Path,
     pub key: &'a (dyn Fn(&ProviderEntry) -> Option<Secret> + Send + Sync),
+    pub row_key: &'a (dyn Fn(&ProviderEntry) -> Option<Secret> + Send + Sync),
+    pub pick: &'a PickFn,
     /// Unix seconds.
     pub now: u64,
     /// Ignore the cache and probe.
@@ -200,10 +210,22 @@ pub fn key_tag(keys: &[&str]) -> String {
         .collect()
 }
 
-/// The table source `judge.jev_gateway` pins; `auto` or an id the table lacks is no pin.
-pub fn pin_from(settings: &Settings, data: &DecisionsData) -> Option<String> {
-    data.source(settings.config.judge.jev_gateway.trim())
-        .map(|s| s.provider.clone())
+/// The providers of the list that serve Jev, in the list's order, with no model yet.
+pub fn jev_sources() -> Vec<DecisionSource> {
+    DecisionProviders::default()
+        .providers
+        .into_iter()
+        .filter_map(|p| {
+            let path = p.paths.get(&Family::Jev)?.clone();
+            Some(DecisionSource { provider: p.id, model: None, path: Some(path) })
+        })
+        .collect()
+}
+
+/// The source `judge.provider` pins; `auto` or an id that serves no Jev is no pin.
+pub fn pin_from(settings: &Settings) -> Option<String> {
+    let named = settings.config.judge.provider.trim();
+    jev_sources().into_iter().find(|s| s.provider == named).map(|s| s.provider)
 }
 
 pub fn read_cache(cache_dir: &Path) -> Option<CacheFile> {
@@ -243,19 +265,16 @@ impl Scoped {
     }
 }
 
-/// The model of a custom `decisions` provider: the TypeSafe default.
-const CUSTOM_MODEL: &str = "jev-latest";
-
 fn scope(i: &Inputs<'_>) -> Vec<Scoped> {
     let registry = Registry::from_catalogue(
         i.catalogue,
         &crate::providers::provider_settings(&i.settings.config),
     )
     .ok();
-    let mut sources: Vec<DecisionSource> = match &i.pin {
-        Some(id) => i.data.source(id).cloned().into_iter().collect(),
-        None => i.data.sources.clone(),
-    };
+    let mut sources = jev_sources();
+    if let Some(id) = &i.pin {
+        sources.retain(|s| s.provider == *id);
+    }
     if i.pin.is_none()
         && let Some(registry) = &registry
     {
@@ -272,7 +291,7 @@ fn scope(i: &Inputs<'_>) -> Vec<Scoped> {
             .into_iter()
             .map(|e| DecisionSource {
                 provider: e.id.clone(),
-                model: Some(CUSTOM_MODEL.into()),
+                model: None,
                 path: i
                     .settings
                     .config
@@ -298,8 +317,7 @@ fn scope(i: &Inputs<'_>) -> Vec<Scoped> {
 
 /// Whether any provider that `scope` lists for Jev (the bundled table, or a `decisions` entry) has a key.
 pub fn jev_configured(registry: &Registry, has_key: &dyn Fn(&ProviderEntry) -> bool) -> bool {
-    DecisionsData::default()
-        .sources
+    jev_sources()
         .iter()
         .filter_map(|source| registry.provider(&source.provider))
         .any(has_key)
@@ -460,22 +478,13 @@ pub async fn probe_sources(i: &Inputs<'_>) -> Resolution {
         };
         attempted = true;
         record.at = Some(i.now);
-        let capable = if s.source.model.is_none() {
-            capable_models(
-                entry,
-                i.catalogue,
-                i.caps,
-                i.settings.config.providers.get(&entry.id),
-            )
-        } else {
-            Vec::new()
+        let candidates: Vec<String> = match &s.source.model {
+            Some(model) => vec![model.clone()],
+            None => (i.pick)(Family::Jev, &judge_discover::listed(i.cache_dir, &entry.id))
+                .map(|picked| picked.id)
+                .into_iter()
+                .collect(),
         };
-        let cached_ids = if s.source.model.is_none() {
-            cached_model_ids(i.cache_dir, &entry.id)
-        } else {
-            Vec::new()
-        };
-        let candidates = source_candidates(&s.source, &capable, &cached_ids);
         let mut reason = "no model to probe".to_string();
         for model in candidates {
             let Some(client) = &client else {
@@ -573,7 +582,9 @@ fn google_lane(registry: &Registry, deps: &Deps, concurrency: usize) -> Option<L
     let entry = registry.provider("google")?;
     let key = (deps.key)(entry)?;
     let key_tag = teff_provider::keys::tag(&key);
-    let transport = GeminiTransport::new(entry.clone(), Some(key), GeminiClient::new().ok()?);
+    let listed = judge_discover::listed(&deps.cache_dir, &entry.id);
+    let model = (deps.pick)(Family::GeminiDecision, &listed)?.id;
+    let transport = GeminiTransport::new(entry.clone(), Some(key), GeminiClient::new().ok()?, model);
     Some(LaneInfo {
         lane: Arc::new(Lane::new(Arc::new(transport), concurrency)),
         provider: "google".into(),
@@ -797,7 +808,7 @@ impl Starter {
             return;
         }
         let deps = (self.deps)();
-        let pin = pin_from(&settings, &deps.data);
+        let pin = pin_from(&settings);
         let (found, hit) = {
             let inputs = deps.inputs(&settings, pin.clone(), false);
             let scoped = scope(&inputs);
