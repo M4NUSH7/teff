@@ -13,7 +13,7 @@ use super::parts;
 const BURST_KEYS: usize = 16;
 
 /// A key release, which some terminals report after each press.
-fn is_release(event: &CtEvent) -> bool {
+pub(super) fn is_release(event: &CtEvent) -> bool {
     matches!(event, CtEvent::Key(key) if key.kind == KeyEventKind::Release)
 }
 

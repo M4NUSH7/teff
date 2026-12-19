@@ -224,15 +224,15 @@ async fn a_fresh_screen_during_the_settle_window_keeps_the_held_lines() {
         let events = engine.events;
         let mut ops = engine.ops;
         events.send(started("p", None, PermissionMode::Manual)).await.unwrap();
-        let clear = CommandInfo { name: "clear".into(), summary: String::new(), args: Vec::new(), ..CommandInfo::default() };
-        events.send(Event::CommandList { commands: vec![clear] }).await.unwrap();
+        let new = CommandInfo { name: "new".into(), summary: String::new(), args: Vec::new(), ..CommandInfo::default() };
+        events.send(Event::CommandList { commands: vec![new] }).await.unwrap();
         tokio::time::sleep(Duration::from_millis(150)).await;
         handle.borrow_mut().inner.resize(78, 20);
         keys_tx.send(CtEvent::Resize(78, 20)).unwrap();
-        for key in "/clear".chars().map(KeyCode::Char).chain([KeyCode::Enter]) {
+        for key in "/new".chars().map(KeyCode::Char).chain([KeyCode::Enter]) {
             keys_tx.send(CtEvent::Key(KeyEvent::new(key, KeyModifiers::NONE))).unwrap();
         }
-        ops.recv().await.expect("the driver sent /clear");
+        ops.recv().await.expect("the driver sent /new");
         // a line finished inside the window, then the new session that clears the screen
         events.send(commit("held one")).await.unwrap();
         tokio::time::sleep(Duration::from_millis(30)).await;

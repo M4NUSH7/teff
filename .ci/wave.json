@@ -8,7 +8,8 @@
   "tests": [
     "cargo build -p teff-core --examples",
     "cargo accept -p teff --bin teff f54_",
-    "cargo accept -p teff-core --test 54_12_commands_and_docs"
+    "cargo accept -p teff-core --test 54_12_commands_and_docs",
+    "cargo accept -p teff --bin teff -- tests::ux tests::layout tests::resize"
   ],
   "shards": 4,
   "windows": false

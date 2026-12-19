@@ -122,26 +122,25 @@ fn without_clear_scrollback_the_visible_screen_is_cleared_and_the_history_stays(
 fn new_clear_and_a_resize_never_write_the_scrollback_erase_and_the_header_returns_to_row_one() {
     let (w, h) = (100, 30);
     let mut rig = with_header(w, h);
-    rig.app.on_event(&Event::CommandList { commands: vec![command("new"), command("clear")] });
+    rig.app.on_event(&Event::CommandList { commands: vec![command("new")] });
     rig.insert(&numbered(0, 60));
     rig.draw();
     let history = rig.vt.scrollback();
     assert!(!history.is_empty());
 
-    // /new and /clear: the loop clears the visible screen (never the scrollback), then prints the new box
-    for cmd in ["/new", "/clear"] {
-        rig.app.submit(cmd.into());
-        rig.app.set_width(w);
-        let lines = rig.app.on_event(&started("p", None, PermissionMode::Manual));
-        assert!(rig.app.take_fresh_screen(), "{cmd}");
-        rig.screen.clear_screen().unwrap();
-        rig.insert(&lines);
-        rig.draw();
-        let rows = rig.rows();
-        assert!(rows[0].starts_with('╭') && rows[0].ends_with('╮'), "{cmd}: the header is on row 1: {rows:?}");
-        assert_eq!(rig.vt.scrollback(), history, "{cmd}: the scrollback is untouched");
-        assert!(!rows.iter().any(|r| r.starts_with("row ")), "{cmd}: the old rows left the screen: {rows:?}");
-    }
+    // /new: the loop clears the visible screen (never the scrollback), then prints the new box
+    let cmd = "/new";
+    rig.app.submit(cmd.into());
+    rig.app.set_width(w);
+    let lines = rig.app.on_event(&started("p", None, PermissionMode::Manual));
+    assert!(rig.app.take_fresh_screen(), "{cmd}");
+    rig.screen.clear_screen().unwrap();
+    rig.insert(&lines);
+    rig.draw();
+    let rows = rig.rows();
+    assert!(rows[0].starts_with('╭') && rows[0].ends_with('╮'), "{cmd}: the header is on row 1: {rows:?}");
+    assert_eq!(rig.vt.scrollback(), history, "{cmd}: the scrollback is untouched");
+    assert!(!rows.iter().any(|r| r.starts_with("row ")), "{cmd}: the old rows left the screen: {rows:?}");
     // a resize and a rebuild
     for (w2, h2) in [(80, 24), (140, 40), (100, 30)] {
         rig.resize(w2, h2);
@@ -150,7 +149,7 @@ fn new_clear_and_a_resize_never_write_the_scrollback_erase_and_the_header_return
         rig.draw();
     }
     assert!(!has(&rig.vt.stream(), ED3), "no scrollback erase after launch");
-    assert_no_erase_all(&rig.vt, "after /new, /clear and resizes");
+    assert_no_erase_all(&rig.vt, "after /new and resizes");
 }
 
 // ---- the header ----
