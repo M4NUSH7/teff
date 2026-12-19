@@ -39,8 +39,9 @@ const SIZE: (u16, u16) = (120, 40);
 
 pub(super) type Env = &'static [(&'static str, &'static str)];
 type Seen = Arc<Mutex<Vec<String>>>;
+pub(super) type EnvFn = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
-pub(super) fn env_fn(env: Env) -> Arc<dyn Fn(&str) -> Option<String> + Send + Sync> {
+pub(super) fn env_fn(env: Env) -> EnvFn {
     Arc::new(move |name: &str| env.iter().find(|(k, _)| *k == name).map(|(_, v)| (*v).to_owned()))
 }
 
