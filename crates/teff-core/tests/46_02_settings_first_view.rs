@@ -109,7 +109,8 @@ async fn first_view_is_the_essentials_group_with_seven_tabs() {
     let opened = first_view(&mut front).await;
     let Event::Menu { rows, tabs, tab, .. } = the_first(&opened) else { unreachable!() };
     let names: Vec<&str> = rows.iter().map(|r| r.cells[0].as_str()).collect();
-    assert_eq!(names, ESSENTIALS, "ten rows, in the order of the spec");
+    assert_eq!(names.get(..ESSENTIALS.len()), Some(ESSENTIALS.as_slice()), "the essentials rows come first, in the order of the spec");
+    assert!(names.len() > ESSENTIALS.len(), "the settings list holds every row for the screen to rank: {names:?}");
     let labels: Vec<&str> = tabs.iter().map(|t| t.label.as_str()).collect();
     assert_eq!(labels, TABS);
     assert_eq!(*tab, 0, "the screen opens on Essentials");

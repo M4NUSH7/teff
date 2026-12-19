@@ -279,6 +279,7 @@ pub fn open(p: Prepared, o: SessionOptions) -> Result<(FrontEnd, SessionHandle),
     };
     b.index = index.clone();
     if let Some(i) = &index {
+        i.set_error_log(db.clone());
         i.set_typed_ids(cfg.typed_ids);
         i.set_is_git(is_git);
         match crate::index::parse_cache::ParseCache::open(&p.home.library().join("parse-cache.db")) {

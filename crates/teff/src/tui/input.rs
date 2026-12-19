@@ -1,11 +1,72 @@
 //! The prompt box: a `ratatui-textarea` with this session's prompt history.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{Event as CtEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::style::{Modifier, Style};
 use ratatui_textarea::{CursorMove, TextArea, WrapMode};
 use teff_core::protocol::ImageInput;
+use tokio::sync::mpsc;
 
 use super::attach::Attachment;
+use super::parts;
+
+/// Queued keys from this many on are one paste that arrived as keys.
+const BURST_KEYS: usize = 16;
+
+/// A key release, which some terminals report after each press.
+pub(super) fn is_release(event: &CtEvent) -> bool {
+    matches!(event, CtEvent::Key(key) if key.kind == KeyEventKind::Release)
+}
+
+/// A pasted text one key at a time: a character, or a line break.
+fn pasted_char(event: &CtEvent) -> Option<String> {
+    let CtEvent::Key(key) = event else {
+        return None;
+    };
+    if is_release(event) || key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+        return None;
+    }
+    match &key.code {
+        KeyCode::Char(c) => Some(c.to_string()),
+        KeyCode::Enter => Some("\n".to_owned()),
+        _ => None,
+    }
+}
+
+// [SOT:tui:paste-burst] the next terminal event of a screen; a paste that arrives as keys is made whole here
+pub async fn next(keys: &mut mpsc::UnboundedReceiver<CtEvent>, held: &mut Option<CtEvent>) -> Option<CtEvent> {
+    let mut first = match held.take() {
+        Some(event) => event,
+        None => keys.recv().await?,
+    };
+    while is_release(&first) {
+        first = keys.recv().await?;
+    }
+    let Some(mut text) = pasted_char(&first) else {
+        return Some(first);
+    };
+    if keys.len() + 1 < BURST_KEYS {
+        return Some(first);
+    }
+    while let Ok(event) = keys.try_recv() {
+        if is_release(&event) {
+            continue;
+        }
+        match pasted_char(&event) {
+            Some(piece) => text.push_str(&piece),
+            None => {
+                *held = Some(event);
+                break;
+            }
+        }
+    }
+    Some(CtEvent::Paste(text))
+}
+
+/// A long paste behind its one-line token.
+struct Pasted {
+    token: String,
+    text: String,
+}
 
 pub struct Input {
     area: TextArea<'static>,
@@ -18,8 +79,12 @@ pub struct Input {
     attachments: Vec<Attachment>,
     /// The number the next attachment takes.
     next_n: u32,
+    /// Long pastes shown as one token, with the whole text behind it.
+    pasted: Vec<Pasted>,
     /// The attachments of the draft while the history is shown.
     draft_attachments: Vec<Attachment>,
+    /// The chips of the draft while the history is shown.
+    draft_pasted: Vec<Pasted>,
     draft_next_n: u32,
 }
 
@@ -28,7 +93,7 @@ fn blank(text: &str) -> TextArea<'static> {
     let mut area = TextArea::new(lines);
     area.set_cursor_line_style(Style::default());
     area.set_cursor_style(Style::default().add_modifier(Modifier::REVERSED));
-    area.set_wrap_mode(WrapMode::Glyph);
+    area.set_wrap_mode(WrapMode::Word);
     area.move_cursor(CursorMove::Bottom);
     area.move_cursor(CursorMove::End);
     area
@@ -43,7 +108,9 @@ impl Input {
             draft: String::new(),
             attachments: Vec::new(),
             next_n: 1,
+            pasted: Vec::new(),
             draft_attachments: Vec::new(),
+            draft_pasted: Vec::new(),
             draft_next_n: 1,
         }
     }
@@ -64,12 +131,7 @@ impl Input {
     /// takes the next one for the cursor.
     pub fn rows(&self, width: u16) -> u16 {
         let width = usize::from(width.max(1));
-        let rows: usize = self
-            .area
-            .lines()
-            .iter()
-            .map(|l| display_width(l) / width + 1)
-            .sum();
+        let rows: usize = self.area.lines().iter().map(|l| parts::wrap_at(l, width).len()).sum();
         rows.clamp(1, usize::from(u16::MAX)) as u16
     }
 
@@ -78,7 +140,9 @@ impl Input {
         self.browsing = None;
         self.draft.clear();
         self.attachments.clear();
+        self.pasted.clear();
         self.draft_attachments.clear();
+        self.draft_pasted.clear();
         self.next_n = 1;
         self.draft_next_n = 1;
     }
@@ -108,15 +172,14 @@ impl Input {
         self.attachments.push(attachment);
     }
 
-    /// Whether the cursor sits right after the token of an attachment: its length in chars.
+    /// Whether the cursor sits right after the token of an attachment or a chip: its length in chars.
     fn token_before_cursor(&self) -> Option<usize> {
         let (row, col) = (self.area.cursor().0, self.area.cursor().1);
         let before: String = self.area.lines().get(row)?.chars().take(col).collect();
-        self.attachments
-            .iter()
-            .map(Attachment::token)
-            .find(|t| before.ends_with(t.as_str()))
-            .map(|t| t.chars().count())
+        if let Some(token) = self.attachments.iter().map(Attachment::token).find(|t| before.ends_with(t.as_str())) {
+            return Some(token.chars().count());
+        }
+        self.pasted.iter().find(|p| before.ends_with(&p.token)).map(|p| p.token.chars().count())
     }
 
     pub fn newline(&mut self) {
@@ -125,6 +188,18 @@ impl Input {
 
     pub fn insert_str(&mut self, text: &str) {
         self.area.insert_str(text);
+    }
+
+    /// Puts a long paste in the prompt as its chip token, keeping the whole text behind it.
+    pub fn insert_chip(&mut self, token: String, text: String) {
+        self.area.insert_str(&token);
+        self.pasted.push(Pasted { token, text });
+    }
+
+    /// The whole text behind the first chip still in the prompt.
+    pub fn chip_text(&self) -> Option<String> {
+        let text = self.text();
+        self.pasted.iter().find(|p| text.contains(&p.token)).map(|p| p.text.clone())
     }
 
     /// An editing key; returns true when the text changed or the cursor moved.
@@ -144,23 +219,33 @@ impl Input {
         changed
     }
 
-    /// Drops the attachments whose token is no longer in the text.
+    /// Drops the attachments and chips whose token is no longer in the text.
     fn prune(&mut self) {
-        if self.attachments.is_empty() {
+        if self.attachments.is_empty() && self.pasted.is_empty() {
             return;
         }
         let text = self.text();
         self.attachments.retain(|a| text.contains(&a.token()));
+        self.pasted.retain(|p| text.contains(&p.token));
     }
 
     /// Takes the typed text for sending, recording it in the history.
     pub fn take(&mut self) -> String {
-        let text = self.text();
+        let text = self.expanded();
         if !text.trim().is_empty() && self.history.last() != Some(&text) {
             self.history.push(text.clone());
         }
         self.clear();
         text
+    }
+
+    /// The prompt text with every chip token replaced by the whole text behind it.
+    fn expanded(&self) -> String {
+        let mut out = self.text();
+        for p in &self.pasted {
+            out = out.replace(&p.token, &p.text);
+        }
+        out
     }
 
     /// Up: moves the cursor up a row, or at the top walks back through the history.
@@ -177,6 +262,7 @@ impl Input {
             None => {
                 self.draft = self.text();
                 self.draft_attachments = std::mem::take(&mut self.attachments);
+                self.draft_pasted = std::mem::take(&mut self.pasted);
                 self.draft_next_n = std::mem::replace(&mut self.next_n, 1);
                 self.history.len() - 1
             }
@@ -211,11 +297,8 @@ impl Input {
             let draft = std::mem::take(&mut self.draft);
             self.area = blank(&draft);
             self.attachments = std::mem::take(&mut self.draft_attachments);
+            self.pasted = std::mem::take(&mut self.draft_pasted);
             self.next_n = self.draft_next_n;
         }
     }
-}
-
-fn display_width(s: &str) -> usize {
-    ratatui::text::Span::raw(s).width()
 }

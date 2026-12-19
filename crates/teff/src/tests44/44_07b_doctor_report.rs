@@ -58,7 +58,8 @@ fn run(f: &Fixture, keys: &[&str]) -> Vec<CheckResult> {
 fn seed_requests(f: &Fixture, source: Source, limited: usize, total: usize) {
     let project = teff_store::project::discover(&f.ctx.launch).unwrap();
     let library = teff_store::Library::open(&f.ctx.home).unwrap();
-    let folder = library.touch(&project).unwrap();
+    library.touch(&project).unwrap();
+    let folder = project.root.join(".teff").join("state");
     let db = teff_store::Db::open(&teff_store::memory_db(&folder)).unwrap();
     for i in 0..total {
         let status = if i < limited { RequestStatus::RateLimited } else { RequestStatus::Ok };

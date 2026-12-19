@@ -1,7 +1,9 @@
 //! `/providers-decisions`: choose which provider serves typed decisions and set its key in place.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use teff_core::commands::{
     Command, CommandSpec, Registry, applied, complain, menu_key, menu_key_prompt, menu_row,
@@ -10,19 +12,27 @@ use teff_core::commands::{
 use teff_core::config::{Settings, Target, TeffHome};
 use teff_core::engine::{CommandCx, EngineBuilder};
 use teff_core::gate::view::judge::{LaneState, source_rows};
+use teff_core::judge_discover::{self, PickFn};
 use teff_core::judge_source::{
-    self, Chosen, Deps, DepsFn, Outcome, Resolution, SourceState, unix_now,
+    self, Chosen, Deps, DepsFn, Outcome, Resolution, SourceState, Tried, Why, unix_now,
 };
 use teff_core::protocol::{Menu, MenuAct, MenuPrompt, RowMark};
+use teff_provider::decision_family::ListEntry;
+use teff_provider::decisions::{DecisionProviders, Family, ListedProvider, Picked};
 use teff_provider::keys::{self, KeySource, KeyVault, Secret};
-use teff_provider::{ProviderEntry, Registry as ProviderRegistry};
+use teff_provider::{ProviderEntry, Registry as ProviderRegistry, model_list};
 
 type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 type EnvFn = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 type Vault = Arc<dyn KeyVault + Send + Sync>;
 
 const MENU: &str = "decisions-source";
+/// The menu's title; the panel knows the decisions screen by it.
+pub(crate) const TITLE: &str = "Typed-decision source";
 const USAGE: &str = "/providers-decisions [auto | vercel | openrouter | typesafe | opencode-go | opencode]";
+/// The reason `judge_source` gives when it has no model to ask.
+const NO_MODEL: &str = "no model to probe";
+const UNSUPPORTED: &str = "no supported decision model in this provider's list";
 
 // [SOT:judge:source-cmd] Adds /providers-decisions; only the interactive launch calls it.
 pub fn register(b: &mut EngineBuilder, home: TeffHome, launch: PathBuf) {
@@ -57,6 +67,21 @@ fn lookup(
     keys::lookup_with(&entry.id, &entry.key_env, &|name| env(name), &**vault)
 }
 
+/// The key a row uses, and whether it was typed for the row itself.
+struct Held {
+    secret: Secret,
+    from: KeySource,
+    own: bool,
+}
+
+/// The last check of a source: the key it was made with and why it failed.
+#[derive(Clone)]
+struct Check {
+    key_tag: String,
+    failed: Option<String>,
+    at: Option<u64>,
+}
+
 pub struct DecisionSource {
     spec: CommandSpec,
     home: TeffHome,
@@ -64,6 +89,7 @@ pub struct DecisionSource {
     vault: Vault,
     env: EnvFn,
     deps: DepsFn,
+    checked: Mutex<BTreeMap<String, Check>>,
 }
 
 impl DecisionSource {
@@ -80,6 +106,7 @@ impl DecisionSource {
             vault,
             env,
             deps,
+            checked: Mutex::default(),
         }
     }
 
@@ -99,16 +126,171 @@ impl DecisionSource {
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
+
+    /// The row's own key, else the key of `/providers`.
+    fn held(&self, id: &str, entry: Option<&ProviderEntry>) -> Option<Held> {
+        let env = |name: &str| (self.env)(name);
+        let row = judge_discover::row_key_id(id);
+        if let Some((secret, from)) = keys::lookup_with(&row, &[], &env, &*self.vault) {
+            return Some(Held { secret, from, own: true });
+        }
+        let vars = entry.map_or(&[][..], |e| e.key_env.as_slice());
+        keys::lookup_with(id, vars, &env, &*self.vault)
+            .map(|(secret, from)| Held { secret, from, own: false })
+    }
+
+    fn checks(&self) -> MutexGuard<'_, BTreeMap<String, Check>> {
+        self.checked.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn note_checks(&self, settings: &Settings, deps: &Deps, tried: &[Tried]) {
+        for one in tried {
+            let failed = match &one.outcome {
+                Outcome::Ok => None,
+                Outcome::Failed(reason) => Some(reason.clone()),
+                _ => continue,
+            };
+            let entry = entry_of(deps, settings, &one.provider);
+            let key_tag = tag_of(self.held(&one.provider, entry.as_ref()).as_ref());
+            self.checks().insert(one.provider.clone(), Check { key_tag, failed, at: one.at });
+        }
+    }
+
+    /// The last check of `id` with its present key: this command's, else the session's, the cached choice or discovery.
+    fn last_check(&self, id: &str, held: Option<&Held>, state: Option<&SourceState>, deps: &Deps) -> Option<Check> {
+        let key_tag = tag_of(held);
+        if let Some(check) = self.checks().get(id).filter(|c| c.key_tag == key_tag) {
+            return Some(check.clone());
+        }
+        let check = |failed: Option<String>, at: Option<u64>| Some(Check { key_tag: key_tag.clone(), failed, at });
+        let tried = state
+            .and_then(SourceState::last)
+            .and_then(|r| r.tried.into_iter().find(|t| t.provider == id));
+        if let Some(tried) = tried {
+            match tried.outcome {
+                Outcome::Ok => return check(None, tried.at),
+                Outcome::Failed(reason) => return check(Some(reason), tried.at),
+                _ => {}
+            }
+        }
+        if let Some(file) = judge_source::read_cache(&deps.cache_dir)
+            && file.ok
+            && file.provider == id
+            && file.key_tag == key_tag
+        {
+            return check(None, Some(file.probed_at));
+        }
+        state?.discovery().found.into_iter().filter(|f| f.provider == id).find_map(|f| match f.state {
+            judge_discover::State::Ok => check(None, f.checked_at),
+            judge_discover::State::Rejected(reason) => check(Some(reason), f.checked_at),
+            _ => None,
+        })
+    }
 }
 
-/// `OpenRouter`, `Vercel AI Gateway`, `TypeSafe`: the names of the table's sources.
+/// The name of a decision provider; the two OpenCode ids share one row.
 fn label(id: &str, entry: Option<&ProviderEntry>) -> String {
     match id {
-        "openrouter" => "OpenRouter".into(),
         "vercel" => "Vercel AI Gateway".into(),
+        "cloudflare-ai-gateway" => "Cloudflare AI Gateway".into(),
+        "tokenrouter" => "TokenRouter".into(),
+        "openrouter" => "OpenRouter".into(),
+        "google" => "Google".into(),
         "typesafe" => "TypeSafe".into(),
+        "opencode" | "opencode-go" => "OpenCode".into(),
         _ => entry.map_or_else(|| id.to_string(), |e| e.name.clone()),
     }
+}
+
+/// The rows of the decision-provider list in its order: a name and the providers it stands for.
+fn listed_rows() -> Vec<(String, Vec<ListedProvider>)> {
+    let mut rows: Vec<(String, Vec<ListedProvider>)> = Vec::new();
+    for provider in DecisionProviders::default().providers {
+        let name = label(&provider.id, None);
+        match rows.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, providers)) => providers.push(provider),
+            None => rows.push((name, vec![provider])),
+        }
+    }
+    rows
+}
+
+fn registry_of(deps: &Deps, settings: &Settings) -> Option<ProviderRegistry> {
+    ProviderRegistry::from_catalogue(
+        &deps.catalogue,
+        &teff_core::providers::provider_settings(&settings.config),
+    )
+    .ok()
+}
+
+fn entry_of(deps: &Deps, settings: &Settings, id: &str) -> Option<ProviderEntry> {
+    registry_of(deps, settings).and_then(|r| r.provider(id).cloned())
+}
+
+fn serves_jev(id: &str) -> bool {
+    judge_source::jev_sources().iter().any(|s| s.provider == id)
+}
+
+fn tag_of(held: Option<&Held>) -> String {
+    judge_source::key_tag(&[held.map_or("", |h| h.secret.expose())])
+}
+
+/// The source in use: the one the settings name, else the one the session resolved; none under `roles.judge`.
+fn active_source(settings: &Settings, state: Option<&SourceState>) -> Option<String> {
+    if !settings.workflow.judge_models().is_empty() {
+        return None;
+    }
+    let named = settings.config.judge.provider.trim();
+    if !named.is_empty() && named != "auto" {
+        return Some(named.to_string());
+    }
+    let state = state?;
+    state.in_use().map(|c| c.provider).or_else(|| {
+        state.serving().filter(|s| s.as_str() == "google").map(|_| "google".to_string())
+    })
+}
+
+/// `pick`, over the catalogue's models of a provider whose own list was never read.
+fn with_bundled(pick: PickFn, deps: &Deps, id: &str) -> PickFn {
+    let bundled: Vec<ListEntry> = deps.catalogue.provider(id).map_or_else(Vec::new, |p| {
+        p.models.iter().map(|m| ListEntry { id: m.id.clone(), ..Default::default() }).collect()
+    });
+    Arc::new(move |family: Family, listed: &[ListEntry]| -> Option<Picked> {
+        pick(family, if listed.is_empty() { bundled.as_slice() } else { listed })
+    })
+}
+
+/// The check of a source with no Jev endpoint: discovery, told that it is the named one.
+async fn discovered(deps: &Deps, settings: &Settings, id: &str, write_cache: bool) -> Resolution {
+    let mut only = settings.clone();
+    only.config.judge.provider = id.to_string();
+    let mut inputs = deps.inputs(&only, Some(id.to_string()), true);
+    inputs.write_cache = write_cache;
+    let mut found = judge_discover::discover(&inputs).await.found;
+    found.retain(|f| f.provider == id);
+    let chosen = found
+        .iter()
+        .find(|f| f.state == judge_discover::State::Ok)
+        .and_then(|f| f.picked.as_ref())
+        .map(|p| Chosen { provider: id.to_string(), model: p.id.clone(), path: None });
+    let outcome = match (&chosen, found.first()) {
+        (Some(_), _) => Outcome::Ok,
+        (None, None) => Outcome::Failed("no check was run".into()),
+        (None, Some(row)) => match &row.state {
+            judge_discover::State::Rejected(reason) => Outcome::Failed(reason.clone()),
+            judge_discover::State::NoKey => Outcome::NoKey,
+            judge_discover::State::Checking => Outcome::Failed(NO_MODEL.into()),
+            _ if row.family.is_none() => Outcome::Failed("no decision endpoint is known for this provider".into()),
+            _ => Outcome::Failed(UNSUPPORTED.into()),
+        },
+    };
+    let tried = Tried {
+        provider: id.to_string(),
+        model: chosen.as_ref().map(|c| c.model.clone()),
+        outcome,
+        at: Some((deps.now)()),
+    };
+    Resolution { chosen, tried: vec![tried], why: Why::Pinned, cached: false }
 }
 
 fn describe_source(source: &KeySource) -> String {
@@ -132,6 +314,43 @@ fn age(now: u64, at: u64) -> String {
     }
 }
 
+/// The decision model found in the provider's list, or why there is none.
+fn model_line(deps: &Deps, provider: &ListedProvider) -> String {
+    if provider.paths.is_empty() {
+        return "No decision endpoint is known for this provider.".into();
+    }
+    let entries = judge_discover::listed(&deps.cache_dir, &provider.id);
+    if entries.is_empty() {
+        return "Its model list is not read yet.".into();
+    }
+    let found: Vec<Picked> = provider.paths.keys().filter_map(|f| (deps.pick)(*f, &entries)).collect();
+    if found.is_empty() {
+        return format!("{UNSUPPORTED}.");
+    }
+    let names: Vec<&str> = found.iter().map(|p| p.id.rsplit('/').next().unwrap_or(&p.id)).collect();
+    format!("{}, found in this provider's list.", names.join(" and "))
+}
+
+/// The pane of a row: the key and whose it is, the model and the last check.
+fn pane(held: Option<&Held>, model: &str, check: Option<&Check>, now: u64) -> String {
+    let key = match held {
+        Some(held) => format!(
+            "Key: {} {}, {}.",
+            describe_source(&held.from),
+            keys::mask(held.secret.expose()),
+            if held.own { "this row's own" } else { "the one of /providers" }
+        ),
+        None => "No key; ctrl+k sets one.".into(),
+    };
+    let when = |at: Option<u64>| at.map_or_else(String::new, |at| format!(", {}", age(now, at)));
+    let last = match check {
+        Some(Check { failed: None, at, .. }) => format!("Last check: ok{}.", when(*at)),
+        Some(Check { failed: Some(reason), at, .. }) => format!("Last check failed: {reason}{}.", when(*at)),
+        None => "Not checked yet.".into(),
+    };
+    format!("{key} {model} {last}")
+}
+
 /// What a probe told the user, as the one line each action prints.
 struct Probed {
     resolution: Resolution,
@@ -152,14 +371,39 @@ impl Probed {
 }
 
 impl DecisionSource {
+    /// A source whose model list was never read has it read now; a failure leaves it unread.
+    async fn read_list(&self, settings: &Settings, deps: &Deps, id: &str) {
+        if model_list::cached(&deps.cache_dir, id).is_some() {
+            return;
+        }
+        let Some(entry) = entry_of(deps, settings, id) else {
+            return;
+        };
+        let held = self.held(id, Some(&entry));
+        if held.is_none() && !entry.local {
+            return;
+        }
+        let timeout = Duration::from_millis(settings.config.judge.timeout_ms);
+        let key = held.as_ref().map(|h| &h.secret);
+        // the check that follows says what went wrong
+        let _ = model_list::refresh(&deps.cache_dir, &entry, key, timeout, (deps.now)()).await;
+    }
+
     /// Probes `id` alone. The cache is written only when the settings pin that source.
     async fn probe_one(&self, settings: &Settings, id: &str, write_cache: bool) -> Probed {
         let deps = (self.deps)();
-        let mut inputs = deps.inputs(settings, Some(id.to_string()), true);
-        inputs.write_cache = write_cache;
-        Probed {
-            resolution: judge_source::probe_sources(&inputs).await,
-        }
+        self.read_list(settings, &deps, id).await;
+        let resolution = if serves_jev(id) {
+            let pick = with_bundled(deps.pick.clone(), &deps, id);
+            let mut inputs = deps.inputs(settings, Some(id.to_string()), true);
+            inputs.write_cache = write_cache;
+            inputs.pick = &pick;
+            judge_source::probe_sources(&inputs).await
+        } else {
+            discovered(&deps, settings, id, write_cache).await
+        };
+        self.note_checks(settings, &deps, &resolution.tried);
+        Probed { resolution }
     }
 
     /// Resolves under the settings now on disk, ignoring the cache, and uses the result.
@@ -168,66 +412,62 @@ impl DecisionSource {
         let deps = (self.deps)();
         let pin = judge_source::pin_from(&settings);
         let resolution = judge_source::probe_sources(&deps.inputs(&settings, pin, true)).await;
+        self.note_checks(&settings, &deps, &resolution.tried);
         judge_source::use_resolution(cx, &settings, &resolution, &deps);
         Some(resolution)
     }
 
-    /// Resolves under the settings now on disk and uses the result, taking `id`'s result from `known`
-    /// (a probe a moment ago) instead of probing that source again.
-    async fn refresh_reusing(&self, cx: &mut CommandCx<'_>, settings: &Settings, id: &str, known: &Resolution) {
-        let deps = (self.deps)();
-        let pin = judge_source::pin_from(settings);
-        let resolution = if pin.is_some() {
-            // Pinned to another source: only that one is probed, so `id` is not probed twice.
-            judge_source::probe_sources(&deps.inputs(settings, pin, true)).await
-        } else {
-            let (mut tried, mut chosen) = (Vec::new(), None);
-            for source in &judge_source::jev_sources() {
-                let one = match (&chosen, source.provider == id) {
-                    (Some(_), _) => None,
-                    (None, true) => Some(known.clone()),
-                    (None, false) => Some(self.probe_one(settings, &source.provider, false).await.resolution),
-                };
-                let found = one.and_then(|r| {
-                    chosen = chosen.take().or(r.chosen);
-                    r.tried.into_iter().next()
-                });
-                tried.push(found.unwrap_or_else(|| judge_source::Tried {
-                    provider: source.provider.clone(),
-                    model: source.model.clone(),
-                    outcome: Outcome::Skipped,
-                    at: None,
-                }));
-            }
-            Resolution { chosen, tried, why: judge_source::Why::Auto, cached: false }
-        };
-        judge_source::use_resolution(cx, settings, &resolution, &deps);
+    /// Builds the router from `resolution` and leaves `active` the source in use; Google has its own lane.
+    fn put_to_use(&self, cx: &mut CommandCx<'_>, settings: &Settings, resolution: Resolution, active: Option<Chosen>) {
+        let jev = active.clone().filter(|c| c.provider != "google");
+        let set_here = jev.is_none() && settings.workflow.judge_models().is_empty();
+        let resolution = Resolution { chosen: jev, ..resolution };
+        judge_source::use_resolution(cx, settings, &resolution, &(self.deps)());
+        if set_here && let Some(state) = cx.get::<SourceState>() {
+            state.set_in_use(active);
+        }
     }
 
-    /// Probes `id`, tells the user, and keeps the settings' own resolution current.
-    async fn probe_and_report(&self, cx: &mut CommandCx<'_>, id: &str, keep_key: bool) {
+    // [SOT:judge:active-after-save] The source in use stays; with none, the row just saved becomes it when its check passed.
+    async fn refresh_reusing(&self, cx: &mut CommandCx<'_>, settings: &Settings, id: &str, known: &Resolution) {
+        let state = cx.get::<SourceState>();
+        let current = state.as_ref().and_then(|s| s.in_use());
+        let chosen = match active_source(settings, state.as_deref()) {
+            Some(kept) if kept != id => match current.filter(|c| c.provider == kept) {
+                Some(current) => Some(current),
+                // named with no model yet: only that one is checked, so `id` is not probed twice
+                None => {
+                    let pinned = settings.config.judge.provider.trim() == kept;
+                    self.probe_one(settings, &kept, pinned).await.resolution.chosen
+                }
+            },
+            _ => known.chosen.clone().or_else(|| current.filter(|c| c.provider == id)),
+        };
+        self.put_to_use(cx, settings, known.clone(), chosen);
+    }
+
+    /// Checks `id` after its key was saved and tells the user.
+    async fn probe_and_report(&self, cx: &mut CommandCx<'_>, id: &str) {
         let Ok(settings) = self.settings() else {
             return complain(cx, "the configuration could not be read");
         };
-        let deps = (self.deps)();
-        let pinned_here = judge_source::pin_from(&settings).as_deref() == Some(id);
+        let state = cx.get::<SourceState>();
+        let before = active_source(&settings, state.as_deref());
+        let pinned_here = settings.config.judge.provider.trim() == id;
         let probed = self.probe_one(&settings, id, pinned_here).await;
-        match probed.chosen() {
-            Some(chosen) => say(
+        match (probed.chosen(), before) {
+            (Some(chosen), Some(other)) if other != id => say(
                 cx,
-                &format!("probe ok: decisions from {}", chosen.label()),
+                &format!(
+                    "probe ok: {} works; decisions still come from {}",
+                    chosen.label(),
+                    label(&other, None)
+                ),
             ),
-            None if keep_key => say(
-                cx,
-                &format!("probe failed: {}; the key is kept", probed.reason()),
-            ),
-            None => say(cx, &format!("probe failed: {}", probed.reason())),
+            (Some(chosen), _) => say(cx, &format!("probe ok: decisions from {}", chosen.label())),
+            (None, _) => say(cx, &format!("probe failed: {}; the key is kept", probed.reason())),
         }
-        if pinned_here {
-            judge_source::use_resolution(cx, &settings, &probed.resolution, &deps);
-        } else {
-            self.refresh_reusing(cx, &settings, id, &probed.resolution).await;
-        }
+        self.refresh_reusing(cx, &settings, id, &probed.resolution).await;
     }
 
     /// `k`: stores the key through the vault, makes sure the provider has a section, probes.
@@ -239,12 +479,7 @@ impl DecisionSource {
         let Ok(settings) = self.settings() else {
             return complain(cx, "the configuration could not be read");
         };
-        let deps = (self.deps)();
-        let registry = ProviderRegistry::from_catalogue(
-            &deps.catalogue,
-            &teff_core::providers::provider_settings(&settings.config),
-        );
-        let Some(entry) = registry.ok().and_then(|r| r.provider(id).cloned()) else {
+        let Some(entry) = entry_of(&(self.deps)(), &settings, id) else {
             return complain(cx, &format!("provider `{id}` is not known"));
         };
         let secret = Secret::new(typed);
@@ -282,36 +517,45 @@ impl DecisionSource {
                 stored.describe()
             ),
         );
-        self.probe_and_report(cx, id, true).await;
+        self.probe_and_report(cx, id).await;
     }
 
-    /// `enter` and `/providers-decisions <id>`: probe first, save only on success.
+    /// `enter` and `/providers-decisions <id>`: probe first, save only on success or when the list is still unread.
     async fn use_source(&self, cx: &mut CommandCx<'_>, id: &str) {
         let Ok(settings) = self.settings() else {
             return complain(cx, "the configuration could not be read");
         };
         let probed = self.probe_one(&settings, id, true).await;
-        let Some(chosen) = probed.chosen().cloned() else {
-            return say(cx, &format!("Not saved: {}", probed.reason()));
-        };
+        let chosen = probed.chosen().cloned();
+        if chosen.is_none() {
+            let reason = probed.reason();
+            // a list that could not be read yet is no failed check
+            let unread = model_list::cached(&(self.deps)().cache_dir, id).is_none();
+            if reason != NO_MODEL || !unread {
+                let reason = if reason == NO_MODEL { UNSUPPORTED } else { &reason };
+                return say(cx, &format!("Not saved: {reason}"));
+            }
+        }
         if let Err(e) = self.write("judge.provider", id) {
             return complain(cx, &format!("Not saved: {e}"));
         }
         applied(cx);
-        say(
-            cx,
-            &format!(
-                "Decisions now come from {} (saved to user config)",
-                chosen.label()
+        let said = match &chosen {
+            Some(chosen) => format!("Decisions now come from {} (saved to user config)", chosen.label()),
+            None => format!(
+                "Decisions will come from {} once its model list is read (saved to user config)",
+                label(id, None)
             ),
-        );
+        };
+        say(cx, &said);
         if !settings.workflow.judge_models().is_empty() {
             say(cx, "note: workflow.roles.judge is set and wins over this source");
         }
-        judge_source::use_resolution(cx, &settings, &probed.resolution, &(self.deps)());
+        let settings = self.settings().unwrap_or(settings);
+        self.put_to_use(cx, &settings, probed.resolution, chosen);
     }
 
-    /// `a` and `/providers-decisions auto`.
+    /// `/providers-decisions auto`.
     async fn use_auto(&self, cx: &mut CommandCx<'_>) {
         if let Err(e) = self.write("judge.provider", "auto") {
             return complain(cx, &format!("Not saved: {e}"));
@@ -320,75 +564,68 @@ impl DecisionSource {
         say(cx, "Decisions source is the automatic order (saved to user config)");
         match self.refresh(cx).await.and_then(|r| r.chosen) {
             Some(chosen) => say(cx, &format!("probe ok: decisions from {}", chosen.label())),
-            None => say(cx, "no source works yet: press k on a source to set its key"),
+            None => say(cx, "no source works yet: press ctrl+k on a source to set its key"),
         }
     }
 
-    /// The menu: one row per table source; reads settings, keys and the cache, makes no request.
+    /// The menu: one row per decision provider; reads settings, keys and the cache, makes no request.
     fn open(&self, cx: &mut CommandCx<'_>, selected: Option<String>) {
         let settings = match self.settings() {
             Ok(s) => s,
             Err(e) => return complain(cx, &e),
         };
         let deps = (self.deps)();
-        let registry = ProviderRegistry::from_catalogue(
-            &deps.catalogue,
-            &teff_core::providers::provider_settings(&settings.config),
-        )
-        .ok();
+        let registry = registry_of(&deps, &settings);
+        let entry = |id: &str| registry.as_ref().and_then(|r| r.provider(id));
         let state = cx.get::<SourceState>();
         let in_use = state.as_ref().and_then(|s| s.in_use());
-        let last = state.as_ref().and_then(|s| s.last());
-        let cache = judge_source::read_cache(&deps.cache_dir);
         let now = unix_now();
         let explicit = !settings.workflow.judge_models().is_empty();
-        let rows = judge_source::jev_sources()
-            .iter()
-            .map(|source| {
-                let id = &source.provider;
-                let entry = registry.as_ref().and_then(|r| r.provider(id));
-                let found = entry.and_then(|e| lookup(e, &self.vault, &self.env));
-                let key_cell = match &found {
-                    Some((secret, from)) => {
-                        format!("{} {}", describe_source(from), keys::mask(secret.expose()))
-                    }
-                    None => "none".into(),
-                };
-                let usable = found.is_some() || entry.is_some_and(|e| e.local);
-                let tried = last
-                    .as_ref()
-                    .and_then(|r| r.tried.iter().find(|t| t.provider == *id));
-                let state_cell = if !usable {
-                    "no key".to_string()
-                } else if !explicit && in_use.as_ref().is_some_and(|c| c.provider == *id) {
-                    "in use".into()
+        let used = active_source(&settings, state.as_deref());
+        // [SOT:tui:decision-row] a name and one state; the rest is the pane
+        let rows = listed_rows()
+            .into_iter()
+            .filter_map(|(name, providers)| {
+                // the provider a shared row stands for: the one in use, else the first with a key
+                let at = providers
+                    .iter()
+                    .position(|p| used.as_ref() == Some(&p.id))
+                    .or_else(|| providers.iter().position(|p| self.held(&p.id, entry(&p.id)).is_some()))
+                    .unwrap_or(providers.len().saturating_sub(1));
+                let provider = providers.get(at)?;
+                let id = provider.id.as_str();
+                let held = self.held(id, entry(id));
+                let check = self.last_check(id, held.as_ref(), state.as_deref(), &deps);
+                let refused = check.as_ref().is_some_and(|c| c.failed.as_deref() == Some("auth"));
+                let word = if held.is_none() && !entry(id).is_some_and(|e| e.local) {
+                    "no key"
+                } else if refused {
+                    "key not accepted"
+                } else if used.as_deref() == Some(id) {
+                    "active"
                 } else {
-                    match (tried.map(|t| (&t.outcome, t.at)), &cache, &found) {
-                        (Some((Outcome::Ok, Some(at))), ..) => format!("probe ok {}", age(now, at)),
-                        (Some((Outcome::Failed(reason), _)), ..) => format!("probe failed: {reason}"),
-                        (_, Some(file), Some((secret, _)))
-                            if file.ok
-                                && file.provider == *id
-                                && file.key_tag == judge_source::key_tag(&[secret.expose()]) =>
-                        {
-                            format!("probe ok {}", age(now, file.probed_at))
-                        }
-                        _ => "not probed".into(),
-                    }
+                    "connected"
                 };
-                let mut row = menu_row(id, vec![label(id, entry), key_cell, state_cell]);
-                if !explicit && in_use.as_ref().is_some_and(|c| c.provider == *id) {
+                let mut help = pane(held.as_ref(), &model_line(&deps, provider), check.as_ref(), now);
+                if explicit {
+                    help.push_str(" Decisions come from roles.judge.");
+                }
+                let mut row = menu_row(id, vec![name, word.to_string()]);
+                row.help = Some(help);
+                if word == "active" {
                     row.mark = RowMark::On;
                 }
-                row
+                Some(row)
             })
             .collect();
         let footer = if explicit {
             "in use: set in roles.judge".to_string()
-        } else if let Some(chosen) = &in_use {
+        } else if let Some(chosen) = in_use.filter(|c| used.as_ref() == Some(&c.provider)) {
             format!("in use: {}", chosen.label())
+        } else if let Some(id) = &used {
+            format!("in use: {}", label(id, None))
         } else {
-            "no source in use yet; k sets a key, p probes".to_string()
+            "no source in use yet; ctrl+k sets a key".to_string()
         };
         let active = state.as_ref().map(|state| {
             let panel_rows = source_rows(
@@ -422,13 +659,14 @@ impl DecisionSource {
             "providers-decisions",
             Menu {
                 menu: MENU.into(),
-                title: "Typed-decision source".into(),
-                columns: ["source", "key", "state"].into_iter().map(String::from).collect(),
+                title: TITLE.into(),
+                columns: ["source", "state"].into_iter().map(String::from).collect(),
                 rows,
                 keys: vec![
+                    menu_key("enter", "use"),
                     menu_key_prompt(
                         "k",
-                        "set key",
+                        "key",
                         MenuPrompt {
                             label: "API key for {cell:0} (hidden)".into(),
                             initial: String::new(),
@@ -436,9 +674,6 @@ impl DecisionSource {
                             ..MenuPrompt::default()
                         },
                     ),
-                    menu_key("p", "probe now"),
-                    menu_key("enter", "use this source"),
-                    menu_key("a", "automatic order"),
                     menu_key("esc", "close"),
                 ],
                 footer: Some(footer),
@@ -474,17 +709,9 @@ impl Command for DecisionSource {
             }
             let row = act.row.clone();
             match (act.key.as_str(), row) {
-                ("a", _) => {
-                    self.use_auto(cx).await;
-                    self.open(cx, None);
-                }
                 ("k", Some(id)) => {
                     let typed = act.input.clone().unwrap_or_default();
                     self.set_key(cx, &id, &typed).await;
-                    self.open(cx, Some(id));
-                }
-                ("p", Some(id)) => {
-                    self.probe_and_report(cx, &id, false).await;
                     self.open(cx, Some(id));
                 }
                 ("enter", Some(id)) => {
@@ -834,30 +1061,22 @@ mod tests {
             .unwrap_or_else(|| panic!("no {MENU} menu: {events:?}"))
     }
 
-    fn rows_of(event: &Event) -> Vec<(String, Vec<String>)> {
-        match event {
-            Event::Menu { rows, .. } => rows
-                .iter()
-                .map(|r| (r.key.clone(), r.cells.clone()))
-                .collect(),
-            _ => Vec::new(),
-        }
-    }
-
-    fn footer_of(event: &Event) -> String {
-        match event {
-            Event::Menu { footer, .. } => footer.clone().unwrap_or_default(),
-            _ => String::new(),
-        }
+    /// What row `id` shows besides its name: one state word.
+    fn state_of(event: &Event, id: &str) -> Vec<String> {
+        let Event::Menu { rows, .. } = event else {
+            return Vec::new();
+        };
+        let row = rows.iter().find(|r| r.key == id).unwrap_or_else(|| panic!("no row {id}: {rows:?}"));
+        row.cells.iter().skip(1).chain(row.hint.iter()).filter(|t| !t.is_empty()).cloned().collect()
     }
 
     const TS_ENV: &[(&str, &str)] = &[("TYPESAFE_API_KEY", "ts-from-environment-0123456789")];
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn p_probes_the_source_once_and_the_refresh_reuses_that_result() {
-        let mut s = Session::new(TS_ENV, 200).await;
+    async fn a_saved_key_probes_the_source_once_and_the_refresh_reuses_that_result() {
+        let mut s = Session::new(&[], 200).await;
         s.command("").await;
-        let out = s.menu("typesafe", "p", None).await;
+        let out = s.menu("typesafe", "k", Some(TYPED)).await;
         assert!(lines(&out).contains(&"probe ok: decisions from typesafe/jev-latest".to_string()), "{:?}", lines(&out));
         assert_eq!(s.requests().len(), 1, "one probe request: {:?}", s.requests());
         assert_eq!(s.in_use().as_deref(), Some("typesafe/jev-latest"));
@@ -865,51 +1084,33 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_menu_has_a_row_per_source_with_key_and_state_and_the_footer() {
+    async fn the_menu_has_a_row_per_source_with_its_name_and_one_state() {
         let mut s = Session::new(&[("OPENROUTER_API_KEY", LONG_KEY)], 200).await;
         let opened = s.command("").await;
         let menu = menu_of(&opened);
-        let Event::Menu { columns, keys, .. } = menu else {
+        let Event::Menu { keys, rows, .. } = menu else {
             unreachable!()
         };
-        assert_eq!(columns, &["source", "key", "state"]);
-        let names: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
-        assert_eq!(names, ["k", "p", "enter", "a", "esc"]);
-        assert!(keys[0].prompt.as_ref().unwrap().secret, "the key is typed hidden");
-        let rows = rows_of(menu);
-        let ids: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
-        assert_eq!(ids, ["vercel", "openrouter", "typesafe", "opencode-go", "opencode"]);
-        assert_eq!(rows[0].1, ["Vercel AI Gateway", "none", "no key"]);
-        assert_eq!(
-            rows[1].1,
-            [
-                "OpenRouter".to_string(),
-                format!("env OPENROUTER_API_KEY {}", keys::mask(LONG_KEY)),
-                "not probed".to_string()
-            ]
-        );
-        assert_eq!(rows[2].1, ["TypeSafe", "none", "no key"]);
-        let footer = footer_of(menu);
-        assert_eq!(footer, "no source in use yet; k sets a key, p probes");
+        let names: Vec<&str> = keys.iter().map(|k| k.key.trim_start_matches("ctrl+")).collect();
+        assert_eq!(names, ["enter", "k", "esc"]);
+        assert!(keys[1].prompt.as_ref().unwrap().secret, "the key is typed hidden");
+        for (id, name) in [("openrouter", "OpenRouter"), ("vercel", "Vercel AI Gateway"), ("typesafe", "TypeSafe")] {
+            assert!(rows.iter().any(|r| r.key == id && r.cells[0] == name), "{name}: {rows:?}");
+        }
+        assert_eq!(state_of(menu, "openrouter"), ["connected"]);
+        assert_eq!(state_of(menu, "vercel"), ["no key"]);
+        assert_eq!(state_of(menu, "typesafe"), ["no key"]);
         assert!(
             !format!("{opened:?}").contains(LONG_KEY),
             "the key never reaches the front end"
         );
         assert!(s.requests().is_empty(), "opening the menu probes nothing");
 
-        let probed = s.menu("openrouter", "p", None).await;
-        assert!(
-            lines(&probed).contains(&"probe ok: decisions from openrouter/typesafe/jev-1.14".to_string()),
-            "{:?}",
-            lines(&probed)
-        );
-        assert_eq!(rows_of(menu_of(&probed))[1].1[2], "in use");
+        let picked = s.menu("openrouter", "enter", None).await;
+        assert_eq!(state_of(menu_of(&picked), "openrouter"), ["active"]);
         assert_eq!(s.in_use().as_deref(), Some("openrouter/typesafe/jev-1.14"));
         let again = s.command("").await;
-        assert_eq!(
-            footer_of(menu_of(&again)),
-            "in use: openrouter/typesafe/jev-1.14"
-        );
+        assert_eq!(state_of(menu_of(&again), "openrouter"), ["active"]);
         s.finish().await;
     }
 
@@ -948,9 +1149,7 @@ mod tests {
             let shown = format!("{event:?}");
             assert!(!shown.contains(TYPED), "the typed key is in an event: {shown}");
         }
-        let rows = rows_of(menu_of(&out));
-        assert_eq!(rows[2].1[1], format!("keychain {}", keys::mask(TYPED)));
-        assert_eq!(rows[2].1[2], "in use");
+        assert_eq!(state_of(menu_of(&out), "typesafe"), ["active"]);
         assert_eq!(s.in_use().as_deref(), Some("typesafe/jev-latest"));
         s.finish().await;
     }
@@ -968,6 +1167,7 @@ mod tests {
         );
         assert!(s.in_use().is_none());
         assert!(!format!("{out:?}").contains(TYPED));
+        assert_eq!(state_of(menu_of(&out), "vercel"), ["key not accepted"]);
         let empty = s.menu("openrouter", "k", Some("   ")).await;
         assert_eq!(errors(&empty), ["no key entered"]);
         assert!(s.vault.get("openrouter").is_none());
@@ -986,7 +1186,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn enter_on_a_good_source_saves_it_and_a_writes_auto() {
+    async fn enter_on_a_good_source_saves_it_and_auto_writes_auto() {
         let mut s = Session::new(TS_ENV, 200).await;
         s.command("").await;
         let out = s.menu("typesafe", "enter", None).await;
@@ -1001,7 +1201,7 @@ mod tests {
             s.config()
         );
         assert_eq!(s.in_use().as_deref(), Some("typesafe/jev-latest"));
-        let auto = s.menu("typesafe", "a", None).await;
+        let auto = s.command("auto").await;
         assert!(
             s.config().contains("provider = \"auto\""),
             "{}",
@@ -1022,7 +1222,7 @@ mod tests {
         let unknown = s.command("nowhere").await;
         assert_eq!(
             errors(&unknown),
-            ["usage: /providers-decisions [auto | vercel | openrouter | typesafe | opencode-go | opencode]"]
+            ["/providers-decisions does not take \"nowhere\". It takes: auto, vercel, openrouter, typesafe, opencode-go, opencode."]
         );
         assert!(s.requests().is_empty());
         let no_key = s.command("vercel").await;

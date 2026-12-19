@@ -25,6 +25,8 @@ const BATCH_FILES: usize = 256;
 
 pub(crate) struct Run<'a> {
     pub db: &'a Arc<Db>,
+    /// Where a file's parse error is logged; without one it stays on the file row only.
+    pub error_log: Option<&'a Db>,
     pub root: &'a Path,
     pub opts: &'a IndexOptions,
     pub stop: &'a AtomicBool,
@@ -178,7 +180,13 @@ pub(crate) fn reconcile(run: &Run<'_>, scope: Scope) -> super::Result<Outcome> {
         }
         done += handled;
         let progress = (done, total);
+        let failed: Vec<(String, String)> = parsed.iter().filter_map(|p| p.error.clone().map(|e| (p.rel.clone(), e))).collect();
         let n = run.db.write(move |tx| apply_batch(tx, &gone, &parsed, &rejected, progress))?;
+        if let Some(log) = run.error_log {
+            for (rel, message) in failed {
+                log.submit(move |tx| sql::log_file_error(tx, &rel, &message, now_ms()));
+            }
+        }
         run.writes.fetch_add(n, Ordering::Relaxed);
         if handled < chunk.len() {
             stopped = true;
@@ -643,9 +651,6 @@ fn apply_changes(
             now,
         )?;
         writes += 1;
-        if let Some(msg) = &p.error {
-            sql::log_file_error(tx, &p.rel, msg, now)?;
-        }
         let before = &old[&p.rel];
         let keep: HashSet<&str> = c.ids.iter().map(String::as_str).collect();
         for o in before.iter().filter(|o| !keep.contains(o.id.as_str())) {

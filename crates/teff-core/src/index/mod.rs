@@ -111,6 +111,8 @@ pub struct CodeIndex {
     typed_ids: AtomicBool,
     /// The shared parse cache, attached once.
     parse_cache: OnceLock<Arc<parse_cache::ParseCache>>,
+    /// The memory store that takes the `errors` rows; the code file has no such table.
+    error_log: OnceLock<Arc<teff_store::Db>>,
     /// The idle signal the engine sets around each turn.
     gate: IndexGate,
     /// Git blob maps this handle's builds asked for.
@@ -185,6 +187,7 @@ impl CodeIndex {
             parses: AtomicU64::new(0),
             typed_ids: AtomicBool::new(false),
             parse_cache: OnceLock::new(),
+            error_log: OnceLock::new(),
             gate: IndexGate::default(),
             blob_maps: AtomicU64::new(0),
             is_git: AtomicBool::new(true),
@@ -195,6 +198,11 @@ impl CodeIndex {
     /// Turns the handle into a no-op: the guard refused this folder.
     pub fn disable(&self) {
         self.off.store(true, Ordering::Relaxed);
+    }
+
+    // Index failures are recorded in the memory store, never in the code file.
+    pub fn set_error_log(&self, db: Arc<teff_store::Db>) {
+        let _ = self.error_log.set(db);
     }
 
     pub fn root(&self) -> &Path {
@@ -351,6 +359,7 @@ impl CodeIndex {
             blob_maps: &self.blob_maps,
             cache: self.parse_cache.get().map(|c| &**c),
             is_git: self.is_git.load(Ordering::Relaxed),
+            error_log: self.error_log.get().map(|db| &**db),
         };
         let outcome = incr::reconcile(&run, scope)?;
         let (files_seen, files_failed, symbols, edges) = self.read(|c| {

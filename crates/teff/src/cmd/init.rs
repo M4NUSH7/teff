@@ -28,6 +28,7 @@ fn run_inner() -> Result<(), String> {
     let index = Arc::new(
         CodeIndex::open(code, prepared.project.root.clone()).map_err(|e| e.to_string())?,
     );
+    index.set_error_log(db.clone());
     let models = Arc::new(
         RoleModels::new(Arc::new(prepared.settings), &prepared.home.cache())
             .map_err(|e| e.to_string())?,

@@ -133,7 +133,7 @@ fn a_secret_prompt_is_masked_and_the_text_is_still_sent() {
     type_text(&mut app, "sk-secret");
     let (_s, rows) = draw(&app, 80, 24);
     let at = rows.iter().position(|r| r == "API key (hidden)").expect("the label line");
-    assert_eq!(rows[at + 1], "*********", "{rows:?}");
+    assert_eq!(rows[at + 1], "\u{2022}".repeat(9), "{rows:?}");
     assert!(!rows.iter().any(|r| r.contains("sk-secret")), "{rows:?}");
     let ops = press(&mut app, KeyCode::Enter);
     assert!(matches!(&ops[0], Op::MenuAction { input: Some(t), key, .. } if t == "sk-secret" && key == "enter"));

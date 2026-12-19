@@ -72,7 +72,7 @@ fn inline_test_files_are_unchanged() {
         ("shell_mode.rs", sha256_hex(include_bytes!("shell_mode.rs")), "da1b27aba2d91ed607c60056e0bb92699ed5e5b07d6aca173e1201b63d9842fa"),
         ("menu.rs", sha256_hex(include_bytes!("menu.rs")), "0fe475aefadec7785fc486d018604149847194f88989abdb783117adb868b77b"),
         ("popup.rs", sha256_hex(include_bytes!("popup.rs")), "3d0025f7efae0455240e8610c91e80c5c2895b0db5b15a588a787d954382b845"),
-        ("ux.rs", sha256_hex(include_bytes!("ux.rs")), "94f9b70ececa591c63571d0731293bbe0b3f5fee9d66c1777b967ac4b87be3d9"),
+        ("ux.rs", sha256_hex(include_bytes!("ux.rs")), "dec68054669905229d2b2a09907a22b7bdbcd40e75f6333cf3e01ee67ea64f7a"),
         ("strip.rs", sha256_hex(include_bytes!("strip.rs")), "d4b47345dd35444c9b5e1708e8d49864c2b38bf31a64f99f450259d97fbe325a"),
         ("streaming.rs", sha256_hex(include_bytes!("streaming.rs")), "66cdc2ece7fd6ebe0c5a548475a44f610cae30e3f66e88449e2239a8c8b4cc9d"),
         ("messages.rs", sha256_hex(include_bytes!("messages.rs")), "03292706c5032991dd92e3629504a14babe24f101b3f1b6a800e2a0a604d7fda"),

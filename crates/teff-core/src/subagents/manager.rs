@@ -1413,9 +1413,9 @@ fn entry_for(shared: &Arc<Shared>, req: &SpawnRequest) -> Result<(SubRole, Arc<E
     Ok((kind, Arc::new(entry), def))
 }
 
-/// The teff home: the project folder is `<home>/library/<name>-<id>/`.
+/// The teff home of the session.
 fn home_of(shared: &Shared) -> Option<std::path::PathBuf> {
-    shared.folder.parent().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf)
+    crate::workflow::reload::session_home(shared).map(|home| home.root().to_path_buf())
 }
 
 /// The path with `.` and `..` folded away, without touching the disk.
