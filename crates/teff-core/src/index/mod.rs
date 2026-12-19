@@ -641,7 +641,7 @@ impl CodeIndex {
         self.read_ranked(move |c| {
             let suffix = format!(
                 "JOIN edges e ON e.view = s.view AND e.caller = s.id
-                 WHERE s.view = {view} AND e.callee = ?1 ORDER BY s.file, s.start_line, s.id"
+                 WHERE s.view = {view} AND e.rel = 'calls' AND e.callee = ?1 ORDER BY s.file, s.start_line, s.id"
             );
             sql::symbols_with_lang(c, &suffix, Some(&id))
         })
@@ -653,7 +653,7 @@ impl CodeIndex {
         self.read_ranked(move |c| {
             let suffix = format!(
                 "JOIN edges e ON e.view = s.view AND e.callee = s.id
-                 WHERE s.view = {view} AND e.caller = ?1 ORDER BY s.file, s.start_line, s.id"
+                 WHERE s.view = {view} AND e.rel = 'calls' AND e.caller = ?1 ORDER BY s.file, s.start_line, s.id"
             );
             sql::symbols_with_lang(c, &suffix, Some(&id))
         })
