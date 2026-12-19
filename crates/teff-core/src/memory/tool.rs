@@ -242,15 +242,13 @@ fn ask(
 // [SOT:mem:open-any-id] Open any typed id or unique prefix: header line, text, then its links as header lines.
 fn open(memory: &MemoryTools, session: &SessionId, index: Option<&CodeIndex>, request: &Request) -> std::result::Result<String, String> {
     let typed = request.id.clone().unwrap_or_default();
-    let typed = match short_agent_id(memory, session, &typed)? {
-        Some(stable) => stable,
-        None => typed,
-    };
-    if typed.starts_with("agent:") {
-        let Some(found) = ids::resolve(&memory.db, &typed).map_err(|e| e.to_string())? else {
-            return Err(format!("no record for {typed}; use ask to find it"));
-        };
-        return agent_card(memory, &found);
+    if let Some((id, helper_session)) = short_agent_id(memory, session, &typed)? {
+        return helper_card(memory, &id, &helper_session);
+    }
+    if typed.starts_with("agent:")
+        && let Some(card) = agent_card(memory, &typed)?
+    {
+        return Ok(card);
     }
     let id = match &request.section {
         Some(section) => format!("{typed}#{}", section_slug(section)),
@@ -265,8 +263,10 @@ fn open(memory: &MemoryTools, session: &SessionId, index: Option<&CodeIndex>, re
         1 => found.into_iter().next().unwrap_or_default(),
         _ => return Err(format!("{typed} names {} records; give more of the id", found.len())),
     };
-    if resolved.starts_with("agent:") {
-        return agent_card(memory, &resolved);
+    if resolved.starts_with("agent:")
+        && let Some(card) = agent_card(memory, &resolved)?
+    {
+        return Ok(card);
     }
     let (rec, text) = record(memory, index, &resolved)?;
     let mut out = header(&rec);
@@ -305,12 +305,12 @@ fn open(memory: &MemoryTools, session: &SessionId, index: Option<&CodeIndex>, re
     Ok(out)
 }
 
-/// The stable id of the helper `<name>-<n>` started in the calling session.
+/// The stable id and session of the helper `<name>-<n>` started in the calling session.
 fn short_agent_id(
     memory: &MemoryTools,
     session: &SessionId,
     typed: &str,
-) -> std::result::Result<Option<String>, String> {
+) -> std::result::Result<Option<(String, String)>, String> {
     if typed.contains(':') {
         return Ok(None);
     }
@@ -330,45 +330,39 @@ fn short_agent_id(
         .map_err(|e| e.to_string())?;
     let Some(helper_session) = found else { return Ok(None) };
     let name = typed.rsplit_once('-').map_or(typed, |(name, _)| name);
-    let hex: String = helper_session.chars().take(8).collect();
-    Ok(Some(format!("agent:{name}:{hex}")))
+    let id = ids::recorded_id(&memory.db, name, &helper_session).map_err(|e| e.to_string())?;
+    Ok(Some((id, helper_session)))
+}
+
+/// The card of the one helper an `agent:` id names, or `None` when no helper ran under it.
+fn agent_card(memory: &MemoryTools, typed: &str) -> std::result::Result<Option<String>, String> {
+    let Some(ids::TypedId::Agent { name, short }) = ids::parse(typed) else {
+        return Err(format!("no record for {typed}; use ask to find it"));
+    };
+    match ids::helper(&memory.db, &name, &short).map_err(|e| e.to_string())? {
+        Some((id, session)) => helper_card(memory, &id, &session).map(Some),
+        None => Ok(None),
+    }
 }
 
 /// The card of a helper: its header line, then its return text once it has ended.
-fn agent_card(memory: &MemoryTools, id: &str) -> std::result::Result<String, String> {
-    let Some(rest) = id.strip_prefix("agent:") else {
-        return Err(format!("no record for {id}; use ask to find it"));
-    };
-    let Some((name, short)) = rest.rsplit_once(':') else {
-        return Err(format!("no record for {id}; use ask to find it"));
-    };
-    let (wanted_name, wanted_short) = (name.to_string(), short.to_string());
-    let row: Option<(String, String, Option<i64>, Option<String>)> = memory
+fn helper_card(memory: &MemoryTools, id: &str, session: &str) -> std::result::Result<String, String> {
+    let session = session.to_string();
+    let row: Option<(String, Option<i64>, Option<String>)> = memory
         .db
-        .read(move |c| {
-            let mut stmt = c.prepare("SELECT agent_id, session_id, brief, started_at, ret FROM subagent_runs")?;
-            let rows = stmt.query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, Option<i64>>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                ))
-            })?;
-            for row in rows {
-                let (agent_id, session, brief, started_at, ret) = row?;
-                let label = agent_id.rsplit_once('-').map_or(agent_id.as_str(), |(label, _)| label);
-                if label == wanted_name
-                    && session.get(..wanted_short.len()).is_some_and(|p| p.eq_ignore_ascii_case(&wanted_short))
-                {
-                    return Ok(Some((session, brief, started_at, ret)));
-                }
+        .read({
+            let session = session.clone();
+            move |c| {
+                Ok(c.query_row(
+                    "SELECT brief, started_at, ret FROM subagent_runs WHERE session_id = ?1 ORDER BY rowid DESC LIMIT 1",
+                    [&session],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<String>>(2)?)),
+                )
+                .optional()?)
             }
-            Ok(None)
         })
         .map_err(|e| e.to_string())?;
-    let Some((session, brief, started_at, ret)) = row else {
+    let Some((brief, started_at, ret)) = row else {
         return Err(format!("no record for {id}; use ask to find it"));
     };
     let summary = brief.lines().next().unwrap_or_default().to_string();
@@ -386,7 +380,7 @@ fn agent_card(memory: &MemoryTools, id: &str) -> std::result::Result<String, Str
         .map_err(|e| e.to_string())?;
     let inside = |end: &str| end == id || end.starts_with(&turn) || changes.iter().any(|c| c == end);
     let mut heads: Vec<HeadLink> = Vec::new();
-    for link in links::of(&memory.db, id).map_err(|e| e.to_string())? {
+    for link in links::agent::of_helper(&memory.db, id, &session).map_err(|e| e.to_string())? {
         let other = match (inside(&link.from), inside(&link.to)) {
             (true, false) => link.to,
             (false, true) => link.from,

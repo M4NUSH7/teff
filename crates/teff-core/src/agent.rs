@@ -485,13 +485,9 @@ impl Agent {
         Ok(id)
     }
 
-    /// [`Self::run`] with a prompt the harness wrote.
+    /// [`Self::run`] with a prompt the harness wrote: stored as its own, and no memory is placed for it.
     pub async fn run_harness(&mut self, prompt: String, io: &TurnIo) -> Result<AgentOutcome, EngineError> {
-        let turn = io.turn();
-        let seq = if self.seq_turn == turn { self.next_seq } else { 0 };
-        let out = self.run(prompt, io).await;
-        self.mark_harness(turn, seq);
-        out
+        self.run_from(prompt, io, true).await
     }
 
     fn mark_harness(&self, turn: u32, seq: u32) {
@@ -586,6 +582,10 @@ impl Agent {
     }
 
     pub async fn run(&mut self, prompt: String, io: &TurnIo) -> Result<AgentOutcome, EngineError> {
+        self.run_from(prompt, io, false).await
+    }
+
+    async fn run_from(&mut self, prompt: String, io: &TurnIo, harness: bool) -> Result<AgentOutcome, EngineError> {
         if let Some(message) = &self.config_error {
             return Err(EngineError::Build(message.clone()));
         }
@@ -596,19 +596,24 @@ impl Agent {
             self.failure_turn = turn;
         }
         self.render_turn_parts(turn, &prompt, io).await;
-        let placed = if self.spec.info.depth == 0 {
+        let users_own = self.spec.info.depth == 0 && !harness;
+        let placed = if users_own {
             crate::memory::inject::for_turn(&self.shared, &self.spec.session, &prompt).await
         } else {
             None
         };
         let mut message = Message::user(prompt);
-        if self.spec.info.depth == 0 {
+        if users_own {
             message.parts.extend(io.take_images().into_iter().map(Part::Image));
         }
         let mut image_message = if message.parts.iter().any(|p| matches!(p, Part::Image(_))) {
             Some(message)
         } else {
-            self.push_message(turn, message)?;
+            if harness {
+                self.push_harness_message(turn, message)?;
+            } else {
+                self.push_message(turn, message)?;
+            }
             None
         };
         if let Some(text) = placed {
@@ -731,7 +736,7 @@ impl Agent {
                         self.spec.role,
                         continue_done,
                     ) {
-                        self.push_message(turn, Message::user(crate::output::CONTINUE_TEXT))?;
+                        self.push_harness_message(turn, Message::user(crate::output::CONTINUE_TEXT))?;
                         continue_done += 1;
                         self.stats.continued += 1;
                         continue;
@@ -2290,7 +2295,11 @@ fn plain_reason(reason: &str) -> String {
     } else if let Some(rule) = head.strip_prefix("deny rule ") {
         deny_sentence(rule)
     } else if reason.starts_with("plan first:") {
-        "teff asks for a plan before it changes a file.".into()
+        let shown = "teff asks for a plan before it changes a file.";
+        match reason.split_once(" (rule: ").and_then(|(_, r)| r.split_once("), then retry.")) {
+            Some((rule, _)) => format!("{shown} rule: {rule}"),
+            None => shown.into(),
+        }
     } else {
         reason.to_string()
     }
@@ -2547,7 +2556,8 @@ fn add_usage(total: &mut Usage, u: &Usage) {
     }
 }
 
-fn join_text(parts: &[Part]) -> String {
+/// The text stored in the `content` column of a message.
+pub(crate) fn join_text(parts: &[Part]) -> String {
     parts
         .iter()
         .filter_map(|p| match p {

@@ -148,7 +148,7 @@ pub(super) fn parse_kind(s: &str) -> Option<RecallKind> {
 }
 
 impl RecallIndex {
-    // [SOT:mem:branch-preference] Equal scores prefer the session's branch, then the default branch, then others.
+    // [SOT:mem:branch-preference] Relevance first; equal scores prefer the session's branch, then the default branch, then others.
     pub(crate) fn prefer_branch(&self, hits: &mut [Hit], session: Option<&str>, default: &str) {
         let branches: Vec<Option<String>> = self
             .db
@@ -176,9 +176,21 @@ impl RecallIndex {
             }
         };
         let mut order: Vec<usize> = (0..hits.len()).collect();
-        order.sort_by_key(|&i| (rank(branches.get(i).and_then(|b| b.as_deref())), i));
+        order.sort_by(|&a, &b| hits[b].score.total_cmp(&hits[a].score));
+        // scores within 1e-9 of the best of their group count as equal
+        let mut keys = vec![(0usize, 0u8); hits.len()];
+        let (mut group, mut best) = (0, f64::INFINITY);
+        for &i in &order {
+            if best - hits[i].score >= 1e-9 {
+                (group, best) = (group + 1, hits[i].score);
+            }
+            keys[i] = (group, rank(branches.get(i).and_then(|b| b.as_deref())));
+        }
+        order.sort_by_key(|&i| (keys[i], i));
         let sorted: Vec<Hit> = order.into_iter().filter_map(|i| hits.get(i).cloned()).collect();
         hits.clone_from_slice(&sorted);
+        // stale rows stay below fresh ones
+        crate::memory::stale::order(&self.db, hits);
     }
 }
 

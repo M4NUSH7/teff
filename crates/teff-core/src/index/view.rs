@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::PoisonError;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rusqlite::{OptionalExtension, Transaction, params};
 use teff_store::now_ms;
@@ -14,7 +14,7 @@ use super::gitblob;
 use super::incr;
 use super::parse_cache::{EXTRACTOR_VERSION, Extraction, extract_cached, key};
 use super::sql;
-use super::walk::{abs, path_included};
+use super::walk::{abs, path_included, read_walked, stat_one};
 use super::{CodeIndex, Lang, Result};
 
 /// What one reconcile did: blobs parsed, blobs served from `facts`, per-view rows replaced.
@@ -183,15 +183,22 @@ fn refresh(index: &CodeIndex) -> Result<ViewCounts> {
             let Some(lang) = index.opts.lang_of(path) else {
                 continue;
             };
+            // Stamped as the incremental path does; a file it would reject gets no row.
+            let Some(file) = stat_one(index.root(), path, &index.opts, &AtomicU64::new(0)) else {
+                continue;
+            };
+            let Some(walked) = read_walked(index.root(), &file) else {
+                continue;
+            };
             snap.push(FileSnap {
                 path: path.clone(),
                 lang,
-                hash: Some(blob.clone()),
-                lines: 0,
+                hash: Some(walked.hash),
+                lines: i64::from(walked.lines),
                 error: ext.0.error.clone(),
                 facts: ext.0.facts.clone(),
-                mtime: None,
-                size: None,
+                mtime: Some(file.mtime),
+                size: Some(file.size),
                 dirty: 0,
             });
         }

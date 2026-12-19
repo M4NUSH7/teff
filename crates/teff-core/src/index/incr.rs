@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use teff_store::{Db, now_ms};
 
+use super::edge::{Edge, EdgeKind, EdgeOrigin};
 use super::extract::{Extracted, FileFacts, RawCall, RawImport, StoredRefs};
-use super::full::{apply_full, natural_identity};
+use super::full::{apply_full, natural_identity, unique};
 use super::gitblob::Blobs;
 use super::ids::{IdRow, assign};
 use super::lang::{Lang, SymbolKind};
@@ -324,6 +325,18 @@ pub(crate) fn mentions(facts: &FileFacts) -> BTreeSet<String> {
             out.insert(format!("\u{1}{tok}"));
         }
     }
+    out.extend(facts.type_uses.iter().map(|t| t.name.clone()));
+    for i in &facts.impls {
+        out.insert(i.type_name.clone());
+        out.insert(i.trait_name.clone());
+    }
+    for t in &facts.tests {
+        if let Some(n) = t.name.strip_prefix("test_").or_else(|| t.name.strip_prefix("Test"))
+            && !n.is_empty()
+        {
+            out.insert(n.to_string());
+        }
+    }
     out
 }
 
@@ -561,9 +574,7 @@ fn apply_changes(
                 return full_instead(tx, view, removed, &changed_in, writes);
             }
         }
-        let refs = StoredRefs::from_facts(&p.facts, &ids);
-        let refs = serde_json::to_string(&refs)
-            .unwrap_or_else(|_| "{\"calls\":[],\"imports\":[]}".into());
+        let refs = sql::refs_json(&p.facts, &ids);
         let symbols = p
             .facts
             .symbols
@@ -708,26 +719,21 @@ fn apply_changes(
         }
     }
     let universe = DbUniverse::new(tx, view);
-    for path in &affected {
-        let Some(stored) = load_view(tx, view, path)? else {
-            continue;
-        };
-        let new_edges = resolve::resolve_file(&stored.as_view(), &universe);
-        let old_edges = stored_edges(tx, view, path)?;
-        if new_edges == old_edges {
-            continue;
-        }
-        graph_changed = true;
-        for (a, b) in old_edges.difference(&new_edges) {
-            tx.prepare_cached("DELETE FROM edges WHERE view = ?1 AND caller = ?2 AND callee = ?3")?
-                .execute(params![view, a, b])?;
-            writes += 1;
-        }
-        for (a, b) in new_edges.difference(&old_edges) {
-            tx.prepare_cached("INSERT OR IGNORE INTO edges (view, caller, callee) VALUES (?1, ?2, ?3)")?
-                .execute(params![view, a, b])?;
-            writes += 1;
-        }
+    for path in removed.iter().chain(&affected) {
+        let stored = if removed_set.contains(path.as_str()) { None } else { load_view(tx, view, path)? };
+        let new_edges = stored.map_or_else(BTreeSet::new, |stored| {
+            let mut edges = resolve::relations(&stored.as_view(), &universe);
+            edges.retain(|e| e.rel != EdgeKind::Implements);
+            unique(edges).into_iter().collect()
+        });
+        let n = write_diff(tx, view, &stored_edges(tx, view, path)?, &new_edges)?;
+        graph_changed |= n > 0;
+        writes += n;
+    }
+    if !changed.is_empty() || !removed.is_empty() {
+        let n = sync_implements(tx, view, &universe)?;
+        graph_changed |= n > 0;
+        writes += n;
     }
     universe.finish()?;
     if graph_changed {
@@ -747,15 +753,72 @@ fn full_instead(
     Ok(writes + apply_full(tx, view, removed, &owned)?)
 }
 
-fn stored_edges(tx: &Transaction, view: i64, path: &str) -> teff_store::Result<BTreeSet<(String, String)>> {
+/// The edges one file emits, except `implements`, whose source may be a symbol of another file.
+fn stored_edges(tx: &Transaction, view: i64, path: &str) -> teff_store::Result<BTreeSet<Edge>> {
     let mut stmt = tx.prepare_cached(
-        "SELECT e.caller, e.callee FROM edges e JOIN symbols s ON s.view = e.view AND s.id = e.caller
-         WHERE e.view = ?1 AND s.file = ?2",
+        "SELECT caller, rel, callee, origin FROM edges
+         WHERE view = ?1 AND rel IN ('contains','calls','imports','uses-type','tests')
+           AND caller IN (SELECT id FROM symbols WHERE view = ?1 AND file = ?2 UNION ALL SELECT ?3)
+         UNION ALL
+         SELECT caller, rel, callee, origin FROM edges
+         WHERE view = ?1 AND rel = 'tests' AND caller >= ?4 AND caller < ?5",
     )?;
     let rows = stmt
-        .query_map(params![view, path], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .query_map(params![view, path, format!("f:{path}"), format!("{path}#"), format!("{path}$")], edge_row)?
         .collect::<rusqlite::Result<BTreeSet<_>>>()?;
     Ok(rows)
+}
+
+fn edge_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Edge> {
+    let rel: String = r.get(1)?;
+    let origin: String = r.get(3)?;
+    Ok(Edge {
+        src: r.get(0)?,
+        rel: EdgeKind::parse(&rel).unwrap_or(EdgeKind::Calls),
+        dst: r.get(2)?,
+        origin: if origin == "inferred" { EdgeOrigin::Inferred } else { EdgeOrigin::Extracted },
+    })
+}
+
+/// Turns the stored `old` edges into `new`; returns the rows written.
+fn write_diff(tx: &Transaction, view: i64, old: &BTreeSet<Edge>, new: &BTreeSet<Edge>) -> teff_store::Result<u64> {
+    let mut writes = 0;
+    for e in old.difference(new) {
+        tx.prepare_cached("DELETE FROM edges WHERE view = ?1 AND caller = ?2 AND rel = ?3 AND callee = ?4")?
+            .execute(params![view, e.src, e.rel.as_str(), e.dst])?;
+        writes += 1;
+    }
+    for e in new.difference(old) {
+        sql::insert_edge(tx, view, e)?;
+        writes += 1;
+    }
+    Ok(writes)
+}
+
+/// Rebuilds the view's `implements` edges from every file that has an impl.
+fn sync_implements(tx: &Transaction, view: i64, universe: &DbUniverse<'_>) -> teff_store::Result<u64> {
+    let paths = tx
+        .prepare_cached(
+            "SELECT path FROM index_files WHERE view = ?1 AND lang IS NOT NULL AND refs LIKE '%\"impls\":[{%'",
+        )?
+        .query_map([view], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut new = BTreeSet::new();
+    for path in paths {
+        let Some(mut stored) = load_view(tx, view, &path)? else {
+            continue;
+        };
+        stored.facts.calls.clear();
+        stored.facts.type_uses.clear();
+        stored.facts.tests.clear();
+        let edges = resolve::relations(&stored.as_view(), universe);
+        new.extend(edges.into_iter().filter(|e| e.rel == EdgeKind::Implements));
+    }
+    let old = tx
+        .prepare_cached("SELECT caller, rel, callee, origin FROM edges WHERE view = ?1 AND rel = 'implements'")?
+        .query_map([view], edge_row)?
+        .collect::<rusqlite::Result<BTreeSet<_>>>()?;
+    write_diff(tx, view, &old, &unique(new).into_iter().collect())
 }
 
 /// One stored file as resolution needs it.
@@ -849,19 +912,22 @@ fn load_view(tx: &Transaction, view: i64, path: &str) -> teff_store::Result<Opti
                 .collect(),
         })
         .collect();
+    let mut facts = FileFacts {
+        symbols: Vec::new(),
+        calls,
+        imports,
+        type_uses: Vec::new(),
+        impls: Vec::new(),
+        tests: Vec::new(),
+        tags: Vec::new(),
+    };
+    let ids: Vec<&str> = symbols.iter().map(|s| s.id.as_str()).collect();
+    sql::add_typed(refs.as_deref(), &ids, &mut facts);
     Ok(Some(StoredView {
         path: path.to_string(),
         lang,
         symbols,
-        facts: FileFacts {
-            symbols: Vec::new(),
-            calls,
-            imports,
-            type_uses: Vec::new(),
-            impls: Vec::new(),
-            tests: Vec::new(),
-            tags: Vec::new(),
-        },
+        facts,
     }))
 }
 
@@ -872,6 +938,7 @@ struct DbUniverse<'a> {
     paths: RefCell<HashMap<String, bool>>,
     in_file: RefCell<HashMap<String, Vec<IndexedSym>>>,
     named: RefCell<HashMap<String, Vec<IndexedSym>>>,
+    with_ext: RefCell<HashMap<String, Vec<String>>>,
     err: RefCell<Option<rusqlite::Error>>,
 }
 
@@ -883,6 +950,7 @@ impl<'a> DbUniverse<'a> {
             paths: RefCell::default(),
             in_file: RefCell::default(),
             named: RefCell::default(),
+            with_ext: RefCell::default(),
             err: RefCell::default(),
         }
     }
@@ -938,8 +1006,12 @@ impl Universe for DbUniverse<'_> {
     }
 
     fn paths_with_ext(&self, ext: &str) -> Vec<String> {
+        if let Some(v) = self.with_ext.borrow().get(ext) {
+            return v.clone();
+        }
         let mut v = self.paths_like(&format!("%{}", like_escape(ext)));
         v.retain(|p| p.ends_with(ext));
+        self.with_ext.borrow_mut().insert(ext.to_string(), v.clone());
         v
     }
 

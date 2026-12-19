@@ -31,6 +31,8 @@ const KEY_WATERMARK: &str = "watermark";
 const KEY_SKIP: &str = "skip";
 const KEY_COMPLETE: &str = "complete";
 const KEY_STATUS: &str = "status";
+/// The head the range being paged ends at; empty between ranges.
+const KEY_TARGET: &str = "target";
 
 /// Blobs parsed in one step when they had no stored facts.
 const BLOB_BUDGET: usize = 200;
@@ -92,43 +94,32 @@ pub fn scan(index: &CodeIndex, want: Want<'_>) -> Result<ScanReport> {
     let Some(head) = head_of(index) else {
         return empty_with_status(index, "no commits yet");
     };
-    let (complete, skip, watermark) = read_state(index)?;
+    let (complete, mut skip, watermark) = read_state(index)?;
+    let pinned = state_value(index, KEY_TARGET)?.filter(|sha| is_commit_id(sha));
+    let target = pinned.clone().unwrap_or_else(|| head.clone());
     let range = match (complete, watermark.as_deref()) {
-        (true, Some(from)) if is_commit_id(from) => format!("{from}..HEAD"),
-        _ => "HEAD".to_string(),
+        (true, Some(from)) if is_commit_id(from) => format!("{from}..{target}"),
+        _ => target.clone(),
     };
-    let mut args: Vec<String> = [
-        "log",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--raw",
-        "--numstat",
-        "-M",
-        "-z",
-        "--no-abbrev",
-        LOG_FORMAT,
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect();
-    args.push(format!("--max-count={LOG_PAGE}"));
-    if !complete && skip > 0 {
-        args.push(format!("--skip={skip}"));
-    }
-    args.push(range);
-    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let Ok(output) = crate::memory::dig::git_output(index.root(), &refs) else {
-        return empty_with_status(index, "the history could not be read");
-    };
-    let commits = parse_log(&output);
-    let page_len = commits.len();
     let stored = stored_shas(index)?;
+    // Pages with nothing new are passed over, so a step that is not the last always adds commits.
+    let (commits, page_len) = loop {
+        let Some(mut page) = log_page(index, &range, skip) else {
+            if pinned.is_some() {
+                forget_range(index)?;
+            }
+            return empty_with_status(index, "the history could not be read");
+        };
+        let page_len = page.len();
+        page.retain(|commit| !stored.contains(&commit.sha));
+        if !page.is_empty() || page_len < LOG_PAGE as usize {
+            break (page, page_len);
+        }
+        skip += page_len as u32;
+    };
     let mut budget = BLOB_BUDGET;
     let mut new_rows: Vec<PreparedCommit> = Vec::new();
     for commit in commits {
-        if stored.contains(&commit.sha) {
-            continue;
-        }
         let mut files = Vec::new();
         for file in commit.files {
             let old_path_for_lang = file.old_path.clone().unwrap_or_else(|| file.path.clone());
@@ -140,7 +131,14 @@ pub fn scan(index: &CodeIndex, want: Want<'_>) -> Result<ScanReport> {
                 Some(blob) => blob_facts(index, blob, &file.path, &mut budget)?,
                 None => None,
             };
-            let symbols = compare_symbols(old_facts.as_ref(), new_facts.as_ref());
+            // A side that has a blob of a known language but no facts is not an empty file.
+            let unread = (file.old_blob.is_some() && old_facts.is_none() && Lang::from_path(&old_path_for_lang).is_some())
+                || (file.new_blob.is_some() && new_facts.is_none() && Lang::from_path(&file.path).is_some());
+            let symbols = if unread {
+                Vec::new()
+            } else {
+                compare_symbols(old_facts.as_ref(), new_facts.as_ref())
+            };
             files.push(PreparedFile {
                 path: file.path,
                 kind: file.kind,
@@ -161,10 +159,13 @@ pub fn scan(index: &CodeIndex, want: Want<'_>) -> Result<ScanReport> {
         });
     }
     let added = new_rows.len();
-    let (new_skip, new_complete, new_watermark) = if complete || page_len < LOG_PAGE as usize {
-        (0u32, true, Some(head))
+    // The watermark moves only when the whole range is stored; until then its end stays pinned.
+    let exhausted = page_len < LOG_PAGE as usize;
+    let caught_up = exhausted && target == head;
+    let (new_skip, new_complete, new_watermark, new_target) = if exhausted {
+        (0u32, true, Some(target), String::new())
     } else {
-        (skip + page_len as u32, false, watermark)
+        (skip + page_len as u32, complete, watermark, target)
     };
     let provenance: Provenance = new_rows
         .iter()
@@ -219,6 +220,7 @@ pub fn scan(index: &CodeIndex, want: Want<'_>) -> Result<ScanReport> {
         }
         put_state(tx, KEY_SKIP, &new_skip.to_string())?;
         put_state(tx, KEY_COMPLETE, if new_complete { "1" } else { "0" })?;
+        put_state(tx, KEY_TARGET, &new_target)?;
         if let Some(watermark) = &watermark_written {
             put_state(tx, KEY_WATERMARK, watermark)?;
         }
@@ -234,8 +236,51 @@ pub fn scan(index: &CodeIndex, want: Want<'_>) -> Result<ScanReport> {
     }
     Ok(ScanReport {
         commits: added,
-        done: new_complete,
+        done: caught_up,
     })
+}
+
+/// One page of the log of `range`, `None` when git cannot read it.
+fn log_page(index: &CodeIndex, range: &str, skip: u32) -> Option<Vec<LogCommit>> {
+    let mut args: Vec<String> = [
+        "log",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--raw",
+        "--numstat",
+        "-M",
+        "-z",
+        "--no-abbrev",
+        LOG_FORMAT,
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    args.push(format!("--max-count={LOG_PAGE}"));
+    if skip > 0 {
+        args.push(format!("--skip={skip}"));
+    }
+    args.push(range.to_string());
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let output = crate::memory::dig::git_output(index.root(), &refs).ok()?;
+    Some(parse_log(&output))
+}
+
+/// Drops a paged range git can no longer read, so the next step starts it again.
+fn forget_range(index: &CodeIndex) -> Result<()> {
+    index.db().write(|tx| {
+        put_state(tx, KEY_SKIP, "0")?;
+        put_state(tx, KEY_TARGET, "")?;
+        Ok(())
+    })?;
+    Ok(())
+}
+
+fn state_value(index: &CodeIndex, key: &'static str) -> Result<Option<String>> {
+    Ok(index.db().read(|c| {
+        Ok(c.query_row("SELECT value FROM h_state WHERE key = ?1", params![key], |r| r.get(0))
+            .optional()?)
+    })?)
 }
 
 /// Pairs of files that changed together among the last 500 scanned commits.

@@ -25,8 +25,9 @@ pub struct Start {
     pub after_scan: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
-/// The commits one head reaches, cached per head.
-static REACH: Mutex<Vec<(PathBuf, String, Vec<String>)>> = Mutex::new(Vec::new());
+/// The commits one head reaches, cached per head and count of stored commits.
+type Reach = (PathBuf, String, i64, Vec<String>);
+static REACH: Mutex<Vec<Reach>> = Mutex::new(Vec::new());
 
 // [SOT:history:start] Starts the background reader, `None` when `on` is empty; it ends when the index is asked to stop.
 pub fn start(start: Start) -> Option<JoinHandle<()>> {
@@ -116,12 +117,14 @@ pub fn commits(index: &CodeIndex) -> crate::index::Result<Vec<String>> {
             None => return Ok(Vec::new()),
         },
     };
+    let scanned: i64 = index
+        .db()
+        .read(|c| Ok(c.query_row("SELECT count(*) FROM h_commits", [], |r| r.get(0))?))?;
     {
         let cache = REACH.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, _, list)) = cache
-            .iter()
-            .find(|(root, cached, _)| root.as_path() == index.root() && cached == &head)
-        {
+        if let Some((_, _, _, list)) = cache.iter().find(|(root, cached, count, _)| {
+            root.as_path() == index.root() && cached == &head && *count == scanned
+        }) {
             return Ok(list.clone());
         }
     }
@@ -140,7 +143,8 @@ pub fn commits(index: &CodeIndex) -> crate::index::Result<Vec<String>> {
         .map(str::to_string)
         .collect();
     let mut cache = REACH.lock().unwrap_or_else(PoisonError::into_inner);
-    cache.push((index.root().to_path_buf(), head, list.clone()));
+    cache.retain(|(root, cached, _, _)| root.as_path() != index.root() || cached != &head);
+    cache.push((index.root().to_path_buf(), head, scanned, list.clone()));
     if cache.len() > 8 {
         cache.remove(0);
     }

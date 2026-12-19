@@ -122,6 +122,9 @@ type TurnKey = (usize, String, u32);
 
 static CALLS: Mutex<BTreeMap<TurnKey, u32>> = Mutex::new(BTreeMap::new());
 
+/// One ask at a time, so an answer row written during a call belongs to that call.
+static ASKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 // [SOT:judge:decide-tool] One call: checked, rendered from the registry, asked, recorded, answered in one line.
 pub async fn handle(decide: &Decide, input: Value, cx: &ToolCx) -> ToolOutput {
     match run(decide, input, cx).await {
@@ -145,6 +148,8 @@ async fn run(decide: &Decide, input: Value, cx: &ToolCx) -> Result<String, Strin
     let prepared = vars::prepare(&input, decide.asker.counter(), &decide.db, &decide.root)?;
     let rendered = templates::render(prepared.template, &prepared.vars);
     count_call(decide, cx);
+    let _asking = ASKING.lock().await;
+    let before = last_answer_row(decide);
     let asker = decide.asker.clone();
     let (card, questions) = (rendered.card.clone(), rendered.questions.clone());
     let answers = tokio::task::spawn_blocking(move || asker.ask(Use::Decide, &card, &questions))
@@ -154,8 +159,8 @@ async fn run(decide: &Decide, input: Value, cx: &ToolCx) -> Result<String, Strin
         return Ok("no decision: no answer".into());
     };
     let answered = !answer.probabilities.is_empty();
-    if answered {
-        record(decide, cx, prepared.template, &prepared.records, &rendered);
+    if answered && let Some(before) = before {
+        record(decide, cx, prepared.template, &prepared.records, before);
     }
     Ok(answer_line(decide, &rendered, &answer, answered))
 }
@@ -217,18 +222,24 @@ fn source_name(decide: &Decide, answer: &Answer) -> String {
     if name.trim().is_empty() { "decision source".into() } else { name }
 }
 
-fn record(decide: &Decide, cx: &ToolCx, template: TemplateId, records: &[String], rendered: &templates::Rendered) {
+/// The newest answer row, 0 for none; `None` when the store cannot be read.
+fn last_answer_row(decide: &Decide) -> Option<i64> {
+    decide.db.flush().ok()?;
+    decide.db.read(|c| Ok(c.query_row("SELECT COALESCE(MAX(rowid), 0) FROM judge_answers", [], |r| r.get(0))?)).ok()
+}
+
+// The stored card may be redacted, so the row is found as the one written since `before`, not by its card hash.
+fn record(decide: &Decide, cx: &ToolCx, template: TemplateId, records: &[String], before: i64) {
     if decide.db.flush().is_err() {
         return;
     }
     let session = cx.session.0.clone();
-    let question = rendered.questions.first().map(|q| q.text.clone()).unwrap_or_default();
     let found = decide
         .db
         .read(move |c| {
             Ok(c.query_row(
-                "SELECT id FROM judge_answers WHERE session_id = ?1 AND use_no = ?2 AND question = ?3 ORDER BY rowid DESC LIMIT 1",
-                rusqlite::params![session, Use::Decide as i32, question],
+                "SELECT id FROM judge_answers WHERE session_id = ?1 AND use_no = ?2 AND rowid > ?3 ORDER BY rowid DESC LIMIT 1",
+                rusqlite::params![session, Use::Decide as i32, before],
                 |r| r.get::<_, String>(0),
             )
             .optional()?)

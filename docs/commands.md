@@ -36,7 +36,7 @@ Shrink the context now
 
 Connect model providers
 
-Aliases: `/login`
+Aliases: `/login`, `/provider`
 
 | Child | What it does | Runs |
 |---|---|---|

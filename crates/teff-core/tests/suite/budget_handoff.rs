@@ -139,6 +139,7 @@ async fn handoff_link_is_present_at_session_insertion() {
         );
         let (mut front, handle) = (o.front, o.handle);
         started(&mut front).await;
+        assert!(kit::errors(&run_turn(&mut front, "first").await).is_empty());
         env.db()
             .write(|tx| {
                 tx.execute_batch(

@@ -79,7 +79,8 @@ pub fn pin(memory: &Db, code: &Db, root: &Path, memory_id: &str, symbols: &[Stri
             rel: Relation::Cites,
             to: format!("sym:{symbol_id}"),
             origin: Origin::Recorded,
-            evidence: vec![hash, blob],
+            // A symbol that does not resolve is cited but not pinned.
+            evidence: if hash.is_empty() { Vec::new() } else { vec![hash, blob] },
             at: now,
         });
     }
@@ -120,11 +121,13 @@ pub fn check(memory: &Db, code: &Db, root: &Path) -> usize {
                     .ok()
                     .and_then(|v| v.into_iter().next())
                     .unwrap_or_default();
-                out.push(Pin {
-                    raw: from.strip_prefix("mem:").unwrap_or(&from).to_string(),
-                    symbol: to.strip_prefix("sym:").unwrap_or(&to).to_string(),
-                    pinned,
-                });
+                if !pinned.is_empty() {
+                    out.push(Pin {
+                        raw: from.strip_prefix("mem:").unwrap_or(&from).to_string(),
+                        symbol: to.strip_prefix("sym:").unwrap_or(&to).to_string(),
+                        pinned,
+                    });
+                }
             }
             Ok(out)
         })

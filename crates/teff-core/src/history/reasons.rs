@@ -349,7 +349,7 @@ pub fn ask(
     commit: &str,
     candidates: &[Candidate],
 ) -> teff_store::Result<Asked> {
-    ask_between(memory, code, asker, commit, candidates, 0.5)
+    ask_between(memory, code, asker, commit, candidates, 0.5).map(|(asked, _)| asked)
 }
 
 fn ask_between(
@@ -359,7 +359,7 @@ fn ask_between(
     commit: &str,
     candidates: &[Candidate],
     yes_above: f64,
-) -> teff_store::Result<Asked> {
+) -> teff_store::Result<(Asked, bool)> {
     let facts = commit_facts(code, commit)?;
     let counter = asker.counter();
     let mut vars = Vars::new(counter.clone()).set("subject", facts.subject.clone());
@@ -376,8 +376,13 @@ fn ask_between(
     let mut cited: Vec<String> = Vec::new();
     let mut dropped = 0usize;
     let mut model = String::new();
+    // False once a candidate has no answer: a failed or offline call.
+    let mut answered = true;
     for (i, cand) in candidates.iter().enumerate() {
-        let Some(answer) = answers.get(i) else { continue };
+        let Some(answer) = answers.get(i) else {
+            answered = false;
+            continue;
+        };
         match answer.decoded {
             Decoded::Noul(true) => {
                 let above = answer
@@ -391,7 +396,8 @@ fn ask_between(
                     }
                 }
             }
-            Decoded::Noul(false) | Decoded::Unknown => {}
+            Decoded::Noul(false) => {}
+            Decoded::Unknown => answered = false,
             _ => dropped += 1,
         }
     }
@@ -429,7 +435,7 @@ fn ask_between(
             Ok(())
         })?;
     }
-    Ok(Asked { links: cited.len(), dropped, tokens: tokens as u64 })
+    Ok((Asked { links: cited.len(), dropped, tokens: tokens as u64 }, answered))
 }
 
 fn load_reasons(memory: &Db) -> teff_store::Result<HashMap<String, String>> {
@@ -498,7 +504,8 @@ pub fn pass(
         .unwrap_or(0);
     let reasons = load_reasons(memory)?;
     let recorded_links = recorded_changes(memory)?;
-    let asker = if cfg.model == "off" { None } else { asker };
+    // With no decision source nothing is sent and subjects are the reasons.
+    let asker = if cfg.model == "off" { None } else { asker.filter(|a| a.has_model_tier()) };
     let commits: Vec<CommitRow> = code.read(|c| {
         let mut stmt = c.prepare("SELECT sha, at, subject FROM h_commits ORDER BY at DESC, sha")?;
         let rows = stmt.query_map([], |r| {
@@ -531,11 +538,11 @@ pub fn pass(
                 done.recorded += 1;
                 continue;
             };
-            let asked = ask_between(memory, code, asker, &commit.sha, &cands, yes_above)?;
+            let (asked, answered) = ask_between(memory, code, asker, &commit.sha, &cands, yes_above)?;
             done.asked += 1;
             done.dropped += asked.dropped;
             done.tokens += asked.tokens;
-            if asked.links == 0 && asked.dropped == 0 {
+            if answered && asked.links == 0 && asked.dropped == 0 {
                 store_recorded(memory, &commit.sha, &commit.subject)?;
             }
             continue;
@@ -550,13 +557,13 @@ pub fn pass(
             done.recorded += 1;
             continue;
         }
-        let asked = ask_between(memory, code, asker, &commit.sha, &cands, yes_above)?;
+        let (asked, answered) = ask_between(memory, code, asker, &commit.sha, &cands, yes_above)?;
         done.asked += 1;
         done.dropped += asked.dropped;
         done.tokens += asked.tokens;
         backfill_spent = backfill_spent.saturating_add(asked.tokens);
         set_state(memory, "backfill_tokens", backfill_spent.to_string())?;
-        if asked.links == 0 && asked.dropped == 0 {
+        if answered && asked.links == 0 && asked.dropped == 0 {
             store_recorded(memory, &commit.sha, &commit.subject)?;
         }
     }

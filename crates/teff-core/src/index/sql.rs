@@ -2,10 +2,12 @@
 
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
+use serde::{Deserialize, Serialize};
 use teff_store::rows::{self, ErrorRow};
 use teff_store::{Result, new_id, now_ms};
 
-use super::extract::{RawSymbol, StoredRefs};
+use super::edge::Edge;
+use super::extract::{FileFacts, RawImpl, RawSymbol, RawTest, RawTypeUse, StoredRefs};
 use super::lang::{Lang, SymbolKind};
 use super::{Symbol, SymbolId};
 
@@ -160,7 +162,7 @@ pub(crate) fn all_files(c: &Connection, view: i64) -> Result<Vec<FileRow>> {
 
 pub(crate) fn caller_count_of(c: &Connection, view: i64, id: &str) -> Result<usize> {
     let n: i64 = c.query_row(
-        "SELECT count(*) FROM edges WHERE view = ?1 AND callee = ?2",
+        "SELECT count(*) FROM edges WHERE view = ?1 AND callee = ?2 AND rel = 'calls'",
         params![view, id],
         |r| r.get(0),
     )?;
@@ -377,7 +379,7 @@ pub(crate) fn recompute_ranks(tx: &Transaction, view: i64) -> Result<()> {
             .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let edges = {
-        let mut stmt = tx.prepare("SELECT caller, callee FROM edges WHERE view = ?1")?;
+        let mut stmt = tx.prepare("SELECT caller, callee FROM edges WHERE view = ?1 AND rel = 'calls'")?;
         stmt.query_map([view], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?
     };
@@ -484,7 +486,7 @@ pub(crate) fn replace_all(
     tx: &Transaction,
     view: i64,
     files: &[WriteFile],
-    edges: &[(String, String)],
+    edges: &[Edge],
     ranks_dirty: bool,
 ) -> Result<()> {
     tx.execute("DELETE FROM edges WHERE view = ?1", [view])?;
@@ -497,11 +499,8 @@ pub(crate) fn replace_all(
             upsert_symbol(tx, view, s)?;
         }
     }
-    for (caller, callee) in edges {
-        tx.execute(
-            "INSERT OR IGNORE INTO edges (view, caller, callee) VALUES (?1, ?2, ?3)",
-            params![view, caller, callee],
-        )?;
+    for e in edges {
+        insert_edge(tx, view, e)?;
     }
     if ranks_dirty {
         meta_set(tx, "rank_dirty", "1")?;
@@ -514,7 +513,7 @@ pub(crate) fn replace_view(
     tx: &Transaction,
     view: i64,
     files: &[WriteFile],
-    edges: &[(String, String)],
+    edges: &[Edge],
 ) -> Result<()> {
     tx.execute("DELETE FROM tags WHERE view = ?1", [view])?;
     tx.execute("DELETE FROM index_mentions WHERE view = ?1", [view])?;
@@ -528,12 +527,16 @@ pub(crate) fn replace_view(
             upsert_symbol(tx, view, s)?;
         }
     }
-    for (caller, callee) in edges {
-        tx.execute(
-            "INSERT OR IGNORE INTO edges (view, caller, callee) VALUES (?1, ?2, ?3)",
-            params![view, caller, callee],
-        )?;
+    for e in edges {
+        insert_edge(tx, view, e)?;
     }
+    meta_set(tx, "rank_dirty", "1")?;
+    Ok(())
+}
+
+pub(crate) fn insert_edge(tx: &Transaction, view: i64, e: &Edge) -> Result<()> {
+    tx.prepare_cached("INSERT OR IGNORE INTO edges (view, caller, rel, callee, origin) VALUES (?1, ?2, ?3, ?4, ?5)")?
+        .execute(params![view, e.src, e.rel.as_str(), e.dst, e.origin.as_str()])?;
     Ok(())
 }
 
@@ -587,12 +590,17 @@ pub(crate) fn dump_tables(c: &Connection, view: i64) -> Result<String> {
         }
     }
     {
-        let mut stmt = c.prepare("SELECT caller, callee FROM edges WHERE view = ?1 ORDER BY caller, callee")?;
+        let mut stmt = c.prepare(
+            "SELECT caller, rel, callee, origin FROM edges
+             WHERE view = ?1 AND rel NOT IN ('tagged','changes-with') ORDER BY caller, rel, callee",
+        )?;
         let mut rows = stmt.query([view])?;
         while let Some(r) = rows.next()? {
             let a: String = r.get(0)?;
-            let b: String = r.get(1)?;
-            out.push_str(&dump_edge(&a, &b));
+            let rel: String = r.get(1)?;
+            let b: String = r.get(2)?;
+            let origin: String = r.get(3)?;
+            out.push_str(&dump_edge(&a, &rel, &b, &origin));
         }
     }
     Ok(out)
@@ -638,8 +646,8 @@ pub(crate) fn dump_symbol(
     )
 }
 
-pub(crate) fn dump_edge(a: &str, b: &str) -> String {
-    format!("E\t{}\t{}\n", esc(a), esc(b))
+pub(crate) fn dump_edge(a: &str, rel: &str, b: &str, origin: &str) -> String {
+    format!("E\t{}\t{}\t{rel}\t{origin}\n", esc(a), esc(b))
 }
 
 fn esc(s: &str) -> String {
@@ -663,6 +671,61 @@ pub(crate) fn raw_from_symbol(s: &Symbol) -> RawSymbol {
 
 pub(crate) fn parse_refs(s: &str) -> Option<StoredRefs> {
     serde_json::from_str(s).ok()
+}
+
+/// What the typed relations need beyond [`StoredRefs`]; symbols are named by id, empty for none.
+#[derive(Default, Serialize, Deserialize)]
+struct TypedRefs {
+    #[serde(default)]
+    type_uses: Vec<(String, String, u32)>,
+    #[serde(default)]
+    impls: Vec<RawImpl>,
+    #[serde(default)]
+    tests: Vec<(String, String, u32)>,
+}
+
+/// The `refs` column of a file: [`StoredRefs`] and [`TypedRefs`] in one object.
+pub(crate) fn refs_json(facts: &FileFacts, ids: &[String]) -> String {
+    #[derive(Serialize)]
+    struct Refs {
+        #[serde(flatten)]
+        base: StoredRefs,
+        #[serde(flatten)]
+        typed: TypedRefs,
+    }
+    let id_at = |i: usize| ids.get(i).cloned();
+    let typed = TypedRefs {
+        type_uses: facts
+            .type_uses
+            .iter()
+            .filter_map(|t| Some((id_at(t.user_idx?)?, t.name.clone(), t.line)))
+            .collect(),
+        impls: facts.impls.clone(),
+        tests: facts
+            .tests
+            .iter()
+            .map(|t| (t.symbol_idx.and_then(id_at).unwrap_or_default(), t.name.clone(), t.start_line))
+            .collect(),
+    };
+    let refs = Refs { base: StoredRefs::from_facts(facts, ids), typed };
+    serde_json::to_string(&refs).unwrap_or_else(|_| "{\"calls\":[],\"imports\":[]}".into())
+}
+
+/// Puts the stored type uses, impls and tests back into `facts`; `ids[i]` is the id of symbol `i`.
+pub(crate) fn add_typed(refs: Option<&str>, ids: &[&str], facts: &mut FileFacts) {
+    let typed: TypedRefs = refs.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+    let index_of = |id: &str| ids.iter().position(|i| *i == id);
+    facts.type_uses = typed
+        .type_uses
+        .into_iter()
+        .filter_map(|(user, name, line)| Some(RawTypeUse { user_idx: Some(index_of(&user)?), name, line }))
+        .collect();
+    facts.impls = typed.impls;
+    facts.tests = typed
+        .tests
+        .into_iter()
+        .map(|(id, name, start_line)| RawTest { name, symbol_idx: index_of(&id), start_line })
+        .collect();
 }
 
 pub(crate) fn is_indexed_row(c: &Connection, view: i64, path: &str) -> Result<bool> {

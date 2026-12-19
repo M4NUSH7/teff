@@ -104,10 +104,10 @@ impl Snap {
     }
 
     fn take(root: &Path) -> Snap {
-        let Some(dir) = git_dir(root) else {
+        let Some((own, dir)) = git_dirs(root) else {
             return Snap::empty();
         };
-        let head_raw = std::fs::read_to_string(dir.join("HEAD")).unwrap_or_default();
+        let head_raw = std::fs::read_to_string(own.join("HEAD")).unwrap_or_default();
         let (branch, head) = resolve_head(&dir, head_raw.trim());
         let packed = std::fs::read(dir.join("packed-refs")).unwrap_or_default();
         let heads_dir = dir.join("refs").join("heads");
@@ -123,7 +123,7 @@ impl Snap {
             heads,
             remotes,
             packed,
-            head_time: mtime(&dir.join("HEAD")),
+            head_time: mtime(&own.join("HEAD")),
             packed_time: mtime(&dir.join("packed-refs")),
             heads_time: mtime(&heads_dir),
             remotes_time: mtime(&remotes_dir),
@@ -131,10 +131,16 @@ impl Snap {
     }
 }
 
+/// The git dir the checkouts share: refs, `packed-refs` and `shallow`.
 pub(crate) fn git_dir(root: &Path) -> Option<PathBuf> {
+    git_dirs(root).map(|(_, common)| common)
+}
+
+/// This checkout's own git dir, which holds its `HEAD`, and the shared one.
+fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
     let dot = root.join(".git");
     if dot.is_dir() {
-        return Some(dot);
+        return Some((dot.clone(), dot));
     }
     if dot.is_file() {
         let text = std::fs::read_to_string(&dot).ok()?;
@@ -152,10 +158,10 @@ pub(crate) fn git_dir(root: &Path) -> Option<PathBuf> {
                 path.join(rel)
             };
             if base.is_dir() {
-                return Some(base);
+                return Some((path, base));
             }
         }
-        return Some(path);
+        return Some((path.clone(), path));
     }
     None
 }

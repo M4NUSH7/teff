@@ -1,12 +1,13 @@
 //! The whole index computed in memory: the recompute path when ids may change and the reference the tests compare to.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 
 use rusqlite::Transaction;
 use teff_store::now_ms;
 
+use super::edge::Edge;
 use super::extract::{Extracted, FileFacts, RawSymbol, StoredRefs};
 use super::gitblob::Blobs;
 use super::ids::{self, IdRow, assign};
@@ -34,7 +35,7 @@ pub(crate) struct FileSnap {
 pub(crate) fn materialize(
     mut snap: Vec<FileSnap>,
     with_rank: bool,
-) -> (Vec<WriteFile>, Vec<(String, String)>, usize) {
+) -> (Vec<WriteFile>, Vec<Edge>, usize) {
     snap.sort_by(|a, b| a.path.cmp(&b.path));
     let mut rows: Vec<IdRow> = Vec::new();
     let mut index: Vec<(usize, usize)> = Vec::new(); // (file_idx, symbol_idx)
@@ -86,9 +87,7 @@ pub(crate) fn materialize(
             });
             rank_in.push((id, s.exported));
         }
-        let refs = StoredRefs::from_facts(&f.facts, &ids_per_file[fi]);
-        let refs_json =
-            serde_json::to_string(&refs).unwrap_or_else(|_| "{\"calls\":[],\"imports\":[]}".into());
+        let refs_json = sql::refs_json(&f.facts, &ids_per_file[fi]);
         write_files.push(WriteFile {
             path: f.path.clone(),
             lang: Some(f.lang.as_str().to_string()),
@@ -114,9 +113,10 @@ pub(crate) fn materialize(
             facts: &f.facts,
         })
         .collect();
-    let edges: Vec<(String, String)> = resolve::resolve(&views).into_iter().collect();
+    let edges = unique(resolve::relations_all(&views));
     if with_rank {
-        let ranks = rank::rank(&rank_in, &edges);
+        let calls: Vec<(String, String)> = resolve::resolve(&views).into_iter().collect();
+        let ranks = rank::rank(&rank_in, &calls);
         for f in &mut write_files {
             for s in &mut f.symbols {
                 if let Some(r) = ranks.get(&s.id.0) {
@@ -126,6 +126,13 @@ pub(crate) fn materialize(
         }
     }
     (write_files, edges, rehashed)
+}
+
+/// One edge per (src, rel, dst); `extracted` wins over `inferred`.
+pub(crate) fn unique(edges: BTreeSet<Edge>) -> Vec<Edge> {
+    let mut edges: Vec<Edge> = edges.into_iter().collect();
+    edges.dedup_by(|next, kept| next.src == kept.src && next.rel == kept.rel && next.dst == kept.dst);
+    edges
 }
 
 /// Rows whose id is not the one their (file, qualified, kind, occurrence) hashes to.
@@ -204,14 +211,18 @@ pub(crate) fn apply_full(
                 .enumerate()
                 .map(|(i, s)| (s.id.0.clone(), i))
                 .collect();
-            row.refs
+            let mut facts = row
+                .refs
                 .as_deref()
                 .and_then(sql::parse_refs)
                 .unwrap_or(StoredRefs {
                     calls: Vec::new(),
                     imports: Vec::new(),
                 })
-                .into_facts(raws, &id_of)
+                .into_facts(raws, &id_of);
+            let ids: Vec<&str> = id_of.iter().map(|(id, _)| id.as_str()).collect();
+            sql::add_typed(row.refs.as_deref(), &ids, &mut facts);
+            facts
         };
         snap.push(FileSnap {
             path: row.path,
@@ -308,7 +319,8 @@ pub(crate) fn reference_dump(
             dirty: 0,
         });
     }
-    let (files, edges, _) = materialize(snap, true);
+    let (files, mut edges, _) = materialize(snap, true);
+    edges.sort_by(|a, b| (&a.src, a.rel.as_str(), &a.dst).cmp(&(&b.src, b.rel.as_str(), &b.dst)));
     let mut out = String::new();
     let mut symbols: Vec<&Symbol> = Vec::new();
     for f in &files {
@@ -337,8 +349,8 @@ pub(crate) fn reference_dump(
             s.rank,
         ));
     }
-    for (a, b) in &edges {
-        out.push_str(&sql::dump_edge(a, b));
+    for e in &edges {
+        out.push_str(&sql::dump_edge(&e.src, e.rel.as_str(), &e.dst, e.origin.as_str()));
     }
     Ok(out)
 }
