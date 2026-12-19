@@ -8,23 +8,14 @@ use support::{Reply, Server};
 use teff_provider::Secret;
 use teff_provider::catalogue::Catalogue;
 use teff_provider::decisions::{
-    DecisionSource, DecisionsClient, DecisionsData, MAX_SOURCE_CANDIDATES, cached_model_ids,
-    probe, resolve_url, source_candidates,
+    DecisionProviders, DecisionsClient, DecisionsData, Family, cached_model_ids, probe, resolve_url,
 };
 use teff_provider::{ProviderEntry, Registry};
 
 const PROBE: &str = include_str!("fixtures/decisions/probe.json");
 
-fn source(provider: &str, model: Option<&str>) -> DecisionSource {
-    DecisionSource {
-        provider: provider.into(),
-        model: model.map(String::from),
-        path: None,
-    }
-}
-
-fn ids(list: &[&str]) -> Vec<String> {
-    list.iter().map(|s| (*s).to_string()).collect()
+fn jev_path(id: &str) -> Option<String> {
+    DecisionProviders::default().provider(id)?.paths.get(&Family::Jev).cloned()
 }
 
 fn entry(id: &str, base: &str) -> ProviderEntry {
@@ -41,26 +32,6 @@ fn entry(id: &str, base: &str) -> ProviderEntry {
 }
 
 #[test]
-fn the_source_table_lists_openrouter_vercel_typesafe_in_that_order() {
-    let data = DecisionsData::default();
-    let table: Vec<(&str, Option<&str>, Option<&str>)> = data
-        .sources
-        .iter()
-        .map(|s| (s.provider.as_str(), s.model.as_deref(), s.path.as_deref()))
-        .collect();
-    assert_eq!(
-        table,
-        [
-            ("openrouter", Some("typesafe/jev-1.14"), Some("/api/alpha/decisions")),
-            ("vercel", Some("typesafe-ai/jev"), Some("/typesafe/v1/systemone")),
-            ("typesafe", Some("jev-latest"), Some("/v1/systemone")),
-        ]
-    );
-    assert_eq!(data.source("vercel").map(|s| s.provider.as_str()), Some("vercel"));
-    assert!(data.source("nowhere").is_none());
-}
-
-#[test]
 fn a_table_path_and_the_provider_path_fallback_give_the_same_url() {
     let data = DecisionsData::default();
     for (id, base, expected) in [
@@ -68,40 +39,11 @@ fn a_table_path_and_the_provider_path_fallback_give_the_same_url() {
         ("vercel", "https://ai-gateway.vercel.sh/v1", "https://ai-gateway.vercel.sh/typesafe/v1/systemone"),
         ("typesafe", "https://api.typesafe.ai", "https://api.typesafe.ai/v1/systemone"),
     ] {
-        let path = data.source(id).and_then(|s| s.path.as_deref());
-        assert_eq!(resolve_url(base, path, &data, id), expected);
+        let path = jev_path(id);
+        assert!(path.is_some(), "{id}");
+        assert_eq!(resolve_url(base, path.as_deref(), &data, id), expected);
         assert_eq!(resolve_url(base, None, &data, id), expected, "{id}");
     }
-}
-
-#[test]
-fn a_source_with_a_model_probes_only_that_model() {
-    let named = source("typesafe", Some("jev-latest"));
-    assert_eq!(
-        source_candidates(&named, &ids(&["capable"]), &ids(&["jev-1"])),
-        ["jev-latest"]
-    );
-}
-
-#[test]
-fn a_source_without_a_model_takes_capable_models_then_cached_jev_ids_three_at_most() {
-    let open = source("vercel", None);
-    let cached = ids(&["alpha", "jev-1", "Jev-2", "beta", "typesafe-ai/JEV-3", "jev-4"]);
-    assert_eq!(MAX_SOURCE_CANDIDATES, 3);
-    assert_eq!(
-        source_candidates(&open, &[], &cached),
-        ["jev-1", "Jev-2", "typesafe-ai/JEV-3"]
-    );
-    assert_eq!(
-        source_candidates(&open, &ids(&["cap-a"]), &cached),
-        ["cap-a", "jev-1", "Jev-2"]
-    );
-    assert_eq!(
-        source_candidates(&open, &ids(&["jev-1"]), &cached),
-        ["jev-1", "Jev-2", "typesafe-ai/JEV-3"],
-        "an id the provider reports twice is probed once"
-    );
-    assert!(source_candidates(&open, &[], &ids(&["alpha"])).is_empty());
 }
 
 #[test]
@@ -127,17 +69,17 @@ fn the_cached_model_list_is_read_from_the_models_folder() {
 #[tokio::test]
 async fn each_source_url_receives_a_bearer_probe_it_can_answer() {
     let data = DecisionsData::default();
-    for source in &data.sources {
+    for (id, model) in [("openrouter", "typesafe/jev-1.14"), ("vercel", "typesafe-ai/jev"), ("typesafe", "jev-latest")] {
+        let path = jev_path(id).unwrap();
         let server = Server::start(vec![Reply::status(200, PROBE)]).await;
-        let entry = entry(&source.provider, &server.base);
-        let url = resolve_url(&entry.base_url, source.path.as_deref(), &data, &entry.id);
+        let entry = entry(id, &server.base);
+        let url = resolve_url(&entry.base_url, Some(&path), &data, &entry.id);
         let client = DecisionsClient::new(Duration::from_secs(5)).unwrap();
-        let model = source.model.as_deref().unwrap();
         let report = probe(&client, &entry, Some(&Secret::new("probe-secret")), model, &url).await;
-        assert!(report.ok, "{}: {:?}", source.provider, report.error);
+        assert!(report.ok, "{id}: {:?}", report.error);
         let seen = server.requests();
         assert_eq!(seen.len(), 1);
-        assert_eq!(seen[0].path, source.path.clone().unwrap());
+        assert_eq!(seen[0].path, path);
         assert_eq!(seen[0].header("authorization"), Some("Bearer probe-secret"));
         assert_eq!(seen[0].json()["model"], model);
     }

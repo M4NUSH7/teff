@@ -169,8 +169,7 @@ session_end = false
 
     assert_eq!(agent.requests().len(), 1, "the agent's own script is untouched by the compiler");
     assert_eq!(utility.requests().len(), 0, "a turn summary asks no model");
-    let project = teff_store::project::discover(&root).unwrap();
-    let db = Db::open(&home.join("library").join(project.folder_name()).join("teff.db")).unwrap();
+    let db = Db::open(&teff_core::session::prepare_in(teff_store::TeffHome::at(&home), &root).unwrap().paths.memory_db()).unwrap();
     let (status, summary): (String, String) = db
         .read(|c| Ok(c.query_row("SELECT status, summary FROM turn_summaries", [], |r| Ok((r.get(0)?, r.get(1)?)))?))
         .unwrap();

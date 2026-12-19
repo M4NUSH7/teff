@@ -26,7 +26,7 @@ use teff_store::Db;
 
 const T0: i64 = 1_762_500_000_000;
 const FULL_ID: &str = "0191abcdef0123456789abcdefa1b2c3";
-const DESCRIPTION: &str = "Project memory. ask(question, scope?, since?, exhaustive?) answers from evidence or says no record; open(id, section?) shows one record; note(text) saves one decision with its reason. Example: {\"op\":\"ask\",\"question\":\"why did we drop the local judge?\"}";
+const DESCRIPTION: &str = "Project memory. ask(question, scope?, since?, exhaustive?) answers from evidence or says no record; open(id, section?) shows one record; note(text) saves one decision with its reason. Rows start with an id that open and code accept. Example: {\"op\":\"ask\",\"question\":\"why did we drop the local judge?\"}";
 
 struct Rig {
     _tmp: tempfile::TempDir,

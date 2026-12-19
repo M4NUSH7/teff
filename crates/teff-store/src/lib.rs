@@ -1,25 +1,28 @@
 //! Persistent state: the `~/.teff/` layout, the project library (`library/index.db`), and
-//! each project's `teff.db` with its migrations, writer thread and content-addressed blobs.
+//! each project's `.teff/state` databases with their migrations, writer thread and content-addressed blobs.
 //!
 //! A leaf crate with no async runtime. Writes go through one OS thread per database; reads
 //! open their own connections. Async callers wrap waited calls in `spawn_blocking`.
-//! Nothing is ever written into a repository.
+//! A project's store lives in its main checkout under `.teff/state`, which git ignores.
 
 pub mod blobs;
 pub mod db;
 pub mod error;
 pub mod evidence;
+pub mod gitignore;
 pub mod home;
 pub mod library;
 mod migrations;
+pub mod paths;
 pub mod project;
 pub mod rows;
 
-pub use db::Db;
+pub use db::{Db, StoreKind};
 pub use error::{Result, StoreError};
 pub use home::TeffHome;
 pub use library::{Library, ProjectRow};
-pub use project::ProjectRef;
+pub use paths::{StorePaths, memory_db};
+pub use project::{Located, Location, ProjectRef, locate};
 
 /// A UUID v7 as 32 lowercase hex characters; ids made in sequence sort in creation order.
 pub fn new_id() -> String {

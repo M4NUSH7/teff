@@ -1,4 +1,4 @@
-//! Library mode/rules, relink, yolo confirm, remember.
+//! Library mode/rules, yolo confirm, remember.
 
 use crate::policy_common;
 
@@ -8,7 +8,7 @@ use teff_core::protocol::PermissionMode;
 use teff_store::{Library, TeffHome, project};
 
 #[test]
-fn mode_and_rules_survive_reopen_and_relink() {
+fn mode_and_rules_survive_reopen() {
     let h = Harness::new();
     let home = TeffHome::at(h.home());
     let lib = Library::open(&home).unwrap();
@@ -20,15 +20,6 @@ fn mode_and_rules_survive_reopen_and_relink() {
     assert_eq!(mode, "auto");
     assert_eq!(confirmed, None);
     assert_eq!(again.rules(&proj.id).unwrap(), ["shell(cargo test)"]);
-
-    let new_root = h.tmp.path().join("work").join("Moved");
-    std::fs::create_dir_all(&new_root).unwrap();
-    let row = again.relink(&proj.id, &new_root).unwrap();
-    assert_ne!(row.id, proj.id);
-    let (mode, _) = again.mode(&row.id).unwrap().unwrap();
-    assert_eq!(mode, "auto");
-    assert_eq!(again.rules(&row.id).unwrap(), ["shell(cargo test)"]);
-    assert!(again.mode(&proj.id).unwrap().is_none());
 }
 
 #[test]
