@@ -5,13 +5,14 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 
 use rusqlite::Transaction;
+use teff_store::now_ms;
 
-use super::extract::{FileFacts, RawSymbol, StoredRefs};
+use super::extract::{Extracted, FileFacts, RawSymbol, StoredRefs};
 use super::gitblob::Blobs;
 use super::ids::{self, IdRow, assign};
 use super::incr::{Parsed, mentions, save_mentions};
 use super::lang::Lang;
-use super::parse_cache::{ParseCache, extract_cached};
+use super::parse_cache::{Extraction, ParseCache, extract_cached};
 use super::resolve::{self, FileView, IndexedSym};
 use super::sql::{self, WriteFile};
 use super::walk::{IndexOptions, read_walked, walk_stat};
@@ -158,12 +159,13 @@ pub(crate) fn natural_identity(
 /// Recomputes every stored file (removed ones out, parsed ones replacing theirs) and writes it back whole.
 pub(crate) fn apply_full(
     tx: &Transaction,
+    view: i64,
     removed: &[String],
     parsed: &[Parsed],
 ) -> teff_store::Result<u64> {
-    let stored_files = sql::all_files(tx)?;
+    let stored_files = sql::all_files(tx, view)?;
     let mut by_file: HashMap<String, Vec<Symbol>> = HashMap::new();
-    for s in sql::find_rows(tx)? {
+    for s in sql::find_rows(tx, view)? {
         by_file.entry(s.file.clone()).or_default().push(s);
     }
     let touched: std::collections::HashSet<&str> = removed
@@ -189,6 +191,10 @@ pub(crate) fn apply_full(
                 symbols: Vec::new(),
                 calls: Vec::new(),
                 imports: Vec::new(),
+                type_uses: Vec::new(),
+                impls: Vec::new(),
+                tests: Vec::new(),
+                tags: Vec::new(),
             }
         } else {
             let syms = by_file.remove(&row.path).unwrap_or_default();
@@ -238,12 +244,20 @@ pub(crate) fn apply_full(
         .collect();
     let (files, edges, rehashed) = materialize(snap, false);
     let writes = files.iter().map(|f| 1 + f.symbols.len()).sum::<usize>() + edges.len();
-    sql::replace_all(tx, &files, &edges, true)?;
+    sql::replace_all(tx, view, &files, &edges, true)?;
     for path in removed {
-        tx.execute("DELETE FROM index_files WHERE path = ?1", [path])?;
+        tx.execute("DELETE FROM index_files WHERE view = ?1 AND path = ?2", rusqlite::params![view, path])?;
+        super::tags::replace(tx, view, path, &[])?;
+    }
+    for p in parsed {
+        super::tags::replace(tx, view, &p.rel, &p.facts.tags)?;
+        if let Some(blob) = &p.blob {
+            let extraction = Extraction(Extracted { facts: p.facts.clone(), error: p.error.clone() });
+            super::facts::put(tx, blob, p.lang, &extraction, now_ms())?;
+        }
     }
     for (path, names) in &mentioned {
-        save_mentions(tx, path, names)?;
+        save_mentions(tx, view, path, names)?;
     }
     sql::meta_set(tx, "collisions", &rehashed.to_string())?;
     Ok(writes as u64)

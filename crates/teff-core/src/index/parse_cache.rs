@@ -13,7 +13,7 @@ use super::extract::{Extracted, extract};
 use super::lang::Lang;
 
 /// Changes whenever the output of `extract` changes; part of every entry key.
-pub const EXTRACTOR_VERSION: u32 = 1;
+pub const EXTRACTOR_VERSION: u32 = 2;
 
 /// What the extractor returned for one file: its symbols, calls and imports, or its parse error.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -23,6 +23,11 @@ impl Extraction {
     /// Runs the extractor over `source`.
     pub fn of(source: &str, lang: Lang) -> Extraction {
         Extraction(extract(source, lang))
+    }
+
+    /// `(qualified name, body hash)` of every symbol, in source order.
+    pub fn body_hashes(&self) -> Vec<(String, String)> {
+        self.0.facts.symbols.iter().map(|s| (s.qualified.clone(), s.body_hash.clone())).collect()
     }
 }
 

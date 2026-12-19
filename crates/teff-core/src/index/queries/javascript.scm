@@ -43,3 +43,10 @@
 ; --- imports -----------------------------------------------------------------
 
 (import_statement) @import
+
+; --- graph edges -------------------------------------------------------------
+
+(class_declaration) @impl
+
+(call_expression
+  function: (identifier)) @test

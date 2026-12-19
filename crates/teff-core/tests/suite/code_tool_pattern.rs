@@ -357,7 +357,7 @@ async fn schema_adds_pattern_and_preserves_the_existing_operations() {
     assert!(def.read_only);
     assert_eq!(
         def.schema["properties"]["op"]["enum"],
-        json!(["map", "find", "show", "callers", "callees", "pattern"])
+        json!(["map", "find", "show", "callers", "callees", "pattern", "path", "affected", "explain", "file", "query", "hubs", "history", "diff"])
     );
     assert_eq!(def.schema["required"], json!(["op"]));
     for key in [
