@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
-use teff_core::index::CodeIndex;
+use teff_core::index::{CodeIndex, open_code};
 use teff_core::init_model::{InitDeps, parse_summary, run};
 use teff_core::memory::{Filter, Memory, MemoryStore, MemoryType, NewMemory};
 use teff_core::models::RoleModels;
 use teff_core::session;
 use teff_core::testing::{ScriptedProvider, StaticModels, text_reply};
-use teff_store::{Db, TeffHome};
+use teff_store::{Db, TeffHome, StorePaths};
 
 const THREE: &str = r#"[{"content":"A Rust project","kind":"fact"},{"content":"Use cargo check","kind":"convention"},{"content":"Two source files","kind":"fact"}]"#;
 const NEW: &str = r#"[{"content":"New summary","kind":"fact"}]"#;
@@ -14,6 +14,7 @@ const NEW: &str = r#"[{"content":"New summary","kind":"fact"}]"#;
 struct Project {
     _tmp: tempfile::TempDir,
     deps: InitDeps,
+    code: Arc<Db>,
     script: ScriptedProvider,
 }
 
@@ -24,8 +25,9 @@ impl Project {
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("src/lib.rs"), "pub fn one() {}\n").unwrap();
         std::fs::write(root.join("src/other.rs"), "pub fn two() {}\n").unwrap();
-        let db = Arc::new(Db::open(&tmp.path().join("teff.db")).unwrap());
-        let index = Arc::new(CodeIndex::open(db.clone(), root.clone()).unwrap());
+        let db = Arc::new(Db::open(&StorePaths::at(tmp.path()).memory_db()).unwrap());
+        let code = open_code(&StorePaths::at(tmp.path())).unwrap().db;
+        let index = Arc::new(CodeIndex::open(code.clone(), root.clone()).unwrap());
         let script = ScriptedProvider::new(replies.iter().map(|text| text_reply(text)).collect());
         let deps = InitDeps {
             db,
@@ -38,6 +40,7 @@ impl Project {
         Self {
             _tmp: tmp,
             deps,
+            code,
             script,
         }
     }
@@ -163,7 +166,7 @@ async fn an_unchanged_summary_keeps_its_deduplicated_init_rows() {
 #[tokio::test]
 async fn index_failure_does_not_stop_the_summary() {
     let p = Project::new(&[THREE]);
-    p.deps.db.write(|tx| {
+    p.code.write(|tx| {
         tx.execute_batch("CREATE TRIGGER fail_index BEFORE INSERT ON index_files BEGIN SELECT RAISE(ABORT, 'index unavailable'); END;")?;
         Ok(())
     }).unwrap();
