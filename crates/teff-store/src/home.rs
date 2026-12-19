@@ -3,7 +3,10 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use sha2::{Digest, Sha256};
+
 use crate::error::{Result, StoreError, io};
+use crate::project::{hex, state_dir};
 
 /// The only environment variable that moves the global directory.
 pub const TEFF_HOME_ENV: &str = "TEFF_HOME";
@@ -84,6 +87,15 @@ impl TeffHome {
     pub fn library(&self) -> PathBuf {
         self.root.join("library")
     }
+    /// Where a folder that gets no store keeps its data: `library/_none-<8 hex of the path hash>/`.
+    pub(crate) fn no_store_dir(&self, root: &Path) -> PathBuf {
+        self.library().join(format!("_none-{}", hex(&path_hash(root)[..4])))
+    }
+    /// The store folder of the project at `root`: its state folder when that exists, else its fallback.
+    pub fn store_dir(&self, root: &Path) -> PathBuf {
+        let state = state_dir(root);
+        if state.exists() { state } else { self.no_store_dir(root) }
+    }
     pub fn cache(&self) -> PathBuf {
         self.root.join("cache")
     }
@@ -102,6 +114,11 @@ impl TeffHome {
     pub fn workflow_json(&self) -> PathBuf {
         self.root.join("workflow.json")
     }
+}
+
+/// The hash that names what belongs to the folder at `root` when the folder itself holds no name.
+pub(crate) fn path_hash(root: &Path) -> [u8; 32] {
+    Sha256::digest(root.to_string_lossy().as_bytes()).into()
 }
 
 fn resolve_with(teff_home: Option<OsString>, home: Option<PathBuf>) -> Result<TeffHome> {

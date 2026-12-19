@@ -70,7 +70,7 @@ fn project(home: &Path) -> TeffHome {
     let folder = library
         .touch(&ProjectRef { id: "abcdef12".into(), name: "proj".into(), root: repo, is_git: true })
         .expect("touch");
-    seed(&Db::open(&folder.join("teff.db")).expect("db"));
+    seed(&Db::open(&teff_store::memory_db(&folder)).expect("db"));
     home
 }
 
@@ -203,7 +203,7 @@ fn nothing_to_export_writes_no_files() {
     let folder = library
         .touch(&ProjectRef { id: "11111111".into(), name: "empty".into(), root: repo.path().to_path_buf(), is_git: false })
         .expect("touch");
-    drop(Db::open(&folder.join("teff.db")).expect("db"));
+    drop(Db::open(&teff_store::memory_db(&folder)).expect("db"));
     let out = tmp.path().join("ge");
     let (ok, stdout, stderr) = run(&home, &["gate", "export", "--project", "empty", "--out", &out.to_string_lossy()]);
     assert!(ok, "{stderr}");

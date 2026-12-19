@@ -65,7 +65,7 @@ fn report_in(tier: Tier, set: Option<PathBuf>, json: bool, against: Option<PathB
     let prepared = session::prepare_in(home, &launch).map_err(|e| other(e.to_string()))?;
     let (text, label) = super::memory::load_set(set).map_err(TierStop::Set)?;
     let questions = EvalSet::parse(&text).map_err(|e| TierStop::Set(e.at(&label)))?;
-    let db = Arc::new(Db::open(&prepared.folder.join("teff.db")).map_err(|e| other(e.to_string()))?);
+    let db = Arc::new(Db::open(&prepared.paths.memory_db()).map_err(|e| other(e.to_string()))?);
     let index = RecallIndex::new(db.clone(), prepared.settings.config.memory.recall.weights);
     let before = against.map(|path| same_store(&path, &db)).transpose()?;
     let report = match tier {

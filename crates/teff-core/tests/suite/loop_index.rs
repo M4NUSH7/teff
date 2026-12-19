@@ -43,7 +43,7 @@ async fn loop_index_marker_reconciles_touched_paths_at_turn_end() {
     });
     started(&mut front).await;
 
-    let index = CodeIndex::open(Arc::new(env.db()), env.root.clone()).unwrap();
+    let index = CodeIndex::open(env.code_db(), env.root.clone()).unwrap();
     wait_indexed(&index, "src/lib.rs").await;
     assert_eq!(names(&index, "src/lib.rs"), ["alpha"]);
 
@@ -61,9 +61,10 @@ async fn loop_failing_reconcile_does_not_fail_the_turn() {
     let (mut front, handle) = engine_with(&env.root, script, Approvals::Interactive, |_| {});
     started(&mut front).await;
     let db = Arc::new(env.db());
-    let index = CodeIndex::open(db.clone(), env.root.clone()).unwrap();
+    let code = env.code_db();
+    let index = CodeIndex::open(code.clone(), env.root.clone()).unwrap();
     wait_indexed(&index, "lib.rs").await;
-    db.write(|tx| {
+    code.write(|tx| {
         tx.execute("DROP TABLE edges", ())?;
         tx.execute("DROP TABLE symbols", ())?;
         tx.execute("DROP TABLE index_files", ())?;

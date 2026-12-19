@@ -1,10 +1,10 @@
 use crate::ask::{Asker, Use, unknown};
-use crate::card::CardBuilder;
 use crate::evidence::{ActionEvidence, ClaimStatus, NameStatus, PlanEvidence, ReviewEvidence, SecurityFinding};
 use crate::plan::{AfterError, inside, layers};
 use crate::result::*;
 use crate::score::{Attempt, GateConfig, finish, start};
-use crate::protocol::{Answer, Card, Decoded, Kind, Question};
+use crate::protocol::{Answer, Card, Decoded, Question};
+use crate::templates::{self, TemplateId, Vars};
 
 pub const NO_CHECKS: &str = "no checks configured; scoring on the remaining checks";
 const SECURITY_SHOWN: usize = 10;
@@ -73,13 +73,6 @@ fn outcome(name: &str, task: Option<&str>, passed: bool, detail: String) -> Chec
         score: Some(if passed { 1.0 } else { 0.0 }),
         passed,
         detail: if passed { String::new() } else { detail },
-    }
-}
-fn noul(text: String) -> Question {
-    Question {
-        kind: Kind::Noul,
-        text,
-        options: vec![],
     }
 }
 fn probability(a: &Answer) -> Option<f32> {
@@ -247,13 +240,13 @@ pub fn plan_gate(ev: &PlanEvidence, cfg: &GateConfig, at: Attempt, ask: &Asker) 
         let mut refs = Vec::new();
         for step in &task.steps {
             for memory in memories.iter().take(3) {
-                let mut card = CardBuilder::new(ask.counter(), 800);
-                card.field("step", step, 2)
-                    .field("memory", &memory.content, 1);
-                pairs.push((
-                    card.build(),
-                    vec![noul("Does the step contradict the memory?".into())],
-                ));
+                let rendered = templates::render(
+                    TemplateId::Contradiction,
+                    &Vars::new(ask.counter())
+                        .set("step", step.as_str())
+                        .set("memory", memory.content.as_str()),
+                );
+                pairs.push((rendered.card, rendered.questions));
                 refs.push(memory);
             }
         }
@@ -310,24 +303,19 @@ pub fn plan_gate(ev: &PlanEvidence, cfg: &GateConfig, at: Attempt, ask: &Asker) 
     }
     for task in &ev.plan.tasks {
         // One card per task carries the scope and coverage questions together.
-        let mut card = CardBuilder::new(ask.counter(), 800);
-        card.field("understanding", &ev.plan.understanding, 2)
-            .field("steps", &task.steps.join("; "), 3)
-            .field("write_set size", &task.write_set.len().to_string(), 2)
-            .field("paths", &task.write_set.join(", "), 1);
-        if !task.commands.is_empty() {
-            card.field("commands", &task.commands.join("; "), 2);
-        }
-        let card = card.build();
-        let scope = noul("Is the scope proportionate to the understanding?".into());
-        let coverage: Vec<_> = task
-            .requirements
-            .iter()
-            .map(|req| noul(format!("Does the plan cover this requirement: {req}?")))
-            .collect();
-        let questions: Vec<_> = std::iter::once(scope.clone())
-            .chain(coverage.iter().cloned())
-            .collect();
+        let base = Vars::new(ask.counter())
+            .set("understanding", ev.plan.understanding.as_str())
+            .list("steps", task.steps.iter().cloned())
+            .set("write_set_size", task.write_set.len().to_string())
+            .list("paths", task.write_set.iter().cloned())
+            .list("commands", task.commands.iter().cloned())
+            .list("requirements", task.requirements.iter().cloned());
+        let scope = templates::render(TemplateId::Scope, &base);
+        let coverage_out = templates::render(TemplateId::Coverage, &base);
+        let card = scope.card;
+        let scope_q = scope.questions;
+        let coverage: Vec<_> = coverage_out.questions;
+        let questions: Vec<_> = scope_q.iter().cloned().chain(coverage.iter().cloned()).collect();
         // One request per chunk (ADR 0025 item 3); the scope answer records under Scope, the rest under Coverage.
         let mut answers = Vec::new();
         for (n, qs) in questions.chunks(12).enumerate() {
@@ -337,7 +325,7 @@ pub fn plan_gate(ev: &PlanEvidence, cfg: &GateConfig, at: Attempt, ask: &Asker) 
         for (q, a) in coverage.iter().zip(&answers[1..]) {
             r.soft.push(soft_answer("coverage", &task.id, q, a));
         }
-        r.soft.push(soft_answer("scope", &task.id, &scope, &answers[0]));
+        r.soft.push(soft_answer("scope", &task.id, &scope_q[0], &answers[0]));
     }
     budget.finish(r, cfg, at)
 }
@@ -467,32 +455,24 @@ pub fn review_gate(ev: &ReviewEvidence, cfg: &GateConfig, at: Attempt, ask: &Ask
     ));
     r.evidence_refs.extend(ev.changed.clone());
     if r.hard.iter().all(|c| c.passed) {
-        let tails = ev
+        let tails: Vec<&str> = ev
             .typecheck
             .iter()
             .chain(&ev.verification)
             .chain(&ev.lint)
             .map(|r| r.tail.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
+            .collect();
         // [SOT:gate:task-card] One card per task carries every requirement question.
         let reqs = &ev.task.requirements;
-        let numbered = reqs
-            .iter()
-            .enumerate()
-            .map(|(i, req)| format!("{}. {req}", i + 1))
-            .collect::<Vec<_>>()
-            .join("; ");
-        let mut card = CardBuilder::new(ask.counter(), 800);
-        card.field("requirements", &numbered, 3)
-            .field("diff", &ev.diff_summary, 1)
-            .field("checks", &tails, 2);
-        let card = card.build();
-        let questions: Vec<_> = reqs
-            .iter()
-            .enumerate()
-            .map(|(i, req)| noul(format!("Is requirement {} met: {req}?", i + 1)))
-            .collect();
+        let rendered = templates::render(
+            TemplateId::Requirement,
+            &Vars::new(ask.counter())
+                .list("requirements", reqs.iter().cloned())
+                .set("diff", ev.diff_summary.as_str())
+                .list("checks", tails),
+        );
+        let card = rendered.card;
+        let questions = rendered.questions;
         for qs in questions.chunks(12) {
             let answers = budget.ask(ask, Use::Requirement, &card, qs);
             for (q, a) in qs.iter().zip(&answers) {

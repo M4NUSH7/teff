@@ -19,6 +19,7 @@ use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
 use crate::cache::{self, Lifetimes};
+use crate::decision_family::ListEntry;
 use crate::error::{ProviderError, classify, error_message, parse_reset};
 use crate::http::{self, KeyHeader, RetryPolicy};
 use crate::keys::Secret;
@@ -275,6 +276,10 @@ impl Provider for ChatCompletions {
     }
 
     fn list_models(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>> {
+        Box::pin(async move { Ok(self.list_entries().await?.into_iter().map(|e| e.id).collect()) })
+    }
+
+    fn list_entries(&self) -> BoxFuture<'_, Result<Vec<ListEntry>, ProviderError>> {
         Box::pin(async move {
             let url = format!("{}/models", self.entry.base_url.trim_end_matches('/'));
             let resp = http::send(
@@ -289,16 +294,19 @@ impl Provider for ChatCompletions {
             let list: Value = resp.json().await.map_err(|e| ProviderError::Decode {
                 detail: e.to_string(),
             })?;
-            let ids = list
+            let entries = list
                 .get("data")
                 .and_then(Value::as_array)
                 .ok_or_else(|| ProviderError::Decode {
                     detail: "model list has no `data` array".into(),
                 })?
                 .iter()
-                .filter_map(|m| m.get("id").and_then(Value::as_str).map(String::from))
+                .filter_map(|m| {
+                    let text = |field: &str| m.get(field).and_then(Value::as_str).map(String::from);
+                    Some(ListEntry { id: text("id")?, kind: text("type"), family: text("family") })
+                })
                 .collect();
-            Ok(ids)
+            Ok(entries)
         })
     }
 }
