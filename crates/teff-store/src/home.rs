@@ -3,7 +3,10 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use sha2::{Digest, Sha256};
+
 use crate::error::{Result, StoreError, io};
+use crate::project::hex;
 
 /// The only environment variable that moves the global directory.
 pub const TEFF_HOME_ENV: &str = "TEFF_HOME";
@@ -83,6 +86,11 @@ impl TeffHome {
     }
     pub fn library(&self) -> PathBuf {
         self.root.join("library")
+    }
+    /// Where a folder that gets no store keeps its data: `library/_none-<8 hex of the path hash>/`.
+    pub(crate) fn no_store_dir(&self, root: &Path) -> PathBuf {
+        let digest = Sha256::digest(root.to_string_lossy().as_bytes());
+        self.library().join(format!("_none-{}", hex(&digest[..4])))
     }
     pub fn cache(&self) -> PathBuf {
         self.root.join("cache")

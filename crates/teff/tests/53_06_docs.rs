@@ -75,7 +75,7 @@ const ERRORS: &[(&str, &[&str])] = &[
     ("Failed command", &["exit"]),
     ("Stopped by you", &["You stopped this answer"]),
     ("Timed out", &["Stopped after"]),
-    ("Paused by a limit", &["Paused until"]),
+    ("Paused by a limit", &["Paused until", "Paused for"]),
     ("Budget reached", &["Paused: this run has used its budget"]),
     ("Empty answer", &["The model sent an empty answer"]),
     ("Lost connection", &["The connection broke while the answer came in"]),

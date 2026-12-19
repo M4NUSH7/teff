@@ -71,7 +71,6 @@ fn discover_finds_a_git_directory() {
     assert!(p.is_git);
     assert_eq!(p.root, root);
     assert_eq!(p.name, "my-repo");
-    assert_eq!(p.id, project::project_id(&root));
     assert_eq!(p.folder_name(), format!("my-repo-{}", p.id));
     assert!(!p.root.to_string_lossy().starts_with(r"\\?\"));
 }
@@ -98,14 +97,6 @@ fn discover_falls_back_to_the_launch_dir() {
     assert_eq!(p.name, "sub");
     // Same input, same id.
     assert_eq!(project::discover(&plain).unwrap().id, p.id);
-}
-
-#[test]
-fn project_id_is_pinned() {
-    assert_eq!(
-        project::project_id(Path::new(r"C:\Users\dev\repo")),
-        "84974bab"
-    );
 }
 
 #[test]

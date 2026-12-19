@@ -1,0 +1,16 @@
+{
+  "lint": [
+    "cargo check -p teff -p teff-core --all-targets",
+    "cargo clippy -p teff -p teff-core --all-targets -- -D warnings",
+    "cargo check -p teff-core -p teff --all-targets",
+    "cargo clippy -p teff-core -p teff --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo accept -p teff-core --test suite -- harness_menu:: commands_settings:: loop_live:: modellist_pickers::",
+    "cargo accept -p teff-core --test 46_02_settings_first_view --test 50_05_settings_controls --test 52_05_screen_data",
+    "cargo accept -p teff --bin teff -- tui:: t44_07b"
+  ],
+  "shards": 4,
+  "windows": false
+}

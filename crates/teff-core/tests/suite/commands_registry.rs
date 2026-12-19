@@ -145,12 +145,12 @@ async fn the_command_list_follows_session_started_and_holds_every_command() {
     sorted.sort_unstable();
     assert_eq!(hidden, sorted, "the hidden rows are sorted by name");
     for want in [
-        "help", "config", "mode", "stats", "compact", "handoff", "clear", "new", "resume", "quit", "init",
+        "help", "config", "mode", "stats", "compact", "handoff", "new", "resume", "quit", "init",
         "hooks", "session", "output-style", "output-style-efficient", "output-style-descriptive", "probe",
     ] {
         assert!(commands.iter().any(|c| c.name == want), "missing /{want}");
     }
-    for old in ["config", "mode", "stats", "clear", "init", "hooks", "probe", "output-style"] {
+    for old in ["config", "mode", "stats", "init", "hooks", "probe", "output-style"] {
         assert!(hidden.contains(&old), "/{old} is a hidden row: {hidden:?}");
     }
     assert!(commands.iter().all(|c| !c.summary.is_empty() && c.summary.chars().count() <= 60));

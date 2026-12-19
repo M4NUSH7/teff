@@ -138,6 +138,8 @@ Type `/` to list the commands and keep typing to narrow the list. Words after a 
 | `/help` | `keys`, `commands`, `health`, or a command name |
 | `/quit` | nothing |
 
+Commands without arguments refuse one: they change nothing and say so.
+
 ### What the `/` list shows
 
 The `/` list shows commands and their children, and nothing else: no settings, skills, agents or models. It is as wide as the prompt and shows 10 rows, then `+N more`. Each row is the name and one line of what it does; when the line is too long, the chosen row's whole line shows under the list.
@@ -164,25 +166,6 @@ You can type while either runs. Your message waits, like a message sent during a
 ### Two editors of the roles
 
 `/workflow roles` edits the roles, routing, gate and checks of this project, in `.teff/workflow.toml`. `/workflow-global` (the same screen as `/settings workflow`) edits the same for every project, in `~/.teff/workflow.toml`. A bare `/workflow` opens the waves, not an editor.
-
-### Old names that still work
-
-Every command name of earlier versions still runs, so scripts and habits keep working. The ones that moved:
-
-| Old name | Now |
-|---|---|
-| `/clear` | `/new` |
-| `/exit` | `/quit` |
-| `/config` | `/settings` |
-| `/login`, `/provider` | `/providers` |
-| `/agent-config` and `/agent-config-<role>` | `/model` and `/model <role>` |
-| `/harness`, `/cache`, `/hooks` | `/settings harness`, `/settings cache`, `/settings hooks` |
-| `/output-style` | `/settings output` |
-| `/usage` | `/context usage` |
-| `/waves`, `/gate`, `/git`, `/branches` | `/workflow waves`, `/workflow gate`, `/workflow git`, `/workflow branches` |
-| `/reply`, `/batch`, `/direct` | `/agents reply`, `/agents batch`, `/agents direct` |
-| `/compile-memory`, `/sot` | `/memory compile`, `/memory keywords` |
-| `/doctor` | `/help health` |
 
 ## Keys of the full screen
 
@@ -269,6 +252,7 @@ Every problem is a note in the conversation with three parts: what happened in b
 | `You stopped this answer` | you pressed `ctrl+c` | send a message to go on |
 | `Stopped after {2 minutes}: {command}` | `A command may run for {2 minutes}.` | end the command with `&` to run it in the background |
 | `Paused until {14:32}` | `{Provider} allows no more requests before then. teff goes on by itself.` | wait, or `/model` to use another model |
+| `Paused for {31 s}` (a wait under two minutes) | `{Provider} allows no more requests before then. teff goes on by itself.` | wait, or `/model` to use another model |
 | `Paused: this run has used its budget` | `{$5.00} of {$5.00} is spent.` | `/settings budget` to raise it, then send a message |
 | `The model sent an empty answer` | `It ended without text and without a tool.` | send the message again, or `/model` to use another one |
 | `The connection broke while the answer came in` | `The text above is what arrived. teff tried {3} times.` | check the network, then send "go on" |
