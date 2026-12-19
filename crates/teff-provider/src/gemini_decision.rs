@@ -13,7 +13,6 @@ use crate::http::{self, KeyHeader};
 use crate::wire::gemini::GEMINI_KEY_HEADER;
 use crate::{ProviderEntry, ProviderError, Secret};
 
-pub const GEMINI_DECISION_MODEL: &str = "gemini-decision-1";
 pub const MAX_QUESTIONS: usize = 1000;
 pub const MAX_INPUT_TOKENS: usize = 262_144;
 pub const INPUT_USD_PER_MTOK: f64 = 0.10;
@@ -40,6 +39,8 @@ pub fn cost_usd(input_tokens: u64) -> f64 {
 // [SOT:judge:gemini-wire] The request of one Gemini Decision call: text blocks and keyed typed questions.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GeminiRequest {
+    /// The model the provider lists.
+    pub model: String,
     pub input: Vec<String>,
     pub questions: Vec<(String, GeminiQuestion)>,
 }
@@ -92,7 +93,7 @@ impl Serialize for GeminiRequest {
             .map(|text| json!({"type": "text", "text": text}))
             .collect();
         let mut out = s.serialize_struct("GeminiRequest", 3)?;
-        out.serialize_field("model", GEMINI_DECISION_MODEL)?;
+        out.serialize_field("model", &self.model)?;
         out.serialize_field("input", &input)?;
         out.serialize_field("questions", &Ordered(&self.questions))?;
         out.end()

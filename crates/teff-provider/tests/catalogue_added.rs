@@ -24,7 +24,7 @@ fn a_source_without_vercel_gets_it_from_the_added_file() {
     assert!(cat.provider("typesafe").is_some());
     assert_eq!(report.kept_providers, 1, "the report counts the source's providers");
     let ids: Vec<_> = cat.providers.iter().map(|p| p.id.as_str()).collect();
-    assert_eq!(ids, ["gw", "typesafe", "vercel"], "providers stay sorted by id");
+    assert_eq!(ids, ["cloudflare-ai-gateway", "gw", "typesafe", "vercel"], "providers stay sorted by id");
 }
 
 #[test]

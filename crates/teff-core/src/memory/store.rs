@@ -689,6 +689,12 @@ impl MemoryStore {
             let cited = n.sources.iter().find_map(|s| super::verify::cited_path(s));
             n.file_sha = cited.and_then(|path| super::verify::read_cited(&root, &path)).map(|bytes| sha256_hex(&bytes));
         }
+        // Before the insert, so the recall trigger finds the rows.
+        if !n.symbols.is_empty() {
+            let folder = self.db.path().parent().unwrap_or(std::path::Path::new("."));
+            let code = crate::index::open_code(&teff_store::StorePaths::at(folder))?;
+            super::cite::record(&self.db, &code.db, &n.symbols)?;
+        }
         Ok(n)
     }
 
