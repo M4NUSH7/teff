@@ -104,7 +104,7 @@ fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     fn walk(dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
         for e in std::fs::read_dir(dir).unwrap() {
             let path = e.unwrap().path();
-            if path.components().any(|c| c.as_os_str() == "library") {
+            if path.components().any(|c| c.as_os_str() == "library") || path.ends_with(Path::new(".teff").join("state")) {
                 continue;
             }
             if path.is_dir() {

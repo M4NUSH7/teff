@@ -1,0 +1,18 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff-provider --all-targets",
+    "cargo clippy -p teff-provider --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-provider --examples",
+    "cargo accept -p teff-provider --test 54_32_decision_families",
+    "cargo accept -p teff-provider --test decisions_sources",
+    "cargo accept -p teff-provider --test decisions",
+    "cargo accept -p teff-provider --test catalogue_added",
+    "cargo accept -p teff-provider --test 44_02a_gemini_wire"
+  ],
+  "shards": 4,
+  "windows": false
+}

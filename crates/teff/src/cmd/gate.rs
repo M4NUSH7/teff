@@ -94,7 +94,7 @@ fn open_project(
                 .ok_or_else(|| format!("{} has no recorded sessions", found.name))?
         }
     };
-    let db_path = library.folder(&row).join("teff.db");
+    let db_path = teff_store::memory_db(&library.folder(&row));
     if !db_path.is_file() {
         return Err(format!("{} has no recorded sessions", row.name));
     }
@@ -339,7 +339,7 @@ mod tests {
         let folder = library
             .touch(&ProjectRef { id: "abcdef12".into(), name: "proj".into(), root: repo.clone(), is_git: true })
             .expect("touch");
-        let db = Db::open(&folder.join("teff.db")).expect("db");
+        let db = Db::open(&teff_store::memory_db(&folder)).expect("db");
         db.write(|tx| {
             tx.execute(
                 "INSERT INTO sessions (id,role,mode,output_style,created_at,updated_at) VALUES ('s','orchestrator','auto','efficient',0,0)",

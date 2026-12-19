@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use teff_core::index::{CodeIndex, IndexOptions};
-use teff_store::Db;
+use teff_core::index::{CodeIndex, IndexOptions, open_code};
+use teff_store::{Db, StorePaths};
 
 struct Lcg(u32);
 
@@ -17,8 +17,8 @@ impl Lcg {
 }
 
 fn open(dir: &std::path::Path) -> CodeIndex {
-    let db = Db::open(&dir.join("teff.db")).unwrap();
-    CodeIndex::open(Arc::new(db), dir.to_path_buf()).unwrap()
+    let db = open_code(&StorePaths::at(dir)).unwrap().db;
+    CodeIndex::open(db, dir.to_path_buf()).unwrap()
 }
 
 fn write(root: &std::path::Path, rel: &str, body: &str) {
@@ -108,9 +108,9 @@ fn index_incremental_dump_matches_fresh_rebuild_after_50_edits() {
     idx.reconcile().unwrap();
     let incremental = idx.dump().unwrap();
 
-    let fresh_db = dir.path().join("fresh.db");
+    let store = tempfile::tempdir().unwrap();
     let fresh = CodeIndex::open(
-        Arc::new(Db::open(&fresh_db).unwrap()),
+        open_code(&StorePaths::at(store.path())).unwrap().db,
         dir.path().to_path_buf(),
     )
     .unwrap();
@@ -139,7 +139,7 @@ fn stamp(root: &std::path::Path, rel: &str, tick: u64) {
 }
 
 fn opened(dir: &std::path::Path) -> (Arc<Db>, CodeIndex) {
-    let db = Arc::new(Db::open(&dir.join("teff.db")).unwrap());
+    let db = open_code(&StorePaths::at(dir)).unwrap().db;
     let idx = CodeIndex::open(db.clone(), dir.to_path_buf()).unwrap();
     (db, idx)
 }
@@ -448,39 +448,6 @@ fn index_a_new_export_re_resolves_only_the_files_that_mention_its_name() {
 }
 
 #[test]
-fn index_an_older_layout_is_rebuilt_once_and_never_left_broken() {
-    let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Db::open(&dir.path().join("teff.db")).unwrap());
-    // The tables as the first release made them, filled with rows of that layout.
-    db.write(|tx| {
-        tx.execute(
-            "INSERT INTO index_files (path, lang, hash, lines, dirty, refs, error, indexed_at)
-             VALUES ('old.rs', 'rust', 'x', 1, 0, '{\"calls\":[],\"imports\":[]}', NULL, 1)",
-            [],
-        )?;
-        tx.execute(
-            "INSERT INTO symbols (id, file, name, qualified, kind, signature, start_line, end_line, exported, rank)
-             VALUES ('aaaaaaaa', 'old.rs', 'stale', 'stale', 'function', 'fn stale()', 1, 1, 1, 0)",
-            [],
-        )?;
-        Ok(())
-    })
-    .unwrap();
-    put(dir.path(), "new.rs", "pub fn fresh() {}\n", 1);
-
-    let idx = CodeIndex::open(db.clone(), dir.path().to_path_buf()).unwrap();
-    assert_eq!(idx.indexed_files().unwrap(), 0, "the old rows were cleared");
-    idx.ensure().unwrap();
-    let names: Vec<_> = idx.find("", 10).unwrap().into_iter().map(|s| s.name).collect();
-    assert_eq!(names, ["fresh"]);
-    same_as_reference(&idx, 0);
-
-    // Opening again changes nothing.
-    let again = CodeIndex::open(db, dir.path().to_path_buf()).unwrap();
-    assert_eq!(again.indexed_files().unwrap(), 1);
-}
-
-#[test]
 fn index_a_hash_collision_falls_back_to_the_full_recompute() {
     let dir = tempfile::tempdir().unwrap();
     let (db, idx) = opened(dir.path());
@@ -648,7 +615,7 @@ fn index_exclude_globs_and_the_language_list_are_honoured() {
         ("tools/run.py", "def run():\n    pass\n"),
     ];
     let open_with = |dir: &std::path::Path, opts: IndexOptions| {
-        let db = Arc::new(Db::open(&dir.join("teff.db")).unwrap());
+        let db = open_code(&StorePaths::at(dir)).unwrap().db;
         CodeIndex::open_with(db, dir.to_path_buf(), opts).unwrap()
     };
 

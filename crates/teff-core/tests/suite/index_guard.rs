@@ -8,11 +8,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use loop_common::{Env, next_event};
-use teff_core::index::{CodeIndex, Verdict, check_root};
+use teff_core::index::{CodeIndex, Verdict, check_root, open_code};
 use teff_core::protocol::Event;
 use teff_core::session::{Approvals, open_index};
 use teff_core::testing::{ScriptedProvider, engine_with, text_reply};
-use teff_store::{Db, ProjectRef};
+use teff_store::{ProjectRef, StorePaths};
 
 const CAP: u64 = 20_000;
 
@@ -111,7 +111,7 @@ fn guard_disabled_index_is_off() {
 fn guard_open_index_opens_nothing_and_says_why() {
     let dir = tempfile::tempdir().unwrap();
     files(dir.path(), 12);
-    let db = Arc::new(Db::open(&dir.path().join("teff.db")).unwrap());
+    let db = open_code(&StorePaths::at(dir.path())).unwrap().db;
     let p = project(dir.path(), false);
 
     let (index, note) = open_index(&db, &p, true, 5, None);
@@ -164,7 +164,7 @@ async fn guard_session_sends_one_status_note_and_builds_nothing() {
     let note = note.expect("the index note arrives with the session start");
     assert!(note.contains("index.enabled"), "{note}");
     loop_common::finish(front, handle).await;
-    let db = env.db();
+    let db = env.code_db();
     let n: i64 = db
         .read(|c| Ok(c.query_row("SELECT count(*) FROM index_files", [], |r| r.get(0))?))
         .unwrap();
@@ -183,8 +183,8 @@ fn many(dir: &Path, n: usize) {
 }
 
 fn open_at(dir: &Path) -> CodeIndex {
-    let db = Db::open(&dir.join("teff.db")).unwrap();
-    CodeIndex::open(Arc::new(db), dir.to_path_buf()).unwrap()
+    let db = open_code(&StorePaths::at(dir)).unwrap().db;
+    CodeIndex::open(db, dir.to_path_buf()).unwrap()
 }
 
 fn indexed(idx: &CodeIndex) -> usize {
@@ -243,7 +243,7 @@ fn quit_stops_a_running_build_at_a_file_boundary_and_commits_what_it_has() {
     assert!(kept > 0, "the finished files were committed");
     assert!(kept < 2500, "the build stopped before the end ({kept} of 2500)");
     assert!(
-        teff_core::index::status_line(&Db::open(&dir.path().join("teff.db")).unwrap())
+        teff_core::index::status_line(&open_code(&StorePaths::at(dir.path())).unwrap().db)
             .starts_with("index: partial"),
     );
 
@@ -316,7 +316,7 @@ async fn guard_big_folder_without_git_is_refused_in_the_background_with_one_note
     let note = note.unwrap();
     assert!(note.starts_with("Not indexing ") && note.contains("no git"), "{note}");
     loop_common::finish(front, handle).await;
-    let db = env.db();
+    let db = env.code_db();
     let n: i64 = db
         .read(|c| Ok(c.query_row("SELECT count(*) FROM index_files", [], |r| r.get(0))?))
         .unwrap();

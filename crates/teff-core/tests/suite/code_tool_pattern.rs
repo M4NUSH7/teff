@@ -48,7 +48,7 @@ fn fixture(indexed: bool) -> Fixture {
         env.write(path, text);
     }
     let index = indexed.then(|| {
-        let index = Arc::new(CodeIndex::open(env.db.clone(), env.root.clone()).unwrap());
+        let index = Arc::new(CodeIndex::open(env.code_db(), env.root.clone()).unwrap());
         index.rebuild().unwrap();
         index
     });

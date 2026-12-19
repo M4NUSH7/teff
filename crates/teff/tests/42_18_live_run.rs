@@ -117,8 +117,8 @@ fn with_args<'a>(set: &'a [String], tail: &[&'a str]) -> Vec<&'a str> {
 
 /// The project's store in the user's own teff home, where the binary wrote it.
 fn store_of(project: &Path) -> PathBuf {
-    let found = teff_store::project::discover(project).expect("discover the project");
-    TeffHome::resolve().expect("the teff home").library().join(found.folder_name()).join("teff.db")
+    let home = TeffHome::resolve().expect("the teff home");
+    teff_core::session::prepare_in(home, project).expect("prepare the project").paths.memory_db()
 }
 
 fn strings(db: &Db, sql: &str) -> Vec<String> {
