@@ -275,13 +275,48 @@ fn draw_notice(frame: &mut Frame, foot: Rect, floor: u16, text: &str, token: Tok
     }
 }
 
+/// Blanks a wide character cut in two by the panel's left edge, so the cell beside the panel is whole.
+fn blank_cut(frame: &mut Frame, area: Rect) {
+    let Some(panel_bg) = palette::surface(Token::Panel) else {
+        return;
+    };
+    let buf = frame.buffer_mut();
+    let mut found: Option<Rect> = None;
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            if buf[(x, y)].bg == panel_bg {
+                let cell = Rect::new(x, y, 1, 1);
+                found = Some(found.map_or(cell, |r| r.union(cell)));
+            }
+        }
+    }
+    let Some(panel) = found else {
+        return;
+    };
+    let Some(x) = panel.x.checked_sub(1) else {
+        return;
+    };
+    for y in panel.top()..panel.bottom() {
+        let symbol = buf[(x, y)].symbol().to_owned();
+        if RSpan::raw(symbol).width() > 1 {
+            let cell = &buf[(x, y)];
+            let style = RStyle::default().fg(cell.fg).bg(cell.bg).add_modifier(cell.modifier);
+            buf.set_stringn(x, y, " ", 1, style);
+        }
+    }
+}
+
+// [SOT:tui:full-redraw] the whole frame behind a menu is drawn again and its cut edge made whole
 /// The menu, or else the stats screen, over `area`.
 fn draw_overlays(frame: &mut Frame, app: &App, area: Rect) {
     if let Some(menu) = &app.menu {
         select::draw(frame, area, menu, &app.select);
     } else if let Some(stats) = &app.stats {
         select::draw_stats(frame, area, stats);
+    } else {
+        return;
     }
+    blank_cut(frame, area);
 }
 
 /// The `/` list over the rows above `prompt` down from `top`, as wide as the prompt; it moves nothing.

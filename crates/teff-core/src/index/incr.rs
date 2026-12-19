@@ -621,6 +621,7 @@ fn apply_changes(
     for path in removed {
         tx.execute("DELETE FROM symbols WHERE file = ?1", [path])?;
         tx.execute("DELETE FROM index_files WHERE path = ?1", [path])?;
+        super::tags::replace(tx, 0, path, &[])?;
         writes += 1 + old[path].len() as u64;
     }
     let now = now_ms();
@@ -660,6 +661,7 @@ fn apply_changes(
                 writes += 1;
             }
         }
+        super::tags::replace(tx, 0, &p.rel, &p.facts.tags)?;
         let own = mentions(&p.facts);
         save_mentions(tx, &p.rel, &own)?;
         writes += own.len() as u64;
@@ -824,6 +826,10 @@ fn load_view(tx: &Transaction, path: &str) -> teff_store::Result<Option<StoredVi
             symbols: Vec::new(),
             calls,
             imports,
+            type_uses: Vec::new(),
+            impls: Vec::new(),
+            tests: Vec::new(),
+            tags: Vec::new(),
         },
     }))
 }

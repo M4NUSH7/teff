@@ -146,7 +146,7 @@ async fn the_stored_style_is_the_one_the_next_start_uses() {
 }
 
 #[test]
-fn settings_survive_a_relink() {
+fn settings_round_trip() {
     let env = Env::new();
     let library = env.library();
     let old = env.project();
@@ -156,13 +156,6 @@ fn settings_survive_a_relink() {
     library.set_setting(&old.id, "output_style", "efficient").unwrap();
     assert_eq!(library.setting(&old.id, "output_style").unwrap().as_deref(), Some("efficient"));
     assert_eq!(library.setting(&old.id, "nothing").unwrap(), None);
-
-    let moved = env.tmp.path().join("moved");
-    std::fs::create_dir_all(&moved).unwrap();
-    let row = library.relink(&old.id, &moved).unwrap();
-    assert_ne!(row.id, old.id);
-    assert_eq!(library.setting(&row.id, "output_style").unwrap().as_deref(), Some("efficient"));
-    assert_eq!(library.setting(&old.id, "output_style").unwrap(), None);
 }
 
 // ---- /stats ----
@@ -235,7 +228,7 @@ async fn compact_asks_for_a_compaction_and_handoff_waits_for_its_slot() {
     assert!(errors(&handoff).is_empty(), "{handoff:?}");
     let lines = handoff_result(&mut front, handoff).await;
     assert_eq!(lines.len(), 1, "{lines:?}");
-    let dir = env.home().join("library").join(env.project().folder_name()).join("handoffs");
+    let dir = env.paths().handoffs();
     let written: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
     assert_eq!(written.len(), 1, "{written:?}");
     let path = written[0].clone();
@@ -273,10 +266,10 @@ async fn handoff_prints_the_path_the_slot_wrote() {
     finish(front, handle).await;
 }
 
-// ---- /clear, /resume, /quit ----
+// ---- /new, /resume, /quit ----
 
 #[tokio::test]
-async fn clear_starts_a_fresh_session_and_ends_the_old_one() {
+async fn new_starts_a_fresh_session_and_ends_the_old_one() {
     let env = Env::new();
     let (mut front, handle) = session(&env, one_turn());
     let (first, _) = start(&mut front).await;
@@ -284,7 +277,7 @@ async fn clear_starts_a_fresh_session_and_ends_the_old_one() {
 
     front
         .ops
-        .send(Op::SlashCommand { name: "clear".into(), args: String::new() })
+        .send(Op::SlashCommand { name: "new".into(), args: String::new() })
         .await
         .unwrap();
     let events = until(&mut front, |e| matches!(e, Event::CommandList { .. })).await;
@@ -319,7 +312,7 @@ async fn resume_lists_earlier_sessions_and_enter_continues_one() {
 
     front
         .ops
-        .send(Op::SlashCommand { name: "clear".into(), args: String::new() })
+        .send(Op::SlashCommand { name: "new".into(), args: String::new() })
         .await
         .unwrap();
     until(&mut front, |e| matches!(e, Event::CommandList { .. })).await;
@@ -368,7 +361,7 @@ async fn resume_with_an_id_goes_straight_there_and_an_unknown_id_is_an_error() {
     turn(&mut front, "hello").await;
     front
         .ops
-        .send(Op::SlashCommand { name: "clear".into(), args: String::new() })
+        .send(Op::SlashCommand { name: "new".into(), args: String::new() })
         .await
         .unwrap();
     until(&mut front, |e| matches!(e, Event::CommandList { .. })).await;

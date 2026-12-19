@@ -68,7 +68,7 @@ fn home_with_project(root: &Path) -> TeffHome {
     let folder = library
         .touch(&ProjectRef { id: "abcdef12".into(), name: "proj".into(), root: repo, is_git: true })
         .expect("touch");
-    seed(&Db::open(&folder.join("teff.db")).expect("db"));
+    seed(&Db::open(&teff_store::memory_db(&folder)).expect("db"));
     home
 }
 

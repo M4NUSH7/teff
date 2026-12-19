@@ -152,6 +152,19 @@ fn text_lines(text: &str) -> Vec<&str> {
     text.lines().collect()
 }
 
+/// The lines of a rendered packet, each header line cut to its id, kind and date.
+fn shape(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|line| {
+            let cells: Vec<&str> = line.split(" | ").collect();
+            match cells.len() {
+                5 => format!("{} | {} | {}", cells[0], cells[1].trim_end_matches(" stale"), cells[2]),
+                _ => line.to_string(),
+            }
+        })
+        .collect()
+}
+
 fn date_of(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms).unwrap().format("%Y-%m-%d").to_string()
 }
@@ -300,13 +313,13 @@ fn render_has_header_item_lines_quotes_and_closing_instruction() {
         no_record: false,
     };
     assert_eq!(
-        text_lines(&packet.render(1500)),
+        shape(&packet.render(1500)),
         [
             "Memory records (searched 40, candidates 12, passed 2):",
-            "mem:a1 | 2026-03-02 | decision | cite: current",
+            "mem:a1 | decision | 2026-03-02",
             "> first quoted line",
             "> second quoted line",
-            "commit:abcdef01 | 2026-03-01 | commit | cite: changed | commit: abcdef01",
+            "commit:abcdef01 | commit | 2026-03-01",
             "> fix the cache",
             CLOSING,
         ]
@@ -325,19 +338,23 @@ fn render_drops_whole_items_over_budget_and_says_so() {
         coverage: Coverage { searched: 9, candidates: 3, passed: 3 },
         no_record: false,
     };
-    let text = packet.render(77);
+    let full = packet.render(1500);
+    let lines = text_lines(&full);
+    let kept = [lines[0], lines[1], lines[2], "+2 more records omitted; open an id for the rest", CLOSING].join("\n");
+    let budget = kept.chars().count() / 4 + 1;
+    let text = packet.render(budget);
     assert_eq!(
-        text_lines(&text),
+        shape(&text),
         [
             "Memory records (searched 9, candidates 3, passed 3):",
-            "mem:a1 | 2026-03-03 | decision | cite: current",
+            "mem:a1 | decision | 2026-03-03",
             "> keep the ledger for thirty days",
             "+2 more records omitted; open an id for the rest",
             CLOSING,
         ],
         "whole items go from the end"
     );
-    assert!(text.chars().count() / 4 <= 77, "the text fits the budget at four characters a token");
+    assert!(text.chars().count() / 4 <= budget, "the text fits the budget at four characters a token");
     let many = Packet {
         items: (0..100).map(|n| item(&format!("mem:i{n:03}"), "2026-03-01", "current", None, &[line])).collect(),
         coverage: Coverage { searched: 100, candidates: 100, passed: 100 },

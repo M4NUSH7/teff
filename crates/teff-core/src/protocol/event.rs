@@ -162,6 +162,10 @@ pub enum Event {
     MenuClosed {
         menu: String,
     },
+    /// Text the engine puts into the prompt for the user to complete and send.
+    PromptDraft {
+        text: String,
+    },
     /// The `/stats` screen; a newer one with the same `menu` replaces it in place.
     StatsView {
         view: StatsView,

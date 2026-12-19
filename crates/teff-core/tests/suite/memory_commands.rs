@@ -169,7 +169,7 @@ async fn export_writes_jsonl_or_markdown_and_import_reads_it_back() {
     let md_text = std::fs::read_to_string(&md).unwrap();
     assert!(md_text.contains("## convention\n- Go files use tabs (convention; GO)"), "{md_text}");
 
-    let folder = env.home().join("library").join(env.project().folder_name());
+    let folder = env.paths().state().to_path_buf();
     say(&mut front, "export").await;
     assert!(folder.join("memory-export.jsonl").is_file());
     say(&mut front, "export --md").await;
@@ -272,7 +272,7 @@ async fn compile_memory_turns_decisions_into_memories_and_reports_one_line() {
     assert_eq!(findings(&events), ["compiled 1 decisions, 0 failed turns: 1 new, 0 merged, 0 superseded"]);
     let listed = say(&mut front, "list").await;
     assert!(listed[0].ends_with("convention - model/unchecked  Go files use tabs -> run gofmt"), "{listed:?}");
-    let snapshot = env.home().join("library").join(env.project().folder_name()).join(".compile-memory-proj");
+    let snapshot = env.paths().state().join(".compile-memory-proj");
     assert!(std::fs::read_to_string(snapshot).unwrap().contains("Go files use tabs -> run gofmt"));
     // Nothing new the second time, and the script has no reply left to give.
     let events = command(&mut front, "compile-memory", "").await;

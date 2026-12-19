@@ -181,19 +181,18 @@ async fn hidden_commands_are_rows_that_point_at_the_child_they_belong_to() {
     // The command a hidden name belongs to: the first word of its canonical text.
     let belongs_to = |name: &str| hidden(name).canonical.as_deref().and_then(|c| c.split(' ').next().map(str::to_string));
 
-    let clear = hidden("clear");
-    assert_eq!((clear.kind, clear.summary.as_str()), (CommandKind::Command, "Start a fresh context"));
+    assert!(!rows.iter().any(|r| r.name == "clear"), "/clear is no command");
     assert!(!rows.iter().any(|r| r.hidden && r.name == "new"), "/new is a listed command, not a hidden row");
-    assert_eq!(hidden("agent-config").canonical.as_deref(), Some("model"));
+    // The old settings pages of the model have no place: every model row passes its words through.
+    for old in ["agent-config", "agent-config-worker", "agent-config-default"] {
+        assert_eq!(hidden(old).canonical, None, "/{old}");
+    }
     assert_eq!(hidden("config").canonical.as_deref(), Some("settings"));
     assert_eq!(hidden("provider").canonical.as_deref(), Some("providers"));
     // Names that belong to a listed command, or to a child of one that is no longer listed.
     for (name, command) in [
-        ("clear", "new"),
         ("mode", "permissions"),
         ("doctor", "help"),
-        ("agent-config-worker", "model"),
-        ("agent-config-default", "model"),
         ("output-style-efficient", "settings"),
         ("workflow-global", "settings"),
         ("orchestrator-kill", "agents"),

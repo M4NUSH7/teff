@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use crate::protocol::{
-    Control, ControlKind, ControlStop, Event, Menu, MenuAct, MenuRow, MenuSearch, PermissionMode, RowMark, TextKind,
+    Control, ControlKind, ControlStop, Event, Menu, MenuAct, MenuRow, PermissionMode, RowMark, TextKind,
 };
 
 use super::controls;
@@ -341,9 +341,7 @@ fn help(items: &[Item]) -> Menu {
         rows.push(row);
     }
     if commands {
-        let mut menu = screen("screen-help", "Help", rows);
-        menu.search = Some(MenuSearch { query: String::new(), hint: "Search commands".into() });
-        menu
+        screen("screen-help", "Help", rows)
     } else {
         screen("screen-help-keys", "Help", rows)
     }

@@ -57,7 +57,7 @@ fn project(home: &Path) -> (TeffHome, PathBuf) {
     let folder = library
         .touch(&ProjectRef { id: "abcdef12".into(), name: "proj".into(), root: repo.clone(), is_git: true })
         .expect("touch");
-    let db = Db::open(&folder.join("teff.db")).expect("db");
+    let db = Db::open(&teff_store::memory_db(&folder)).expect("db");
     db.write(|tx| {
         tx.execute(
             "INSERT INTO sessions (id,role,mode,output_style,created_at,updated_at)

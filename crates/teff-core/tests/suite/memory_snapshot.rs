@@ -41,12 +41,7 @@ fn add(p: &Project, content: &str, kind: MemoryType, tags: &[&str], symbols: &[&
 fn cx_b(b: &Project) -> ImportContext {
     let sot = Arc::new(SotState::new(std::path::PathBuf::from("."), Vocabulary::parse(SOT_B).unwrap(), None, None));
     b.db.write(|tx| {
-        tx.execute("INSERT OR IGNORE INTO index_files (path) VALUES ('src/a.go')", [])?;
-        tx.execute(
-            "INSERT OR IGNORE INTO symbols (id, file, name, qualified, kind, signature, start_line, end_line, exported)
-             VALUES ('sym1', 'src/a.go', 'a', 'a', 'fn', 'func a()', 1, 2, 1)",
-            [],
-        )?;
+        tx.execute("INSERT OR IGNORE INTO cited_symbols (symbol_id, file, name, qualified) VALUES ('sym1', 'src/a.go', 'a', 'a')", [])?;
         Ok(())
     })
     .unwrap();

@@ -27,7 +27,7 @@ impl Which {
 /// The session `which` names in the project `prepared` describes. An unknown id is an error
 /// that lists the five most recent sessions.
 pub fn pick(prepared: &Prepared, which: &Which) -> Result<SessionId, String> {
-    let path = prepared.folder.join("teff.db");
+    let path = prepared.paths.memory_db();
     if !path.is_file() {
         return Err("no earlier session in this project".into());
     }

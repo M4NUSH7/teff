@@ -28,7 +28,7 @@ fn fixture(twins: usize) -> Fixture {
     for i in 0..twins {
         env.write(&format!("src/twin_{i:02}.rs"), "pub fn twin() {}\n");
     }
-    let index = Arc::new(CodeIndex::open(env.db.clone(), env.root.clone()).unwrap());
+    let index = Arc::new(CodeIndex::open(env.code_db(), env.root.clone()).unwrap());
     index.rebuild().unwrap();
     let builtin = Arc::new(env.provider(env.no_rtk(), &[]));
     builtin.set_nav_tools(true);

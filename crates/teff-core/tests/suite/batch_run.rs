@@ -281,7 +281,7 @@ fn id8_of(events: &[Event]) -> String {
 }
 
 fn folder(env: &Env) -> PathBuf {
-    env.home().join("library").join(env.project().folder_name())
+    env.paths().state().to_path_buf()
 }
 
 fn all_jobs(db: &Db) -> Vec<Job> {
