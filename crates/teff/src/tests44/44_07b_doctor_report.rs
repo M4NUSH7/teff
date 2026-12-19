@@ -231,7 +231,7 @@ async fn jev_serving_google_open() -> Arc<SourceRouter> {
         key_tag: "aaaa".into(),
     };
     let cfg = RouterCfg {
-        pref: SourcePref::Google,
+        pref: SourcePref::Auto,
         dispatch: DispatchCfg {
             single_timeout: Duration::from_secs(5),
             batch_timeout: Duration::from_secs(5),
@@ -259,7 +259,7 @@ async fn jev_serving_google_open() -> Arc<SourceRouter> {
     tokio::task::spawn_blocking(move || {
         let card = Card { text: "card one".into() };
         let questions = vec![Question { kind: Kind::Noul, text: "is it ok".into(), options: vec!["unsafe".into(), "safe".into()] }];
-        let reqs = [JudgeRequest { use_: Use::Scope, card: &card, questions: &questions, context: None }];
+        let reqs = [JudgeRequest { use_: Use::Narration, card: &card, questions: &questions, context: None }];
         let mut answers = asked.ask_batch(&reqs);
         assert!(answers.remove(0).is_ok());
     })

@@ -45,3 +45,9 @@
 ; --- imports -----------------------------------------------------------------
 
 (import_spec) @import
+
+; --- graph edges -------------------------------------------------------------
+
+(type_identifier) @type.use
+
+(function_declaration) @test

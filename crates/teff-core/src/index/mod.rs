@@ -1,5 +1,6 @@
 //! Symbol index and call graph, stored in the project's `teff.db`.
 
+mod edge;
 mod error;
 mod extract;
 mod full;
@@ -14,20 +15,26 @@ mod sql;
 mod walk;
 
 pub mod candidates;
+pub mod facts;
 pub mod gitblob;
 pub mod parse_cache;
+pub mod tags;
 pub mod touch;
+pub mod view;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::{Mutex, OnceLock, PoisonError};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+pub use edge::{Edge, EdgeKind, EdgeOrigin, edges_in};
 pub use error::{IndexError, Result};
+pub use extract::body_hash;
+pub use facts::facts_of;
 pub use guard::{Verdict, check_cheap, check_count, check_root};
 pub use ids::{shown, strip};
 pub use lang::{Lang, SymbolKind};
@@ -121,6 +128,10 @@ pub struct CodeIndex {
     is_git: AtomicBool,
     /// Held for the whole of one update, so two never reconcile at the same time.
     updating: Mutex<()>,
+    /// The `views` row this session reads; 0 until a view is opened.
+    view: AtomicI64,
+    /// The project store, where memories and reasons live.
+    memory: OnceLock<Arc<teff_store::Db>>,
 }
 
 /// The database of the code index, and whether it had to be made again.
@@ -134,15 +145,22 @@ pub struct CodeStore {
 pub fn open_code(paths: &teff_store::StorePaths) -> teff_store::Result<CodeStore> {
     let path = paths.code_db();
     let empty = std::fs::metadata(&path).is_ok_and(|m| m.len() == 0);
-    if !empty && let Ok(db) = teff_store::Db::open_as(&path, teff_store::StoreKind::Code) {
-        return Ok(CodeStore { db: Arc::new(db), rebuilt: false });
+    if !empty {
+        match teff_store::Db::open_as(&path, teff_store::StoreKind::Code) {
+            Ok(db) => return Ok(CodeStore { db: Arc::new(db), rebuilt: false }),
+            Err(teff_store::StoreError::Invalid(_)) => {}
+            Err(teff_store::StoreError::Sqlite(e))
+                if matches!(e.sqlite_error_code(), Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)) => {}
+            // Busy, locked or unopenable: the file may be live, so it stays where it is.
+            Err(e) => return Err(e),
+        }
     }
     set_aside(&path)?;
     let db = Arc::new(teff_store::Db::open_as(&path, teff_store::StoreKind::Code)?);
     Ok(CodeStore { db, rebuilt: true })
 }
 
-/// Renames a code file that cannot be opened to `code.teffdb.bad-<unix seconds>`.
+/// Renames an empty, damaged or foreign code file to `code.teffdb.bad-<unix seconds>`.
 fn set_aside(path: &Path) -> teff_store::Result<()> {
     if !path.exists() {
         return Ok(());
@@ -174,7 +192,7 @@ impl CodeIndex {
         if !db.read(sql::schema_ok)? {
             db.write(sql::migrate)?;
         }
-        Ok(Self {
+        let index = Self {
             db,
             root,
             stop: AtomicBool::new(false),
@@ -192,7 +210,38 @@ impl CodeIndex {
             blob_maps: AtomicU64::new(0),
             is_git: AtomicBool::new(true),
             updating: Mutex::new(()),
-        })
+            view: AtomicI64::new(0),
+            memory: OnceLock::new(),
+        };
+        if index.root.join(".git").exists() {
+            view::attach(&index)?;
+        }
+        Ok(index)
+    }
+
+    /// The code store this index reads and writes.
+    pub fn db(&self) -> &teff_store::Db {
+        &self.db
+    }
+
+    /// The view every read filters by.
+    pub fn view(&self) -> i64 {
+        self.view.load(Ordering::Relaxed)
+    }
+
+    /// Set by the reconcile of a view.
+    #[doc(hidden)]
+    pub fn set_view(&self, view: i64) {
+        self.view.store(view, Ordering::Relaxed);
+    }
+
+    /// Attaches the project store once; a second call is ignored.
+    pub fn attach_memory(&self, memory: Arc<teff_store::Db>) {
+        let _ = self.memory.set(memory);
+    }
+
+    pub fn memory(&self) -> Option<&teff_store::Db> {
+        self.memory.get().map(|m| &**m)
     }
 
     /// Turns the handle into a no-op: the guard refused this folder.
@@ -284,10 +333,11 @@ impl CodeIndex {
 
     /// How many files the index holds now (the ones with a language and symbols read).
     pub fn indexed_files(&self) -> Result<usize> {
-        self.read(|c| {
+        let view = self.view();
+        self.read(move |c| {
             let n: i64 = c.query_row(
-                "SELECT count(*) FROM index_files WHERE lang IS NOT NULL",
-                [],
+                "SELECT count(*) FROM index_files WHERE view = ?1 AND lang IS NOT NULL",
+                [view],
                 |r| r.get(0),
             )?;
             Ok(n as usize)
@@ -313,17 +363,24 @@ impl CodeIndex {
         let stale = self.read(|c| Ok(sql::rank_dirty(c)? && !sql::is_building(c)?))?;
         if stale {
             self.rank_runs.fetch_add(1, Ordering::Relaxed);
-            self.write(sql::recompute_ranks)?;
+            let view = self.view();
+            self.write(move |tx| sql::recompute_ranks(tx, view))?;
         }
         self.read(f)
     }
 
     /// Replaces the whole index with a fresh read of the tree.
     pub fn rebuild(&self) -> Result<IndexReport> {
+        if self.view() > 0 {
+            let t0 = Instant::now();
+            view::reconcile(self)?;
+            return self.report(t0, 0);
+        }
         if self.off.load(Ordering::Relaxed) {
             return self.update(incr::Scope::Tree);
         }
-        self.write(sql::clear_all)?;
+        let view = self.view();
+        self.write(move |tx| sql::clear_all(tx, view))?;
         self.update(incr::Scope::Tree)
     }
 
@@ -332,12 +389,18 @@ impl CodeIndex {
             return Ok(());
         }
         let rel = normalize_rel(path);
-        self.write(move |tx| sql::mark_dirty_path(tx, &rel))?;
+        let view = self.view();
+        self.write(move |tx| sql::mark_dirty_path(tx, view, &rel))?;
         Ok(())
     }
 
     /// Re-reads the files marked dirty (a turn end); edits made outside the session wait for [`CodeIndex::ensure`].
     pub fn reconcile(&self) -> Result<IndexReport> {
+        if self.view() > 0 {
+            let t0 = Instant::now();
+            view::reconcile(self)?;
+            return self.report(t0, 0);
+        }
         self.update(incr::Scope::Marked)
     }
 
@@ -360,22 +423,28 @@ impl CodeIndex {
             cache: self.parse_cache.get().map(|c| &**c),
             is_git: self.is_git.load(Ordering::Relaxed),
             error_log: self.error_log.get().map(|db| &**db),
+            view: self.view(),
         };
         let outcome = incr::reconcile(&run, scope)?;
-        let (files_seen, files_failed, symbols, edges) = self.read(|c| {
-            let count = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0));
+        self.report(t0, outcome.removed)
+    }
+
+    fn report(&self, t0: Instant, files_removed: usize) -> Result<IndexReport> {
+        let view = self.view();
+        let (files_seen, files_failed, symbols, edges) = self.read(move |c| {
+            let count = |sql: &str| c.query_row(sql, [view], |r| r.get::<_, i64>(0));
             Ok((
-                count("SELECT count(*) FROM index_files WHERE lang IS NOT NULL")? as usize,
-                count("SELECT count(*) FROM index_files WHERE lang IS NOT NULL AND error IS NOT NULL")?
+                count("SELECT count(*) FROM index_files WHERE view = ?1 AND lang IS NOT NULL")? as usize,
+                count("SELECT count(*) FROM index_files WHERE view = ?1 AND lang IS NOT NULL AND error IS NOT NULL")?
                     as usize,
-                count("SELECT count(*) FROM symbols")? as usize,
-                count("SELECT count(*) FROM edges")? as usize,
+                count("SELECT count(*) FROM symbols WHERE view = ?1")? as usize,
+                count("SELECT count(*) FROM edges WHERE view = ?1")? as usize,
             ))
         })?;
         Ok(IndexReport {
             files_seen,
             files_indexed: files_seen - files_failed,
-            files_removed: outcome.removed,
+            files_removed,
             files_failed,
             symbols,
             edges,
@@ -385,6 +454,11 @@ impl CodeIndex {
 
     /// Walks the whole tree: files added, removed or changed (time, size) or marked dirty are re-read.
     pub fn ensure(&self) -> Result<IndexReport> {
+        if self.view() > 0 {
+            let t0 = Instant::now();
+            view::reconcile(self)?;
+            return self.report(t0, 0);
+        }
         self.update(incr::Scope::Tree)
     }
 
@@ -393,7 +467,8 @@ impl CodeIndex {
         if !path_included(&self.root, &rel, &self.opts) {
             return Ok(false);
         }
-        self.read(move |c| sql::is_indexed_row(c, &rel))
+        let view = self.view();
+        self.read(move |c| sql::is_indexed_row(c, view, &rel))
     }
 
     pub fn included(&self, path: &str) -> bool {
@@ -402,8 +477,10 @@ impl CodeIndex {
 
     pub fn symbol(&self, id: &SymbolId) -> Result<Option<Symbol>> {
         let id = id.0.clone();
+        let view = self.view();
         self.read_ranked(move |c| {
-            sql::symbols_with_lang(c, "WHERE s.id = ?1", Some(&id)).map(|mut v| v.pop())
+            let suffix = format!("WHERE s.view = {view} AND s.id = ?1");
+            sql::symbols_with_lang(c, &suffix, Some(&id)).map(|mut v| v.pop())
         })
     }
 
@@ -424,12 +501,10 @@ impl CodeIndex {
 
     pub fn file_symbols(&self, path: &str) -> Result<Vec<Symbol>> {
         let rel = normalize_rel(path);
+        let view = self.view();
         self.read_ranked(move |c| {
-            sql::symbols_with_lang(
-                c,
-                "WHERE s.file = ?1 ORDER BY s.start_line, s.id",
-                Some(&rel),
-            )
+            let suffix = format!("WHERE s.view = {view} AND s.file = ?1 ORDER BY s.start_line, s.id");
+            sql::symbols_with_lang(c, &suffix, Some(&rel))
         })
     }
 
@@ -452,6 +527,7 @@ impl CodeIndex {
             return Ok(Vec::new());
         }
         let q = query.to_ascii_lowercase();
+        let view = self.view();
         self.read_ranked(|c| {
             let mut out: Vec<Symbol> = Vec::new();
             let mut seen = HashSet::new();
@@ -459,7 +535,7 @@ impl CodeIndex {
                 if out.len() >= limit {
                     break;
                 }
-                for s in sql::find_tier(c, tier, &q, query, limit)? {
+                for s in sql::find_tier(c, view, tier, &q, query, limit)? {
                     if seen.insert(s.id.0.clone()) {
                         out.push(s);
                         if out.len() >= limit {
@@ -475,7 +551,8 @@ impl CodeIndex {
     /// The query plan of every `find` tier, one line per plan step.
     pub fn explain_find(&self, query: &str, limit: usize) -> Result<Vec<String>> {
         let q = query.to_ascii_lowercase();
-        self.read(|c| sql::find_plans(c, &q, query, limit))
+        let view = self.view();
+        self.read(move |c| sql::find_plans(c, view, &q, query, limit))
     }
 
     /// `find` as it was before the SQL tiers (every symbol in memory); the tests compare `find` to it.
@@ -485,7 +562,8 @@ impl CodeIndex {
             return Ok(Vec::new());
         }
         let q = query.to_ascii_lowercase();
-        let all = self.read_ranked(sql::find_rows)?;
+        let view = self.view();
+        let all = self.read_ranked(move |c| sql::find_rows(c, view))?;
         let mut out = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let mut push_tier =
@@ -547,11 +625,15 @@ impl CodeIndex {
     pub fn resolve_name(&self, name: &str) -> Result<Vec<Symbol>> {
         let name = name.to_string();
         let rev = sql::qual_rev(&name);
+        let view = self.view();
         self.read_ranked(move |c| {
+            let suffix = format!(
+                "WHERE s.view = {view} AND (s.name = ?1 OR (s.qual_rev = ?2 AND s.qualified = ?1))
+                 ORDER BY s.file, s.start_line, s.id"
+            );
             sql::symbols_where(
                 c,
-                "WHERE s.name = ?1 OR (s.qual_rev = ?2 AND s.qualified = ?1)
-                 ORDER BY s.file, s.start_line, s.id",
+                &suffix,
                 vec![
                     rusqlite::types::Value::Text(name.clone()),
                     rusqlite::types::Value::Text(rev.clone()),
@@ -562,29 +644,32 @@ impl CodeIndex {
 
     pub fn callers(&self, id: &SymbolId) -> Result<Vec<Symbol>> {
         let id = id.0.clone();
+        let view = self.view();
         self.read_ranked(move |c| {
-            sql::symbols_with_lang(
-                c,
-                "JOIN edges e ON e.caller = s.id WHERE e.callee = ?1 ORDER BY s.file, s.start_line, s.id",
-                Some(&id),
-            )
+            let suffix = format!(
+                "JOIN edges e ON e.view = s.view AND e.caller = s.id
+                 WHERE s.view = {view} AND e.callee = ?1 ORDER BY s.file, s.start_line, s.id"
+            );
+            sql::symbols_with_lang(c, &suffix, Some(&id))
         })
     }
 
     pub fn callees(&self, id: &SymbolId) -> Result<Vec<Symbol>> {
         let id = id.0.clone();
+        let view = self.view();
         self.read_ranked(move |c| {
-            sql::symbols_with_lang(
-                c,
-                "JOIN edges e ON e.callee = s.id WHERE e.caller = ?1 ORDER BY s.file, s.start_line, s.id",
-                Some(&id),
-            )
+            let suffix = format!(
+                "JOIN edges e ON e.view = s.view AND e.callee = s.id
+                 WHERE s.view = {view} AND e.caller = ?1 ORDER BY s.file, s.start_line, s.id"
+            );
+            sql::symbols_with_lang(c, &suffix, Some(&id))
         })
     }
 
     pub fn caller_count(&self, id: &SymbolId) -> Result<usize> {
         let id = id.0.clone();
-        self.read(move |c| sql::caller_count_of(c, &id))
+        let view = self.view();
+        self.read(move |c| sql::caller_count_of(c, view, &id))
     }
 
     pub fn top_symbols(&self, path: &str, n: usize) -> Result<Vec<Symbol>> {
@@ -603,12 +688,14 @@ impl CodeIndex {
         // Every shown symbol costs at least one token, so no more than the budget can be shown.
         let take = budget_tokens.saturating_add(1);
         let scope = scope.map(str::to_string);
-        let (top, total) = self.read_ranked(|c| sql::ranked_in_scope(c, scope.as_deref(), take))?;
+        let view = self.view();
+        let (top, total) = self.read_ranked(|c| sql::ranked_in_scope(c, view, scope.as_deref(), take))?;
         Ok(map::render(&top, total, budget_tokens, self.typed_ids()))
     }
 
     pub fn dump(&self) -> Result<String> {
-        self.read_ranked(sql::dump_tables)
+        let view = self.view();
+        self.read_ranked(move |c| sql::dump_tables(c, view))
     }
 
     /// The dump of the full algorithm over the tree on disk; the incremental engine must match it.

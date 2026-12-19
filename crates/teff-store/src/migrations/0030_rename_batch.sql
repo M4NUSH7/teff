@@ -9,7 +9,8 @@ CREATE TABLE judge_answers (
   judge TEXT NOT NULL DEFAULT 'scripted' CHECK (judge IN ('remote', 'scripted', 'fallback')),
   judge_model TEXT, context_sha TEXT, latency_ms INTEGER,
   first_probabilities TEXT, "cascade" TEXT, reviewer_model TEXT,
-  source TEXT, question_sha TEXT);
+  source TEXT, question_sha TEXT,
+  origin TEXT, template TEXT, records TEXT);
 INSERT INTO judge_answers (rowid, id, session_id, use_no, card_sha, card, question, kind, options, probabilities, decoded, checkpoint, cached, gate_decision_id, created_at, judge, judge_model, context_sha, latency_ms, first_probabilities, "cascade", reviewer_model, source, question_sha)
   SELECT rowid, id, session_id, use_no, card_sha, card, question, kind, options, probabilities, decoded, checkpoint, cached, gate_decision_id, created_at, CASE judge WHEN 'laya' THEN 'scripted' ELSE judge END, judge_model, context_sha, latency_ms, first_probabilities, "cascade", reviewer_model, source, question_sha
   FROM laya_answers;
