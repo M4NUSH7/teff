@@ -5,7 +5,6 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 
 use rusqlite::Transaction;
-use teff_store::now_ms;
 
 use super::extract::{FileFacts, RawSymbol, StoredRefs};
 use super::gitblob::Blobs;
@@ -220,11 +219,7 @@ pub(crate) fn apply_full(
             dirty: row.dirty,
         });
     }
-    let now = now_ms();
     for p in parsed {
-        if let Some(msg) = &p.error {
-            sql::log_file_error(tx, &p.rel, msg, now)?;
-        }
         snap.push(FileSnap {
             path: p.rel.clone(),
             lang: p.lang,

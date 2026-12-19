@@ -9,6 +9,7 @@ use futures_util::future::BoxFuture;
 use super::confirm::{self, Scope};
 use super::menu::{applied, close_menu, complain, menu_key, menu_row, open_menu, say};
 use super::registry::{Command, CommandSpec};
+use crate::config::TeffHome;
 use crate::engine::CommandCx;
 use crate::hookrun::HookRunner;
 use crate::protocol::{Menu, MenuAct, MenuEmpty, MenuPrompt, MenuRow, RowMark};
@@ -49,24 +50,33 @@ struct Chosen {
 
 pub struct Hooks {
     spec: CommandSpec,
+    home: Option<TeffHome>,
     chosen: Mutex<Option<Chosen>>,
+}
+
+impl Hooks {
+    pub fn new(home: TeffHome) -> Self {
+        Hooks {
+            spec: CommandSpec::new("hooks", "Hooks and their last result", "/hooks"),
+            home: Some(home),
+            chosen: Mutex::new(None),
+        }
+    }
+
+    /// The user's `config.toml` in the session's home.
+    fn user_config(&self) -> Option<PathBuf> {
+        self.home.as_ref().map(TeffHome::config_toml)
+    }
 }
 
 impl Default for Hooks {
     fn default() -> Self {
         Hooks {
             spec: CommandSpec::new("hooks", "Hooks and their last result", "/hooks"),
+            home: None,
             chosen: Mutex::new(None),
         }
     }
-}
-
-/// The user's `config.toml`, found from the project folder (`<home>/library/<project>`), which
-/// is all a command can see of the home.
-fn user_config(cx: &CommandCx<'_>) -> Option<PathBuf> {
-    let library = cx.folder().parent()?;
-    (library.file_name()? == "library").then_some(())?;
-    Some(library.parent()?.join("config.toml"))
 }
 
 fn project_config(cx: &CommandCx<'_>) -> PathBuf {
@@ -177,7 +187,7 @@ impl Hooks {
             return self.open_templates(cx);
         }
         *self.chosen() = Some(Chosen { template, command });
-        let user = user_config(cx).map_or_else(|| "~/.teff/config.toml".to_string(), |p| p.display().to_string());
+        let user = self.user_config().map_or_else(|| "~/.teff/config.toml".to_string(), |p| p.display().to_string());
         let rows = vec![
             menu_row("user", vec!["user".into(), user]),
             menu_row("project", vec!["project".into(), project_config(cx).display().to_string()]),
@@ -200,7 +210,7 @@ impl Hooks {
         let Some(Chosen { template, command }) = self.chosen().take() else { return };
         let (path, scope) = match scope {
             "project" => (Some(project_config(cx)), Scope::Project),
-            _ => (user_config(cx), Scope::User),
+            _ => (self.user_config(), Scope::User),
         };
         close_menu(cx, SCOPE_MENU);
         let Some(path) = path else {

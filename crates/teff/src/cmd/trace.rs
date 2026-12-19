@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use rusqlite::OptionalExtension;
 use teff_core::trace::{collect::{collect_connection, only_agent, commit_lineage, open_readonly, resolve_connection, sanitize}, render};
-use teff_store::{ProjectRow, TeffHome};
+use teff_store::{ProjectRow, StorePaths, TeffHome};
 
 #[derive(Debug, Default)]
 pub struct Args {
@@ -26,7 +26,8 @@ pub fn output(home: &TeffHome, dir: &Path, args: &Args) -> Result<String, String
         "SELECT id, name, path, created_at, last_opened FROM projects WHERE id = ?1", [&current.id],
         |r| Ok(ProjectRow { id: r.get(0)?, name: r.get(1)?, path: PathBuf::from(r.get::<_, String>(2)?), created_at: r.get(3)?, last_opened: r.get(4)? }),
     ).optional().map_err(|e| e.to_string())?.ok_or("project has no recorded sessions")?;
-    let db = open_readonly(&home.library().join(row.folder_name()).join("teff.db")).map_err(|e| e.to_string())?;
+    let state = StorePaths::at(row.path.join(".teff").join("state"));
+    let db = open_readonly(&state.memory_db()).map_err(|e| e.to_string())?;
     if let Some(sha) = &args.commit {
         return commit_lineage(&db, sha).map_err(|e| e.to_string());
     }

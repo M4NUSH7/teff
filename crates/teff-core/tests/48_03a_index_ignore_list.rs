@@ -3,8 +3,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use teff_core::index::{CodeIndex, IndexOptions, is_excluded};
-use teff_store::Db;
+use teff_core::index::{CodeIndex, IndexOptions, is_excluded, open_code};
+use teff_store::{Db, StorePaths};
 
 fn write(dir: &Path, path: &str, body: &str) {
     let p = dir.join(path);
@@ -23,7 +23,7 @@ fn open(dir: &Path, db: &Arc<Db>, exclude: &[&str]) -> CodeIndex {
 }
 
 fn fresh_db(dir: &Path) -> Arc<Db> {
-    Arc::new(Db::open(&dir.join("teff.db")).unwrap())
+    open_code(&StorePaths::at(dir)).unwrap().db
 }
 
 /// The paths of `candidates` that hold symbols in `idx`.

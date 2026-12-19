@@ -145,12 +145,12 @@ async fn the_command_list_follows_session_started_and_holds_every_command() {
     sorted.sort_unstable();
     assert_eq!(hidden, sorted, "the hidden rows are sorted by name");
     for want in [
-        "help", "config", "mode", "stats", "compact", "handoff", "clear", "new", "resume", "quit", "init",
+        "help", "config", "mode", "stats", "compact", "handoff", "new", "resume", "quit", "init",
         "hooks", "session", "output-style", "output-style-efficient", "output-style-descriptive", "probe",
     ] {
         assert!(commands.iter().any(|c| c.name == want), "missing /{want}");
     }
-    for old in ["config", "mode", "stats", "clear", "init", "hooks", "probe", "output-style"] {
+    for old in ["config", "mode", "stats", "init", "hooks", "probe", "output-style"] {
         assert!(hidden.contains(&old), "/{old} is a hidden row: {hidden:?}");
     }
     assert!(commands.iter().all(|c| !c.summary.is_empty() && c.summary.chars().count() <= 60));
@@ -306,10 +306,10 @@ async fn the_command_list_carries_each_commands_arguments() {
             .map(|c| c.args.clone())
             .unwrap_or_default()
     };
-    // A command's args are its listed children; a hidden row keeps the command's own.
-    assert_eq!(args("workflow"), ["waves", "gate", "git", "branches"]);
-    assert_eq!(args("help"), ["keys", "commands"], "/doctor is registered by the binary only, so /help health is not offered");
-    assert_eq!(args("memory"), ["compile", "keywords"]);
+    // A primary's args are the first-argument words of the table; a hidden row keeps the command's own.
+    assert_eq!(args("workflow"), ["waves", "gate", "git", "branches", "neverprune", "roles"]);
+    assert_eq!(args("help"), ["keys", "commands", "doctor", "health"]);
+    assert_eq!(args("memory"), ["show", "compile", "sot", "keywords"]);
     assert!(
         !args("model").iter().any(|a| ["main", "orchestrator", "implementor", "worker", "reviewer", "utility", "decision"].contains(&a.as_str())),
         "the role words are not offered after /model: {:?}",

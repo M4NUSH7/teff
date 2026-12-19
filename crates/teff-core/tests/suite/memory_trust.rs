@@ -15,9 +15,8 @@ use teff_core::memory::{
 use teff_store::Db;
 
 // The first 21 entries of the project list (up to 0021), in list order.
-const V21: [&str; 21] = [
+const V21: [&str; 20] = [
     include_str!("../../../teff-store/src/migrations/0001_core.sql"),
-    include_str!("../../../teff-store/src/migrations/0002_code_index.sql"),
     include_str!("../../../teff-store/src/migrations/0003_turns.sql"),
     include_str!("../../../teff-store/src/migrations/0004_sot.sql"),
     include_str!("../../../teff-store/src/migrations/0010_mcp.sql"),
@@ -44,7 +43,7 @@ fn version_21(path: &Path) {
     for sql in V21 {
         c.execute_batch(sql).unwrap();
     }
-    c.pragma_update(None, "user_version", 21).unwrap();
+    c.pragma_update(None, "user_version", 20).unwrap();
 }
 
 fn raw_row(c: &rusqlite::Connection, id: &str, sources: &str, origin: Option<&str>, created_at: i64) {
@@ -118,7 +117,7 @@ fn backfill_sets_trust_verify_and_valid_from_on_rows_that_existed_at_0021() {
     let db = Arc::new(Db::open(&path).unwrap());
     let store = MemoryStore::new(db.clone());
     let version: i64 = db.read(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?)).unwrap();
-    assert!(version >= 23, "the database migrated past 0021");
+    assert!(version >= 22, "the database migrated past 0021");
 
     let get = |id: &str| store.get(id).unwrap().unwrap();
     let init = get("init-row");
@@ -229,7 +228,7 @@ fn import_quarantines_rows_as_imported_and_accept_sets_user() {
 // Another project's origin marks a row imported, from a database at 0021 and from one at 0008.
 #[test]
 fn backfill_marks_rows_another_project_exported_as_imported() {
-    for version in [8, 21] {
+    for version in [7, 20] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("teff.db");
         {

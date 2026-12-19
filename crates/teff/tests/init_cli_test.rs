@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 use common::{MockServer, stderr, stdout};
 use serde_json::json;
 use teff_core::memory::{Filter, MemoryStore};
-use teff_store::{Db, Library, TeffHome};
+use teff_store::{Db, TeffHome};
 
 fn init(root: &Path, home: &Path) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_teff"));
@@ -19,6 +19,11 @@ fn init(root: &Path, home: &Path) -> Output {
         .env("INIT_TEST_KEY", "test-only")
         .current_dir(root)
         .output().expect("execute teff init")
+}
+
+/// `teff init` writes no project file: `.teff`, when there, holds only the store and its ignore line.
+fn no_project_files(root: &std::path::Path) -> bool {
+    std::fs::read_dir(root.join(".teff")).map_or(true, |dir| dir.flatten().all(|e| e.file_name() == "state" || e.file_name() == ".gitignore"))
 }
 
 #[test]
@@ -42,13 +47,11 @@ fn cli_init_indexes_stores_the_mock_summary_and_prints_the_vocabulary_hint() {
     assert!(lines.contains("wrote 1 memories (replaced 0 earlier)"), "{lines}");
     assert!(lines.contains("vocabulary: run /sot init in the TUI to propose keywords"), "{lines}");
     assert_eq!(server.requests(), ["/v1/chat/completions"]);
-    assert!(!root.path().join(".teff").exists());
+    assert!(no_project_files(root.path()));
     assert!(!root.path().join("TEFF.md").exists());
     let home = TeffHome::at(home.path());
-    let library = Library::open(&home).unwrap();
-    let project = teff_store::project::discover(root.path()).unwrap();
-    let folder = library.touch(&project).unwrap();
-    let db = std::sync::Arc::new(Db::open(&folder.join("teff.db")).unwrap());
+    let paths = teff_core::session::prepare_in(home, root.path()).unwrap().paths;
+    let db = std::sync::Arc::new(Db::open(&paths.memory_db()).unwrap());
     assert_eq!(MemoryStore::new(db.clone()).list(&Filter::default()).unwrap().len(), 1);
     let usage: i64 = db.read(|c| Ok(c.query_row("SELECT count(*) FROM usage_log", [], |r| r.get(0))?)).unwrap();
     assert_eq!(usage, 0);
@@ -66,5 +69,5 @@ fn cli_init_without_a_model_succeeds_after_indexing_and_prints_the_role_hint() {
     assert!(lines.contains("orchestrator") && lines.contains("model"), "{lines}");
     assert!(lines.contains("vocabulary: run /sot init in the TUI to propose keywords"));
     assert!(!lines.contains("wrote "));
-    assert!(!root.path().join(".teff").exists());
+    assert!(no_project_files(root.path()));
 }

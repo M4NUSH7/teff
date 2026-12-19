@@ -1,4 +1,4 @@
-//! A re-export keeps a backup that was already in the export folder.
+//! An export is a copy as it is: never migrated, no backup made, and one already in the export folder is left alone.
 
 mod common;
 
@@ -25,9 +25,9 @@ fn project_migration_files() -> Vec<String> {
         .collect()
 }
 
-/// A `teff.db` with the given migration files applied in order and `user_version` set.
+/// A store with the given migration files applied in order and `user_version` set.
 fn database_at(path: &Path, files: &[String]) -> Connection {
-    let conn = Connection::open(path).expect("create teff.db");
+    let conn = Connection::open(path).expect("create the store");
     for file in files {
         let sql = fs::read_to_string(migrations_dir().join(file)).expect("read migration");
         conn.execute_batch(&sql).unwrap_or_else(|e| panic!("{file}: {e}"));
@@ -44,14 +44,16 @@ fn reexport_keeps_an_existing_backup() {
     let library = Library::open(&home).expect("open the library");
     let root = tmp.path().join("user").join("legacy");
     fs::create_dir_all(root.join(".git")).expect("mkdir .git");
-    let folder = library
-        .touch(&ProjectRef { id: "11111111".into(), name: "legacy".into(), root, is_git: true })
+    library
+        .touch(&ProjectRef { id: "11111111".into(), name: "legacy".into(), root: root.clone(), is_git: true })
         .expect("register the project");
 
-    // One migration behind, so every export of it has a copy to migrate.
+    // One migration behind: a migrating export would raise its version.
     let all = project_migration_files();
     let (_, before) = all.split_last().expect("migration list");
-    database_at(&folder.join("teff.db"), before)
+    let state = root.join(".teff").join("state");
+    fs::create_dir_all(&state).expect("mkdir state");
+    database_at(&teff_store::memory_db(&state), before)
         .execute("INSERT INTO sessions (id,role,mode,output_style,created_at,updated_at) VALUES ('s1','worker','manual','efficient',1000,1000)", [])
         .expect("seed a session");
 
@@ -63,15 +65,15 @@ fn reexport_keeps_an_existing_backup() {
     };
 
     let target = export();
-    let backup = target.join("teff.db.bak");
+    let backup = target.join("memory.teffdb.bak");
     assert!(!backup.exists(), "a first export leaves no backup");
     let known = b"an earlier backup".to_vec();
     fs::write(&backup, &known).expect("write the old backup");
 
     assert_eq!(export(), target);
     assert_eq!(fs::read(&backup).expect("read the backup"), known);
-    assert!(!target.join("teff.db.bak.keep").exists(), "no renamed copy is left");
-    let conn = Connection::open(target.join("teff.db")).expect("open the export");
+    assert!(!target.join("memory.teffdb.bak.keep").exists(), "no renamed copy is left");
+    let conn = Connection::open(teff_store::memory_db(&target)).expect("open the export");
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).expect("user_version");
-    assert_eq!(version, all.len() as i64, "the second export was migrated");
+    assert_eq!(version, before.len() as i64, "the export is not migrated");
 }

@@ -41,6 +41,7 @@ fn s(text: &str) -> String {
 
 fn mixed_request() -> GeminiRequest {
     GeminiRequest {
+        model: s("gemini-decision-1"),
         input: vec![s("Card: the change is small."), s("Context: project fixture")],
         questions: vec![
             (
@@ -71,6 +72,7 @@ fn mixed_request() -> GeminiRequest {
 
 fn score_request(levels: usize) -> GeminiRequest {
     GeminiRequest {
+        model: s("gemini-decision-1"),
         input: vec![s("Card: one")],
         questions: vec![(
             s("r0q0"),
@@ -143,7 +145,7 @@ async fn bad_answer_is_absent_not_fatal() {
 #[test]
 fn validate_refuses_bad_keys_counts_and_positional_option() {
     mixed_request().validate().unwrap();
-    let with = |questions: Vec<(String, GeminiQuestion)>| GeminiRequest { input: vec![s("Card")], questions };
+    let with = |questions: Vec<(String, GeminiQuestion)>| GeminiRequest { model: s("gemini-decision-1"), input: vec![s("Card")], questions };
     assert_eq!(with(vec![noul("bad key")]).validate(), Err(GeminiError::BadRequest));
     assert_eq!(with(vec![noul("q:1")]).validate(), Err(GeminiError::BadRequest));
     assert_eq!(with(vec![noul("q1"), noul("q1")]).validate(), Err(GeminiError::BadRequest));
