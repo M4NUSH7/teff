@@ -48,7 +48,7 @@ fn fixture(indexed: bool) -> Fixture {
         env.write(path, text);
     }
     let index = indexed.then(|| {
-        let index = Arc::new(CodeIndex::open(env.db.clone(), env.root.clone()).unwrap());
+        let index = Arc::new(CodeIndex::open(env.code_db(), env.root.clone()).unwrap());
         index.rebuild().unwrap();
         index
     });
@@ -357,7 +357,7 @@ async fn schema_adds_pattern_and_preserves_the_existing_operations() {
     assert!(def.read_only);
     assert_eq!(
         def.schema["properties"]["op"]["enum"],
-        json!(["map", "find", "show", "callers", "callees", "pattern"])
+        json!(["map", "find", "show", "callers", "callees", "pattern", "path", "affected", "explain", "file", "query", "hubs", "history", "diff"])
     );
     assert_eq!(def.schema["required"], json!(["op"]));
     for key in [

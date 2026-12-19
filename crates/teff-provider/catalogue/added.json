@@ -1,4 +1,5 @@
 [
+{"id":"cloudflare-ai-gateway","name":"Cloudflare AI Gateway","base_url":"","key_env":["CLOUDFLARE_API_TOKEN"],"format":"chat_completions","models":[]},
 {"id":"typesafe","name":"TypeSafe","base_url":"https://api.typesafe.ai/v1","key_env":["TYPESAFE_API_KEY"],"format":"chat_completions","models":[
 {"output_modalities":["decisions"],"decisions_path":"/v1/systemone","id":"jev-latest","context":0,"max_output":0}]},
 {"id":"vercel","name":"Vercel AI Gateway","base_url":"https://ai-gateway.vercel.sh/v1","key_env":["AI_GATEWAY_API_KEY"],"format":"chat_completions","models":[

@@ -63,7 +63,7 @@ impl Items {
         self.cards
             .iter()
             .zip(&self.questions)
-            .map(|(card, questions)| JudgeRequest { use_: Use::Scope, card, questions, context: None })
+            .map(|(card, questions)| JudgeRequest { use_: Use::Narration, card, questions, context: None })
             .collect()
     }
 }
@@ -179,7 +179,8 @@ impl Rig {
             LaneInfo { lane: self.lanes[1].clone(), provider: "openrouter".into(), key_tag: TAG.into() },
         ];
         let cfg = RouterCfg {
-            pref: SourcePref::Google,
+            // `auto` sends a non-gating use to Google first; a named source would have no second lane
+            pref: SourcePref::Auto,
             dispatch: DispatchCfg {
                 single_timeout: secs(5),
                 batch_timeout: secs(5),

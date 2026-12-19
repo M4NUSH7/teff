@@ -56,10 +56,11 @@ fn provider_of(source: Source) -> &'static str {
     }
 }
 
-fn pref_of(source: Source) -> SourcePref {
+/// A use that `auto` sends to `source` first; a named source never falls back.
+fn auto_use(source: Source) -> Use {
     match source {
-        Source::Google => SourcePref::Google,
-        Source::Jev => SourcePref::Jev,
+        Source::Google => Use::Narration,
+        Source::Jev => Use::Scope,
     }
 }
 
@@ -182,6 +183,7 @@ async fn served(source: Source, cases: &[&str]) -> Side {
             entry("google-fixture", &server.base, "gemini"),
             Some(Secret::new("fixture-key")),
             GeminiClient::new().unwrap(),
+            "gemini-decision-1".into(),
         )),
         Source::Jev => Arc::new(
             JevTransport::new(
@@ -226,6 +228,7 @@ fn noul(text: &str) -> Question {
 }
 
 struct Items {
+    use_: Use,
     cards: Vec<Card>,
     questions: Vec<Vec<Question>>,
 }
@@ -233,6 +236,7 @@ struct Items {
 impl Items {
     fn from(rows: Vec<(String, Vec<Question>)>) -> Items {
         Items {
+            use_: Use::Scope,
             cards: rows.iter().map(|(text, _)| Card { text: text.clone() }).collect(),
             questions: rows.into_iter().map(|(_, questions)| questions).collect(),
         }
@@ -250,7 +254,7 @@ impl Items {
         self.cards
             .iter()
             .zip(&self.questions)
-            .map(|(card, questions)| JudgeRequest { use_: Use::Scope, card, questions, context: None })
+            .map(|(card, questions)| JudgeRequest { use_: self.use_, card, questions, context: None })
             .collect()
     }
 }
@@ -295,6 +299,8 @@ impl AnswerCache for MapCache {
 #[derive(Clone)]
 struct Setup {
     pref: SourcePref,
+    /// The use every item of this rig asks under.
+    use_: Use,
     /// Only this source is configured as a lane.
     only: Option<Source>,
     cache: Option<Arc<dyn AnswerCache>>,
@@ -303,7 +309,12 @@ struct Setup {
 
 impl Setup {
     fn new(pref: SourcePref) -> Setup {
-        Setup { pref, only: None, cache: None, bands: Arc::new(|_| (0.30, 0.90)) }
+        Setup { pref, use_: Use::Scope, only: None, cache: None, bands: Arc::new(|_| (0.30, 0.90)) }
+    }
+
+    /// `auto`, with `primary` tried first and the other source behind it.
+    fn auto(primary: Source) -> Setup {
+        Setup { use_: auto_use(primary), ..Setup::new(SourcePref::Auto) }
     }
 }
 
@@ -356,7 +367,8 @@ impl Rig {
         self.lane(source).availability(self.clock.now(), TAG)
     }
 
-    async fn ask(&self, items: Items) -> Answers {
+    async fn ask(&self, mut items: Items) -> Answers {
+        items.use_ = self.setup.use_;
         ask_with(self.router.clone(), items).await
     }
 
@@ -414,7 +426,7 @@ async fn ask_with(router: Arc<SourceRouter>, items: Items) -> Answers {
 /// A rig whose `primary` source is served by `primary_cases` and the other by `other_cases`.
 async fn rows(primary: Source, primary_cases: &[&str], other_cases: &[&str]) -> Rig {
     let (first, second) = (served(primary, primary_cases).await, served(other(primary), other_cases).await);
-    place(Setup::new(pref_of(primary)), primary, first, second)
+    place(Setup::auto(primary), primary, first, second)
 }
 
 fn place(setup: Setup, primary: Source, first: Side, second: Side) -> Rig {
@@ -471,7 +483,7 @@ async fn row_timeout_or_5xx_retries_on_the_other_and_opens_the_breaker() {
         // A delayed reply past the timeout is the same row.
         let slow = failing(primary, TransportError::Timeout);
         let ok = served(other(primary), &["ok"]).await;
-        let rig = place(Setup::new(pref_of(primary)), primary, slow, ok);
+        let rig = place(Setup::auto(primary), primary, slow, ok);
         let answers = rig.ask(Items::new(1)).await;
         assert_eq!(provider_of_reply(&answers[0]), provider_of(other(primary)));
         assert_eq!(rig.lane(primary).last_reason().as_deref(), Some("timeout"));
@@ -529,7 +541,7 @@ async fn row_401_goes_to_the_other_and_reports_the_key_once() {
         assert_eq!(rig.side(primary).requests(), 1, "{primary:?} stays out");
         // A router built with another key tag tries the primary again.
         let rekeyed = rig.make_router("bbbb");
-        ask_with(rekeyed, Items::new(1)).await;
+        ask_with(rekeyed, Items { use_: rig.setup.use_, ..Items::new(1) }).await;
         assert_eq!(rig.side(primary).requests(), 2, "{primary:?} is tried with the new key");
     }
 }
@@ -549,7 +561,7 @@ async fn row_400_limit_splits_on_the_same_source() {
                 }
             }),
         );
-        let rig = place(Setup::new(pref_of(primary)), primary, limit, answering(other(primary), 0.05));
+        let rig = place(Setup::auto(primary), primary, limit, answering(other(primary), 0.05));
         let answers = rig.ask(Items::new(4)).await;
         assert_eq!(answers.len(), 4);
         for answer in &answers {
@@ -575,7 +587,7 @@ async fn row_400_blocked_tries_the_other_once_then_rules() {
             wide(),
             Box::new(move |_, call| if blocks(call) { Err(TransportError::Blocked { code: "safety".into() }) } else { Ok(0.95) }),
         );
-        let rig = place(Setup::new(pref_of(primary)), primary, first, answering(other(primary), 0.05));
+        let rig = place(Setup::auto(primary), primary, first, answering(other(primary), 0.05));
         let answers = rig.ask(Items::texts(&texts)).await;
         for i in [0, 1, 3] {
             assert_eq!(provider_of_reply(&answers[i]), provider_of(primary), "{primary:?} item {i}");
@@ -595,7 +607,7 @@ async fn row_400_blocked_tries_the_other_once_then_rules() {
                 Box::new(move |_, call| if blocks(call) { Err(TransportError::Blocked { code: "safety".into() }) } else { Ok(0.95) }),
             )
         };
-        let rig = place(Setup::new(pref_of(primary)), primary, both(primary), both(other(primary)));
+        let rig = place(Setup::auto(primary), primary, both(primary), both(other(primary)));
         let answers = rig.ask(Items::texts(&texts)).await;
         assert_eq!(answers[2], Err(JudgeError::Unavailable("blocked")), "{primary:?}");
         for i in [0, 1, 3] {
@@ -609,7 +621,7 @@ async fn row_400_blocked_tries_the_other_once_then_rules() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn row_other_not_configured_means_rules() {
     for primary in SOURCES {
-        let mut setup = Setup::new(pref_of(primary));
+        let mut setup = Setup::auto(primary);
         setup.only = Some(primary);
         let (first, second) = (served(primary, &["err_503"]).await, served(other(primary), &["ok"]).await);
         let rig = place(setup, primary, first, second);
@@ -633,7 +645,8 @@ async fn row_both_unavailable_gives_errors_and_probes_each_after_60_s() {
         let asker = Arc::new(Asker::new(Arc::new(words), None));
         asker.set_remote(rig.router.clone());
         let card = Card { text: "The change is small.".into() };
-        let answers = tokio::task::spawn_blocking(move || asker.ask(Use::Scope, &card, &[noul("is it ok")])).await.unwrap();
+        let use_ = rig.setup.use_;
+        let answers = tokio::task::spawn_blocking(move || asker.ask(use_, &card, &[noul("is it ok")])).await.unwrap();
         assert_eq!(answers[0].decoded, Decoded::Unknown, "{primary:?}");
         assert_eq!(answers[0].checkpoint, "none");
         assert_eq!((rig.google.requests(), rig.jev.requests()), (1, 1));
@@ -666,7 +679,7 @@ async fn a_batch_goes_whole_to_one_source() {
             }
         }),
     );
-    let rig = Rig::new(Setup::new(SourcePref::Google), primary, answering(Source::Jev, 0.05));
+    let rig = Rig::new(Setup::auto(Source::Google), primary, answering(Source::Jev, 0.05));
     let answers = rig.ask(Items::new(1000)).await;
     assert_eq!(answers.len(), 1000);
     for (i, answer) in answers.iter().enumerate() {
@@ -687,7 +700,7 @@ async fn a_batch_goes_whole_to_one_source() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unsure_answers_are_not_re_asked() {
     for primary in SOURCES {
-        let rig = place(Setup::new(pref_of(primary)), primary, answering(primary, 0.5), answering(other(primary), 0.95));
+        let rig = place(Setup::auto(primary), primary, answering(primary, 0.5), answering(other(primary), 0.95));
         let answers = rig.ask(Items::new(2)).await;
         for answer in &answers {
             assert_eq!(decoded(answer), Decoded::Unknown, "{primary:?}");
@@ -706,16 +719,18 @@ fn primary_for_table() {
     assert!(MEASURED.is_empty());
     // Nothing available, and one source available.
     assert_eq!(primary_for(Use::Scope, SourcePref::Auto, &[]), None);
-    for pref in [SourcePref::Auto, SourcePref::Google, SourcePref::Jev] {
+    for pref in [SourcePref::Auto, SourcePref::Google] {
         assert_eq!(primary_for(Use::Scope, pref, &[Google]), Some(Google));
+    }
+    for pref in [SourcePref::Auto, SourcePref::Jev] {
         assert_eq!(primary_for(Use::Narration, pref, &[Jev]), Some(Jev));
     }
-    // An explicit source wins for every use while it is available; else the other.
+    // A named source wins for every use while it is available; else there is none.
     for use_ in GATING.into_iter().chain([Use::Narration, Use::Difficulty]) {
         assert_eq!(primary_for(use_, SourcePref::Google, &both), Some(Google));
         assert_eq!(primary_for(use_, SourcePref::Jev, &both), Some(Jev));
-        assert_eq!(primary_for(use_, SourcePref::Google, &[Jev]), Some(Jev));
-        assert_eq!(primary_for(use_, SourcePref::Jev, &[Google]), Some(Google));
+        assert_eq!(primary_for(use_, SourcePref::Google, &[Jev]), None);
+        assert_eq!(primary_for(use_, SourcePref::Jev, &[Google]), None);
     }
     // Auto: the five gating uses go to Jev, every other use to Google, with no measured row.
     for use_ in GATING {
@@ -820,7 +835,7 @@ async fn per_source_bands_decode_differently() {
     });
     let mut decoded_by = Vec::new();
     for primary in SOURCES {
-        let mut setup = Setup::new(pref_of(primary));
+        let mut setup = Setup::auto(primary);
         setup.bands = bands.clone();
         let rig = place(setup, primary, answering(primary, 0.5), answering(other(primary), 0.5));
         let answers = rig.ask(Items::new(1)).await;

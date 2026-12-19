@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use teff_core::index::parse_cache::{EXTRACTOR_VERSION, Extraction, ParseCache, key};
-use teff_core::index::{CodeIndex, Lang};
+use teff_core::index::{CodeIndex, Lang, open_code};
 use teff_core::sha::sha256_hex;
-use teff_store::Db;
+use teff_store::StorePaths;
 
 const RUST: &str = "pub fn alpha() {\n    beta();\n}\n\npub fn beta() {}\n";
 const TS: &str = "export function alpha() {\n    beta();\n}\n\nexport function beta() {}\n";
@@ -31,7 +31,7 @@ fn project_files() -> tempfile::TempDir {
 /// An index over `root` with its own database, as another project of the library would have.
 fn index_over(root: &Path) -> (CodeIndex, tempfile::TempDir) {
     let store = tempfile::tempdir().unwrap();
-    let db = Arc::new(Db::open(&store.path().join("teff.db")).unwrap());
+    let db = open_code(&StorePaths::at(store.path())).unwrap().db;
     (CodeIndex::open(db, root.to_path_buf()).unwrap(), store)
 }
 

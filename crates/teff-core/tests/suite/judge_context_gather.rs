@@ -63,7 +63,7 @@ fn gathers_branch_dirty_actions_accepted_decisions_and_memory_ids() {
         "{}",
         String::from_utf8_lossy(&init.stderr)
     );
-    std::fs::write(root.join(".git/info/exclude"), "docs/\n").unwrap();
+    std::fs::write(root.join(".git/info/exclude"), "docs/\n.teff/.gitignore\n").unwrap();
     std::fs::write(root.join("a.txt"), "a").unwrap();
     std::fs::write(root.join("b.txt"), "b").unwrap();
     let adrs = root.join("docs/adr");

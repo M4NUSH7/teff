@@ -5,10 +5,9 @@ use std::path::Path;
 
 use teff_store::Db;
 
-// The first thirteen entries of the project list, through 0014_orchestrators, in list order.
-const V13: [&str; 13] = [
+// The first twelve entries of the project list, through 0014_orchestrators, in list order.
+const V13: [&str; 12] = [
     include_str!("../src/migrations/0001_core.sql"),
-    include_str!("../src/migrations/0002_code_index.sql"),
     include_str!("../src/migrations/0003_turns.sql"),
     include_str!("../src/migrations/0004_sot.sql"),
     include_str!("../src/migrations/0010_mcp.sql"),
@@ -76,7 +75,7 @@ fn an_upgrade_from_0014_keeps_its_rows() {
             [],
         )
         .unwrap();
-        c.pragma_update(None, "user_version", 13).unwrap();
+        c.pragma_update(None, "user_version", 12).unwrap();
     }
     let db = Db::open(&path).unwrap();
     assert_eq!(version(&db), migration_files());

@@ -43,10 +43,19 @@ impl Env {
         std::fs::write(self.home().join("config.toml"), "[plan]\nenforce = false\n").unwrap();
     }
 
-    /// The project's `teff.db`, opened again after the session ended.
+    /// The store paths a session of this project uses.
+    pub fn paths(&self) -> teff_store::StorePaths {
+        teff_core::session::prepare_in(teff_store::TeffHome::at(self.home()), &self.root).unwrap().paths
+    }
+
+    /// The code index's store of this project.
+    pub fn code_db(&self) -> Arc<Db> {
+        teff_core::index::open_code(&self.paths()).unwrap().db
+    }
+
+    /// The project's memory store, opened again after the session ended.
     pub fn db_path(&self) -> PathBuf {
-        let project = teff_store::project::discover(&self.root).unwrap();
-        self.home().join("library").join(project.folder_name()).join("teff.db")
+        self.paths().memory_db()
     }
 
     pub fn db(&self) -> Db {
