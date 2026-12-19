@@ -266,7 +266,15 @@ impl Walk<'_> {
             return;
         };
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        if meta.file_type().is_symlink() || name == ".git" || name.starts_with(".env") {
+        if meta.file_type().is_symlink()
+            || name == ".git"
+            || name.starts_with(".env")
+            || (name == "state"
+                && path
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .is_some_and(|n| n == std::ffi::OsStr::new(".teff")))
+        {
             return;
         }
         if meta.is_dir() {
@@ -284,7 +292,10 @@ impl Walk<'_> {
     }
 
     fn file(&mut self, path: &Path, meta: &fs::Metadata, name: &str) {
-        if name.starts_with("teff.db") || name.starts_with("index.db") {
+        if name.starts_with("memory.teffdb")
+            || name.starts_with("code.teffdb")
+            || name.starts_with("index.db")
+        {
             return;
         }
         if let Some(matcher) = &self.matcher {

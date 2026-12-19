@@ -7,7 +7,7 @@ use teff_core::config::TeffHome;
 use teff_store::rows::{self, Decision, Message, Session};
 use teff_store::{Db, Library, ProjectRef};
 
-/// Fills a `teff.db` created by the store's own migrations: a session, two messages and a
+/// Fills a store created by the store's own migrations: a session, two messages and a
 /// decision, so both full-text tables have rows.
 fn seed(db: &Db) {
     db.write(|tx| {
@@ -64,7 +64,7 @@ fn seed(db: &Db) {
 }
 
 #[test]
-fn projects_list_relink_export_and_rm() {
+fn projects_list_export_and_rm() {
     let temp_home = tempfile::tempdir().expect("tempdir");
     let home = TeffHome::at(temp_home.path());
     home.ensure().expect("ensure home");
@@ -74,18 +74,18 @@ fn projects_list_relink_export_and_rm() {
     fs::create_dir_all(proj_dir.path().join(".git")).expect("mkdir .git");
 
     let proj_ref = ProjectRef {
-        id: "abcdef12".to_string(),
+        id: "abcdef123456".to_string(),
         name: "test-proj".to_string(),
         root: proj_dir.path().to_path_buf(),
         is_git: true,
     };
 
     let library = Library::open(&home).expect("open library");
-    let folder = library.touch(&proj_ref).expect("touch project");
+    library.touch(&proj_ref).expect("touch project");
 
     // The project database as teff creates it: the store's migrations, the real FTS triggers.
     {
-        let db = Db::open(&folder.join("teff.db")).expect("open project db");
+        let db = Db::open(&teff_store::memory_db(&proj_dir.path().join(".teff").join("state"))).expect("open project db");
         seed(&db);
     }
 
@@ -99,48 +99,15 @@ fn projects_list_relink_export_and_rm() {
     assert!(list_stdout.contains("EXISTS"));
     assert!(list_stdout.contains("PATH"));
     assert!(list_stdout.contains("test-proj"));
-    assert!(list_stdout.contains("abcdef12"));
+    assert!(list_stdout.contains("abcdef123456"));
 
-    // 2. teff projects relink
-    let new_repo_dir = temp_home.path().join("relinked-repo");
-    fs::create_dir_all(&new_repo_dir).expect("create relinked dir");
-    let new_path_str = new_repo_dir.to_string_lossy().to_string();
-    let relink_out = common::run_teff(
-        &["projects", "relink", "test-proj", &new_path_str],
-        temp_home.path(),
-        &[],
-    );
-    assert!(
-        relink_out.status.success(),
-        "relink failed: {}",
-        String::from_utf8_lossy(&relink_out.stderr)
-    );
-
-    // Verify relink in list. The library stores the canonical root, so compare with that: on a
-    // Windows runner the temp folder is an 8.3 short path (`C:\Users\RUNNER~1\...`) that
-    // canonicalising expands to its long form.
-    let stored_path_str = teff_store::project::canonical(&new_repo_dir)
-        .expect("canonical relinked path")
-        .to_string_lossy()
-        .to_string();
-    let list_out2 = common::run_teff(&["projects", "list"], temp_home.path(), &[]);
-    let list_stdout2 = String::from_utf8_lossy(&list_out2.stdout);
-    assert!(
-        list_stdout2.contains("relinked-repo"),
-        "projects list should show new project name after relink"
-    );
-    assert!(
-        list_stdout2.contains(&stored_path_str),
-        "projects list should reflect relinked path {stored_path_str}:\n{list_stdout2}"
-    );
-
-    // 3. teff projects export
+    // 2. teff projects export
     let export_dir = tempfile::tempdir().expect("tempdir");
     let export_out = common::run_teff(
         &[
             "projects",
             "export",
-            "relinked-repo",
+            "test-proj",
             "--out",
             &export_dir.path().to_string_lossy(),
         ],
@@ -160,8 +127,8 @@ fn projects_list_relink_export_and_rm() {
         .collect();
     assert_eq!(entries.len(), 1, "expected 1 exported folder");
     let exported_folder = entries[0].path();
-    let exported_db = exported_folder.join("teff.db");
-    assert!(exported_db.is_file(), "exported teff.db must exist");
+    let exported_db = teff_store::memory_db(&exported_folder);
+    assert!(exported_db.is_file(), "the exported store must exist");
 
     // Open the exported SQLite DB and verify rows match
     {
@@ -190,11 +157,11 @@ fn projects_list_relink_export_and_rm() {
         }
     }
 
-    // 4. teff projects rm
+    // 3. teff projects rm
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_teff"));
     common::scrub_keys(&mut cmd);
     let mut child = cmd
-        .args(["projects", "rm", "relinked-repo"])
+        .args(["projects", "rm", "test-proj"])
         .env("TEFF_HOME", temp_home.path())
         .env("HOME", temp_home.path().join("user"))
         .env("USERPROFILE", temp_home.path().join("user"))
@@ -216,7 +183,7 @@ fn projects_list_relink_export_and_rm() {
 
     // Project repository on disk must NOT be touched
     assert!(
-        new_repo_dir.exists(),
+        proj_dir.path().exists(),
         "project repository must not be touched by rm"
     );
 }

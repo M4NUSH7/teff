@@ -111,7 +111,7 @@ fn agentic_setup() -> (tempfile::TempDir, teff_core::memory::tools::MemoryTools,
     let root = tmp.path().join("project");
     std::fs::create_dir_all(root.join(".teff")).unwrap();
     let prepared = teff_core::session::prepare_in(TeffHome::at(tmp.path().join("home")), &root).unwrap();
-    let db = Arc::new(Db::open(&prepared.folder.join("teff.db")).unwrap());
+    let db = Arc::new(Db::open(&prepared.paths.memory_db()).unwrap());
     let settings = Arc::new(prepared.settings);
     let tools = teff_core::memory::tools::MemoryTools::new(db.clone(), root.clone(), settings.clone());
     let (_, cancel) = tokio::sync::watch::channel(false);

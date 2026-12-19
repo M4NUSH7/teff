@@ -97,7 +97,7 @@ pub async fn interactive(
     if let Some(line) = tui::mode::inline_hint(prepared.home.root(), prepared.settings.config.general.screen, false) {
         println!("{line}");
     }
-    let db = prepared.folder.join("teff.db");
+    let db = prepared.paths.memory_db();
     let replay = match (&resume, tui::mode::replay_wanted(kind, resume.is_some())) {
         (Some(id), true) => {
             let loaded = tui::replay::load(&db, &id.0, &prepared.folder);
@@ -150,7 +150,7 @@ fn resumable(prepared: &Prepared) -> Result<(Db, KernelState), String> {
         return Err("kernel is off (workflow.kernel.enabled); nothing to resume".into());
     }
     let fail = |e: String| format!("error  {e}");
-    let db = Db::open(&prepared.folder.join("teff.db")).map_err(|e| fail(e.to_string()))?;
+    let db = Db::open(&prepared.paths.memory_db()).map_err(|e| fail(e.to_string()))?;
     // With every milestone checkpointed the pipeline would take `continue` as a new request.
     match kernel_resume::latest(&db).map_err(fail)? {
         Some(state) if state.milestones == 0 || state.milestone < state.milestones => Ok((db, state)),

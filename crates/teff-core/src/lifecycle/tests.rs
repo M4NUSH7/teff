@@ -48,7 +48,7 @@ fn fixture(ask: Option<Decoded>, hook: Option<Arc<dyn Hook>>) -> Fixture {
     let root = temp.path().join("project");
     std::fs::create_dir(&root).unwrap();
     let prepared = prepare_in(TeffHome::at(temp.path().join("home")), &root).unwrap();
-    let db = Arc::new(Db::open(&prepared.folder.join("teff.db")).unwrap());
+    let db = Arc::new(Db::open(&prepared.paths.memory_db()).unwrap());
     seed_session(&db, "parent", None);
     let facts = Arc::new(Facts::new(db.clone()));
     let mut b = EngineBuilder::new();
@@ -442,7 +442,8 @@ async fn reproducible_handoff_note_and_rotation() {
     .await
     .unwrap();
     assert_eq!(file.parent().unwrap(), f.shared.folder.join("handoffs"));
-    assert!(!file.starts_with(&f.shared.root));
+    let state = teff_store::project::canonical(&f.shared.root).unwrap().join(".teff").join("state");
+    assert!(file.starts_with(state));
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.find("## Note from the user").unwrap() > text.find("## Next").unwrap());
     assert!(text.find("## Note from the user").unwrap() < text.find("## Memory").unwrap());

@@ -405,6 +405,27 @@ impl Agent {
         Ok(id)
     }
 
+    /// [`Self::push_message`] for a message the harness wrote for the model.
+    pub fn push_harness_message(&mut self, turn: u32, msg: Message) -> Result<String, EngineError> {
+        let id = self.push_message(turn, msg)?;
+        self.mark_harness(turn, self.next_seq - 1);
+        Ok(id)
+    }
+
+    /// [`Self::run`] with a prompt the harness wrote.
+    pub async fn run_harness(&mut self, prompt: String, io: &TurnIo) -> Result<AgentOutcome, EngineError> {
+        let turn = io.turn();
+        let seq = if self.seq_turn == turn { self.next_seq } else { 0 };
+        let out = self.run(prompt, io).await;
+        self.mark_harness(turn, seq);
+        out
+    }
+
+    fn mark_harness(&self, turn: u32, seq: u32) {
+        let session = self.spec.session.0.clone();
+        self.shared.db.submit(move |tx| rows::set_harness_origin(tx, &session, i64::from(turn), i64::from(seq)));
+    }
+
     /// Replaces the history with `history` loaded from the store (resume). Nothing is written.
     pub fn restore_history(&mut self, history: Vec<Message>) {
         for m in history {
@@ -502,6 +523,11 @@ impl Agent {
             self.failure_turn = turn;
         }
         self.render_turn_parts(turn, &prompt, io).await;
+        let placed = if self.spec.info.depth == 0 {
+            crate::memory::inject::for_turn(&self.shared, &self.spec.session, &prompt).await
+        } else {
+            None
+        };
         let mut message = Message::user(prompt);
         if self.spec.info.depth == 0 {
             message.parts.extend(io.take_images().into_iter().map(Part::Image));
@@ -512,6 +538,9 @@ impl Agent {
             self.push_message(turn, message)?;
             None
         };
+        if let Some(text) = placed {
+            self.push_harness_message(turn, Message::user(text))?;
+        }
 
         let mut outcome = AgentOutcome {
             text: String::new(),
@@ -1925,6 +1954,15 @@ impl Agent {
             && let Some(set) = &self.candidates
         {
             set.retire_call(&name, &input, &paths, self.shared.index.as_deref());
+        }
+        if matches!(name.as_str(), "edit" | "write" | "shell") && !(out.diffs.is_empty() && touched.is_empty()) {
+            let memories = self
+                .turn_sections
+                .iter()
+                .filter(|(section, _)| *section == DynamicSection::Memories)
+                .flat_map(|(_, text)| crate::provenance::hook::memory_ids(text))
+                .collect();
+            crate::provenance::hook::stash(&self.spec.session, &call, &out.diffs, memories);
         }
         let post = self
             .shared

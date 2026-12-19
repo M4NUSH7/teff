@@ -105,8 +105,13 @@ impl Command for ContextCommand {
             }
             let report = report(cx);
             let _ = cx.events().send(Event::ContextReport { report }).await;
-            let db = cx.db().clone();
-            if let Ok(text) = tokio::task::spawn_blocking(move || crate::index::status_line(&db)).await {
+            let paths = teff_store::StorePaths::at(cx.folder().to_path_buf());
+            if let Ok(text) = tokio::task::spawn_blocking(move || match crate::index::open_code(&paths) {
+                Ok(store) => crate::index::status_line(&store.db),
+                Err(_) => "index: not built".into(),
+            })
+            .await
+            {
                 let _ = cx.events().send(Event::StatusNote { key: "index".into(), text }).await;
             }
         })

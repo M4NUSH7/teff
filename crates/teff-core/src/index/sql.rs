@@ -49,7 +49,7 @@ pub(crate) fn meta_set(c: &Connection, key: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
-/// `Ok(true)` at the current layout, `Ok(false)` when `migrate` must run, an error when the base tables are missing.
+/// `Ok(true)` at the current layout, `Ok(false)` when `migrate` must run.
 pub(crate) fn schema_ok(c: &Connection) -> Result<bool> {
     let n: i64 = c.query_row(
         "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='index_files'",
@@ -57,9 +57,7 @@ pub(crate) fn schema_ok(c: &Connection) -> Result<bool> {
         |r| r.get(0),
     )?;
     if n == 0 {
-        return Err(teff_store::StoreError::Invalid(
-            "index_files table missing".into(),
-        ));
+        return Ok(false);
     }
     let meta: i64 = c.query_row(
         "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='index_meta'",
@@ -72,87 +70,12 @@ pub(crate) fn schema_ok(c: &Connection) -> Result<bool> {
     Ok(meta_get(c, "schema")?.as_deref() == Some(SCHEMA))
 }
 
-fn has_column(c: &Connection, table: &str, column: &str) -> Result<bool> {
-    let n: i64 = c.query_row(
-        "SELECT count(*) FROM pragma_table_info(?1) WHERE name = ?2",
-        [table, column],
-        |r| r.get(0),
-    )?;
-    Ok(n > 0)
-}
-
-fn add_column(c: &Connection, table: &str, column: &str, decl: &str) -> Result<()> {
-    if !has_column(c, table, column)? {
-        c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"))?;
-    }
-    Ok(())
-}
-
-/// SQL for the number a symbol id stands for (8 base32 characters = 40 bits), the trigram table's rowid.
-fn id_row(id: &str) -> String {
-    let terms: Vec<String> = (0..8)
-        .map(|i| {
-            format!(
-                "(instr('abcdefghijklmnopqrstuvwxyz234567', substr({id}, {}, 1)) - 1) * {}",
-                i + 1,
-                1u64 << (5 * (7 - i))
-            )
-        })
-        .collect();
-    format!("({})", terms.join(" + "))
-}
-
-/// Brings the tables to the current layout in place; rows of an older layout are cleared and rebuilt once.
+/// Clears an older layout once and marks the current schema, so it is rebuilt.
 pub(crate) fn migrate(tx: &Transaction) -> Result<()> {
-    tx.execute_batch(
-        "CREATE TABLE IF NOT EXISTS index_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID",
-    )?;
-    if meta_get(tx, "schema")?.as_deref() == Some(SCHEMA) {
-        return Ok(());
-    }
-    tx.execute_batch(
-        "DROP TRIGGER IF EXISTS symbols_tri_ai;
-         DROP TRIGGER IF EXISTS symbols_tri_ad;
-         DROP TRIGGER IF EXISTS symbols_tri_au;
-         DROP TABLE IF EXISTS symbols_tri;",
-    )?;
-    add_column(tx, "index_files", "mtime", "INTEGER")?;
-    add_column(tx, "index_files", "size", "INTEGER")?;
-    add_column(tx, "symbols", "name_lc", "TEXT NOT NULL DEFAULT ''")?;
-    add_column(tx, "symbols", "qual_rev", "TEXT NOT NULL DEFAULT ''")?;
-    tx.execute_batch(
-        "CREATE TABLE IF NOT EXISTS index_mentions (
-           name TEXT NOT NULL,
-           file TEXT NOT NULL REFERENCES index_files(path) ON DELETE CASCADE,
-           PRIMARY KEY (name, file)
-         ) WITHOUT ROWID;
-         CREATE INDEX IF NOT EXISTS index_mentions_file ON index_mentions(file);
-         CREATE INDEX IF NOT EXISTS symbols_name_lc ON symbols(name_lc);
-         CREATE INDEX IF NOT EXISTS symbols_qual_rev ON symbols(qual_rev);
-         DELETE FROM edges;
-         DELETE FROM symbols;
-         DELETE FROM index_files;
-         CREATE VIRTUAL TABLE symbols_tri USING fts5(id UNINDEXED, name, qualified, signature, tokenize='trigram');",
-    )?;
-    let (new_row, old_row) = (id_row("new.id"), id_row("old.id"));
-    tx.execute_batch(&format!(
-        "CREATE TRIGGER symbols_tri_ai AFTER INSERT ON symbols BEGIN
-           INSERT INTO symbols_tri (rowid, id, name, qualified, signature)
-           VALUES ({new_row}, new.id, new.name, new.qualified, new.signature);
-         END;
-         CREATE TRIGGER symbols_tri_ad AFTER DELETE ON symbols BEGIN
-           DELETE FROM symbols_tri WHERE rowid = {old_row};
-         END;
-         CREATE TRIGGER symbols_tri_au AFTER UPDATE OF name, qualified, signature ON symbols BEGIN
-           DELETE FROM symbols_tri WHERE rowid = {old_row};
-           INSERT INTO symbols_tri (rowid, id, name, qualified, signature)
-           VALUES ({new_row}, new.id, new.name, new.qualified, new.signature);
-         END;"
-    ))?;
+    tx.execute_batch("DELETE FROM edges; DELETE FROM symbols; DELETE FROM index_files;")?;
     meta_set(tx, "rank_dirty", "0")?;
     meta_set(tx, "collisions", "0")?;
-    meta_set(tx, "schema", SCHEMA)?;
-    Ok(())
+    meta_set(tx, "schema", SCHEMA)
 }
 
 /// Records the index state (`off`, `skipped`, `building`, `partial`, `ready`) and the reason shown with it.
@@ -454,7 +377,7 @@ pub(crate) fn recompute_ranks(tx: &Transaction) -> Result<()> {
 pub(crate) fn mark_dirty_path(tx: &Transaction, path: &str) -> Result<()> {
     tx.execute(
         "INSERT INTO index_files (path, dirty) VALUES (?1, 1)
-         ON CONFLICT(path) DO UPDATE SET dirty = 1",
+         ON CONFLICT DO UPDATE SET dirty = 1",
         [path],
     )?;
     Ok(())
@@ -491,7 +414,7 @@ pub(crate) fn upsert_file(tx: &Transaction, f: &WriteFile, now: i64) -> Result<(
     tx.prepare_cached(
         "INSERT INTO index_files (path, lang, hash, lines, dirty, refs, error, indexed_at, mtime, size)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-         ON CONFLICT(path) DO UPDATE SET lang = excluded.lang, hash = excluded.hash,
+         ON CONFLICT DO UPDATE SET lang = excluded.lang, hash = excluded.hash,
            lines = excluded.lines, dirty = excluded.dirty, refs = excluded.refs,
            error = excluded.error, indexed_at = excluded.indexed_at,
            mtime = excluded.mtime, size = excluded.size",
@@ -505,7 +428,7 @@ pub(crate) fn upsert_symbol(tx: &Transaction, s: &Symbol) -> Result<()> {
     tx.prepare_cached(
         "INSERT INTO symbols (id, file, name, qualified, kind, signature, start_line, end_line, exported, rank, name_lc, qual_rev)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, ?11)
-         ON CONFLICT(id) DO UPDATE SET file = excluded.file, name = excluded.name,
+         ON CONFLICT DO UPDATE SET file = excluded.file, name = excluded.name,
            qualified = excluded.qualified, kind = excluded.kind, signature = excluded.signature,
            start_line = excluded.start_line, end_line = excluded.end_line,
            exported = excluded.exported, name_lc = excluded.name_lc, qual_rev = excluded.qual_rev",
@@ -674,6 +597,7 @@ pub(crate) fn raw_from_symbol(s: &Symbol) -> RawSymbol {
         start_byte: 0,
         end_byte: 0,
         exported: s.exported,
+        body_hash: String::new(),
     }
 }
 

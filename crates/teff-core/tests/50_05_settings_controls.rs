@@ -434,7 +434,8 @@ async fn settings_open_on_essentials() {
     }
     assert_eq!(menu.tab, 0);
     let rows: Vec<&str> = menu.rows.iter().map(|r| r.cells.first().map_or("", |c| c.trim())).collect();
-    assert_eq!(rows, ESSENTIALS, "ten rows with their plain names");
+    assert_eq!(rows.get(..ESSENTIALS.len()), Some(ESSENTIALS.as_slice()), "the essentials rows come first with their plain names");
+    assert!(rows.len() > ESSENTIALS.len(), "the settings list holds every row for the screen to rank: {rows:?}");
     finish(front, handle).await;
 }
 

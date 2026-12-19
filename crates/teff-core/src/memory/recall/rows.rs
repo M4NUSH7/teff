@@ -67,8 +67,8 @@ pub(super) const SOURCES: [Source; 4] = [
         'mem:' || s.id,
         substr(replace(replace(s.content, char(10), ' '), char(13), ' '), 1, 200),
         coalesce(s.why, ''),
-        coalesce((SELECT group_concat(f, ' ') FROM (SELECT DISTINCT s.file AS f FROM json_each(CASE WHEN json_valid(s.symbols) THEN s.symbols ELSE '[]' END) j JOIN symbols s ON s.id = j.value ORDER BY f)), ''),
-        coalesce((SELECT group_concat(n, ' ') FROM (SELECT DISTINCT s.name || ' ' || s.qualified AS n FROM json_each(CASE WHEN json_valid(s.symbols) THEN s.symbols ELSE '[]' END) j JOIN symbols s ON s.id = j.value ORDER BY n)), ''),
+        coalesce((SELECT group_concat(f, ' ') FROM (SELECT DISTINCT s.file AS f FROM json_each(CASE WHEN json_valid(s.symbols) THEN s.symbols ELSE '[]' END) j JOIN cited_symbols s ON s.symbol_id = j.value ORDER BY f)), ''),
+        coalesce((SELECT group_concat(n, ' ') FROM (SELECT DISTINCT s.name || ' ' || s.qualified AS n FROM json_each(CASE WHEN json_valid(s.symbols) THEN s.symbols ELSE '[]' END) j JOIN cited_symbols s ON s.symbol_id = j.value ORDER BY n)), ''),
         coalesce((SELECT group_concat(value, ' ') FROM json_each(CASE WHEN json_valid(s.sot_tags) THEN s.sot_tags ELSE '[]' END) WHERE typeof(value) = 'text'), ''),
         strftime('%Y-%m-%d %Y-%m', s.created_at / 1000, 'unixepoch') || ' memory ' || s.type || ' status:' || s.staleness
          FROM memories s WHERE s.rowid > ?1 AND s.deleted_at IS NULL",
