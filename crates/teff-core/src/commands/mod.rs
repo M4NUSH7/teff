@@ -1,5 +1,5 @@
 //! Slash commands: the registry every feature registers into, the generic menu protocol, and
-//! the session commands (`/help` `/config` `/mode` `/stats` `/compact` `/handoff` `/clear` `/new`
+//! the session commands (`/help` `/config` `/mode` `/stats` `/compact` `/handoff` `/new`
 //! `/resume` `/quit` `/init` `/model` `/hooks` `/output-style*`).
 //!
 //! A later deliverable registers in its own `install`:
@@ -44,7 +44,10 @@ pub use menu::{
     applied, close_menu, complain, menu_key, menu_key_prompt, menu_row, open_menu, say, say_lines,
     say_sections, section, section_rule,
 };
-pub use registry::{Command, CommandSpec, Opt, Registry};
+pub use registry::{Command, CommandSpec, Opt, Registry, refuses_args};
+
+/// The columns of a list of models; a menu with them draws the price heads and keeps the prices at its right edge.
+pub const MODEL_COLUMNS: [&str; 3] = ["model", "in / 1M", "out / 1M"];
 pub use resume::{SessionSummary, format_time, recent_sessions, resolve_session, session_groups};
 
 /// The three orchestrator commands the engine's host handles (05-workflow/04); their args are
@@ -73,14 +76,13 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared) {
         Arc::new(context_cmd::ContextCommand::default()),
         Arc::new(builtin::Compact::default()),
         Arc::new(builtin::HandoffCommand::default()),
-        Arc::new(builtin::Clear::default()),
         Arc::new(builtin::New::default()),
         Arc::new(resume::ResumeCommand::default()),
         Arc::new(resume::RenameCommand::default()),
         Arc::new(builtin::Quit::default()),
         Arc::new(init::InitCommand::default()),
         Arc::new(model::ModelCommand::new(p.home.clone(), p.launch.clone())),
-        Arc::new(hooks_cmd::Hooks::default()),
+        Arc::new(hooks_cmd::Hooks::new(p.home.clone())),
         Arc::new(harness_cmd::HarnessCommand::default()),
         Arc::new(group::GroupCommand::session()),
         Arc::new(crate::workflow::waves::view::WavesCommand::default()),

@@ -107,10 +107,10 @@ fn resume_with_kernel_off_exits_2() {
 
 #[test]
 fn exit_code_mapping() {
-    assert_eq!(exit_code(None, false), 0);
-    assert_eq!(exit_code(Some("x"), false), 3);
-    assert_eq!(exit_code(Some("x"), true), 1);
-    assert_eq!(exit_code(None, true), 1);
+    assert_eq!(exit_code(None, false, false), 0);
+    assert_eq!(exit_code(Some("x"), false, false), 3);
+    assert_eq!(exit_code(Some("x"), true, false), 1);
+    assert_eq!(exit_code(None, true, false), 1);
 }
 
 fn settings(limit: f64) -> Settings {

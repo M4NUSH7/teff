@@ -281,7 +281,7 @@ fn id8_of(events: &[Event]) -> String {
 }
 
 fn folder(env: &Env) -> PathBuf {
-    env.home().join("library").join(env.project().folder_name())
+    env.paths().state().to_path_buf()
 }
 
 fn all_jobs(db: &Db) -> Vec<Job> {
@@ -904,11 +904,13 @@ async fn the_subcommands_list_find_and_complain() {
     let missing = errors(&command(&mut front, "batch", "collect").await);
     assert!(missing[0].starts_with("usage: /batch"), "{missing:?}");
 
-    for bad in ["", "frobnicate", "run"] {
+    for bad in ["", "run"] {
         let said = errors(&command(&mut front, "batch", bad).await);
         assert_eq!(said.len(), 1, "{bad:?}");
         assert!(said[0].starts_with("usage: /batch run"), "{said:?}");
     }
+    let said = errors(&command(&mut front, "batch", "frobnicate").await);
+    assert_eq!(said, ["/batch does not take \"frobnicate\". It takes: run, status, collect, cancel, list."]);
     let missing_file = errors(&command(&mut front, "batch", "run nothing-here.txt").await);
     assert!(missing_file[0].contains("cannot read nothing-here.txt"), "{missing_file:?}");
     write_tasks(&env, "---\n---\n");

@@ -9,7 +9,7 @@ use tokio::sync::watch;
 use crate::index::CodeIndex;
 use crate::tools::SearchFilter;
 
-use super::{Op, args, ops, pattern};
+use super::{answer, args, pattern};
 
 /// The most operations one `code` call takes.
 pub(crate) const MAX_OPS: usize = 8;
@@ -71,12 +71,5 @@ fn one(
     let Some(index) = index else {
         return Err("code index unavailable".into());
     };
-    match a.op {
-        Op::Map => ops::map(index, a.path, a.budget, filters),
-        Op::Find => ops::find(index, a.query.unwrap_or(""), a.limit, filters),
-        Op::Show => ops::show(index, a.id.unwrap_or("")),
-        Op::Callers => ops::callers(index, a.id.unwrap_or("")),
-        Op::Callees => ops::callees(index, a.id.unwrap_or("")),
-        Op::Pattern => unreachable!("pattern handled above"),
-    }
+    answer(index, &a, filters)
 }

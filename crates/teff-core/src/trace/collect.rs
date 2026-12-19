@@ -344,7 +344,7 @@ pub fn use_name(number: i64) -> String {
         1 => "NeedsPlan", 2 => "Coverage", 3 => "Scope", 4 => "Contradiction", 5 => "Difficulty",
         7 => "Skill", 8 => "MemoryRelevant", 9 => "Requirement", 10 => "GitKind", 11 => "ShellRisk",
         12 => "ReturnValid", 13 => "MemoryCompile", 14 => "Narration", 15 => "StaleResult",
-        16 => "SotKeyword", 17 => "OverrideIntent", 20 => "Deviation", 21 => "StepDone",
+        16 => "SotKeyword", 17 => "OverrideIntent", 20 => "Deviation", 21 => "StepDone", 22 => "Decide",
         _ => return format!("use {number}"),
     }.into()
 }

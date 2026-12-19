@@ -365,7 +365,7 @@ fn cx(env: &Env, role: Role) -> ToolCx {
         agent: None,
         root: p.project.root.clone(),
         folder: p.folder.clone(),
-        db: Arc::new(teff_store::Db::open(&p.folder.join("teff.db")).unwrap()),
+        db: Arc::new(teff_store::Db::open(&p.paths.memory_db()).unwrap()),
         settings: Arc::new(p.settings),
         index: None,
         write_set: None,
