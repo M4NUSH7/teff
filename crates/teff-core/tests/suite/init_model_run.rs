@@ -25,7 +25,7 @@ impl Project {
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("src/lib.rs"), "pub fn one() {}\n").unwrap();
         std::fs::write(root.join("src/other.rs"), "pub fn two() {}\n").unwrap();
-        let db = open_code(&StorePaths::at(tmp.path())).unwrap().db;
+        let db = Arc::new(Db::open(&StorePaths::at(tmp.path()).memory_db()).unwrap());
         let code = open_code(&StorePaths::at(tmp.path())).unwrap().db;
         let index = Arc::new(CodeIndex::open(code.clone(), root.clone()).unwrap());
         let script = ScriptedProvider::new(replies.iter().map(|text| text_reply(text)).collect());

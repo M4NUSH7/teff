@@ -30,12 +30,12 @@ pub struct GateCommand {
 impl Default for GateCommand {
     fn default() -> Self {
         Self {
+            // No argument list: a decision id is free text, and a listed command refuses other words.
             spec: CommandSpec::new(
                 "gate",
                 "gate bands, decisions, calibration, routing",
                 "/gate [stats | judge | calibration [use] | <decision id>]",
-            )
-            .with_args(&["stats", "judge", "calibration"]),
+            ),
         }
     }
 }

@@ -146,6 +146,7 @@ fn exactly_the_core_tables_exist() {
         "memories_fts",
         "agent_memory_fts",
         "budget_ledger",
+        "changes",
         "routing_outcomes",
         "subagent_runs",
         "skill_invocations",

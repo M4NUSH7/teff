@@ -167,7 +167,7 @@ fn a_cut_name_is_cut_in_the_middle_and_the_window_is_kept_at_80x24() {
 fn the_reading_box_at_80x24_has_the_name_then_the_window_and_the_price() {
     let rows = draw_menu(&models(false), 80, 24);
     let at = rows.iter().position(|r| r.trim() == FIRST).unwrap_or_else(|| panic!("the whole name in the reading box: {rows:#?}"));
-    assert_eq!(rows[at + 1].trim(), "128k   $", "{rows:#?}");
+    assert_eq!(rows[at + 1].trim(), "128k    $", "{rows:#?}");
     assert_eq!(indent_of(&rows[at + 1]), indent_of(&rows[at]) + 2, "indented by 2: {rows:#?}");
 }
 

@@ -102,7 +102,7 @@ pub fn effective_for_context(shared: &Shared, key: &ModelKey, context: u64) -> u
 
 /// The cache folder `windows.json` lives in.
 fn cache_dir(shared: &Shared) -> Option<PathBuf> {
-    shared.folder.parent().and_then(Path::parent).map(|home| crate::config::TeffHome::at(home).cache())
+    crate::workflow::reload::session_home(shared).map(|home| home.cache())
 }
 
 /// Stores the input of a successful call for a model whose catalogue window is 0; a failed write is dropped.

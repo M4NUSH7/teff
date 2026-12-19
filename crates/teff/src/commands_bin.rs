@@ -1660,16 +1660,19 @@ key_env = \"OPENROUTER_API_KEY\"
         assert!(removed.contains(&"removed the keychain entry of mine".to_string()), "{removed:?}");
         assert_eq!(s.keychain.get("mine"), None);
         assert!(!std::fs::read_to_string(s.home_file()).unwrap().contains("[providers.mine]"));
-        assert!(errors(&s.command("provider", "frobnicate").await)[0]
-            .contains("/providers [list | add <id> [base-url format] | edit <id> | check [id] | remove <id>]"));
+        assert_eq!(
+            errors(&s.command("provider", "frobnicate").await),
+            ["/providers does not take \"frobnicate\". It takes: add, check, remove, decisions."]
+        );
         s.finish().await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn provider_arguments_are_checked() {
         let mut s = Session::new(&[]).await;
-        assert!(
-            errors(&s.command("provider", "frobnicate").await)[0].starts_with("usage: /provider")
+        assert_eq!(
+            errors(&s.command("provider", "frobnicate").await),
+            ["/providers does not take \"frobnicate\". It takes: add, check, remove, decisions."]
         );
         assert!(
             errors(

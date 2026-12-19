@@ -306,10 +306,10 @@ async fn the_command_list_carries_each_commands_arguments() {
             .map(|c| c.args.clone())
             .unwrap_or_default()
     };
-    // A command's args are its listed children; a hidden row keeps the command's own.
-    assert_eq!(args("workflow"), ["waves", "gate", "git", "branches"]);
-    assert_eq!(args("help"), ["keys", "commands"], "/doctor is registered by the binary only, so /help health is not offered");
-    assert_eq!(args("memory"), ["compile", "keywords"]);
+    // A primary's args are the first-argument words of the table; a hidden row keeps the command's own.
+    assert_eq!(args("workflow"), ["waves", "gate", "git", "branches", "neverprune", "roles"]);
+    assert_eq!(args("help"), ["keys", "commands", "doctor", "health"]);
+    assert_eq!(args("memory"), ["show", "compile", "sot", "keywords"]);
     assert!(
         !args("model").iter().any(|a| ["main", "orchestrator", "implementor", "worker", "reviewer", "utility", "decision"].contains(&a.as_str())),
         "the role words are not offered after /model: {:?}",

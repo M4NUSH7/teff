@@ -58,9 +58,11 @@ impl CodeIndex {
 
     /// [`CodeIndex::touch`] for a tool: a failure is logged and the tool answers anyway.
     pub(crate) fn touch_logged(&self, rel: &str) {
-        if let Err(e) = self.touch(rel) {
+        if let Err(e) = self.touch(rel)
+            && let Some(log) = self.error_log.get()
+        {
             let (rel, message) = (rel.to_string(), format!("index touch failed: {e}"));
-            self.db.submit(move |tx| sql::log_file_error(tx, &rel, &message, now_ms()));
+            log.submit(move |tx| sql::log_file_error(tx, &rel, &message, now_ms()));
         }
     }
 
