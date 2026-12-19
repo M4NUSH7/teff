@@ -311,6 +311,7 @@ fn masked_shell_keeps_the_hidden_label() {
 fn welcome_is_one_frame_at_every_width() {
     for (width, rows) in WIDTHS {
         let mut screen = H43::new(width, rows);
+        screen.app.full = true;
         screen.app.set_welcome(Some(welcome()));
         screen.event(&started("shop-api", Some("main"), PermissionMode::Manual));
         screen.draw();
@@ -318,6 +319,7 @@ fn welcome_is_one_frame_at_every_width() {
         assert_eq!((corners('\u{256d}'), corners('\u{2570}')), (0, 0), "{width}x{rows}: no box, the welcome block has no rows");
     }
     let mut screen = H43::new(WIDTHS[0].0, WIDTHS[0].1);
+    screen.app.full = true;
     screen.app.set_welcome(Some(welcome()));
     screen.event(&started("shop-api", Some("main"), PermissionMode::Manual));
     screen.draw();

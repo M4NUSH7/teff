@@ -1,5 +1,5 @@
 //! The session commands whose logic is small: `/help` `/mode` `/output-style*` `/stats`
-//! `/compact` `/handoff` `/clear` `/new` `/quit`.
+//! `/compact` `/handoff` `/new` `/quit`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -32,16 +32,20 @@ macro_rules! simple {
     ($ty:ident, $name:literal, $summary:literal, $usage:literal, |$args:ident, $cx:ident| $body:expr) => {
         simple!($ty, $name, $summary, $usage, [], |$args, $cx| $body);
     };
+    ($ty:ident, $name:literal, $summary:literal, $usage:literal, no_args, |$args:ident, $cx:ident| $body:expr) => {
+        simple!(@build $ty, CommandSpec::new($name, $summary, $usage).no_args(), |$args, $cx| $body);
+    };
     ($ty:ident, $name:literal, $summary:literal, $usage:literal, [$($arg:literal),*], |$args:ident, $cx:ident| $body:expr) => {
+        simple!(@build $ty, CommandSpec::new($name, $summary, $usage).with_args(&[$($arg),*]), |$args, $cx| $body);
+    };
+    (@build $ty:ident, $spec:expr, |$args:ident, $cx:ident| $body:expr) => {
         pub struct $ty {
             spec: CommandSpec,
         }
 
         impl Default for $ty {
             fn default() -> Self {
-                $ty {
-                    spec: CommandSpec::new($name, $summary, $usage).with_args(&[$($arg),*]),
-                }
+                $ty { spec: $spec }
             }
         }
 
@@ -308,11 +312,11 @@ impl Command for OutputStyleMenu {
     }
 }
 
-simple!(Compact, "compact", "Compact the context now", "/compact", |_args, cx| {
+simple!(Compact, "compact", "Compact the context now", "/compact", no_args, |_args, cx| {
     cx.request_compact();
 });
 
-simple!(HandoffCommand, "handoff", "Write a handoff document", "/handoff", |_args, cx| {
+simple!(HandoffCommand, "handoff", "Write a handoff document", "/handoff", no_args, |_args, cx| {
     let Some(slot) = cx.get::<HandoffSlot>() else {
         say(cx, "handoff needs the context lifecycle (09-context)");
         return;
@@ -324,15 +328,11 @@ simple!(HandoffCommand, "handoff", "Write a handoff document", "/handoff", |_arg
     }
 });
 
-simple!(Clear, "clear", "Start a fresh context", "/clear", |_args, cx| {
+simple!(New, "new", "Start a fresh session", "/new", no_args, |_args, cx| {
     cx.switch_session(None);
 });
 
-simple!(New, "new", "Start a fresh session", "/new", |_args, cx| {
-    cx.switch_session(None);
-});
-
-simple!(Quit, "quit", "End the session", "/quit", |_args, cx| {
+simple!(Quit, "quit", "End the session", "/quit", no_args, |_args, cx| {
     cx.end();
 });
 
