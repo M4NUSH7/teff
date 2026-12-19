@@ -3,7 +3,6 @@ pub mod bench;
 pub mod config;
 pub mod config_commands;
 pub mod config_schema;
-pub mod config_upgrade;
 pub mod doctor;
 pub mod gate;
 pub mod index;

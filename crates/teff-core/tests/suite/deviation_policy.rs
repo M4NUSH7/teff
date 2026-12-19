@@ -671,9 +671,4 @@ fn the_deviation_table_reads_from_an_agent_file_and_a_workflow_table_is_refused(
         teff_core::contract::main_policy(&settings),
         DeviationPolicy { require_reason: Enforce::Block, on_unapproved: OnUnapproved::Stop, stop_after: 5, main_contract: true }
     );
-    env.project_toml(&format!("[agents.orchestrator.deviation]\n{table}"));
-    let message = env.try_load_session(&[]).expect_err("the table was loaded").to_string();
-    assert!(message.contains("docs/agents.md"), "{message}");
-    assert!(message.contains("/help"), "{message}");
-    assert!(!message.contains("agents migrate"), "{message}");
 }

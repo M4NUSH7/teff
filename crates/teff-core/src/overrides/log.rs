@@ -69,7 +69,6 @@ impl UserInputLog {
     }
 
     /// Starts the session's new turn; its earlier entries leave `current_turn`.
-    #[allow(dead_code)] // the engine's Op boundary calls this from phase 13 unit 04
     pub(crate) fn record_prompt(&self, session: &str, text: &str) {
         self.push(session, InputKind::Prompt, text, true);
     }

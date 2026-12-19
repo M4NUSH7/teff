@@ -7,24 +7,6 @@ use teff_core::config::{self, ConfigError, Target};
 /// `teff config` subcommands; the positional `teff config <key> <value>` form stays.
 #[derive(Debug, Clone, clap::Subcommand)]
 pub enum Sub {
-    /// Rewrite workflow.json as workflow.toml (version 2)
-    Migrate {
-        /// Migrate the global file instead of the project's
-        #[arg(long)]
-        global: bool,
-        /// Print the result without writing it
-        #[arg(long)]
-        dry_run: bool,
-    },
-    /// Move removed keys of workflow.toml and config.toml to their replacements
-    Upgrade {
-        /// Upgrade the global files instead of the project's
-        #[arg(long)]
-        global: bool,
-        /// Print what would change without writing it
-        #[arg(long)]
-        dry_run: bool,
-    },
     /// Print every known key with its kind, default and file
     Schema {
         /// Print a Markdown table
@@ -44,8 +26,6 @@ pub fn run(key: Option<&str>, value: Option<&str>, project: bool, origin: bool, 
     let result = match sub {
         Some(Sub::Schema { md }) => return super::config_schema::run(md),
         Some(Sub::Commands { md }) => return super::config_commands::run(md),
-        Some(Sub::Migrate { global, dry_run }) => migrate(global, dry_run),
-        Some(Sub::Upgrade { global, dry_run }) => super::config_upgrade::run(global, dry_run),
         None => run_inner(key, value, project, origin),
     };
     match result {
@@ -66,34 +46,12 @@ pub fn run(key: Option<&str>, value: Option<&str>, project: bool, origin: bool, 
     }
 }
 
-pub(super) fn launch_dir() -> Result<std::path::PathBuf, ConfigError> {
+fn launch_dir() -> Result<std::path::PathBuf, ConfigError> {
     std::env::current_dir().map_err(|source| ConfigError::Io {
         op: "read",
         path: ".".into(),
         source,
     })
-}
-
-/// `teff config migrate [--global] [--dry-run]`: workflow.json to workflow.toml.
-fn migrate(global: bool, dry_run: bool) -> Result<(), ConfigError> {
-    let (home, proj, _library) = config::locate(&launch_dir()?)?;
-    let dir = if global {
-        home.root().to_path_buf()
-    } else {
-        proj.root.join(".teff")
-    };
-    let plan = config::migrate::plan(&dir)?;
-    for note in &plan.converted.notes {
-        eprintln!("note: {note}");
-    }
-    if dry_run {
-        print!("{}", plan.converted.toml);
-        return Ok(());
-    }
-    config::migrate::write(&plan)?;
-    println!("wrote {}", plan.toml.display());
-    println!("renamed {} to {}", plan.json.display(), plan.backup.display());
-    Ok(())
 }
 
 fn run_inner(key: Option<&str>, value: Option<&str>, project: bool, origin: bool) -> Result<(), ConfigError> {

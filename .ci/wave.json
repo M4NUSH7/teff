@@ -1,0 +1,26 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff --all-targets",
+    "cargo clippy -p teff --all-targets -- -D warnings",
+    "cargo check -p teff-core --all-targets",
+    "cargo clippy -p teff-core --all-targets -- -D warnings",
+    "cargo check -p teff-gate --all-targets",
+    "cargo clippy -p teff-gate --all-targets -- -D warnings",
+    "cargo check -p teff-provider --all-targets",
+    "cargo clippy -p teff-provider --all-targets -- -D warnings",
+    "cargo check -p teff-store --all-targets",
+    "cargo clippy -p teff-store --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo accept -p teff --test 54_34_reduction",
+    "cargo accept -p teff --bin teff f53_rules",
+    "cargo accept -p teff-core --test 54_21_header_lines",
+    "cargo accept -p teff-gate --test 54_04_decision_templates",
+    "cargo accept -p teff-store --test db"
+  ],
+  "shards": 4,
+  "windows": false
+}

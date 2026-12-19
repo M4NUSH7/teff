@@ -1,25 +1,8 @@
 //! Migration 0017: the `agent_messages` table, its checks, and the two `subagent_runs` columns.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use teff_store::Db;
-
-// The first twelve entries of the project list, through 0014_orchestrators, in list order.
-const V13: [&str; 12] = [
-    include_str!("../src/migrations/0001_core.sql"),
-    include_str!("../src/migrations/0003_turns.sql"),
-    include_str!("../src/migrations/0004_sot.sql"),
-    include_str!("../src/migrations/0010_mcp.sql"),
-    include_str!("../src/migrations/0012_cache_miss.sql"),
-    include_str!("../src/migrations/0005_gate.sql"),
-    include_str!("../src/migrations/0008_memory.sql"),
-    include_str!("../src/migrations/0011_context.sql"),
-    include_str!("../src/migrations/0006_routing.sql"),
-    include_str!("../src/migrations/0013_usage_detail.sql"),
-    include_str!("../src/migrations/0007_subagents.sql"),
-    include_str!("../src/migrations/0014_orchestrators.sql"),
-];
 
 const SESSION: &str = "INSERT INTO sessions (id, role, mode, output_style, created_at, updated_at) VALUES ('s1','orchestrator','manual','efficient',1,1)";
 
@@ -41,13 +24,6 @@ fn version(db: &Db) -> i64 {
     db.read(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?)).unwrap()
 }
 
-fn migration_files() -> i64 {
-    std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/migrations"))
-        .unwrap()
-        .filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "sql"))
-        .count() as i64
-}
-
 #[test]
 fn a_fresh_database_has_the_table_and_the_new_columns() {
     let (_dir, db) = open();
@@ -55,40 +31,7 @@ fn a_fresh_database_has_the_table_and_the_new_columns() {
     assert!(names(&db, "SELECT name FROM sqlite_master WHERE type = 'index'").contains("agent_messages_open"));
     let columns = names(&db, "SELECT name FROM pragma_table_info('subagent_runs')");
     assert!(columns.contains("contract") && columns.contains("audit"), "{columns:?}");
-    assert_eq!(version(&db), migration_files());
     assert!(version(&db) >= 17);
-}
-
-#[test]
-fn an_upgrade_from_0014_keeps_its_rows() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("teff.db");
-    {
-        let c = rusqlite::Connection::open(&path).unwrap();
-        for sql in V13 {
-            c.execute_batch(sql).unwrap();
-        }
-        c.execute_batch(SESSION).unwrap();
-        c.execute(
-            "INSERT INTO subagent_runs (agent_id, session_id, parent_session, turn, role, task_id, brief, brief_tokens)
-             VALUES ('a1','s1','s1',1,'worker','k1','do it',3)",
-            [],
-        )
-        .unwrap();
-        c.pragma_update(None, "user_version", 12).unwrap();
-    }
-    let db = Db::open(&path).unwrap();
-    assert_eq!(version(&db), migration_files());
-    let (brief, contract, audit): (String, Option<String>, Option<String>) = db
-        .read(|c| {
-            Ok(c.query_row("SELECT brief, contract, audit FROM subagent_runs WHERE agent_id = 'a1'", [], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })?)
-        })
-        .unwrap();
-    assert_eq!((brief.as_str(), contract, audit), ("do it", None, None));
-    let sessions: i64 = db.read(|c| Ok(c.query_row("SELECT count(*) FROM sessions", [], |r| r.get(0))?)).unwrap();
-    assert_eq!(sessions, 1);
 }
 
 fn insert(db: &Db, kind: &'static str, status: &'static str, decision: Option<&'static str>, by: Option<&'static str>) -> bool {

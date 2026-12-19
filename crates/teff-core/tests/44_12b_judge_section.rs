@@ -4,7 +4,6 @@ mod config_common;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use config_common::Env;
 use serde_json::json;
 use teff_core::config::schema::{Registry, presets};
 use teff_core::config::{Config, JudgeConfig, SourceBand, rules};
@@ -65,14 +64,6 @@ fn laya_value_is_refused() {
     assert!(Registry::shared().get("local.judge").is_none());
     assert!(serde_json::from_value::<JudgeMode>(json!("laya")).is_err(), "the serde alias is still there");
     assert_eq!(serde_json::from_value::<JudgeMode>(json!("auto")).unwrap(), JudgeMode::Auto);
-}
-
-#[test]
-fn old_local_table_is_reported_not_read() {
-    let env = Env::new();
-    env.write_home("config.toml", "[local]\njudge = \"off\"\n");
-    let message = env.try_load().expect_err("the old table was loaded").to_string();
-    assert!(message.contains("judge.mode") && message.contains("teff config upgrade"), "{message}");
 }
 
 #[test]

@@ -1,0 +1,41 @@
+index	edges_callee	edges	CREATE INDEX edges_callee ON edges(callee)
+index	h_commits_at	h_commits	CREATE INDEX h_commits_at ON h_commits(at)
+index	h_files_new_blob	h_files	CREATE INDEX h_files_new_blob ON h_files(new_blob)
+index	h_files_old_blob	h_files	CREATE INDEX h_files_old_blob ON h_files(old_blob)
+index	h_files_old_path	h_files	CREATE INDEX h_files_old_path ON h_files(old_path) WHERE old_path IS NOT NULL
+index	h_files_path	h_files	CREATE INDEX h_files_path ON h_files(path, sha)
+index	h_symbols_name	h_symbols	CREATE INDEX h_symbols_name ON h_symbols(qualified, kind)
+index	index_mentions_file	index_mentions	CREATE INDEX index_mentions_file ON index_mentions(view, file)
+index	symbols_file	symbols	CREATE INDEX symbols_file ON symbols(view, file, start_line)
+index	symbols_id	symbols	CREATE INDEX symbols_id ON symbols(id)
+index	symbols_name	symbols	CREATE INDEX symbols_name ON symbols(name)
+index	symbols_name_lc	symbols	CREATE INDEX symbols_name_lc ON symbols(name_lc)
+index	symbols_qual_rev	symbols	CREATE INDEX symbols_qual_rev ON symbols(qual_rev)
+index	tags_tag	tags	CREATE INDEX tags_tag ON tags(view, tag)
+index	view_files_blob	view_files	CREATE INDEX view_files_blob ON view_files(blob)
+table	edges	edges	CREATE TABLE edges ( view INTEGER NOT NULL DEFAULT 0, caller TEXT NOT NULL, rel TEXT NOT NULL DEFAULT 'calls' CHECK (rel IN ('contains','calls','imports','uses-type','implements','tests','tagged','changes-with')), callee TEXT NOT NULL, origin TEXT NOT NULL DEFAULT 'extracted' CHECK (origin IN ('extracted','inferred')), PRIMARY KEY (view, caller, rel, callee) )
+table	facts	facts	CREATE TABLE facts ( blob TEXT NOT NULL, version INTEGER NOT NULL, lang TEXT NOT NULL, facts BLOB NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (blob, version) ) WITHOUT ROWID
+table	h_commits	h_commits	CREATE TABLE h_commits ( sha TEXT PRIMARY KEY, parents TEXT NOT NULL DEFAULT '', -- full ids, separated by one space at INTEGER NOT NULL, subject TEXT NOT NULL, files INTEGER NOT NULL DEFAULT 0 -- files the commit touched ) WITHOUT ROWID
+table	h_files	h_files	CREATE TABLE h_files ( sha TEXT NOT NULL REFERENCES h_commits(sha) ON DELETE CASCADE, path TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('added','modified','deleted','renamed')), old_path TEXT, -- set for a rename only old_blob TEXT, -- NULL for an added file new_blob TEXT, -- NULL for a deleted file added INTEGER NOT NULL DEFAULT 0, -- lines; 0 for a binary file removed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (sha, path) ) WITHOUT ROWID
+table	h_hunks	h_hunks	CREATE TABLE h_hunks ( sha TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (sha, path) ) WITHOUT ROWID
+table	h_state	h_state	CREATE TABLE h_state (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID
+table	h_symbols	h_symbols	CREATE TABLE h_symbols ( sha TEXT NOT NULL REFERENCES h_commits(sha) ON DELETE CASCADE, path TEXT NOT NULL, qualified TEXT NOT NULL, kind TEXT NOT NULL, change TEXT NOT NULL CHECK (change IN ('added','removed','changed')), PRIMARY KEY (sha, path, qualified, kind) ) WITHOUT ROWID
+table	index_files	index_files	CREATE TABLE index_files ( view INTEGER NOT NULL DEFAULT 0, path TEXT NOT NULL, lang TEXT, hash TEXT, lines INTEGER, dirty INTEGER NOT NULL DEFAULT 0, refs TEXT, error TEXT, indexed_at INTEGER, mtime INTEGER, size INTEGER, PRIMARY KEY (view, path) )
+table	index_mentions	index_mentions	CREATE TABLE index_mentions ( name TEXT NOT NULL, view INTEGER NOT NULL DEFAULT 0, file TEXT NOT NULL, PRIMARY KEY (name, view, file), FOREIGN KEY (view, file) REFERENCES index_files(view, path) ON DELETE CASCADE ) WITHOUT ROWID
+table	index_meta	index_meta	CREATE TABLE index_meta ( key TEXT PRIMARY KEY, value TEXT NOT NULL ) WITHOUT ROWID
+table	symbols	symbols	CREATE TABLE symbols ( view INTEGER NOT NULL DEFAULT 0, id TEXT NOT NULL, file TEXT NOT NULL, name TEXT NOT NULL, qualified TEXT NOT NULL, kind TEXT NOT NULL, signature TEXT NOT NULL, start_line INTEGER NOT NULL, end_line INTEGER NOT NULL, exported INTEGER NOT NULL, rank REAL NOT NULL DEFAULT 0, name_lc TEXT NOT NULL DEFAULT '', qual_rev TEXT NOT NULL DEFAULT '', PRIMARY KEY (view, id), FOREIGN KEY (view, file) REFERENCES index_files(view, path) ON DELETE CASCADE )
+table	symbols_tri	symbols_tri	CREATE VIRTUAL TABLE symbols_tri USING fts5(id UNINDEXED, name, qualified, signature, tokenize='trigram')
+table	symbols_tri_config	symbols_tri_config	CREATE TABLE 'symbols_tri_config'(k PRIMARY KEY, v) WITHOUT ROWID
+table	symbols_tri_content	symbols_tri_content	CREATE TABLE 'symbols_tri_content'(id INTEGER PRIMARY KEY, c0, c1, c2, c3)
+table	symbols_tri_data	symbols_tri_data	CREATE TABLE 'symbols_tri_data'(id INTEGER PRIMARY KEY, block BLOB)
+table	symbols_tri_docsize	symbols_tri_docsize	CREATE TABLE 'symbols_tri_docsize'(id INTEGER PRIMARY KEY, sz BLOB)
+table	symbols_tri_idx	symbols_tri_idx	CREATE TABLE 'symbols_tri_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID
+table	tags	tags	CREATE TABLE tags ( view INTEGER NOT NULL DEFAULT 0, path TEXT NOT NULL, line INTEGER NOT NULL, tag TEXT NOT NULL, PRIMARY KEY (view, path, line, tag) ) WITHOUT ROWID
+table	view_files	view_files	CREATE TABLE view_files ( view INTEGER NOT NULL REFERENCES views(id) ON DELETE CASCADE, path TEXT NOT NULL, blob TEXT NOT NULL, PRIMARY KEY (view, path) ) WITHOUT ROWID
+table	views	views	CREATE TABLE views ( id INTEGER PRIMARY KEY, root TEXT NOT NULL UNIQUE, branch TEXT NOT NULL DEFAULT '', head TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL )
+trigger	symbols_edges_ad	symbols	CREATE TRIGGER symbols_edges_ad AFTER DELETE ON symbols BEGIN DELETE FROM edges WHERE view = old.view AND (caller = old.id OR callee = old.id); END
+trigger	symbols_tri_ad	symbols	CREATE TRIGGER symbols_tri_ad AFTER DELETE ON symbols BEGIN DELETE FROM symbols_tri WHERE rowid = old.view * 1099511627776 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(old.id, 1, 1)) - 1) * 34359738368 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(old.id, 2, 1)) - 1) * 1073741824 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(old.id, 3, 1)) - 1) * 33554432 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(old.id, 4, 1)) - 1) * 1048576 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(old.id, 5, 1)) - 1) * 32768 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(old.id, 6, 1)) - 1) * 1024 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(old.id, 7, 1)) - 1) * 32 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(old.id, 8, 1)) - 1); END
+trigger	symbols_tri_ai	symbols	CREATE TRIGGER symbols_tri_ai AFTER INSERT ON symbols BEGIN INSERT INTO symbols_tri (rowid, id, name, qualified, signature) VALUES (new.view * 1099511627776 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(new.id, 1, 1)) - 1) * 34359738368 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(new.id, 2, 1)) - 1) * 1073741824 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(new.id, 3, 1)) - 1) * 33554432 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(new.id, 4, 1)) - 1) * 1048576 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(new.id, 5, 1)) - 1) * 32768 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(new.id, 6, 1)) - 1) * 1024 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(new.id, 7, 1)) - 1) * 32 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(new.id, 8, 1)) - 1), new.id, new.name, new.qualified, new.signature); END
+trigger	symbols_tri_au	symbols	CREATE TRIGGER symbols_tri_au AFTER UPDATE OF name, qualified, signature ON symbols BEGIN UPDATE symbols_tri SET name = new.name, qualified = new.qualified, signature = new.signature WHERE rowid = new.view * 1099511627776 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(new.id, 1, 1)) - 1) * 34359738368 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(new.id, 2, 1)) - 1) * 1073741824 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(new.id, 3, 1)) - 1) * 33554432 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(new.id, 4, 1)) - 1) * 1048576 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(new.id, 5, 1)) - 1) * 32768 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(new.id, 6, 1)) - 1) * 1024 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(new.id, 7, 1)) - 1) * 32 + (instr('abcdefghijklmnopqrstuvwxyz234567', substr(new.id, 8, 1)) - 1); END
+user_version 4
+application_id 1952802371

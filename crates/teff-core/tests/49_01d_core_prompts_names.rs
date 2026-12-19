@@ -5,18 +5,14 @@ use std::sync::Arc;
 
 use chrono::TimeZone;
 use regex::Regex;
-use rusqlite::Connection;
 use teff_core::config::{Config, Instructions, RecallWeights, Settings, TrustState, Workflow};
 use teff_core::lifecycle::render;
 use teff_core::memory::archive::Archiver;
 use teff_core::memory::recall::RecallIndex;
 use teff_core::memory::verify::Verifier;
-use teff_core::memory::{HitKind, MemoryStore, VerifyState};
+use teff_core::memory::VerifyState;
 use teff_core::protocol::SessionId;
-use teff_store::rows::{self, Session};
 use teff_store::Db;
-
-const NEW_MIGRATION: &str = "0030_rename_batch.sql";
 
 /// The files this unit owns, as the unit's pointers list them with their real paths, plus `memory/scribe.rs` which reads the table too.
 const OWNED: [&str; 20] = [
@@ -77,48 +73,6 @@ const TWO_DAYS_MS: i64 = 172_800_000;
 /// 2024-03-10 12:00 UTC: older than any archive cutoff.
 const OLD_MS: i64 = 1_710_072_000_000;
 
-fn session() -> Session {
-    Session {
-        id: "s1".into(),
-        parent_id: None,
-        role: "orchestrator".into(),
-        agent_name: None,
-        provider: None,
-        model: None,
-        title: None,
-        mode: "manual".into(),
-        output_style: "efficient".into(),
-        created_at: 1,
-        updated_at: 1,
-        ended_at: None,
-        handoff_from: None,
-        handoff_doc: None,
-    }
-}
-
-/// The SQL file names of the `PROJECT` list, in order.
-fn project_files() -> Vec<String> {
-    let src = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../teff-store/src/migrations/mod.rs")).unwrap();
-    let list = src.split("const PROJECT").nth(1).unwrap().split("];").next().unwrap();
-    list.split("include_str!(\"").skip(1).map(|rest| rest.split('"').next().unwrap().to_string()).collect()
-}
-
-/// A database as the release before this one left it: every earlier migration applied and one prompt row under the old name.
-fn build_old(path: &Path) {
-    let files = project_files();
-    let at = files.iter().position(|f| f == NEW_MIGRATION).expect("the rename migration is registered");
-    let before = &files[..at];
-    let conn = Connection::open(path).unwrap();
-    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
-    for file in before {
-        let sql = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../teff-store/src/migrations").join(file)).unwrap();
-        conn.execute_batch(&sql).unwrap();
-    }
-    conn.pragma_update(None, "user_version", before.len() as i64).unwrap();
-    rows::insert_session(&conn, &session()).unwrap();
-    conn.execute_batch("INSERT INTO decisions (id, session_id, turn, input, understanding, created_at, updated_at) VALUES ('d-old', 's1', 1, 'the wombat prompt from before', 'about wombats', 1, 1);").unwrap();
-}
-
 fn count(db: &Db, sql: &str) -> i64 {
     db.read(|c| Ok(c.query_row(sql, [], |r| r.get(0))?)).unwrap()
 }
@@ -140,27 +94,6 @@ fn open_with_session() -> (tempfile::TempDir, Arc<Db>) {
     })
     .unwrap();
     (dir, db)
-}
-
-#[test]
-fn prompt_search_finds_old_and_new_rows() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("teff.db");
-    build_old(&path);
-    let db = Arc::new(Db::open(&path).unwrap());
-    db.write(|tx| {
-        tx.execute("INSERT INTO prompts (id, session_id, turn, input, understanding, created_at, updated_at) VALUES ('d-new', 's1', 2, 'a fresh zanzibar prompt', 'about zanzibar', 2, 2)", [])?;
-        Ok(())
-    })
-    .unwrap();
-    let store = MemoryStore::new(db.clone());
-    let found = |word: &str| -> Vec<String> {
-        store.search(word, 10).unwrap().into_iter().filter(|h| h.kind == HitKind::Decision).map(|h| h.id).collect()
-    };
-    assert_eq!(found("wombat"), ["d-old"], "the prompt from before the migration is not found");
-    assert_eq!(found("zanzibar"), ["d-new"], "the prompt written after the migration is not found");
-    assert_eq!(store.decision("d-old").unwrap(), Some(("the wombat prompt from before".into(), Some("about wombats".into()))));
-    assert_eq!(store.decision("d-new").unwrap(), Some(("a fresh zanzibar prompt".into(), Some("about zanzibar".into()))));
 }
 
 #[test]

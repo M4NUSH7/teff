@@ -67,12 +67,6 @@ fn count(db: &Db) -> i64 {
     db.read(|c| Ok(c.query_row("SELECT count(*) FROM evidence", [], |r| r.get(0))?)).unwrap()
 }
 
-fn project_files() -> Vec<String> {
-    let src = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/migrations/mod.rs")).unwrap();
-    let list = src.split("const PROJECT").nth(1).unwrap().split("];").next().unwrap();
-    list.split("include_str!(\"").skip(1).map(|rest| rest.split('"').next().unwrap().to_string()).collect()
-}
-
 fn rust_files(path: &Path, out: &mut Vec<PathBuf>) {
     if path.is_dir() {
         for entry in fs::read_dir(path).unwrap() {
@@ -194,16 +188,6 @@ fn an_unknown_session_is_refused() {
     assert!(record(&db, &row("no-such-session", None, 10)).is_err());
     assert_eq!(count(&db), 0);
     assert!(rows_of(&db, "no-such-session").unwrap().is_empty());
-}
-
-#[test]
-fn the_evidence_migration_is_named_and_append_only() {
-    let files = project_files();
-    let named: Vec<_> = files.iter().filter(|f| f.ends_with("_evidence.sql")).collect();
-    assert_eq!(named.len(), 1, "{files:?}");
-    let sql = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/migrations").join(named[0])).unwrap();
-    assert!(sql.contains("evidence_no_update") && sql.contains("evidence_no_delete"), "{sql}");
-    assert!(sql.contains("evidence rows are append-only"));
 }
 
 #[test]

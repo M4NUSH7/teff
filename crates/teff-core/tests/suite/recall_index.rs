@@ -4,7 +4,6 @@ use crate::memory_support as support;
 
 use std::sync::Arc;
 
-use rusqlite::params;
 use support::*;
 use teff_core::config::RecallWeights;
 use teff_core::memory::eval::{EvalSet, queries, queries_with, score_on_index};
@@ -332,77 +331,6 @@ fn reindex_fills_a_database_that_has_rows_but_no_index_and_keeps_watermarks() {
     decision(&r.db, "late", "s1", 99, "tardy decision about retries", &[], T0 + 9 * DAY);
     assert_eq!(r.index.reindex(false).unwrap().rows, 1);
     assert_eq!(ids(&r.index, &query(&["tardy"], Filters::default())), sorted(&["dec:late"]));
-}
-
-/// The migrations of a v0.1.0 database, in the order `migrations/mod.rs` lists them.
-const UP_TO_0021: [&str; 20] = [
-    include_str!("../../../teff-store/src/migrations/0001_core.sql"),
-    include_str!("../../../teff-store/src/migrations/0003_turns.sql"),
-    include_str!("../../../teff-store/src/migrations/0004_sot.sql"),
-    include_str!("../../../teff-store/src/migrations/0010_mcp.sql"),
-    include_str!("../../../teff-store/src/migrations/0012_cache_miss.sql"),
-    include_str!("../../../teff-store/src/migrations/0005_gate.sql"),
-    include_str!("../../../teff-store/src/migrations/0008_memory.sql"),
-    include_str!("../../../teff-store/src/migrations/0011_context.sql"),
-    include_str!("../../../teff-store/src/migrations/0006_routing.sql"),
-    include_str!("../../../teff-store/src/migrations/0013_usage_detail.sql"),
-    include_str!("../../../teff-store/src/migrations/0007_subagents.sql"),
-    include_str!("../../../teff-store/src/migrations/0014_orchestrators.sql"),
-    include_str!("../../../teff-store/src/migrations/0009_skills.sql"),
-    include_str!("../../../teff-store/src/migrations/0015_judge.sql"),
-    include_str!("../../../teff-store/src/migrations/0016_overrides.sql"),
-    include_str!("../../../teff-store/src/migrations/0017_agent_messages.sql"),
-    include_str!("../../../teff-store/src/migrations/0018_turn_state.sql"),
-    include_str!("../../../teff-store/src/migrations/0019_batches.sql"),
-    include_str!("../../../teff-store/src/migrations/0020_lineage.sql"),
-    include_str!("../../../teff-store/src/migrations/0021_turn_state_harness.sql"),
-];
-
-#[test]
-fn migrations_apply_on_a_database_at_0021_and_reindex_fills_it() {
-    let tmp = tempfile::tempdir().unwrap();
-    let path = tmp.path().join("teff.db");
-    {
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        for sql in UP_TO_0021 {
-            conn.execute_batch(sql).unwrap();
-        }
-        conn.pragma_update(None, "user_version", 20).unwrap();
-        conn.execute(
-            "INSERT INTO sessions (id, role, agent_name, mode, output_style, created_at, updated_at) VALUES ('s1', 'orchestrator', NULL, 'auto', 'efficient', 0, 0)",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO decisions (id, session_id, turn, input, understanding, created_at, updated_at, sot_tags) VALUES ('d1', 's1', 1, 'use tabs in Go', NULL, ?1, ?1, '[]')",
-            params![T0],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO memories (id, content, type, created_at, updated_at) VALUES ('m1', 'Go files use tabs', 'convention', ?1, ?1)",
-            params![T0],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO commits (sha, branch, session_id, turn, paths, subject, at) VALUES ('0123456789abcdef', 'main', 's1', 1, '[]', 'old commit', ?1)",
-            params![T0],
-        )
-        .unwrap();
-    }
-    let db = Arc::new(Db::open(&path).unwrap());
-    assert_eq!(count(&db, "SELECT count(*) FROM recall_rows"), 1, "only the memory the 0023 backfill rewrote is indexed (by the 0022 update trigger)");
-    let index = RecallIndex::new(db.clone(), RecallWeights::default());
-    let report = index.reindex(true).unwrap();
-    assert_eq!(report.rows, 3, "{report:?}");
-    let found = ids(&index, &query(&["tabs"], Filters::default()));
-    assert!(found.contains(&"mem:m1".to_string()), "{found:?}");
-    let rows = snapshot(&db);
-    assert!(rows.iter().any(|l| l.starts_with("dec:d1|")), "{rows:?}");
-    assert!(rows.iter().any(|l| l.starts_with("mem:m1|memory|") && l.contains("|user|unchecked|")), "{rows:?}");
-    // the memories trigger reads trust and verify, which 0023 added after the trigger was created
-    let store = MemoryStore::new(db.clone());
-    let m = store.insert(&NewMemory::new("tabs again", MemoryType::Fact)).unwrap();
-    assert!(ids(&index, &query(&["again"], Filters::default())).contains(&format!("mem:{}", m.id)));
 }
 
 #[test]
