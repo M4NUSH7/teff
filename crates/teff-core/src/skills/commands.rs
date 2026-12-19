@@ -9,9 +9,9 @@ use teff_store::Db;
 use super::log::usage;
 use super::matcher::Armed;
 use super::{SkillSet, Skills, disabled_names, store_disabled};
-use crate::commands::{Command, CommandSpec, Registry, complain, menu_key, menu_row, open_menu, say, say_lines};
+use crate::commands::{Command, CommandSpec, Registry, close_menu, complain, menu_key, menu_row, open_menu, say, say_lines};
 use crate::engine::CommandCx;
-use crate::protocol::{Menu, MenuAct, MenuEmpty};
+use crate::protocol::{Event, Menu, MenuAct, MenuEmpty};
 
 pub const SKILLS_COMMAND: &str = "skills";
 pub const SKILLS_MENU: &str = "skills";
@@ -195,9 +195,6 @@ impl SkillsCommand {
                 ];
                 let mut row = menu_row(&r.id, cells);
                 row.dim = !r.enabled;
-                if !r.awaiting {
-                    row.control = Some(crate::commands::controls::toggle(r.enabled, "space"));
-                }
                 row
             })
             .collect();
@@ -209,7 +206,7 @@ impl SkillsCommand {
                 title: "Skills".into(),
                 columns: ["skill", "where", "how it runs", "on", "uses", "last used"].map(String::from).to_vec(),
                 rows: table,
-                keys: vec![menu_key("space", "enable/disable"), menu_key("enter", "invoke"), menu_key("esc", "close")],
+                keys: vec![menu_key("enter", "use"), menu_key("x", "hide"), menu_key("esc", "close")],
                 footer,
                 selected,
                 empty,
@@ -251,14 +248,15 @@ impl SkillsCommand {
             return say(cx, &format!("skill {waiting} {AWAITING}: run `teff skills trust {waiting}`"));
         }
         match act.key.as_str() {
-            "space" => {
-                let enable = Self::stored_off(cx).contains(&name);
-                match Self::set(cx, &self.skills.get(), &name, enable) {
-                    Ok(line) => say(cx, &line),
-                    Err(e) => complain(cx, &e),
-                }
+            "x" => match Self::set(cx, &self.skills.get(), &name, false) {
+                Ok(line) => say(cx, &line),
+                Err(e) => complain(cx, &e),
+            },
+            "enter" => {
+                let _ = cx.events().try_send(Event::PromptDraft { text: format!("/{name} ") });
+                close_menu(cx, SKILLS_MENU);
+                return;
             }
-            "enter" => invoke(cx, &self.skills.get(), &self.armed, &name, ""),
             _ => return,
         }
         let (db, off) = Self::snapshot(cx);

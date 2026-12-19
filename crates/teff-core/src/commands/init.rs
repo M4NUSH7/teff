@@ -46,7 +46,10 @@ impl Command for InitCommand {
             }
             let index = match cx.shared().index.clone() {
                 Some(index) => Ok(index),
-                None => CodeIndex::open(cx.db().clone(), root.clone()).map(Arc::new),
+                None => crate::index::open_code(&teff_store::StorePaths::at(cx.shared().folder.clone()))
+                    .map_err(crate::index::IndexError::from)
+                    .and_then(|code| CodeIndex::open(code.db, root.clone()))
+                    .map(Arc::new),
             };
             match index {
                 Ok(index) => {

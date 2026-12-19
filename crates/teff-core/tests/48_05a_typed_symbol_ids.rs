@@ -32,7 +32,7 @@ fn fixture(typed: bool) -> Fixture {
     let env = Env::new();
     env.write("src/auth.rs", AUTH);
     env.write("src/lib.rs", LIB);
-    let index = Arc::new(CodeIndex::open(env.db.clone(), env.root.clone()).unwrap());
+    let index = Arc::new(CodeIndex::open(env.code_db(), env.root.clone()).unwrap());
     index.set_typed_ids(typed);
     index.rebuild().unwrap();
     let code = CodeTools::new(None).tools(&session_agent()).remove(0);
@@ -181,7 +181,7 @@ fn stored_ids_unchanged() {
     let f = fixture(true);
     let stored: Vec<(String, String)> = f
         .env
-        .db
+        .code_db()
         .read(|c| {
             let mut stmt = c.prepare("SELECT file, id FROM symbols ORDER BY file, id")?;
             let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;

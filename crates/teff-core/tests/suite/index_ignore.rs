@@ -1,11 +1,9 @@
-use std::sync::Arc;
-
-use teff_core::index::{CodeIndex, DEFAULT_EXCLUDES, walker};
-use teff_store::Db;
+use teff_core::index::{CodeIndex, DEFAULT_EXCLUDES, walker, open_code};
+use teff_store::StorePaths;
 
 fn open_tree(dir: &std::path::Path) -> CodeIndex {
-    let db = Db::open(&dir.join("teff.db")).unwrap();
-    let idx = CodeIndex::open(Arc::new(db), dir.to_path_buf()).unwrap();
+    let db = open_code(&StorePaths::at(dir)).unwrap().db;
+    let idx = CodeIndex::open(db, dir.to_path_buf()).unwrap();
     idx.rebuild().unwrap();
     idx
 }

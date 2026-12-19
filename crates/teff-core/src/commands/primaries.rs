@@ -41,8 +41,6 @@ pub struct Primary {
     pub summary: &'static str,
     pub keywords: &'static [&'static str],
     pub children: &'static [Child],
-    /// Hidden old names and the child each now belongs to; an empty child is the primary itself.
-    pub old: &'static [(&'static str, &'static str)],
     /// False hides the row from the `/` list; the name still runs.
     pub listed: bool,
 }
@@ -199,7 +197,7 @@ const HELP: [Child; 4] = [
     child("health", "Check the installation and project", &["health", "doctor", "check", "install"], to("doctor")),
 ];
 
-// [SOT:cmd:primaries] the 17 listed commands in list order and `session` unlisted, each with its children, keywords and old names.
+// [SOT:cmd:primaries] the 17 listed commands in list order and `session` unlisted, each with its children and keywords.
 static TABLE: [Primary; 18] = [
     Primary {
         name: "new",
@@ -209,7 +207,6 @@ static TABLE: [Primary; 18] = [
         summary: "Start a fresh session",
         keywords: &["clear", "fresh", "restart", "reset"],
         children: &[],
-        old: &[("clear", "")],
     },
     Primary {
         name: "resume",
@@ -219,7 +216,6 @@ static TABLE: [Primary; 18] = [
         summary: "Open an earlier session",
         keywords: &["history", "previous", "earlier", "continue"],
         children: &[],
-        old: &[],
     },
     Primary {
         name: "rename",
@@ -229,7 +225,6 @@ static TABLE: [Primary; 18] = [
         summary: "Give this session a name",
         keywords: &["name", "title", "label", "call"],
         children: &[],
-        old: &[],
     },
     Primary {
         name: "model",
@@ -239,15 +234,6 @@ static TABLE: [Primary; 18] = [
         summary: "Choose the models",
         keywords: &["llm", "provider", "orchestrator", "worker", "reviewer", "judge", "decision", "effort"],
         children: &MODEL,
-        old: &[
-            ("agent-config", ""),
-            ("agent-config-orchestrator", "orchestrator"),
-            ("agent-config-implementor", "implementor"),
-            ("agent-config-worker", "worker"),
-            ("agent-config-reviewer", "reviewer"),
-            ("agent-config-utility", "utility"),
-            ("agent-config-default", "main"),
-        ],
     },
     Primary {
         name: "settings",
@@ -257,15 +243,6 @@ static TABLE: [Primary; 18] = [
         summary: "Change how teff works",
         keywords: &["config", "configure", "option", "preference", "search", "toml", "key"],
         children: &SETTINGS,
-        old: &[
-            ("harness", "harness"),
-            ("cache", "cache"),
-            ("hooks", "hooks"),
-            ("output-style", "output"),
-            ("output-style-efficient", "output"),
-            ("output-style-descriptive", "output"),
-            ("workflow-global", "workflow"),
-        ],
     },
     Primary {
         name: "compact",
@@ -275,7 +252,6 @@ static TABLE: [Primary; 18] = [
         summary: "Shrink the context now",
         keywords: &["shrink", "summarize", "context", "tokens"],
         children: &[],
-        old: &[],
     },
     Primary {
         name: "providers",
@@ -285,7 +261,6 @@ static TABLE: [Primary; 18] = [
         summary: "Connect model providers",
         keywords: &["login", "key", "token", "secret", "api", "account", "decision"],
         children: &PROVIDERS,
-        old: &[("provider", "")],
     },
     Primary {
         name: "agents",
@@ -295,7 +270,6 @@ static TABLE: [Primary; 18] = [
         summary: "Running agents and replies",
         keywords: &["subagent", "orchestrator", "reply", "stop", "batch", "direct", "worker"],
         children: &AGENTS,
-        old: &[],
     },
     Primary {
         name: "context",
@@ -305,7 +279,6 @@ static TABLE: [Primary; 18] = [
         summary: "What fills the context, and the cost",
         keywords: &["tokens", "window", "usage", "cost", "budget", "stats"],
         children: &CONTEXT,
-        old: &[("usage", "usage")],
     },
     Primary {
         name: "permissions",
@@ -315,7 +288,6 @@ static TABLE: [Primary; 18] = [
         summary: "What teff may do without asking",
         keywords: &["approve", "approval", "rules", "mode", "allow", "deny", "yolo"],
         children: &PERMISSIONS,
-        old: &[],
     },
     Primary {
         name: "memory",
@@ -325,7 +297,6 @@ static TABLE: [Primary; 18] = [
         summary: "What teff remembers here",
         keywords: &["memories", "remember", "compile", "sot", "notes"],
         children: &MEMORY,
-        old: &[],
     },
     Primary {
         name: "skills",
@@ -335,7 +306,6 @@ static TABLE: [Primary; 18] = [
         summary: "Show and hide skills",
         keywords: &["skill", "hide", "show", "browse", "invoke"],
         children: &SKILLS,
-        old: &[],
     },
     Primary {
         name: "mcp",
@@ -345,7 +315,6 @@ static TABLE: [Primary; 18] = [
         summary: "MCP servers and their tools",
         keywords: &["server", "tool", "add", "remove", "protocol"],
         children: &MCP,
-        old: &[],
     },
     Primary {
         name: "workflow",
@@ -355,7 +324,6 @@ static TABLE: [Primary; 18] = [
         summary: "Waves, gate, git and branches",
         keywords: &["wave", "gate", "git", "branch", "neverprune", "plan"],
         children: &WORKFLOW,
-        old: &[],
     },
     Primary {
         name: "handoff",
@@ -365,7 +333,6 @@ static TABLE: [Primary; 18] = [
         summary: "Write notes for the next session",
         keywords: &["notes", "document", "next", "session"],
         children: &[],
-        old: &[],
     },
     Primary {
         name: "help",
@@ -375,7 +342,6 @@ static TABLE: [Primary; 18] = [
         summary: "Keys, commands and a health check",
         keywords: &["keys", "shortcut", "doctor", "health", "commands", "usage"],
         children: &HELP,
-        old: &[],
     },
     Primary {
         name: "quit",
@@ -385,7 +351,6 @@ static TABLE: [Primary; 18] = [
         summary: "End teff",
         keywords: &["exit", "end", "close", "leave"],
         children: &[],
-        old: &[("exit", "")],
     },
     Primary {
         name: "session",
@@ -395,7 +360,6 @@ static TABLE: [Primary; 18] = [
         summary: "Start, resume, compact or end a session",
         keywords: &["new", "clear", "restart", "history", "exit", "resume"],
         children: &SESSION,
-        old: &[],
     },
 ];
 
@@ -447,9 +411,6 @@ pub fn split(name: &str) -> Option<(&'static Primary, &'static Child)> {
 
 /// Where `name` sits in one primary: `Some(None)` for the primary itself.
 fn place_in(p: &'static Primary, name: &str) -> Option<Option<&'static Child>> {
-    if let Some((_, child_name)) = p.old.iter().find(|(old, _)| *old == name) {
-        return Some(p.child(child_name));
-    }
     for c in p.children {
         if let Route::To { target, join, .. } = c.route {
             let glued = join && name.strip_prefix(target).and_then(|r| r.strip_prefix('-')).is_some_and(|r| !r.is_empty());
@@ -541,9 +502,6 @@ mod tests {
             for k in p.keywords.iter().chain(p.children.iter().flat_map(|c| c.keywords)) {
                 assert_eq!(*k, k.to_lowercase());
             }
-            for (_, child_name) in p.old {
-                assert!(child_name.is_empty() || p.child(child_name).is_some(), "{}: {child_name}", p.name);
-            }
         }
     }
 
@@ -557,15 +515,15 @@ mod tests {
     #[test]
     fn place_of_names_the_row_an_old_name_belongs_to() {
         let at = |n: &str| place_of(n).map(|(p, c)| typed(p, c));
-        assert_eq!(at("clear").as_deref(), Some("new"));
+        assert_eq!(at("clear"), None);
         assert_eq!(at("config").as_deref(), Some("settings"));
-        assert_eq!(at("agent-config").as_deref(), Some("model"));
+        assert_eq!(at("agent-config"), None);
         assert_eq!(at("neverprune-true").as_deref(), Some("workflow neverprune"));
         assert_eq!(at("orchestrator-kill").as_deref(), Some("agents stop"));
         assert_eq!(at("stats").as_deref(), Some("context stats"));
         assert_eq!(at("mode").as_deref(), Some("permissions mode"));
         assert_eq!(at("doctor").as_deref(), Some("help doctor"));
-        assert_eq!(at("exit").as_deref(), Some("quit"));
+        assert_eq!(at("exit"), None);
         assert_eq!(at("shell"), None);
         assert_eq!(at("model"), None);
     }

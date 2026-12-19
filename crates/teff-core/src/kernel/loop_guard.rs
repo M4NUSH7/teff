@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 use teff_gate::ask::{Asker, Use};
-use teff_gate::card::CardBuilder;
-use teff_gate::protocol::{Decoded, Kind, Question};
+use teff_gate::protocol::Decoded;
+use teff_gate::templates::{self, TemplateId, Vars};
 use teff_provider::{ChatRequest, Message, Part, Role as MsgRole};
 
 use crate::agent::Agent;
@@ -19,8 +19,6 @@ use crate::protocol::{CallId, Event, SessionId};
 use super::plan_file;
 use super::types::KernelState;
 
-const QUESTION: &str = "Is this step done, or is the loop still making progress?";
-const CARD_TOKENS: usize = 800;
 const PROMPT_CHARS: usize = 200;
 const ERROR_REPEAT: u32 = 3;
 const ERROR_STOP: u32 = 5;
@@ -381,18 +379,33 @@ async fn verdict(t: &Turn<'_>, kind: &LoopKind, step_text: &str) -> Option<bool>
     if !asker.available() {
         return None;
     }
-    let mut b = CardBuilder::new(asker.counter(), CARD_TOKENS);
-    b.field("step", &one_line(step_text), 3).field("calls", &summaries(kind), 2);
-    let card = b.build();
-    let answers = tokio::task::spawn_blocking(move || asker.ask(Use::StepDone, &card, &[question()])).await.ok()?;
+    let mut vars = Vars::new(asker.counter()).set("step", one_line(step_text));
+    match kind {
+        LoopKind::Repeat { tool, count } => {
+            for n in (*count).saturating_sub(2).max(1)..=*count {
+                let n = n.to_string();
+                let of = count.to_string();
+                vars = vars.item(
+                    "repeats",
+                    &[("tool", tool.as_str()), ("n", n.as_str()), ("count", of.as_str())],
+                );
+            }
+        }
+        LoopKind::Idle { turns } => {
+            for n in (*turns).saturating_sub(2).max(1)..=*turns {
+                let n = n.to_string();
+                let of = turns.to_string();
+                vars = vars.item("idle", &[("n", n.as_str()), ("turns", of.as_str())]);
+            }
+        }
+    }
+    let rendered = templates::render(TemplateId::StepDoneLoop, &vars);
+    let (card, questions) = (rendered.card, rendered.questions);
+    let answers = tokio::task::spawn_blocking(move || asker.ask(Use::StepDone, &card, &questions)).await.ok()?;
     match answers.first().map(|a| &a.decoded) {
         Some(Decoded::Noul(yes)) => Some(*yes),
         _ => None,
     }
-}
-
-fn question() -> Question {
-    Question { kind: Kind::Noul, text: QUESTION.into(), options: Vec::new() }
 }
 
 /// What the guard does when the step is not done; it never only refuses.
@@ -419,20 +432,6 @@ fn note(kind: &LoopKind, action: &LoopAction) -> String {
             format!("{turns} turns changed nothing: the step is done, ending the turn")
         }
         (LoopKind::Idle { turns }, _) => format!("{turns} turns changed nothing: reminded of the step"),
-    }
-}
-
-/// The last three calls of the loop, one line each.
-fn summaries(kind: &LoopKind) -> String {
-    match kind {
-        LoopKind::Repeat { tool, count } => ((*count).saturating_sub(2).max(1)..=*count)
-            .map(|n| format!("{tool}: the same call, {n} of {count}"))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        LoopKind::Idle { turns } => ((*turns).saturating_sub(2).max(1)..=*turns)
-            .map(|n| format!("turn {n} of {turns}: no file change, no new tool result"))
-            .collect::<Vec<_>>()
-            .join("\n"),
     }
 }
 
