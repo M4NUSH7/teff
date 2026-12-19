@@ -2,11 +2,12 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::decision_family::ListEntry;
 use crate::error::ProviderError;
 use crate::keys::Secret;
 use crate::provider::{Provider, ProviderEntry};
@@ -26,6 +27,35 @@ pub struct ListFile {
     /// Unix seconds.
     pub fetched_at: u64,
     pub models: Vec<String>,
+}
+
+/// What a list says about a model besides its id.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Mark {
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    family: Option<String>,
+}
+
+type Marks = BTreeMap<String, Mark>;
+
+/// The marks of each provider's last fetch, held until its list is written.
+static FETCHED: Mutex<BTreeMap<String, Marks>> = Mutex::new(BTreeMap::new());
+
+/// The cache file as written: the list, and the marks of the models that have one.
+#[derive(Serialize)]
+struct Written<'a> {
+    #[serde(flatten)]
+    file: &'a ListFile,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    marks: Marks,
+}
+
+#[derive(Default, Deserialize)]
+struct Kept {
+    #[serde(default)]
+    marks: Marks,
 }
 
 /// What a refresh found.
@@ -48,6 +78,24 @@ pub fn cached(cache_dir: &Path, id: &str) -> Option<ListFile> {
     let text = std::fs::read_to_string(path(cache_dir, id)).ok()?;
     let file: ListFile = serde_json::from_str(&text).ok()?;
     (!file.models.is_empty()).then_some(file)
+}
+
+/// [`cached`] with each model's `type` and `family` where the provider listed them; empty when nothing is cached.
+pub fn cached_entries(cache_dir: &Path, id: &str) -> Vec<ListEntry> {
+    let Some(file) = cached(cache_dir, id) else {
+        return Vec::new();
+    };
+    let kept: Kept = std::fs::read_to_string(path(cache_dir, id))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    file.models
+        .into_iter()
+        .map(|model| {
+            let mark = kept.marks.get(&model).cloned().unwrap_or_default();
+            ListEntry { id: model, kind: mark.kind, family: mark.family }
+        })
+        .collect()
 }
 
 /// Every provider's cached list, by provider id; unreadable files are left out.
@@ -81,7 +129,9 @@ pub fn write(cache_dir: &Path, id: &str, file: &ListFile) -> std::io::Result<()>
     if let Some(dir) = target.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let text = serde_json::to_string(file).map_err(std::io::Error::other)?;
+    let mut marks = FETCHED.lock().unwrap_or_else(PoisonError::into_inner).remove(id).unwrap_or_default();
+    marks.retain(|model, _| file.models.contains(model));
+    let text = serde_json::to_string(&Written { file, marks }).map_err(std::io::Error::other)?;
     let tmp = target.with_extension("tmp");
     std::fs::write(&tmp, text)?;
     std::fs::rename(&tmp, &target).inspect_err(|_| {
@@ -102,7 +152,7 @@ pub async fn fetch(
     timeout: Duration,
 ) -> Result<Vec<String>, ProviderError> {
     let adapter = connect(entry, key.cloned())?;
-    let listed = match tokio::time::timeout(timeout, adapter.list_models()).await {
+    let listed = match tokio::time::timeout(timeout, adapter.list_entries()).await {
         Ok(result) => result?,
         Err(_) => {
             return Err(ProviderError::Network {
@@ -110,7 +160,14 @@ pub async fn fetch(
             });
         }
     };
-    let mut ids: Vec<String> = listed.into_iter().filter(|id| !id.trim().is_empty()).collect();
+    let marks: Marks = listed
+        .iter()
+        .filter(|e| e.kind.is_some() || e.family.is_some())
+        .map(|e| (e.id.clone(), Mark { kind: e.kind.clone(), family: e.family.clone() }))
+        .collect();
+    FETCHED.lock().unwrap_or_else(PoisonError::into_inner).insert(entry.id.clone(), marks);
+    let mut ids: Vec<String> =
+        listed.into_iter().map(|e| e.id).filter(|id| !id.trim().is_empty()).collect();
     ids.sort();
     ids.dedup();
     if ids.is_empty() {

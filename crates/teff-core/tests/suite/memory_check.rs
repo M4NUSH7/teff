@@ -593,9 +593,8 @@ fn sym_adr_and_stamped_path_sources_are_not_missing() {
     sql(
         &db,
         &format!(
-            "INSERT INTO index_files (path) VALUES ('src/a.rs');
-             INSERT INTO symbols (id, file, name, qualified, kind, signature, start_line, end_line, exported)
-               VALUES ('sym-two', 'src/a.rs', 'two', 'two', 'function', 'fn two()', 2, 2, 1);
+            "INSERT INTO cited_symbols (symbol_id, file, name, qualified)
+               VALUES ('sym-two', 'src/a.rs', 'two', 'two');
              INSERT INTO memories (id, content, type, sources, created_at, updated_at) VALUES
                ('m-sym', 'a', 'fact', '[\"sym:two\"]', 1, 1),
                ('m-adr', 'b', 'fact', '[\"adr:0033\"]', 1, 1),

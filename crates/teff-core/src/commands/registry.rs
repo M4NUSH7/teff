@@ -27,6 +27,11 @@ pub struct CommandSpec {
     pub dash_args: bool,
     /// What the `/` list shows the row as; `Command` unless a feature says otherwise.
     pub kind: CommandKind,
+    /// False refuses every argument.
+    // [SOT:cmd:takes-args] False refuses every argument.
+    pub takes_args: bool,
+    /// True offers `args` without refusing other words (a free-text id).
+    pub free_args: bool,
 }
 
 impl CommandSpec {
@@ -40,7 +45,15 @@ impl CommandSpec {
             args: Vec::new(),
             dash_args: false,
             kind: CommandKind::Command,
+            takes_args: true,
+            free_args: false,
         }
+    }
+
+    /// The same spec refusing every argument.
+    pub fn no_args(mut self) -> Self {
+        self.takes_args = false;
+        self
     }
 
     /// The same spec marked as a skill row.
@@ -61,11 +74,118 @@ impl CommandSpec {
         self
     }
 
+    /// The same spec offering its `args` without refusing other words.
+    pub fn with_free_args(mut self) -> Self {
+        self.free_args = true;
+        self
+    }
+
     /// The same spec taking a dash suffix of its name as leading arguments.
     pub fn with_dash_args(mut self) -> Self {
         self.dash_args = true;
         self
     }
+}
+
+/// Marks a routed command whose arguments are refused, so the engine leaves it to this registry.
+const REFUSED: &str = "\u{1}";
+
+// [SOT:cmd:args-refusal] True when `/name args` is refused, so a front end acts on no side effect of it.
+pub fn refuses_args(name: &str, args: &str) -> bool {
+    let word = args.split_whitespace().next().unwrap_or_default();
+    if word.is_empty() {
+        return false;
+    }
+    let (target, rest) = match primaries::find(name) {
+        Some(p) => Registry::enter(p, args),
+        None => match primaries::split(name) {
+            Some((p, c)) => {
+                let rest = args.trim_start();
+                let words = if rest.is_empty() { c.name.to_string() } else { format!("{} {rest}", c.name) };
+                Registry::enter(p, &words)
+            }
+            None => (name.to_string(), args.to_string()),
+        },
+    };
+    if no_argument(&target) {
+        return true;
+    }
+    primaries::find(&target).is_some_and(|p| refused_list(p, &rest))
+}
+
+/// True for the commands whose page row says `nothing`.
+fn no_argument(name: &str) -> bool {
+    matches!(name, "compact" | "handoff" | "new" | "quit")
+}
+
+/// True when a primary takes free text beyond the words of the table.
+fn open_primary(p: &Primary) -> bool {
+    matches!(p.name, "model" | "settings" | "agents" | "memory" | "skills" | "help" | "resume" | "rename")
+}
+
+/// The first-argument words a primary takes from the table, without user-only commands.
+fn primary_words(p: &Primary) -> Vec<String> {
+    let mut words: Vec<String> = p
+        .children
+        .iter()
+        .map(|c| c.name)
+        .filter(|name| !primaries::is_user_only(name))
+        .map(str::to_string)
+        .collect();
+    if p.name == "context" {
+        for tab in primaries::context_tabs() {
+            if let Some(word) = tab.run.strip_prefix("context ")
+                && !words.iter().any(|w| w.as_str() == word)
+            {
+                words.push(word.to_string());
+            }
+        }
+    }
+    words
+}
+
+/// True when `args` starts with a word the primary does not take.
+fn refused_list(p: &Primary, args: &str) -> bool {
+    let word = args.split_whitespace().next().unwrap_or_default();
+    if word.is_empty() || open_primary(p) {
+        return false;
+    }
+    let list = primary_words(p);
+    !list.is_empty() && !list.iter().any(|a| a.as_str() == word)
+}
+
+/// The answer when `/name args` is refused, and none when it may run.
+fn refusal(name: &str, command: &Arc<dyn Command>, args: &str) -> Option<String> {
+    let trimmed = args.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let primary = primaries::find(name).or_else(|| primaries::find(&command.spec().name));
+    let shown = primary.map_or(command.spec().name.as_str(), |p| p.name);
+    if !command.spec().takes_args {
+        return Some(format!("/{shown} takes no argument. Next: send /{shown} alone."));
+    }
+    if command.spec().free_args {
+        return None;
+    }
+    let (offered, allowed): (Vec<String>, Vec<String>) = match primary {
+        Some(p) if open_primary(p) => (Vec::new(), Vec::new()),
+        Some(p) => {
+            let offered = primary_words(p);
+            let mut allowed = offered.clone();
+            allowed.extend(command.spec().args.iter().cloned());
+            (offered, allowed)
+        }
+        None => {
+            let args = command.spec().args.clone();
+            (args.clone(), args)
+        }
+    };
+    let word = trimmed.split_whitespace().next().unwrap_or_default();
+    if offered.is_empty() || allowed.iter().any(|a| a.as_str() == word) {
+        return None;
+    }
+    Some(format!("/{shown} does not take \"{word}\". It takes: {}.", offered.join(", ")))
 }
 
 /// One value a command offers for its first argument, with a short note.
@@ -382,13 +502,11 @@ impl Registry {
         let mut rows: Vec<CommandInfo> = listed
             .iter()
             .map(|p| {
-                let kids: Vec<&Child> = p.children.iter().filter(|c| c.listed && table.lists(c)).collect();
                 let options = match p.name {
                     "model" => model_options(cx),
                     "resume" => resume_options(sessions),
                     "settings" => settings_options(),
-                    _ if !kids.is_empty() => kids.iter().map(|c| Opt { value: c.name.into(), note: String::new() }).collect(),
-                    _ => table.get(p.runs()).map(|c| c.options(cx)).unwrap_or_default(),
+                    _ => primary_words(p).into_iter().map(|value| Opt { value, note: String::new() }).collect(),
                 };
                 let (args, arg_notes) = split_options(options);
                 CommandInfo {
@@ -544,7 +662,14 @@ impl Commands for Registry {
 
     // [SOT:cmd:route] one function maps a typed name, child and separator to the command that runs.
     fn route(&self, name: &str, args: &str) -> (String, String) {
-        self.routed(name, args)
+        let (target, args) = self.routed(name, args);
+        let refused = primaries::find(name).is_some_and(|p| p.runs() == target)
+            && !args.trim().is_empty()
+            && self.find(&target).is_some_and(|c| !c.spec().takes_args);
+        if refused {
+            return (format!("{REFUSED}{target}"), args);
+        }
+        (target, args)
     }
 
     fn run<'a>(&'a self, name: &'a str, args: &'a str, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
@@ -552,6 +677,15 @@ impl Commands for Registry {
             // The pair is already routed (`Runtime::route_op`, `route`): routing it again would
             // read the word after a Bare child as a second child.
             let (name, mut args) = (name, args.to_string());
+            if let Some(target) = name.strip_prefix(REFUSED)
+                && let Ok(command) = self.resolve(target)
+                && let Some(message) = refusal(target, &command, &args)
+            {
+                let _ = cx.events().send(Event::Error { message }).await;
+            }
+            if name.starts_with(REFUSED) {
+                return;
+            }
             let command = match self.resolve(name) {
                 Ok(command) => command,
                 Err(fits) if !fits.is_empty() => {
@@ -595,6 +729,10 @@ impl Commands for Registry {
                         message: format!("/{name} runs only in the orchestrator's session"),
                     })
                     .await;
+                return;
+            }
+            if let Some(message) = refusal(name, &command, &args) {
+                let _ = cx.events().send(Event::Error { message }).await;
                 return;
             }
             // A captured `/permissions` needs the mode in use; its printed list has the configured one.

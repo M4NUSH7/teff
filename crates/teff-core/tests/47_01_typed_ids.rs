@@ -151,9 +151,8 @@ fn resolve_msg_and_sym_without_recall_rows() {
     turn(&db, "s1", 1, "a question", "an answer");
     db.write(|tx| {
         tx.execute_batch(
-            "INSERT INTO index_files (path) VALUES ('src/a.rs');
-             INSERT INTO symbols (id, file, name, qualified, kind, signature, start_line, end_line, exported)
-               VALUES ('sym-two', 'src/a.rs', 'two', 'two', 'function', 'fn two()', 2, 2, 1);",
+            "INSERT INTO cited_symbols (symbol_id, file, name, qualified)
+               VALUES ('sym-two', 'src/a.rs', 'two', 'two');",
         )?;
         Ok(())
     })

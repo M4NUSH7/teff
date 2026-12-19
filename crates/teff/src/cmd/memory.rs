@@ -102,7 +102,7 @@ fn run_check(json: bool) -> ExitCode {
     let result = TeffHome::resolve().map_err(|e| e.to_string()).and_then(|home| {
         let launch = std::env::current_dir().map_err(|e| format!("cannot read the current folder: {e}"))?;
         let prepared = session::prepare_in(home, &launch).map_err(|e| e.to_string())?;
-        let db = Db::open(&prepared.folder.join("teff.db")).map_err(|e| e.to_string())?;
+        let db = Db::open(&prepared.paths.memory_db()).map_err(|e| e.to_string())?;
         teff_core::memory::check::run_checks(&db, &prepared.project.root).map_err(|e| e.to_string())
     });
     match result {
@@ -232,7 +232,7 @@ fn eval_in(set: Option<PathBuf>, json: bool, home: &TeffHome, launch: &Path) -> 
     let prepared = session::prepare_in(home.clone(), launch).map_err(|e| other(e.to_string()))?;
     let (text, label) = load_set(set).map_err(EvalStop::Set)?;
     let questions = EvalSet::parse(&text).map_err(|e| EvalStop::Set(e.at(&label)))?;
-    let db = Arc::new(Db::open(&prepared.folder.join("teff.db")).map_err(|e| other(e.to_string()))?);
+    let db = Arc::new(Db::open(&prepared.paths.memory_db()).map_err(|e| other(e.to_string()))?);
     // scored on the recall index (spec 24/02 item 7); a failed search is the error, never scored
     let index = RecallIndex::new(db, prepared.settings.config.memory.recall.weights)
         .with_floor(prepared.settings.config.memory.recall.floor);
@@ -248,7 +248,7 @@ fn eval_in(set: Option<PathBuf>, json: bool, home: &TeffHome, launch: &Path) -> 
 /// What the command prints, for the project around `launch`.
 fn run_in(cmd: MemoryCommand, home: &TeffHome, launch: &Path) -> Result<String, String> {
     let prepared = session::prepare_in(home.clone(), launch).map_err(|e| e.to_string())?;
-    let db = Arc::new(Db::open(&prepared.folder.join("teff.db")).map_err(|e| e.to_string())?);
+    let db = Arc::new(Db::open(&prepared.paths.memory_db()).map_err(|e| e.to_string())?);
     let store = MemoryStore::new(db.clone());
     match cmd {
         MemoryCommand::Eval { .. } => Err("eval runs through its own exit path".to_string()),
@@ -328,7 +328,7 @@ mod tests {
 
     fn store_of(s: &Setup, root: &Path) -> MemoryStore {
         let prepared = session::prepare_in(s.home.clone(), root).unwrap();
-        MemoryStore::new(Arc::new(Db::open(&prepared.folder.join("teff.db")).unwrap()))
+        MemoryStore::new(Arc::new(Db::open(&prepared.paths.memory_db()).unwrap()))
     }
 
     #[test]
@@ -393,7 +393,7 @@ mod tests {
         let s = setup();
         let prepared = session::prepare_in(s.home.clone(), &s.a).unwrap();
         {
-            let db = Db::open(&prepared.folder.join("teff.db")).unwrap();
+            let db = Db::open(&prepared.paths.memory_db()).unwrap();
             db.write(|tx| {
                 tx.execute("DROP TABLE recall_rows", [])?;
                 Ok(())

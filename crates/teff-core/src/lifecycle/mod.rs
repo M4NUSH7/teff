@@ -36,8 +36,12 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared) {
     ))));
     if let Some(db) = b.db().cloned() {
         b.call_guard(Arc::new(budget::BudgetGuard::new(
-            db,
+            db.clone(),
             p.settings.workflow.budget.session_usd,
+        )));
+        b.hook(Arc::new(crate::provenance::hook::ChangeRecord::new(
+            db,
+            p.project.root.clone(),
         )));
     }
     if let Some(facts) = b.facts().cloned() {

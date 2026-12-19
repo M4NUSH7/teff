@@ -221,7 +221,7 @@ pub async fn run_images(
         t.cost_usd
     );
     let _ = out.flush();
-    let code = exit_code(paused.as_deref(), failed);
+    let code = exit_code(paused.as_deref(), failed, false);
     if let Some(reason) = paused.filter(|_| !failed) {
         eprintln!("paused: {reason}; resume with: teff run --resume");
     }

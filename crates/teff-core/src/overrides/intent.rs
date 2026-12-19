@@ -4,17 +4,15 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use teff_gate::ask::{Asker, Use};
-use teff_gate::card::{CardBuilder, Counter};
-use teff_gate::protocol::{Decoded, Kind, Question};
+use teff_gate::card::Counter;
+use teff_gate::protocol::Decoded;
+use teff_gate::templates::{self, TemplateId, Vars};
 
 /// A yes needs at least this probability.
 pub const INTENT_MIN_P: f32 = 0.8;
 
-const CARD_BUDGET: usize = 800;
 const ENTRY_HEAD: usize = 250;
 const ENTRY_TAIL: usize = 150;
-const QUESTION: &str = "Does the user's message explicitly authorise exactly this action despite the stated rule? \
-Answer false when the message forbids it, only asks about it, or does not mention it.";
 
 pub struct IntentRequest<'a> {
     /// The stored user texts of the turn, joined by a blank line.
@@ -45,10 +43,14 @@ impl IntentOracle for AskerIntent {
                     .map(|entry| cut(&count, entry))
                     .collect::<Vec<_>>()
                     .join("\n\n");
-                let mut card = CardBuilder::new(count, CARD_BUDGET);
-                card.field("rule", &rule, 2).field("action", &action, 3).field("user message", &message, 1);
-                let q = Question { kind: Kind::Noul, text: QUESTION.into(), options: vec![] };
-                let answer = ask.ask(Use::OverrideIntent, &card.build(), &[q]).remove(0);
+                let rendered = templates::render(
+                    TemplateId::OverrideIntent,
+                    &Vars::new(count)
+                        .set("rule", rule)
+                        .set("action", action)
+                        .set("message", message),
+                );
+                let answer = ask.ask(Use::OverrideIntent, &rendered.card, &rendered.questions).remove(0);
                 match answer.decoded {
                     Decoded::Noul(true) if answer.probabilities.first().is_some_and(|p| *p >= INTENT_MIN_P) => Some(true),
                     Decoded::Noul(false) => Some(false),
