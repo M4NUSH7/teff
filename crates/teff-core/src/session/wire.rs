@@ -2,7 +2,7 @@
 //! deliverable adds exactly one line calling a function in its own module, in the order the
 //! spec fixes (`tools::install`, `policy::install`, `commands::install`, `code_tool::install`,
 //! `sot::install`, `plan_gate::install`, `gate::install`, `workflow::install`, `subagents::install`, `git::install`,
-//! `memory::install`, `skills::install`, `mcp::install`, `lifecycle::install`). A line is added
+//! `memory::install`, `skills::install`, `decide_tool::install`, `mcp::install`, `lifecycle::install`). A line is added
 //! by its deliverable only, and lines keep that order whatever the merge order.
 
 use std::sync::Arc;
@@ -39,6 +39,7 @@ pub(crate) fn assemble(b: &mut EngineBuilder, p: &Prepared) {
     crate::subagents::install(b, p);
     crate::contract::install(b, p);
     crate::skills::install(b, p);
+    crate::decide_tool::install(b, p);
     crate::help_tool::install(b, p);
     crate::modellist::install(b, p);
     crate::mcp::install(b, p);

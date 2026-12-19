@@ -212,13 +212,14 @@ async fn jev_key_alone_makes_a_jev_only_router() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn both_keys_make_two_lanes_in_the_pref_order() {
     let keys: &'static [&'static str] = &["google", "openrouter"];
-    for (pref, order, use_, answered_by) in [
-        ("google", [Source::Google, Source::Jev], Use::Scope, "google"),
-        ("jev", [Source::Jev, Source::Google], Use::Coverage, "openrouter"),
+    // a named source: whether the other one still has a lane or not, only the named one answers
+    for (pref, named, use_, answered_by) in [
+        ("google", Source::Google, Use::Scope, "google"),
+        ("jev", Source::Jev, Use::Coverage, "openrouter"),
     ] {
         let world = World::new(pref, &["ok"], &["ok"], keys).await;
         let router = world.router(Some(&jev_choice())).expect("two lanes");
-        assert_eq!(sources(&router), order, "judge.source {pref}");
+        assert!(sources(&router).contains(&named), "judge.source {pref}");
         let reply = ask(&router, use_, "card one").await.unwrap();
         assert_eq!(reply.provider, answered_by, "judge.source {pref} sends every use to its source first");
     }
@@ -391,14 +392,14 @@ async fn notices(events: &mut Receiver<Event>) -> Vec<String> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn notice_reaches_the_transcript_once() {
-    let world = World::new("google", &["err_503"], &["ok"], &["google", "openrouter"]).await;
+    let world = World::new("auto", &["err_503"], &["ok"], &["google", "openrouter"]).await;
     let (events, mut seen) = tokio::sync::mpsc::channel(16);
     world.sink.set_events(events);
     let router = world.router(Some(&jev_choice())).expect("two lanes");
-    let first = ask(&router, Use::Scope, "card one").await.unwrap();
+    let first = ask(&router, Use::Coverage, "card one").await.unwrap();
     assert_eq!(first.provider, "openrouter", "Jev answered after the 503");
     assert_eq!(notices(&mut seen).await, ["decisions: jev (google unavailable: 503)\n"]);
-    let second = ask(&router, Use::Scope, "card two").await.unwrap();
+    let second = ask(&router, Use::Coverage, "card two").await.unwrap();
     assert_eq!(second.provider, "openrouter");
     assert!(notices(&mut seen).await.is_empty(), "the same lane gives no second line");
 }

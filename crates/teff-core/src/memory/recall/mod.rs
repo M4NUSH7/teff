@@ -344,6 +344,7 @@ impl RecallIndex {
                 }
             }
         }
+        super::stale::order(&self.db, &mut hits);
         Ok(hits)
     }
 

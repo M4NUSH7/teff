@@ -9,6 +9,8 @@ use crate::protocol::{AgentId, SessionId};
 /// Hex digits of a display id, and the longer form used when two agents share the short one.
 const SHORT: usize = 4;
 const LONG: usize = 6;
+/// Characters of a stable id's session prefix, before any widening for a clash.
+const STABLE: usize = 8;
 
 /// The last `n` characters of a session id, upper case.
 fn tail(session: &SessionId, n: usize) -> String {
@@ -22,6 +24,17 @@ pub fn display_id(initial: char, session: &SessionId, peers: &[SessionId]) -> St
     let clash = peers.iter().any(|p| p != session && tail(p, SHORT) == short);
     let hex = if clash { tail(session, LONG) } else { short };
     format!("{}-{hex}", initial.to_ascii_uppercase())
+}
+
+/// The stable id `agent:<name>:<prefix>`: the first 8 characters of the session id, longer on a clash.
+pub fn stable_id(name: &str, session: &SessionId, peers: &[SessionId]) -> String {
+    let len = session.0.len();
+    let prefix = |n: usize| -> String { session.0.chars().take(n).collect() };
+    let mut n = STABLE.min(len);
+    while n < len && peers.iter().any(|p| p != session && p.0.len() >= n && p.0.starts_with(&prefix(n))) {
+        n += 1;
+    }
+    format!("agent:{name}:{}", prefix(n))
 }
 
 /// The sessions a display id is checked against: every agent's and every orchestrator's, each once.
@@ -114,6 +127,26 @@ pub fn resolve(input: &str, known: &[Known]) -> Result<Known, ResolveError> {
     let input = input.trim();
     if let Some(k) = known.iter().find(|k| k.agent.0 == input).or_else(|| known.iter().find(|k| k.agent.0.eq_ignore_ascii_case(input))) {
         return Ok(k.clone());
+    }
+    if let Some(rest) = input.strip_prefix("agent:") {
+        let Some((name, hex)) = rest.rsplit_once(':') else { return Err(ResolveError::None(input.to_owned())) };
+        if hex.len() < STABLE || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(ResolveError::None(input.to_owned()));
+        }
+        let hits: Vec<&Known> = known
+            .iter()
+            .filter(|k| super::label_of(&k.agent) == name && k.session.0.len() >= hex.len())
+            .filter(|k| k.session.0[..hex.len()].eq_ignore_ascii_case(hex))
+            .collect();
+        return match hits.as_slice() {
+            [] => Err(ResolveError::None(input.to_owned())),
+            [one] => Ok((*one).clone()),
+            many => Err(ResolveError::Ambiguous(
+                many.iter()
+                    .map(|k| format!("{}-{}", initial_of(super::label_of(&k.agent)), tail(&k.session, LONG)))
+                    .collect(),
+            )),
+        };
     }
     let (initial, hex) = match parse_display(input) {
         Some((initial, hex)) => (Some(initial), hex),

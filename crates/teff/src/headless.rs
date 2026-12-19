@@ -5,6 +5,8 @@ use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 
 use teff_core::kernel::resume::exit_code;
+use teff_core::kernel as k;
+use k::resume::Blocked;
 use teff_core::protocol::{Event, FrontEnd, ImageInput, Op, OutputStyle, PermissionMode, TextKind};
 
 use crate::transcript::{Builder, Line, LineKind, diff_lines};
@@ -154,6 +156,7 @@ pub async fn run_images(
     builder.set_width(width());
     let mut failed = false;
     let mut turn_ended = false;
+    let mut blocked = Blocked::default();
     // A pause with no end time; a timed one resumes by itself.
     let mut paused: Option<String> = None;
     if let Some(want) = require
@@ -179,6 +182,7 @@ pub async fn run_images(
     while let Some(event) = front.events.recv().await {
         match &event {
             Event::SessionStarted { output_style, .. } => builder.set_style(*output_style),
+            Event::Error { message } if limit_state(message) => paused = Some(message.clone()),
             Event::Error { .. }
             | Event::Text {
                 kind: TextKind::Error | TextKind::Question,
@@ -189,6 +193,7 @@ pub async fn run_images(
             Event::Resumed => paused = None,
             _ => {}
         }
+        blocked.see(&event);
         print(
             out,
             &builder.push(&event),
@@ -221,9 +226,19 @@ pub async fn run_images(
         t.cost_usd
     );
     let _ = out.flush();
-    let code = exit_code(paused.as_deref(), failed);
+    let not_done = blocked.line();
+    let code = exit_code(paused.as_deref(), failed, not_done.is_some());
     if let Some(reason) = paused.filter(|_| !failed) {
         eprintln!("paused: {reason}; resume with: teff run --resume");
     }
+    if let Some(line) = not_done {
+        eprintln!("{line}");
+    }
     code
+}
+
+/// Whether an error is the stop state of a limit pause: used up, or paused by a limit.
+fn limit_state(message: &str) -> bool {
+    let what = teff_core::trouble::split(message).what;
+    what == "Paused by a limit" || what.ends_with(" allowance is used up")
 }

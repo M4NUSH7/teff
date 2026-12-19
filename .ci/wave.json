@@ -1,0 +1,16 @@
+{
+  "lint": [
+    "cargo check -p teff -p teff-core --all-targets",
+    "cargo clippy -p teff -p teff-core --all-targets -- -D warnings",
+    "cargo check -p teff-core --all-targets",
+    "cargo clippy -p teff-core --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo accept -p teff-core --test suite -- loop_repeated_failures:: loop_provider::",
+    "cargo accept -p teff-core --lib -- lifecycle::tests",
+    "cargo accept -p teff-core --test 47_17_eval_tiers --test 41_09a_tier_runners --test 54_22_resume_and_compact --test 54_23_denials_and_pauses --test 54_24_memory_recall"
+  ],
+  "shards": 4,
+  "windows": false
+}

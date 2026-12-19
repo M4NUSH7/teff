@@ -90,7 +90,7 @@ async fn loop_rate_limit_moves_to_the_second_model() {
     assert!(state.contains("\"fa\""), "{state}");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn loop_exhausted_models_pause_then_resume() {
     let env = Env::new();
     let one = ScriptedProvider::steps(vec![
@@ -104,7 +104,16 @@ async fn loop_exhausted_models_pause_then_resume() {
         b.models(models);
     });
     started(&mut front).await;
-    let events = run_turn(&mut front, "go").await;
+    prompt(&mut front, "go").await;
+    let mut events = Vec::new();
+    loop {
+        let event = front.events.recv().await.expect("the event channel closed");
+        let done = matches!(event, Event::TurnEnded { .. });
+        events.push(event);
+        if done {
+            break;
+        }
+    }
     finish(front, handle).await;
     let paused = events
         .iter()
