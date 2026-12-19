@@ -249,6 +249,10 @@ An `rtk` that is installed by you is never changed and never removed. teff only 
 | index.languages | string[] | [] |  | config.toml | no | no | Languages the code index covers; empty covers every supported language |
 | index.when | enum | "start" | start\|touch | config.toml | no | no | When the code index is built: at session start, or on the first file the model uses |
 | index.typed_ids | bool | false | true\|false | config.toml | no | no | Print symbol ids with a sym: prefix |
+| index.history.on | string[] | ["start", "commit", "merge", "checkout", "push", "idle"] |  | config.toml | no | no | Events that start reading the commit history; empty never reads it |
+| history.reasons.model | enum | "decision" | decision\|off | config.toml | no | no | Who explains a commit with no recorded reason: the decision model, or off |
+| history.reasons.backfill | bool | false | true\|false | config.toml | no | no | Also explain commits made before asking started |
+| history.reasons.backfill_tokens | int | 20000 | 0-10000000 | config.toml | no | no | Most tokens spent explaining those older commits |
 | subagents.max | int | 3 | 1-16 | config.toml | yes (lower) | no | Most subagents running at once |
 | orchestrators.ttl | duration | "30m" | 60000-86400000 ms | config.toml | yes (lower) | no | How long a stopped orchestrator session stays reachable |
 | providers.*.base_url | string |  |  | config.toml | no | no | Endpoint of a custom provider |

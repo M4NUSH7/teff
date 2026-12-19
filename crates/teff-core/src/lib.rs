@@ -30,6 +30,7 @@ pub mod repo;
 pub mod hard_gate;
 pub mod help_tool;
 pub mod hexid;
+pub mod history;
 pub mod hookrun;
 pub mod hooks;
 pub mod index;

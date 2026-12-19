@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::index::{CodeIndex, Symbol, SymbolId, shown, strip};
+use crate::links::{HeadLink, Rec, header};
 use crate::tokens;
 use crate::tools::SearchFilter;
 
@@ -35,17 +36,21 @@ fn err<E: std::fmt::Display>(e: E) -> String {
     format!("code index error: {e}")
 }
 
-/// `{id}  {*| } {signature}  {file}:{start}-{end}`
+/// A symbol row: the header line with its signature and its file lines as the first link.
 fn symbol_line(s: &Symbol, typed: bool) -> String {
-    format!(
-        "{}  {} {}  {}:{}-{}",
-        shown(&s.id, typed),
-        if s.exported { '*' } else { ' ' },
-        s.signature.split_whitespace().collect::<Vec<_>>().join(" "),
-        s.file,
-        s.start_line,
-        s.end_line
-    )
+    let rec = Rec {
+        id: shown(&s.id, typed),
+        kind: "symbol".into(),
+        at: None,
+        summary: s.signature.clone(),
+        links: vec![HeadLink {
+            rel: None,
+            id: format!("f:{}:{}-{}", s.file, s.start_line, s.end_line),
+            inferred: false,
+        }],
+        stale: false,
+    };
+    header(&rec)
 }
 
 pub(crate) fn map(
@@ -167,7 +172,7 @@ pub(crate) fn show(index: &CodeIndex, id: &str) -> Result<String, String> {
         return Err(unknown(asked));
     };
     let source = index.source(&id).map_err(err)?.unwrap_or_default();
-    let mut out = format!("{}:{}-{}", sym.file, sym.start_line, sym.end_line);
+    let mut out = symbol_line(&sym, index.typed_ids());
     if source.is_empty() {
         out.push_str("\n[no source: the file changed since it was indexed]");
     }
