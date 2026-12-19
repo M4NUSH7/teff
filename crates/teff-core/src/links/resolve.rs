@@ -55,7 +55,7 @@ pub fn resolve(db: &Db, root: &Path, text: &str) -> teff_store::Result<Vec<Strin
             return Ok(vec![format!("b:{hash}")]);
         }
         Some(TypedId::File(path)) => {
-            return Ok(tracked(root, &path).then(|| vec![format!("f:{path}")]).unwrap_or_default());
+            return Ok(if tracked(root, &path) { vec![format!("f:{path}")] } else { Default::default() });
         }
         Some(TypedId::Src(id)) => return Ok(vec![format!("src:{id}")]),
         Some(TypedId::Tag(tag)) => return tag_records(db, &tag),
