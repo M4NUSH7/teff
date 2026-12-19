@@ -178,7 +178,10 @@ fn history(f: &mut Fixture) {
                     role: MsgRole::Tool,
                     parts: vec![Part::ToolResult {
                         id: format!("c{n}"),
-                        content: format!("line {n}\n{}", "x".repeat(1100)),
+                        content: format!(
+                            "line {n}\n{}",
+                            "the quick brown fox jumps over the lazy dog ".repeat(400)
+                        ),
                         is_error: false,
                     }],
                 },
@@ -280,7 +283,11 @@ async fn summaries_stubs_pairing_and_thinking() {
             let sha = content.split("blob ").nth(1).unwrap().trim_end_matches(']');
             assert_eq!(
                 teff_store::blobs::get(&f.shared.folder, sha).unwrap(),
-                format!("line 3\n{}", "x".repeat(1100)).as_bytes()
+                format!(
+                    "line 3\n{}",
+                    "the quick brown fox jumps over the lazy dog ".repeat(400)
+                )
+                .as_bytes()
             );
         } else {
             assert!(content.len() > 1000);

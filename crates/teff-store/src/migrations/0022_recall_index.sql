@@ -55,7 +55,7 @@ CREATE TRIGGER recall_decisions_ai AFTER INSERT ON decisions BEGIN
   INSERT INTO recall_rows (id, kind, at, valid_from, valid_to, trust, verify, source_ref, line, body, keys_path, keys_symbol, keys_tag, keys_meta)
   VALUES (
     'dec:' || NEW.id,
-    'decision',
+    'prompt',
     NEW.created_at,
     NEW.created_at,
     NULL,
@@ -74,7 +74,7 @@ CREATE TRIGGER recall_decisions_au AFTER UPDATE ON decisions BEGIN
   INSERT INTO recall_rows (id, kind, at, valid_from, valid_to, trust, verify, source_ref, line, body, keys_path, keys_symbol, keys_tag, keys_meta)
   VALUES (
     'dec:' || NEW.id,
-    'decision',
+    'prompt',
     NEW.created_at,
     NEW.created_at,
     NULL,

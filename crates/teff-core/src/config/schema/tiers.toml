@@ -352,6 +352,13 @@ why = "Lower it if the source rate limits you."
 example = 'judge.concurrency = 4'
 
 [[key]]
+path = "judge.decide_per_turn"
+tier = "file"
+help = "How many times in one turn the model may ask for a decision"
+why = "Set it to 0 to remove the decide tool, or raise it for longer turns."
+example = 'judge.decide_per_turn = 5'
+
+[[key]]
 path = "judge.context_tokens"
 tier = "file"
 help = "How much background each decision card carries"

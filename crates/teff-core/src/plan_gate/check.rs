@@ -1,7 +1,7 @@
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
-use super::{Depth, PlanGate};
+use super::{Depth, DepthSource, PlanGate};
 use crate::engine::WriteCheck;
 use crate::facts::{Fact, FactKind};
 use crate::tool::{Action, ToolCx, ToolDef};
@@ -55,7 +55,11 @@ impl WriteCheck for PlanGate {
                         Depth::Line => r#"{"summary": "<what changes and where>"}"#,
                         Depth::Steps => r#"{"summary": "<what changes and where>", "steps": ["<step>", "<step>"]} (2 to 12 steps)"#,
                     };
-                    format!("plan first: this turn needs a plan before {tool} {target}. Call plan with {form}, then retry.")
+                    let rule = match decision.source {
+                        DepthSource::Rule => format!(" (rule: needs a plan ({:.2}))", decision.rule.score),
+                        DepthSource::Judge => String::new(),
+                    };
+                    format!("plan first: this turn needs a plan before {tool} {target}. Call plan with {form}{rule}, then retry.")
                 }
             };
             let mut fact = Fact::new(FactKind::Hook);

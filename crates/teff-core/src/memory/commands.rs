@@ -18,7 +18,7 @@ use super::store::{
 use super::{MemoryError, ModelsCell};
 use crate::commands::{Command, CommandSpec, complain, menu_key, menu_row, open_menu, say, say_lines};
 use crate::engine::CommandCx;
-use crate::protocol::{Menu, MenuAct, Role};
+use crate::protocol::{Menu, MenuAct, MenuSearch, Role};
 use crate::sot::SotState;
 
 pub const COMPILE_COMMAND: &str = "compile-memory";
@@ -27,6 +27,8 @@ pub const MEMORY_MENU: &str = "memory";
 
 /// Rows of `/memory search`.
 const SEARCH_LIMIT: usize = 20;
+/// Rows on one page of `/memory list`.
+const LIST_PAGE: usize = 20;
 /// Characters of a prompt in a one-line view.
 const LINE_CHARS: usize = 100;
 /// Milliseconds in a day, for `/memory expire`.
@@ -88,11 +90,12 @@ impl Command for CompileCommand {
     }
 }
 
-/// The type filter and stale toggle of the menu.
+/// The type, staleness and search filters of the menu.
 #[derive(Default)]
 struct View {
     kind: Option<MemoryType>,
-    stale: bool,
+    staleness: Option<Staleness>,
+    query: String,
 }
 
 pub struct MemoryCommand {
@@ -146,6 +149,15 @@ fn next_kind(now: Option<MemoryType>) -> Option<MemoryType> {
     }
 }
 
+/// The next staleness in the menu's cycle: all, fresh, stale, all.
+fn next_staleness(now: Option<Staleness>) -> Option<Staleness> {
+    match now {
+        None => Some(Staleness::Fresh),
+        Some(Staleness::Fresh) => Some(Staleness::Stale),
+        _ => None,
+    }
+}
+
 impl MemoryCommand {
     pub fn new(store: Arc<MemoryStore>, sot: Option<Arc<SotState>>, models: Arc<ModelsCell>) -> Self {
         MemoryCommand {
@@ -170,49 +182,76 @@ impl MemoryCommand {
     // The menu
 
     fn open(&self, cx: &CommandCx<'_>, selected: Option<String>, note: Option<String>) {
-        let (kind, stale) = {
+        let (kind, staleness, query) = {
             let v = self.view();
-            (v.kind, v.stale)
+            (v.kind, v.staleness, v.query.clone())
         };
-        let filter = Filter {
-            kind,
-            staleness: Some(if stale { Staleness::Stale } else { Staleness::Fresh }),
-            ..Default::default()
+        let searching = !query.trim().is_empty();
+        let (rows, selected, title, footer) = if searching {
+            let hits = match self.store.search(&query, SEARCH_LIMIT) {
+                Ok(h) => h,
+                Err(e) => return complain(cx, &e.to_string()),
+            };
+            let rows: Vec<_> = hits
+                .iter()
+                .map(|h| {
+                    let label = match h.kind {
+                        HitKind::Memory => "memory",
+                        HitKind::Decision => "decision",
+                    };
+                    let mut row = menu_row(&h.id, vec![label.into(), h.tags.join(","), cut(&h.text, LINE_CHARS)]);
+                    row.hint = Some(short_id(&h.id).to_string());
+                    row
+                })
+                .collect();
+            let selected = selected
+                .filter(|s| hits.iter().any(|h| &h.id == s))
+                .or_else(|| hits.first().map(|h| h.id.clone()));
+            let title = format!("Memories: search `{}`", query.trim());
+            let footer = note.unwrap_or_else(|| format!("{} matches", hits.len()));
+            (rows, selected, title, footer)
+        } else {
+            let filter = Filter {
+                kind,
+                staleness,
+                ..Default::default()
+            };
+            let memories = match self.store.list(&filter) {
+                Ok(m) => m,
+                Err(e) => return complain(cx, &e.to_string()),
+            };
+            let marks = self.marks(&memories);
+            let rows: Vec<_> = memories
+                .iter()
+                .zip(&marks)
+                .map(|(m, marks)| {
+                    let staleness = if marks.is_empty() { m.staleness.as_str().to_string() } else { format!("{} ({marks})", m.staleness.as_str()) };
+                    let mut row = menu_row(
+                        &m.id,
+                        vec![m.kind.as_str().into(), tags_cell(m), m.content.clone()],
+                    );
+                    row.hint = Some(format!("{}  {}, {}, {staleness}", m.short_id(), m.trust.as_str(), m.verify.as_str()));
+                    row.dim = m.staleness != Staleness::Fresh || m.trust == Trust::Imported || !marks.is_empty();
+                    row
+                })
+                .collect();
+            let selected = selected
+                .filter(|s| memories.iter().any(|m| &m.id == s))
+                .or_else(|| memories.first().map(|m| m.id.clone()));
+            let title = format!(
+                "Memories: {}, {}",
+                kind.map_or("all types", MemoryType::as_str),
+                staleness.map_or("all", Staleness::as_str)
+            );
+            let footer = note.unwrap_or_else(|| {
+                if memories.is_empty() {
+                    "no memories here: /compile-memory writes them from your decisions and failed turns".into()
+                } else {
+                    format!("{} memories", memories.len())
+                }
+            });
+            (rows, selected, title, footer)
         };
-        let memories = match self.store.list(&filter) {
-            Ok(m) => m,
-            Err(e) => return complain(cx, &e.to_string()),
-        };
-        let marks = self.marks(&memories);
-        let rows: Vec<_> = memories
-            .iter()
-            .zip(&marks)
-            .map(|(m, marks)| {
-                let staleness = if marks.is_empty() { m.staleness.as_str().to_string() } else { format!("{} ({marks})", m.staleness.as_str()) };
-                let mut row = menu_row(
-                    &m.id,
-                    vec![m.kind.as_str().into(), tags_cell(m), m.content.clone()],
-                );
-                row.hint = Some(format!("{}  {}, {}, {staleness}", m.short_id(), m.trust.as_str(), m.verify.as_str()));
-                row.dim = m.staleness != Staleness::Fresh || m.trust == Trust::Imported || !marks.is_empty();
-                row
-            })
-            .collect();
-        let selected = selected
-            .filter(|s| memories.iter().any(|m| &m.id == s))
-            .or_else(|| memories.first().map(|m| m.id.clone()));
-        let title = format!(
-            "Memories: {}, {}",
-            kind.map_or("all types", MemoryType::as_str),
-            if stale { "stale" } else { "fresh" }
-        );
-        let footer = note.unwrap_or_else(|| {
-            if memories.is_empty() {
-                "no memories here: /compile-memory writes them from your decisions and failed turns".into()
-            } else {
-                format!("{} memories", memories.len())
-            }
-        });
         open_menu(
             cx,
             MEMORY_COMMAND,
@@ -231,6 +270,7 @@ impl MemoryCommand {
                 ],
                 footer: Some(footer),
                 selected,
+                search: Some(MenuSearch { query, hint: "Search memories".into() }),
                 ..Menu::default()
             },
         );
@@ -245,9 +285,13 @@ impl MemoryCommand {
                 self.open(cx, row, None);
             }
             "s" => {
-                let stale = !self.view().stale;
-                self.view().stale = stale;
+                let next = next_staleness(self.view().staleness);
+                self.view().staleness = next;
                 self.open(cx, row, None);
+            }
+            "search" => {
+                self.view().query = act.input.clone().unwrap_or_default();
+                self.open(cx, None, None);
             }
             "enter" => {
                 let Some(id) = row.clone() else { return };
@@ -358,11 +402,10 @@ impl MemoryCommand {
         }
     }
 
-    fn parse_list(rest: &str) -> Result<Filter, String> {
-        let mut f = Filter {
-            staleness: Some(Staleness::Fresh),
-            ..Default::default()
-        };
+    fn parse_list(rest: &str) -> Result<(Filter, usize), String> {
+        let mut f = Filter::default();
+        let mut page = 1usize;
+        let mut numbered = false;
         let mut words = rest.split_whitespace();
         while let Some(w) = words.next() {
             match w {
@@ -374,10 +417,19 @@ impl MemoryCommand {
                 }
                 "--tag" => f.tag = Some(words.next().ok_or("--tag needs a keyword")?.to_string()),
                 "--stale" => f.staleness = Some(Staleness::Stale),
-                other => return Err(format!("unknown option `{other}`")),
+                other => {
+                    let parsed = other.parse::<usize>().ok().filter(|n| *n >= 1);
+                    match parsed {
+                        Some(n) if !numbered => {
+                            page = n;
+                            numbered = true;
+                        }
+                        _ => return Err(format!("unknown option `{other}`")),
+                    }
+                }
             }
         }
-        Ok(f)
+        Ok((f, page))
     }
 
     fn resolve_path(cx: &CommandCx<'_>, raw: &str) -> PathBuf {
@@ -389,10 +441,25 @@ impl MemoryCommand {
         let args = args.trim();
         let (sub, rest) = args.split_once(char::is_whitespace).map_or((args, ""), |(a, b)| (a, b.trim()));
         let outcome: Result<Vec<String>, String> = match sub {
-            "list" => Self::parse_list(rest).and_then(|f| {
+            "list" => Self::parse_list(rest).and_then(|(f, page)| {
                 let found = self.store.list(&f).map_err(|e| e.to_string())?;
-                let marks = self.marks(&found);
-                Ok(if found.is_empty() { vec!["no memories".to_string()] } else { found.iter().zip(&marks).map(|(m, marks)| line(m, marks)).collect() })
+                if found.is_empty() {
+                    return Ok(vec!["no memories".to_string()]);
+                }
+                let start = (page - 1).saturating_mul(LIST_PAGE);
+                let end = start.saturating_add(LIST_PAGE).min(found.len());
+                let slice = found.get(start..end).unwrap_or(&[]);
+                if slice.is_empty() {
+                    return Ok(vec!["no memories".to_string()]);
+                }
+                let marks = self.marks(slice);
+                let mut lines: Vec<String> = slice.iter().zip(&marks).map(|(m, marks)| line(m, marks)).collect();
+                let mut page_line = format!("{end} of {}", found.len());
+                if end < found.len() {
+                    page_line.push_str(&format!("  next: /memory list {}", page + 1));
+                }
+                lines.push(page_line);
+                Ok(lines)
             }),
             "remember" if !rest.is_empty() => self.remember(rest),
             "search" if !rest.is_empty() => self

@@ -39,7 +39,7 @@ pub use config::{
     ToolDecision, WireFormat,
 };
 pub use defaults::{DEFAULT_CONFIG_TOML, DEFAULT_WORKFLOW_JSON, write_defaults};
-pub use edit::{Target, set, show, show_origin};
+pub use edit::{Target, check_value, set, show, show_origin};
 pub use instructions::{Instructions, Loaded, find_instructions};
 pub use kernel::KernelCfg;
 pub use output::{OutputCfg, MaxOutput};

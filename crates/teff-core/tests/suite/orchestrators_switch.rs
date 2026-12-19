@@ -31,6 +31,8 @@ async fn barrier(front: &mut FrontEnd) -> Vec<Event> {
 
 /// `/handoff-next`, then through the `Orchestrators` event that follows the switch.
 async fn hand_off(front: &mut FrontEnd) -> Vec<Event> {
+    let turn = run_turn(front, "first").await;
+    assert!(error_messages(&turn).is_empty(), "{turn:?}");
     command(front, "handoff-next", "").await;
     let mut events = until(front, |e| matches!(e, Event::OrchestratorSwitched { .. })).await;
     events.extend(until(front, |e| orchestrators(e).is_some_and(|(_, c)| c == "orchestrator-2")).await);
@@ -178,6 +180,8 @@ async fn a_prefix_of_a_host_command_reaches_the_host() {
     let o = engine(&env, &router, None);
     let (mut front, handle) = (o.front, o.handle);
     started(&mut front).await;
+    let turn = run_turn(&mut front, "first").await;
+    assert!(error_messages(&turn).is_empty(), "{turn:?}");
 
     command(&mut front, "handoff-n", "").await;
     let events = until(&mut front, |e| matches!(e, Event::OrchestratorSwitched { .. })).await;

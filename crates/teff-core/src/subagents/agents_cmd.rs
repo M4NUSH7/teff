@@ -6,7 +6,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use teff_store::now_ms;
 
-use super::display::{display_id, initial_of, peer_sessions, resolve};
+use super::display::{display_id, initial_of, peer_sessions, resolve, stable_id};
 use super::{AgentRow, Manager, RolePromptsSlot, builtin_prompt, label_of};
 use crate::agents::{self, EffectiveAgent, Network};
 use crate::config::Settings;
@@ -182,6 +182,7 @@ fn agent_row(r: &AgentRow, peers: &[SessionId]) -> MenuRow {
             elapsed,
         ],
     );
+    row.hint = Some(stable_id(label_of(&r.agent), &r.session, peers));
     row.dim = !r.state.active();
     row
 }

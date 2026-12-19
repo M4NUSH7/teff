@@ -16,7 +16,7 @@ use teff_provider::fallback::ModelKey;
 use teff_store::{Db, new_id, now_ms, rows};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 
-use super::display::{Known, display_id, initial_of};
+use super::display::{Known, display_id, initial_of, stable_id};
 use super::{
     AgentRow, AgentState, Leases, RolePromptsSlot, SpawnRequest, SubRole, SubagentResult, brief, builtin_prompt,
     label_of, returns,
@@ -27,6 +27,7 @@ use crate::context::{Prefix, PrefixPiece, SessionInfo};
 use crate::contract::Halt;
 use crate::engine::{Shared, TurnIo, Turn, enum_str, wait_cancel};
 use crate::hooks::HookEvent;
+use crate::links::{self, Link, Origin, Relation};
 use crate::models::AgentModels;
 use crate::skills::{RoleDefs, SkillSet, Skills};
 use crate::protocol::{AgentId, ContextCategory, Event, OutputStyle, Role, SessionId, TaskId, TextKind};
@@ -415,6 +416,25 @@ impl Manager {
         });
         let role = kind.role();
         let session = SessionId(new_id());
+        let existing: Vec<SessionId> = {
+            let mut all: Vec<SessionId> = shared
+                .db
+                .read(|c| {
+                    let mut stmt = c.prepare("SELECT id FROM sessions")?;
+                    let found = stmt.query_map([], |r| r.get::<_, String>(0))?;
+                    Ok(found.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().map(SessionId).collect())
+                })
+                .unwrap_or_default();
+            for r in &self.lock().records {
+                if !all.contains(&r.session) {
+                    all.push(r.session.clone());
+                }
+            }
+            all.push(parent.clone());
+            all
+        };
+        // [SOT:agent:stable-id] The stable id is fixed at spawn from the helper's own session id.
+        let stable = stable_id(&entry.name, &session, &existing);
         let (cancel_tx, cancel_rx) = watch::channel(false);
         let (kill_tx, kill_rx) = watch::channel(false);
         let writes = kind.writes();
@@ -490,7 +510,7 @@ impl Manager {
         if entry.name != kind.label() {
             config.push_str(&format!("|{}", entry.name));
         }
-        let ready = self.store_rows(&shared, &id, &session, &parent, &child, kind, &req, &brief_text, model.as_ref(), style, tool_call_id, config);
+        let ready = self.store_rows(&shared, &id, &session, &parent, &child, &stable, kind, &req, &brief_text, model.as_ref(), style, tool_call_id, config);
         if let Some(book) = shared.get::<crate::contract::ContractBook>() {
             let mut contract = crate::contract::Contract::from_request(&id, &parent, &SpawnRequest { write_set: granted, ..req.clone() }, &tool_names);
             contract.resolved = Some((*entry).clone());
@@ -586,6 +606,7 @@ impl Manager {
         session: &SessionId,
         parent: &SessionId,
         io: &Arc<TurnIo>,
+        stable: &str,
         kind: SubRole,
         req: &SpawnRequest,
         brief_text: &str,
@@ -611,30 +632,76 @@ impl Manager {
             handoff_from: None,
             handoff_doc: None,
         };
+        let turn_id = format!("turn:{}:{}", parent.0, io.turn());
+        let task_id = req.task.as_ref().map(|t| t.0.clone());
+        let works_on = task_id.clone().unwrap_or_else(|| turn_id.clone());
+        let brief_sha = crate::sha::sha256_hex(brief_text.as_bytes());
         let run = (
             id.0.clone(),
             session.0.clone(),
             parent.0.clone(),
             i64::from(io.turn()),
             kind.label().to_string(),
-            req.task.as_ref().map(|t| t.0.clone()),
+            task_id.clone(),
             brief_text.to_string(),
+            brief_sha,
             crate::tokens::count(brief_text) as i64,
             tool_call_id,
         );
         let (failed_tx, failed_rx) = oneshot::channel::<String>();
         let name = id.0.clone();
+        let stable = stable.to_string();
+        let parent_id = parent.0.clone();
+        let writer = matches!(kind, SubRole::Worker | SubRole::Implementor);
+        // [SOT:agent:links-at-spawn] spawned-by and works-on links, with the brief hash in the run row.
         shared.db.submit(move |tx| {
             rows::insert_session(tx, &row)?;
+            let mut previous = None;
+            if writer && let Some(task) = &task_id {
+                let mut stmt = tx.prepare(
+                    "SELECT session_id, agent_id FROM subagent_runs
+                     WHERE parent_session = ?1 AND task_id = ?2 AND role IN ('worker', 'implementor')
+                     ORDER BY rowid DESC LIMIT 1",
+                )?;
+                let mut found = stmt.query(rusqlite::params![parent_id, task])?;
+                if let Some(r) = found.next()? {
+                    previous = Some((r.get::<_, String>(0)?, r.get::<_, String>(1)?));
+                }
+            }
             let inserted = tx.execute(
-                "INSERT INTO subagent_runs (agent_id, session_id, parent_session, turn, role, task_id, brief, brief_tokens, tool_call_id, attempt)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+                "INSERT INTO subagent_runs (agent_id, session_id, parent_session, turn, role, task_id, brief, brief_sha, brief_tokens, tool_call_id, attempt)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
                    1 + (SELECT COUNT(*) FROM subagent_runs WHERE parent_session = ?3 AND task_id = ?6))",
                 run,
             );
             if let Err(e) = inserted {
                 let _ = failed_tx.send(format!("{name} was not recorded: {e}"));
                 return Err(e.into());
+            }
+            let link = |rel: Relation, to: String| Link {
+                from: stable.clone(),
+                rel,
+                to,
+                origin: Origin::Recorded,
+                evidence: Vec::new(),
+                at: now,
+            };
+            links::add(tx, &link(Relation::SpawnedBy, turn_id))?;
+            links::add(tx, &link(Relation::WorksOn, works_on))?;
+            if let Some((old_session, old_agent)) = previous {
+                let old_label = old_agent.rsplit_once('-').map_or(old_agent.as_str(), |(label, _)| label);
+                let head = format!("agent:{old_label}:");
+                let mut stmt = tx.prepare("SELECT from_id FROM links WHERE rel = 'spawned-by'")?;
+                let found = stmt.query_map([], |r| r.get::<_, String>(0))?;
+                let ids = found.collect::<rusqlite::Result<Vec<_>>>()?;
+                drop(stmt);
+                let old = ids.into_iter().find(|from| {
+                    from.strip_prefix(&head)
+                        .is_some_and(|hex| hex.len() >= 8 && old_session.starts_with(hex))
+                });
+                if let Some(old) = old {
+                    links::add(tx, &link(Relation::Supersedes, old))?;
+                }
             }
             Ok(())
         });
@@ -910,16 +977,40 @@ impl Manager {
             None => (None, None),
         };
         let (ok, verified) = (i64::from(result.ok), result.verified.map(i64::from));
+        let session_id = session.0;
         shared.db.submit(move |tx| {
             tx.execute(
                 "UPDATE subagent_runs SET ret = ?1, ret_tokens = ?2, ok = ?3, verified = ?4, ended_at = ?5 WHERE session_id = ?6",
-                (ret, ret_tokens, ok, verified, now, session.0.clone()),
+                (ret, ret_tokens, ok, verified, now, session_id.clone()),
             )?;
             tx.execute(
                 "UPDATE sessions SET ended_at = ?1, updated_at = ?1,
                    provider = COALESCE(?2, provider), model = COALESCE(?3, model) WHERE id = ?4",
-                (now, model.as_ref().map(|m| m.provider.clone()), model.as_ref().map(|m| m.model.clone()), session.0),
+                (now, model.as_ref().map(|m| m.provider.clone()), model.as_ref().map(|m| m.model.clone()), session_id.clone()),
             )?;
+            // A helper's memory writes carry made-by its turn.
+            let written: Vec<(String, i64)> = {
+                let mut stmt = tx.prepare(
+                    "SELECT memory_id, turn FROM memory_ledger WHERE session_id = ?1 AND turn IS NOT NULL",
+                )?;
+                let found = stmt.query_map([session_id.as_str()], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                })?;
+                found.collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            for (memory, turn) in written {
+                links::add(
+                    tx,
+                    &Link {
+                        from: format!("mem:{memory}"),
+                        rel: Relation::MadeBy,
+                        to: format!("turn:{session_id}:{turn}"),
+                        origin: Origin::Recorded,
+                        evidence: Vec::new(),
+                        at: now,
+                    },
+                )?;
+            }
             Ok(())
         });
         if undelivered {

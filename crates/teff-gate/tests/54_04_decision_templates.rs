@@ -13,7 +13,7 @@ use teff_gate::protocol::{Answer, Card, Decoded, Question};
 use teff_gate::templates::{self, Rendered, Source, TemplateId, Vars};
 use teff_gate::{Attempt, GateConfig, plan_gate, review_gate};
 
-const USES: [Use; 18] = [
+const USES: [Use; 19] = [
     Use::NeedsPlan,
     Use::Coverage,
     Use::Scope,
@@ -32,6 +32,7 @@ const USES: [Use; 18] = [
     Use::OverrideIntent,
     Use::Deviation,
     Use::StepDone,
+    Use::Decide,
 ];
 
 fn words() -> Counter {
@@ -80,6 +81,8 @@ fn shapes() -> Vec<(TemplateId, Vec<Slot>)> {
         (T::MemoryCompile, vec![Value("new"), Value("old")]),
         (T::Reviewer, vec![Value("card")]),
         (T::ChangeReason, vec![Value("subject"), List("paths"), List("symbols")]),
+        (T::DecideCheck, vec![Value("claim"), List("records")]),
+        (T::DecideChoice, vec![Value("goal"), List("options"), List("records")]),
     ]
 }
 
@@ -108,7 +111,7 @@ fn filled(slots: &[Slot], tag: &str, long: Option<usize>) -> Vars {
 #[test]
 fn every_use_has_a_template() {
     let distinct: BTreeSet<Use> = USES.into_iter().collect();
-    assert_eq!(distinct.len(), 18);
+    assert_eq!(distinct.len(), 19);
     for use_ in USES {
         assert!(TemplateId::ALL.iter().any(|&id| templates::template(id).use_ == Some(use_)), "{use_:?}");
     }
@@ -280,8 +283,8 @@ fn a_long_value_is_cut_to_its_share() {
 }
 
 // The values of `plan summary and steps, requirements, step, understanding, brief and return, task`, and `reason`.
-const MODEL_LABELS: [&str; 9] =
-    ["title", "steps", "requirements", "step", "understanding", "brief", "return", "task", "reason"];
+const MODEL_LABELS: [&str; 12] =
+    ["title", "steps", "requirements", "step", "understanding", "brief", "return", "task", "reason", "claim", "goal", "options"];
 
 #[test]
 fn model_text_comes_after_harness_fields() {
@@ -369,7 +372,7 @@ fn no_tool_takes_a_decision_question() {
     for id in TemplateId::ALL {
         assert_eq!(open.contains(&id), templates::template(id).open_to_model, "{id:?}");
     }
-    assert!(open.is_empty(), "{open:?}");
+    assert_eq!(open, [TemplateId::DecideCheck, TemplateId::DecideChoice]);
     // A value never writes the whole question: each one opens with harness words.
     for id in TemplateId::ALL {
         for shape in templates::template(id).questions {
@@ -387,6 +390,11 @@ fn no_tool_takes_a_decision_question() {
         }
         tools += 1;
         assert!(!text.lines().any(builds_a_question), "{}", path.display());
+        // `decide` alone asks, and only with a request the registry rendered.
+        if path.parent().is_some_and(|p| p.ends_with("decide_tool")) {
+            assert!(!text.contains("ask_batch("), "{}", path.display());
+            continue;
+        }
         assert!(!text.contains("ask_batch(") && !text.contains(".ask(Use::"), "{}", path.display());
     }
     assert!(tools > 0);

@@ -17,6 +17,7 @@ async fn promote_probes_the_full_fresh_document() {
         let o = kit::open(&env.home(), &env.root, kit::Fleet::single(router.clone()), kit::direct_ask(), Approvals::DenyAll, |_| {});
         let (mut front, handle) = (o.front, o.handle);
         let (old, _) = loop_common::started(&mut front).await;
+        assert!(kit::errors(&loop_common::run_turn(&mut front, "first").await).is_empty());
         okit::command(&mut front, "handoff-next", "preserve the note").await;
         let mut rendered = false;
         for _ in 0..200 {
@@ -55,6 +56,7 @@ async fn a_failed_handoff_leaves_the_document_without_the_fresh_sections() {
         let o = kit::open(&env.home(), &env.root, kit::Fleet::single(router.clone()), kit::direct_ask(), Approvals::DenyAll, |_| {});
         let (mut front, handle) = (o.front, o.handle);
         let _ = loop_common::started(&mut front).await;
+        assert!(kit::errors(&loop_common::run_turn(&mut front, "first").await).is_empty());
         // The link step after the session began fails, so the handoff is abandoned.
         env.db()
             .write(|tx| {

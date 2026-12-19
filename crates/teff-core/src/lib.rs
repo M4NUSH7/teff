@@ -21,6 +21,7 @@ pub mod commands;
 pub mod config;
 pub mod context;
 pub mod contract;
+pub mod decide_tool;
 pub mod engine;
 pub mod exec;
 pub mod facts;

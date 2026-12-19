@@ -77,6 +77,22 @@ To switch it off, do one of these:
 
 An `rtk` that is installed by you is never changed and never removed. teff only takes over an `rtk` that it installed itself, or one that is exactly a build teff shipped before. `/help health` says `installed by you, not updated` for yours. A version of yours that is newer than the one teff ships is not a fault.
 
+### History, reasons and decisions
+
+These keys live in `config.toml`:
+
+| Key | Default | Range | Tier | Effect |
+|---|---|---|---|---|
+| `index.history.on` | `start, commit, merge, checkout, push, idle` | event names | advanced | Events that start reading the commit history; an empty list never reads it |
+| `history.reasons.model` | `decision` | `decision`, `off` | advanced | Who explains a commit with no recorded reason |
+| `history.reasons.backfill` | `false` | `true`, `false` | advanced | Also explain commits made before asking started |
+| `history.reasons.backfill_tokens` | `20000` | 0 to 10000000 | file | Most tokens spent explaining older commits |
+| `judge.decide_per_turn` | `3` | 0 to 20 | file | Most decide calls the model makes in one turn; 0 removes the tool |
+
+`judge.source` names the primary decision source. `auto` (default) picks per use and falls back when the primary is unavailable. `google` or `jev` names one source and is exclusive: when it is unreachable or has no key, the fixed rules answer and the other source is not asked.
+
+Project data lives in the project's `.teff/state/` folder; the teff home keeps the registry, trust pins, permission modes and rules, the shared parse cache, and the worktrees folder that `${library}` names.
+
 ## workflow.toml
 
 <!-- schema:begin -->
@@ -277,6 +293,7 @@ An `rtk` that is installed by you is never changed and never removed. teff only 
 | judge.batch_timeout_ms | int | 10000 | 1000-120000 | config.toml | no | no | Milliseconds one batch request may take |
 | judge.cooldown_s | int | 60 | 0-3600 | config.toml | no | no | Seconds of pause after a source fails |
 | judge.concurrency | int | 8 | 1-32 | config.toml | no | no | Requests of one call sent at once |
+| judge.decide_per_turn | int | 3 | 0-20 | config.toml | no | no | Most decide calls the model makes in one turn; 0 removes the tool |
 | judge.context_tokens | int | 1500 | 200-4000 | config.toml | no | no | Size of the harness context block |
 | judge.unsure_low | float | 0.3 | 0-1 | config.toml | no | no | A yes/no answer with P(true) at or below this is no |
 | judge.unsure_high | float | 0.9 | 0-1 | config.toml | no | no | A yes/no answer with P(true) at or above this is yes |

@@ -2,7 +2,8 @@
 
 use teff_store::Db;
 
-use super::Result;
+use super::{MemoryError, Result};
+use crate::links::agent;
 
 // [SOT:ids:typed] The typed id kinds the reader accepts.
 /// One evidence id of a question's gold list, by form.
@@ -69,7 +70,7 @@ pub fn parse(s: &str) -> Option<TypedId> {
         "tag" => Some(TypedId::Tag(rest.to_string())),
         "agent" => {
             let (name, short) = rest.rsplit_once(':')?;
-            if name.is_empty() || short.len() != 8 || !hex(short) {
+            if name.is_empty() || short.len() < 8 || !hex(short) {
                 return None;
             }
             Some(TypedId::Agent { name: name.to_string(), short: short.to_string() })
@@ -166,6 +167,40 @@ fn resolve_mem(db: &Db, raw: &str) -> Result<Option<String>> {
     Ok(None)
 }
 
+/// The one helper `agent:<name>:<prefix>` names, as its recorded id and its session.
+pub(crate) fn helper(db: &Db, name: &str, short: &str) -> Result<Option<(String, String)>> {
+    db.flush()?;
+    let (wanted, prefix) = (name.to_string(), short.to_string());
+    let (sessions, hex) = db.read(move |c| {
+        let sessions = agent::matches(c, &wanted, &prefix)?;
+        let hex = match sessions.as_slice() {
+            [one] => agent::recorded(c, &wanted, one)?,
+            _ => None,
+        };
+        Ok((sessions, hex))
+    })?;
+    match sessions.as_slice() {
+        [] => Ok(None),
+        [session] => {
+            let hex = hex.unwrap_or_else(|| short.to_string());
+            Ok(Some((format!("agent:{name}:{hex}"), session.clone())))
+        }
+        many => Err(MemoryError::Invalid(agent::names_many(&format!("agent:{name}:{short}"), many.len()))),
+    }
+}
+
+/// The recorded id of a helper session, or its first 8 characters when none was recorded.
+pub(crate) fn recorded_id(db: &Db, name: &str, session: &str) -> Result<String> {
+    let (wanted, helper_session) = (name.to_string(), session.to_string());
+    let hex = db.read(move |c| Ok(agent::recorded(c, &wanted, &helper_session)?))?;
+    let hex = hex.unwrap_or_else(|| session.chars().take(8).collect());
+    Ok(format!("agent:{name}:{hex}"))
+}
+
+fn resolve_agent(db: &Db, name: &str, short: &str) -> Result<Option<String>> {
+    Ok(helper(db, name, short)?.map(|(id, _)| id))
+}
+
 fn resolve_commit(db: &Db, sha: &str) -> Result<Option<String>> {
     let sha = sha.to_ascii_lowercase();
     if sha.len() >= 8 {
@@ -216,6 +251,6 @@ pub fn resolve(db: &Db, id: &str) -> Result<Option<String>> {
         TypedId::File(raw) => recall_id(db, &format!("f:{raw}")),
         TypedId::Src(raw) => recall_id(db, &format!("src:{raw}")),
         TypedId::Tag(raw) => recall_id(db, &format!("tag:{raw}")),
-        TypedId::Agent { name, short } => recall_id(db, &format!("agent:{name}:{short}")),
+        TypedId::Agent { name, short } => resolve_agent(db, &name, &short),
     }
 }
