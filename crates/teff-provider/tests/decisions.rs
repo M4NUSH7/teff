@@ -198,9 +198,10 @@ fn filter_and_snapshot_round_trip_old_and_decisions_only_models() {
         "raw":{"id":"raw","output_modalities":["decisions"]}
     }}});
     let (cat, _) = catalogue::filter(&raw).unwrap();
-    assert_eq!(cat.providers[0].models[0].output_modalities, ["decisions"]);
+    let fixture = cat.provider("fixture").expect("the fixture provider");
+    assert_eq!(fixture.models[0].output_modalities, ["decisions"]);
     assert_eq!(
-        cat.providers[0].models[0].decisions_path.as_deref(),
+        fixture.models[0].decisions_path.as_deref(),
         Some("/judge")
     );
     let text = catalogue::to_snapshot(&cat).unwrap();
