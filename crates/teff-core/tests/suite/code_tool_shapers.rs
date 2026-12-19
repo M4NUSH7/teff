@@ -53,7 +53,7 @@ fn setup(files: &[(&str, String)]) -> Setup {
     for (path, content) in files {
         env.write(path, content);
     }
-    let index = Arc::new(CodeIndex::open(env.db.clone(), env.root.clone()).unwrap());
+    let index = Arc::new(CodeIndex::open(env.code_db(), env.root.clone()).unwrap());
     index.rebuild().unwrap();
     let provider = env.provider(env.no_rtk(), &[]);
     provider.read_shaper(Arc::new(Outline));
@@ -235,7 +235,7 @@ async fn without_an_index_read_and_search_are_unchanged() {
 fn outline_text_is_pure_and_in_line_order() {
     let env = Env::new();
     env.write("src/a.rs", "pub fn first() {}\nfn second() {}\n");
-    let index = CodeIndex::open(env.db.clone(), env.root.clone()).unwrap();
+    let index = CodeIndex::open(env.code_db(), env.root.clone()).unwrap();
     index.rebuild().unwrap();
     let mut symbols = index.file_symbols("src/a.rs").unwrap();
     symbols.reverse();
@@ -331,7 +331,7 @@ fn collapse_needs_half_the_hits_inside_symbols() {
         "src/a.rs",
         "// x\n// x\n// x\n// x\npub fn f() {\n    x();\n}\n",
     );
-    let index = CodeIndex::open(env.db.clone(), env.root.clone()).unwrap();
+    let index = CodeIndex::open(env.code_db(), env.root.clone()).unwrap();
     index.rebuild().unwrap();
     let raw =
         |lines: &[u32]| -> Vec<Hit> { lines.iter().map(|l| hit("src/a.rs", *l, "x")).collect() };

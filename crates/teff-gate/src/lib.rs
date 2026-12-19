@@ -11,6 +11,7 @@ pub mod plan;
 pub mod protocol;
 pub mod result;
 pub mod score;
+pub mod templates;
 
 pub use checks::{action_gate, plan_gate, review_gate};
 pub use result::*;

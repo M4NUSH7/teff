@@ -1,0 +1,20 @@
+{
+  "lint": [
+    "cargo check -p teff -p teff-core -p teff-gate --all-targets",
+    "cargo clippy -p teff -p teff-core -p teff-gate --all-targets -- -D warnings",
+    "cargo check -p teff-gate --all-targets",
+    "cargo clippy -p teff-gate --all-targets -- -D warnings",
+    "cargo check -p teff-core --all-targets",
+    "cargo clippy -p teff-core --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo accept -p teff-gate --test 54_04_decision_templates",
+    "cargo accept -p teff-gate --test ask_card",
+    "cargo accept -p teff-gate --test judge_cards",
+    "cargo accept -p teff-gate --test checks",
+    "cargo accept -p teff-core --test suite -- memory_ judge_ --skip memory_commands::show_gives --skip memory_snapshot::export_holds --skip memory_snapshot::import_into --skip memory_store::memories_survive --skip memory_verify::each_citation"
+  ],
+  "shards": 4,
+  "windows": false
+}

@@ -47,6 +47,6 @@ fn keyed(settings: &Settings, home: &TeffHome) -> bool {
     let keyed = |id: &str| registry.provider(id).is_some_and(|entry| (deps.key)(entry).is_some());
     keyed("google")
         || settings.workflow.judge_models().first().is_some_and(|model| model.provider != "google")
-        || deps.data.sources.iter().any(|s| keyed(&s.provider))
+        || crate::judge_source::jev_sources().iter().any(|s| keyed(&s.provider))
         || registry.providers().any(|e| is_decisions(e) && keyed(&e.id))
 }

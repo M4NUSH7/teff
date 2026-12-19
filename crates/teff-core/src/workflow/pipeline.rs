@@ -8,7 +8,8 @@ use teff_gate::ask::Use;
 use teff_gate::checks::{command_parts, git_word};
 use teff_gate::plan::{Plan, TaskPlan, inside};
 use teff_gate::{Attempt, Behaviour, GateResult, GateVerdict};
-use teff_gate::protocol::{Decoded, Kind, Question};
+use teff_gate::protocol::Decoded;
+use teff_gate::templates::{self, TemplateId, Vars};
 
 use super::difficulty::{DifficultyCx, confidence, judge_difficulty, static_difficulty};
 use super::stages::{Point, StageOutcome, run_at};
@@ -25,7 +26,7 @@ use crate::gate::{GateBridge, Outcome};
 use crate::kernel::size::{Signal, promote};
 use crate::kernel::types::Size;
 use crate::skills::triggers::set_stage;
-use crate::plan_gate::{Depth, NEEDS_PLAN_OPTIONS, NEEDS_PLAN_QUESTION, PlanGate, REQUEST_TYPE_MIN_P, named_paths, needs_plan_card};
+use crate::plan_gate::{Depth, PlanGate, REQUEST_TYPE_MIN_P, named_paths, needs_plan_card};
 use crate::protocol::{Event, Role, TaskId, TextKind};
 use crate::subagents::SubagentRunner;
 
@@ -112,12 +113,11 @@ async fn needs_plan(t: &Turn<'_>, prompt: String) -> (String, bool) {
     let answer = tokio::time::timeout(
         std::time::Duration::from_millis(wait_ms),
         tokio::task::spawn_blocking(move || {
-            let q = Question {
-                kind: Kind::Choice,
-                text: NEEDS_PLAN_QUESTION.into(),
-                options: NEEDS_PLAN_OPTIONS.map(str::to_string).to_vec(),
-            };
-            asker.ask(Use::NeedsPlan, &teff_gate::protocol::Card { text: card }, &[q]).remove(0)
+            let rendered = templates::render(
+                TemplateId::NeedsPlan,
+                &Vars::new(asker.counter()).set("card", card),
+            );
+            asker.ask(Use::NeedsPlan, &rendered.card, &rendered.questions).remove(0)
         }),
     )
     .await;
