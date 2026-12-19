@@ -363,7 +363,7 @@ pub(super) fn history(index: &CodeIndex, thing: &str, before: Option<&str>) -> R
     let older = shown.len().saturating_sub(page.len());
     let mut lines = vec![head];
     for row in &page {
-        lines.push(render_row(index, *row)?);
+        lines.push(render_row(index, row)?);
     }
     if older > 0
         && let Some(last) = page.last()
