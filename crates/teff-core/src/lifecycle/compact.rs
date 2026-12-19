@@ -45,8 +45,30 @@ impl Lifecycle {
         let session = t.session().clone();
         let number = t.number();
         let role = t.agent().role();
+        let last_window = t.agent().last_call().map(|c| c.window);
         let before = t.agent().context_used();
         let before_tokens: u64 = t.agent().context().breakdown().rows.iter().map(|(_, n)| n).sum();
+        let has_assistant = t.agent().context().history().iter().any(|m| m.role == MsgRole::Assistant);
+        if !has_assistant || last_window.is_some_and(|w| w > 0 && before < 0.05) {
+            t.io()
+                .emit(Event::Text {
+                    kind: TextKind::Finding,
+                    text: "Nothing to compact yet.".into(),
+                    done: true,
+                })
+                .await;
+            return Ok(());
+        }
+        let window = last_window
+            .or_else(|| shared.models.pick(role).ok().map(|p| p.entry.context))
+            .unwrap_or(0);
+        let reported_before = if last_window.is_some_and(|w| w > 0) {
+            before
+        } else if window > 0 {
+            before_tokens as f32 / window as f32
+        } else {
+            before
+        };
         if shared.settings.workflow.kernel.enabled {
             return rewrite_from_log(t).await;
         }
@@ -95,7 +117,7 @@ impl Lifecycle {
                 .hooks
                 .fire(&HookEvent::PreCompact {
                     session: session.clone(),
-                    context_used: before,
+                    context_used: reported_before,
                 })
                 .await;
             loop {
@@ -172,30 +194,25 @@ impl Lifecycle {
             replacement.push(Message::user(summary));
         }
         replacement.extend(kept);
-        let window = t
-            .agent()
-            .last_call()
-            .map(|c| c.window)
-            .or_else(|| {
-                shared
-                    .models
-                    .pick(t.agent().role())
-                    .ok()
-                    .map(|p| p.entry.context)
-            })
-            .unwrap_or(0);
         let mut estimate = t.agent().context().clone();
         estimate.replace_history(replacement.clone());
-        let tokens: u64 = estimate.breakdown().rows.iter().map(|(_, n)| n).sum();
-        let after = if window == 0 {
+        let mut after_tokens: u64 = estimate.breakdown().rows.iter().map(|(_, n)| n).sum();
+        let mut after = if window == 0 {
             0.0
         } else {
-            tokens as f64 / window as f64
+            after_tokens as f64 / window as f64
         };
-        let (after_tokens, known) = (tokens, window != 0);
+        let known = window != 0;
         let rotated = if after >= f64::from(self.compact_at) {
             let file = write_handoff(&shared, &session, None).await?;
             replacement = vec![Message::user(std::fs::read_to_string(&file)?)];
+            estimate.replace_history(replacement.clone());
+            after_tokens = estimate.breakdown().rows.iter().map(|(_, n)| n).sum();
+            after = if window == 0 {
+                0.0
+            } else {
+                after_tokens as f64 / window as f64
+            };
             Some(file)
         } else {
             None
@@ -203,7 +220,7 @@ impl Lifecycle {
         t.agent().context_mut().replace_history(replacement);
         let mut fact = Fact::new(FactKind::Turn);
         fact.detail = Some(
-            json!({"compaction":{"before":before,"after":after,"stubs":stub_count,"summarised_turns":old_count}}),
+            json!({"compaction":{"before":reported_before,"after":after,"stubs":stub_count,"summarised_turns":old_count}}),
         );
         shared.facts.record(&session, number, fact);
         t.io()
@@ -211,7 +228,7 @@ impl Lifecycle {
                 role,
                 task: None,
                 verb: "compacted".into(),
-                target: change(known, before, after, before_tokens, after_tokens),
+                target: change(known, reported_before, after, before_tokens, after_tokens),
                 reason: None,
             })
             .await;
@@ -236,6 +253,7 @@ async fn rewrite_from_log(t: &mut Turn<'_>) -> Result<(), LifecycleError> {
     let session = t.session().clone();
     let number = t.number();
     let role = t.agent().role();
+    let last_window = t.agent().last_call().map(|c| c.window);
     let before = t.agent().context_used();
     let before_tokens: u64 = t.agent().context().breakdown().rows.iter().map(|(_, n)| n).sum();
     let mut cancel = t.io().cancel_rx();
@@ -251,6 +269,13 @@ async fn rewrite_from_log(t: &mut Turn<'_>) -> Result<(), LifecycleError> {
         .map(|c| c.window)
         .or_else(|| shared.models.pick(t.agent().role()).ok().map(|p| p.entry.context))
         .unwrap_or(0);
+    let reported_before = if last_window.is_some_and(|w| w > 0) {
+        before
+    } else if window > 0 {
+        before_tokens as f32 / window as f32
+    } else {
+        before
+    };
     let hard_limit = shared.settings.config.context.compact_hard;
     for (name, cut) in [("soft", Cut::soft()), ("hard", Cut::hard()), ("harder", Cut::harder(3))] {
         let (history, stubbed) =
@@ -269,7 +294,7 @@ async fn rewrite_from_log(t: &mut Turn<'_>) -> Result<(), LifecycleError> {
         t.agent().context_mut().replace_history(history);
         let mut fact = Fact::new(FactKind::Turn);
         fact.detail = Some(
-            json!({"compaction":{"before":before,"after":after,"stubs":stubbed.len(),"summarised_turns":0,"cut":name}}),
+            json!({"compaction":{"before":reported_before,"after":after,"stubs":stubbed.len(),"summarised_turns":0,"cut":name}}),
         );
         shared.facts.record(&session, number, fact);
         t.io()
@@ -277,7 +302,7 @@ async fn rewrite_from_log(t: &mut Turn<'_>) -> Result<(), LifecycleError> {
                 role,
                 task: None,
                 verb: "compacted".into(),
-                target: change(window != 0, before, after, before_tokens, tokens),
+                target: change(window != 0, reported_before, after, before_tokens, tokens),
                 reason: None,
             })
             .await;

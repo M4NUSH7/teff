@@ -1,7 +1,5 @@
 //! The decisions switch of the first settings view: what Enter on the decisions row does.
 
-use std::path::Path;
-
 use teff_provider::Registry;
 use teff_provider::provider::is_decisions;
 
@@ -27,8 +25,7 @@ pub fn toggle(cx: &CommandCx<'_>, current: &str) -> Toggle {
 }
 
 fn home_of(cx: &CommandCx<'_>) -> Option<TeffHome> {
-    // the project folder is `<home>/library/<name>-<id>/`
-    cx.folder().parent().and_then(Path::parent).map(TeffHome::at)
+    crate::workflow::reload::session_home(cx.shared())
 }
 
 /// A source is configured: a live lane, else one found by key.
@@ -47,6 +44,6 @@ fn keyed(settings: &Settings, home: &TeffHome) -> bool {
     let keyed = |id: &str| registry.provider(id).is_some_and(|entry| (deps.key)(entry).is_some());
     keyed("google")
         || settings.workflow.judge_models().first().is_some_and(|model| model.provider != "google")
-        || deps.data.sources.iter().any(|s| keyed(&s.provider))
+        || crate::judge_source::jev_sources().iter().any(|s| keyed(&s.provider))
         || registry.providers().any(|e| is_decisions(e) && keyed(&e.id))
 }

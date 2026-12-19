@@ -44,14 +44,14 @@ impl Env {
         teff_store::Library::open(&self.teff_home()).unwrap()
     }
 
-    /// The project's `teff.db`.
+    /// The store paths a session of this project uses.
+    pub fn paths(&self) -> teff_store::StorePaths {
+        teff_core::session::prepare_in(self.teff_home(), &self.root).unwrap().paths
+    }
+
+    /// The project's memory store.
     pub fn db(&self) -> teff_store::Db {
-        let path = self
-            .home()
-            .join("library")
-            .join(self.project().folder_name())
-            .join("teff.db");
-        teff_store::Db::open(&path).unwrap()
+        teff_store::Db::open(&self.paths().memory_db()).unwrap()
     }
 }
 

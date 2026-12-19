@@ -100,21 +100,9 @@ async fn ordered_wire_json_and_typed_response_ignore_choice_and_confidence() {
 }
 
 #[test]
-fn the_shipped_data_has_sources_and_an_older_file_loads_without_them() {
-    let data = DecisionsData::default();
-    let order: Vec<&str> = data.sources.iter().map(|s| s.provider.as_str()).collect();
-    assert_eq!(order, ["openrouter", "vercel", "typesafe"]);
-    let older: DecisionsData = serde_json::from_value(
-        json!({"default_path":"/v1/systemone","providers":{"openrouter":"/api/alpha/decisions"}}),
-    )
-    .unwrap();
-    assert!(older.sources.is_empty());
-}
-
-#[test]
 fn url_precedence_and_origins() {
     let data: DecisionsData = serde_json::from_value(
-        json!({"default_path":"/v1/systemone","providers":{"fixture":"/api/alpha/decisions"}}),
+        json!({"default_path":"/v1/systemone","paths":{"fixture":"/api/alpha/decisions"}}),
     )
     .unwrap();
     assert_eq!(
@@ -210,9 +198,10 @@ fn filter_and_snapshot_round_trip_old_and_decisions_only_models() {
         "raw":{"id":"raw","output_modalities":["decisions"]}
     }}});
     let (cat, _) = catalogue::filter(&raw).unwrap();
-    assert_eq!(cat.providers[0].models[0].output_modalities, ["decisions"]);
+    let fixture = cat.provider("fixture").expect("the fixture provider");
+    assert_eq!(fixture.models[0].output_modalities, ["decisions"]);
     assert_eq!(
-        cat.providers[0].models[0].decisions_path.as_deref(),
+        fixture.models[0].decisions_path.as_deref(),
         Some("/judge")
     );
     let text = catalogue::to_snapshot(&cat).unwrap();

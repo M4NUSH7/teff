@@ -27,7 +27,7 @@ impl Which {
 /// The session `which` names in the project `prepared` describes. An unknown id is an error
 /// that lists the five most recent sessions.
 pub fn pick(prepared: &Prepared, which: &Which) -> Result<SessionId, String> {
-    let path = prepared.folder.join("teff.db");
+    let path = prepared.paths.memory_db();
     if !path.is_file() {
         return Err("no earlier session in this project".into());
     }
@@ -49,7 +49,12 @@ pub fn pick_in(db: &Db, which: &Which) -> Result<SessionId, String> {
             }
             let mut message = format!("{e}; the most recent sessions:");
             for s in recent {
-                message.push_str(&format!("\n  {}  {}  {}", s.id, when::local_now(s.started), s.title));
+                let mut line = format!("  {}  {}  {}", s.id, when::local_now(s.started), s.title);
+                if let Some(branch) = s.branch.as_deref().filter(|b| !b.is_empty()) {
+                    line.push_str(&format!("  {branch}"));
+                }
+                message.push('\n');
+                message.push_str(&line);
             }
             message
         }),

@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
 use teff_gate::ask::{Asker, Use};
-use teff_gate::card::CardBuilder;
-use teff_gate::protocol::{Decoded, Kind, Question};
+use teff_gate::protocol::Decoded;
+use teff_gate::templates::{self, TemplateId, Vars};
 
 use super::log::{How, InvocationLog};
 use super::{Invocation, Skill, SkillSet};
@@ -19,8 +19,6 @@ use crate::tokens;
 pub const CANDIDATES: usize = 3;
 /// The largest body, in tokens, the harness loads without the model asking.
 pub const BODY_TOKENS: usize = 2000;
-/// Tokens of one judge card.
-const CARD_TOKENS: usize = 800;
 /// Characters of the prompt kept before the card builder trims by tokens.
 const PROMPT_CHARS: usize = 2400;
 
@@ -128,22 +126,18 @@ impl SkillMatcher {
         let Some(asker) = self.asker.clone().filter(|a| a.available()) else {
             return Pick::Unsure;
         };
-        let mut card = CardBuilder::new(asker.counter(), CARD_TOKENS);
         let prompt: String = prompt.chars().take(PROMPT_CHARS).collect();
-        card.field("prompt", &prompt, 1);
+        let mut vars = Vars::new(asker.counter()).set("prompt", prompt);
         for s in found {
-            card.field(&s.name, &s.hook, 2);
+            vars = vars.item(
+                "skills",
+                &[("name", s.name.as_str()), ("hook", s.hook.as_str())],
+            );
         }
-        let mut options: Vec<String> = found.iter().map(|s| s.name.clone()).collect();
-        options.push("none".into());
-        let question = Question {
-            kind: Kind::Choice,
-            text: "skill: which skill does the prompt need?".into(),
-            options,
-        };
-        let card = card.build();
+        let rendered = templates::render(TemplateId::Skill, &vars);
+        let (card, questions) = (rendered.card, rendered.questions);
         let n = found.len();
-        let answers = tokio::task::spawn_blocking(move || asker.ask(Use::Skill, &card, &[question]))
+        let answers = tokio::task::spawn_blocking(move || asker.ask(Use::Skill, &card, &questions))
             .await
             .unwrap_or_default();
         match answers.first().map(|a| &a.decoded) {

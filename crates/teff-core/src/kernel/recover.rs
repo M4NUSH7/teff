@@ -1,6 +1,6 @@
 //! Recovery from a context-too-long reply: one rebuild from the log with a harder cut, then a pause.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde_json::json;
@@ -103,5 +103,5 @@ fn fit_window(cx: &RecoverCx<'_>) -> u64 {
 
 /// The cache folder `windows.json` lives in.
 fn cache_dir(shared: &Shared) -> Option<PathBuf> {
-    shared.folder.parent().and_then(Path::parent).map(|home| crate::config::TeffHome::at(home).cache())
+    crate::workflow::reload::session_home(shared).map(|home| home.cache())
 }

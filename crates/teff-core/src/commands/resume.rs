@@ -23,6 +23,8 @@ pub struct SessionSummary {
     pub title: String,
     pub turns: u32,
     pub cost_usd: f64,
+    pub messages: u32,
+    pub branch: Option<String>,
 }
 
 /// Top-level sessions that hold at least one message, newest first. `except` leaves out the
@@ -40,7 +42,11 @@ pub fn recent_sessions(
                   AND m.content IS NOT NULL ORDER BY m.turn, m.seq LIMIT 1),
                (SELECT COUNT(DISTINCT m.turn) FROM messages m
                   WHERE m.session_id = s.id AND m.role = 'user'),
-               (SELECT COALESCE(SUM(u.cost_usd), 0.0) FROM usage_log u WHERE u.session_id = s.id)
+               (SELECT COALESCE(SUM(u.cost_usd), 0.0) FROM usage_log u WHERE u.session_id = s.id),
+               (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id),
+               (SELECT ts.branch FROM turn_state ts
+                  WHERE ts.session_id = s.id AND ts.branch IS NOT NULL AND ts.branch <> ''
+                  ORDER BY ts.turn DESC LIMIT 1)
              FROM sessions s
              WHERE s.parent_id IS NULL AND (?1 IS NULL OR s.id != ?1)
                AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id)
@@ -59,6 +65,8 @@ pub fn recent_sessions(
                     },
                     turns: r.get::<_, i64>(4)? as u32,
                     cost_usd: r.get(5)?,
+                    messages: r.get::<_, i64>(6)? as u32,
+                    branch: r.get(7)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -136,10 +144,18 @@ pub fn session_groups(sessions: &[SessionSummary]) -> Vec<(String, Vec<String>)>
     let now = crate::when::now_ms();
     for s in sessions {
         let offset = crate::when::offset_at(s.started);
-        let day = crate::when::day(s.started, now, offset);
+        let day = match crate::when::day(s.started, now, offset).as_str() {
+            "today" => "today".to_string(),
+            "yesterday" => "yesterday".to_string(),
+            _ => "earlier".to_string(),
+        };
         let time = crate::when::clock(s.started, offset);
         let id = crate::hexid::short(&s.id);
-        let line = format!("{time}  {id}  {}  {} turns  ${:.2}", s.title, s.turns, s.cost_usd);
+        let count = if s.messages == 1 { "1 message".to_string() } else { format!("{} messages", s.messages) };
+        let mut line = format!("{time}  {id}  {}  {count}  ${:.2}", s.title, s.cost_usd);
+        if let Some(branch) = s.branch.as_deref().filter(|b| !b.is_empty()) {
+            line.push_str(&format!("  {branch}"));
+        }
         match groups.last_mut() {
             Some((title, lines)) if *title == day => lines.push(line),
             _ => groups.push((day, vec![line])),
@@ -187,11 +203,27 @@ impl Command for ResumeCommand {
                 Err(e) => return complain(cx, &format!("the lookup failed: {e}")),
             };
             if sessions.is_empty() {
-                return complain(cx, "no earlier session in this project");
+                return complain(cx, "No earlier session in this project.");
             }
             if arg == "list" {
-                say_sections(cx, &session_groups(&sessions)).await;
-                say(cx, "/resume <id> reopens one (a prefix of the id is enough)");
+                let groups = session_groups(&sessions);
+                let hint = "/resume <id> reopens one (a prefix of the id is enough)";
+                if groups.len() == 1 && sessions.len() == 2 {
+                    say_sections(cx, &groups).await;
+                    say(cx, hint);
+                } else {
+                    let mut text = String::new();
+                    for (title, rows) in &groups {
+                        text.push_str(title);
+                        for row in rows {
+                            text.push('\n');
+                            text.push_str(row);
+                        }
+                        text.push('\n');
+                    }
+                    text.push_str(hint);
+                    say(cx, &text);
+                }
                 return;
             }
             let rows = sessions
@@ -254,6 +286,7 @@ impl Command for ResumeCommand {
 }
 
 /// `/rename`: the name of this session; bare, a menu with one row.
+// [SOT:cmd:rename-editor] /rename opens a one-line editor on the current name; one enter saves
 pub struct RenameCommand {
     spec: CommandSpec,
 }
@@ -298,7 +331,7 @@ impl Command for RenameCommand {
             })
             .await;
             let current = read.unwrap_or_default();
-            let prompt = MenuPrompt { label: "Name".into(), initial: current.clone(), secret: false, choices: Vec::new() };
+            let prompt = MenuPrompt { label: "enter saves, esc leaves".into(), initial: current.clone(), secret: false, choices: Vec::new() };
             let row = MenuRow { key: "name".into(), cells: vec!["Name".into(), current], prompt: Some(prompt), ..MenuRow::default() };
             open_menu(
                 cx,

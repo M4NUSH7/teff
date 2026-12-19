@@ -11,6 +11,7 @@ use teff_core::config::{Config, Instructions, Settings, TrustState, Workflow};
 use teff_core::engine::EngineBuilder;
 use teff_core::gate::DecisionSink;
 use teff_core::gate::store::rate_limited_share;
+use teff_core::judge_discover::PickFn;
 use teff_core::judge_router::SourceRouter;
 use teff_core::judge_source::{
     self, Chosen, Deps, SourceState, build_router, eligible, pin_from,
@@ -21,7 +22,9 @@ use teff_gate::ask::{Asker, Use};
 use teff_gate::judge::{Judge, JudgeError, JudgeMode, JudgeReply, JudgeRequest};
 use teff_gate::protocol::{Card, Decoded, Kind, Question};
 use teff_provider::catalogue::Catalogue;
-use teff_provider::decisions::DecisionsData;
+use teff_provider::decision_family::ListEntry;
+use teff_provider::decisions::{DecisionsData, Family, Picked};
+use teff_provider::model_list::ListFile;
 use teff_provider::probe::CapabilityFile;
 use teff_provider::{ProviderEntry, Secret};
 use teff_store::{Db, TeffHome};
@@ -38,6 +41,32 @@ fn words(text: &str) -> usize {
 
 fn keys_for(ids: &'static [&'static str]) -> Keys {
     Arc::new(move |entry| ids.contains(&entry.id.as_str()).then(|| Secret::new(format!("secret-{}", entry.id))))
+}
+
+/// The highest `<family>[-<digits.dots>]` or `-latest` id of the list.
+fn fake_pick() -> PickFn {
+    Arc::new(|family: Family, entries: &[ListEntry]| -> Option<Picked> {
+        entries
+            .iter()
+            .filter_map(|e| {
+                let tail = e.id.rsplit('/').next()?.to_ascii_lowercase();
+                let tail = tail.strip_prefix(family.as_str())?;
+                let version = match tail {
+                    "" | "-latest" => "",
+                    t => t.strip_prefix('-').filter(|v| v.split('.').all(|p| p.parse::<u32>().is_ok()))?,
+                };
+                Some(Picked { id: e.id.clone(), family, version: version.to_string(), alias: tail == "-latest" })
+            })
+            .max_by_key(|p| p.version.split('.').map(|n| n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>())
+    })
+}
+
+/// The cached model list of each provider the picks read.
+fn write_lists(cache_dir: &std::path::Path) {
+    for (id, model) in [("google", "gemini-decision-1"), ("openrouter", "typesafe/jev-1.14"), ("vercel", "typesafe-ai/jev"), ("typesafe", "jev-latest"), ("custom", "jev-latest")] {
+        let file = ListFile { fetched_at: 1, models: vec![model.to_string()] };
+        teff_provider::model_list::write(cache_dir, id, &file).unwrap();
+    }
 }
 
 fn jev_choice() -> Chosen {
@@ -135,8 +164,11 @@ impl World {
             data: DecisionsData::default(),
             cache_dir: tmp.path().join("cache"),
             key: keys_for(keys),
+            row_key: Arc::new(|_| None),
+            pick: fake_pick(),
             now: Arc::new(|| 1_000_000),
         };
+        write_lists(&deps.cache_dir);
         World { _tmp: tmp, db, sink, ask, google, jev, deps, settings: settings(source) }
     }
 
@@ -180,13 +212,14 @@ async fn jev_key_alone_makes_a_jev_only_router() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn both_keys_make_two_lanes_in_the_pref_order() {
     let keys: &'static [&'static str] = &["google", "openrouter"];
-    for (pref, order, use_, answered_by) in [
-        ("google", [Source::Google, Source::Jev], Use::Scope, "google"),
-        ("jev", [Source::Jev, Source::Google], Use::Coverage, "openrouter"),
+    // a named source: whether the other one still has a lane or not, only the named one answers
+    for (pref, named, use_, answered_by) in [
+        ("google", Source::Google, Use::Scope, "google"),
+        ("jev", Source::Jev, Use::Coverage, "openrouter"),
     ] {
         let world = World::new(pref, &["ok"], &["ok"], keys).await;
         let router = world.router(Some(&jev_choice())).expect("two lanes");
-        assert_eq!(sources(&router), order, "judge.source {pref}");
+        assert!(sources(&router).contains(&named), "judge.source {pref}");
         let reply = ask(&router, use_, "card one").await.unwrap();
         assert_eq!(reply.provider, answered_by, "judge.source {pref} sends every use to its source first");
     }
@@ -220,9 +253,12 @@ async fn resolved(keys: &'static [&'static str]) -> (Option<String>, Vec<usize>,
         data: DecisionsData::default(),
         cache_dir: tmp.path().join("cache"),
         key: keys_for(keys),
+        row_key: Arc::new(|_| None),
+        pick: fake_pick(),
         now: Arc::new(|| 1_000_000),
     };
-    let pin = pin_from(&settings, &deps.data);
+    write_lists(&deps.cache_dir);
+    let pin = pin_from(&settings);
     let resolution = judge_source::resolve(&deps.inputs(&settings, pin, false)).await;
     let counts = servers.iter().map(|s| s.requests().len()).collect();
     let paths = servers[3].requests().iter().map(|r| r.path.clone()).collect();
@@ -284,6 +320,7 @@ impl Session {
 
     fn install(&mut self, deps: Deps) {
         let deps = Deps { cache_dir: self.home.cache(), ..deps };
+        write_lists(&deps.cache_dir);
         judge_source::install_with(
             &mut self.builder,
             &self.prepared,
@@ -355,14 +392,14 @@ async fn notices(events: &mut Receiver<Event>) -> Vec<String> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn notice_reaches_the_transcript_once() {
-    let world = World::new("google", &["err_503"], &["ok"], &["google", "openrouter"]).await;
+    let world = World::new("auto", &["err_503"], &["ok"], &["google", "openrouter"]).await;
     let (events, mut seen) = tokio::sync::mpsc::channel(16);
     world.sink.set_events(events);
     let router = world.router(Some(&jev_choice())).expect("two lanes");
-    let first = ask(&router, Use::Scope, "card one").await.unwrap();
+    let first = ask(&router, Use::Coverage, "card one").await.unwrap();
     assert_eq!(first.provider, "openrouter", "Jev answered after the 503");
     assert_eq!(notices(&mut seen).await, ["decisions: jev (google unavailable: 503)\n"]);
-    let second = ask(&router, Use::Scope, "card two").await.unwrap();
+    let second = ask(&router, Use::Coverage, "card two").await.unwrap();
     assert_eq!(second.provider, "openrouter");
     assert!(notices(&mut seen).await.is_empty(), "the same lane gives no second line");
 }

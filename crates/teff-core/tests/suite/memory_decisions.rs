@@ -108,8 +108,7 @@ async fn the_wired_session_logs_each_prompt_and_exposes_the_log() {
     handle.wait().await.unwrap();
 
     let home = teff_core::testing::test_home(&root);
-    let project = teff_store::project::discover(&root).unwrap();
-    let db = teff_store::Db::open(&home.join("library").join(project.folder_name()).join("teff.db")).unwrap();
+    let db = teff_store::Db::open(&teff_core::session::prepare_in(teff_store::TeffHome::at(&home), &root).unwrap().paths.memory_db()).unwrap();
     let got = inputs(&db);
     assert_eq!(got.iter().map(|(t, i, _)| (*t, i.as_str())).collect::<Vec<_>>(), [(1, "add a retry to the fetch")]);
 }

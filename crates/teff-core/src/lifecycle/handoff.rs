@@ -17,6 +17,7 @@ use tokio::sync::mpsc::Sender;
 const NEXT_HINT: &str = "set the utility role to generate this";
 const HELPER_WAIT: Duration = Duration::from_secs(60);
 const STEPS: [&str; 3] = ["1 of 3, reading this session", "2 of 3, writing the summary", "3 of 3, saving the file"];
+const NOT_HANDED_YET: &str = "Nothing to hand over yet.";
 
 struct GateRow {
     task: Option<String>,
@@ -383,19 +384,93 @@ impl HandoffWriter {
     }
 
     pub fn failed(why: &str) -> String {
+        if why == NOT_HANDED_YET {
+            return why.to_string();
+        }
+        if let Some(sentence) = Self::store_sentence(why) {
+            return trouble::build(
+                "The session could not be saved",
+                sentence,
+                "/handoff keeps your work; then start again",
+            );
+        }
         trouble::build("The handoff was not written", why, "/handoff to try again")
+    }
+
+    fn store_sentence(why: &str) -> Option<&str> {
+        let rest = why.strip_prefix("teff-store: ").unwrap_or(why);
+        if let Some(sentence) = rest.strip_prefix("sqlite: ") {
+            return Some(sentence);
+        }
+        (rest != why).then_some(rest)
+    }
+
+    fn has_assistant(shared: &Shared, session: &SessionId) -> Result<bool, LifecycleError> {
+        shared.db.flush()?;
+        shared.db.read(|c| {
+            Ok(c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id = ?1 AND role = 'assistant')",
+                [&session.0],
+                |r| r.get::<_, i64>(0),
+            )? != 0)
+        })
+    }
+
+    fn log_store_error(shared: &Shared, session: &SessionId, error: &LifecycleError) {
+        if !matches!(error, LifecycleError::Store(_)) {
+            return;
+        }
+        let row = rows::ErrorRow {
+            id: teff_store::new_id(),
+            session_id: Some(session.0.clone()),
+            kind: "store".into(),
+            code: Some("handoff".into()),
+            message: format!("the session could not be saved: {error}"),
+            context: None,
+            created_at: teff_store::now_ms(),
+        };
+        shared.db.submit(move |tx| rows::insert_error(tx, &row));
     }
 
     /// The document of a handoff to a new orchestrator, with its steps sent on `events`.
     pub async fn document(shared: &Shared, session: &SessionId, note: Option<&str>, events: &Sender<Event>) -> Result<PathBuf, String> {
-        write_handoff_steps(shared, session, note, Some(events)).await.map(|done| done.path).map_err(|e| e.to_string())
+        match Self::has_assistant(shared, session) {
+            Ok(true) => {}
+            Ok(false) => return Err(NOT_HANDED_YET.to_string()),
+            Err(error) => {
+                Self::log_store_error(shared, session, &error);
+                return Err(Self::failed(&error.to_string()));
+            }
+        }
+        write_handoff_steps(shared, session, note, Some(events))
+            .await
+            .map(|done| done.path)
+            .map_err(|error| {
+                Self::log_store_error(shared, session, &error);
+                if matches!(&error, LifecycleError::Store(_)) {
+                    Self::failed(&error.to_string())
+                } else {
+                    error.to_string()
+                }
+            })
     }
 
     /// The whole handoff with its steps sent on `events`: the finding to show, or the error to show.
     pub async fn run(shared: &Shared, session: &SessionId, note: Option<&str>, events: &Sender<Event>) -> Result<String, String> {
+        match Self::has_assistant(shared, session) {
+            Ok(true) => {}
+            Ok(false) => return Ok(NOT_HANDED_YET.to_string()),
+            Err(error) => {
+                Self::log_store_error(shared, session, &error);
+                return Err(Self::failed(&error.to_string()));
+            }
+        }
         match write_handoff_steps(shared, session, note, Some(events)).await {
             Ok(done) => Ok(Self::written(&done.path, &shared.root, done.without.as_deref())),
-            Err(error) => Err(Self::failed(&error.to_string())),
+            Err(error) => {
+                Self::log_store_error(shared, session, &error);
+                Err(Self::failed(&error.to_string()))
+            }
         }
     }
 }
@@ -407,9 +482,21 @@ impl Handoff for HandoffWriter {
 
     fn write<'a>(&'a self, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, Result<PathBuf, String>> {
         Box::pin(async move {
-            write_handoff(cx.shared(), cx.session(), None)
+            let (shared, session) = (cx.shared().clone(), cx.session().clone());
+            match Self::has_assistant(&shared, &session) {
+                Ok(true) => {}
+                Ok(false) => return Err(NOT_HANDED_YET.to_string()),
+                Err(error) => {
+                    Self::log_store_error(&shared, &session, &error);
+                    return Err(error.to_string());
+                }
+            }
+            write_handoff(&shared, &session, None)
                 .await
-                .map_err(|e| e.to_string())
+                .map_err(|error| {
+                    Self::log_store_error(&shared, &session, &error);
+                    error.to_string()
+                })
         })
     }
 }

@@ -168,7 +168,8 @@ fn a_syntax_error_is_not_honoured_and_not_overwritten() {
 #[test]
 fn teff_folder_is_created_and_the_file_has_the_documented_shape() {
     let e = env();
-    assert!(!e.root.join(".teff").exists());
+    // Opening the project made `.teff/` for its store; the learned store must make it on its own too.
+    std::fs::remove_dir_all(e.root.join(".teff")).unwrap();
     let s = e.store();
     let g = Signature {
         exact: "shell: cargo test -p a".to_string(),

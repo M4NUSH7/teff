@@ -127,6 +127,12 @@ impl Target {
     }
 }
 
+/// Whether `key` takes `value`, by the rule `set` applies; the error is the sentence the user reads.
+pub fn check_value(key: &str, value: &str) -> std::result::Result<(), String> {
+    let _ = (key, value);
+    unimplemented!("54-26: check_value")
+}
+
 /// `text` (the content of `path`) with `key` set, checked as a load would.
 fn set_toml(home: &TeffHome, root: &Path, path: &Path, text: &str, key: &str, value: &str) -> Result<String> {
     let doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| {
