@@ -156,6 +156,34 @@ why = "Turn it on when another tool reads the ids; it adds four characters to ev
 example = 'index.typed_ids = true'
 
 [[key]]
+path = "index.history.on"
+tier = "advanced"
+help = "When the commit history of the project is read"
+why = "Drop events you do not want it to react to; an empty list never reads the history."
+example = 'index.history.on = ["start", "commit"]'
+
+[[key]]
+path = "history.reasons.model"
+tier = "advanced"
+help = "Whether a model is asked why a commit was made"
+why = "Set it to off so that only recorded reasons and commit subjects are kept."
+example = 'history.reasons.model = "off"'
+
+[[key]]
+path = "history.reasons.backfill"
+tier = "advanced"
+help = "Also explain commits that are older than your first use"
+why = "Turn it on once to fill in an existing repository; it spends tokens on the decision model."
+example = 'history.reasons.backfill = true'
+
+[[key]]
+path = "history.reasons.backfill_tokens"
+tier = "file"
+help = "Most tokens spent explaining older commits"
+why = "Raise it for a long history you want explained; 0 spends nothing on older commits."
+example = 'history.reasons.backfill_tokens = 100000'
+
+[[key]]
 path = "subagents.max"
 tier = "file"
 help = "How many helper agents may run at the same time"
@@ -282,11 +310,11 @@ why = "Pin one when you want consistent answers."
 example = 'judge.source = "google"'
 
 [[key]]
-path = "judge.jev_gateway"
+path = "judge.provider"
 tier = "advanced"
-help = "Which gateway carries requests to the second decision source"
-why = "Pin one when you only hold a key for that gateway."
-example = 'judge.jev_gateway = "openrouter"'
+help = "Which decision provider carries the requests"
+why = "Pin one when you only hold a key for that provider."
+example = 'judge.provider = "openrouter"'
 
 [[key]]
 path = "judge.redact"
@@ -322,6 +350,13 @@ tier = "file"
 help = "How many decision requests go out at the same time"
 why = "Lower it if the source rate limits you."
 example = 'judge.concurrency = 4'
+
+[[key]]
+path = "judge.decide_per_turn"
+tier = "file"
+help = "How many times in one turn the model may ask for a decision"
+why = "Set it to 0 to remove the decide tool, or raise it for longer turns."
+example = 'judge.decide_per_turn = 5'
 
 [[key]]
 path = "judge.context_tokens"

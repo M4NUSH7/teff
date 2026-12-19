@@ -32,7 +32,7 @@ fn fixture() -> Fixture {
         "pub fn render() -> String {\n    String::new()\n}\n",
     );
     env.write("notes.txt", "not code\n");
-    let index = Arc::new(CodeIndex::open(env.db.clone(), env.root.clone()).unwrap());
+    let index = Arc::new(CodeIndex::open(env.code_db(), env.root.clone()).unwrap());
     index.rebuild().unwrap();
     let builtin = Arc::new(env.provider(env.no_rtk(), &[]));
     let provider = CodeTools::new(Some(builtin.clone()));
@@ -127,14 +127,16 @@ async fn code_find_prints_one_line_per_symbol() {
     let out = f.run(json!({"op": "find", "query": "rotate"})).await;
     assert_eq!(out.status, ToolStatus::Ok);
     let id = f.id("rotate");
-    assert_eq!(
-        out.content,
-        format!("{id}  * pub fn rotate(token: &str) -> String  src/auth.rs:1-3")
+    assert_eq!(out.content.lines().count(), 1, "{}", out.content);
+    assert!(
+        out.content.starts_with(&format!("{id} | symbol | - | pub fn rotate(token: &str) -> String | f:src/auth.rs:1-3")),
+        "{}",
+        out.content
     );
     let hidden = f.run(json!({"op": "find", "query": "helper"})).await;
     assert!(
-        hidden.content.contains("  fn helper() "),
-        "unexported symbols print a blank mark: {}",
+        hidden.content.contains("| symbol | - | fn helper() | f:src/auth.rs:"),
+        "an unexported symbol has the same row: {}",
         hidden.content
     );
 }
@@ -174,10 +176,10 @@ async fn code_show_prints_the_exact_numbered_source() {
     let f = fixture();
     let out = f.run(json!({"op": "show", "id": f.id("sign")})).await;
     assert_eq!(out.status, ToolStatus::Ok);
-    assert_eq!(
-        out.content,
-        "src/auth.rs:5-7\n5\tpub fn sign(t: &str) -> String {\n6\t    format!(\"{t}\")\n7\t}"
-    );
+    let (head, source) = out.content.split_once('\n').unwrap();
+    let id = f.id("sign");
+    assert!(head.starts_with(&format!("{id} | symbol | - | pub fn sign(t: &str) -> String | f:src/auth.rs:5-7")), "{head}");
+    assert_eq!(source, "5\tpub fn sign(t: &str) -> String {\n6\t    format!(\"{t}\")\n7\t}");
 }
 
 #[tokio::test]
@@ -199,7 +201,7 @@ async fn code_callers_and_callees_end_with_the_lower_bound_note() {
     let lines: Vec<&str> = callers.content.lines().collect();
     assert_eq!(lines.len(), 2, "{}", callers.content);
     assert!(
-        lines[0].contains("fn helper()") && lines[0].ends_with("src/auth.rs:9-11"),
+        lines[0].contains("| symbol | - | fn helper() | f:src/auth.rs:9-11"),
         "{}",
         lines[0]
     );

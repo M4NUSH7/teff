@@ -8,7 +8,8 @@ use teff_gate::ask::Use;
 use teff_gate::checks::{command_parts, git_word};
 use teff_gate::plan::{Plan, TaskPlan, inside};
 use teff_gate::{Attempt, Behaviour, GateResult, GateVerdict};
-use teff_gate::protocol::{Decoded, Kind, Question};
+use teff_gate::protocol::Decoded;
+use teff_gate::templates::{self, TemplateId, Vars};
 
 use super::difficulty::{DifficultyCx, confidence, judge_difficulty, static_difficulty};
 use super::stages::{Point, StageOutcome, run_at};
@@ -25,7 +26,7 @@ use crate::gate::{GateBridge, Outcome};
 use crate::kernel::size::{Signal, promote};
 use crate::kernel::types::Size;
 use crate::skills::triggers::set_stage;
-use crate::plan_gate::{Depth, NEEDS_PLAN_OPTIONS, NEEDS_PLAN_QUESTION, PlanGate, REQUEST_TYPE_MIN_P, named_paths, needs_plan_card};
+use crate::plan_gate::{Depth, PlanGate, REQUEST_TYPE_MIN_P, named_paths, needs_plan_card};
 use crate::protocol::{Event, Role, TaskId, TextKind};
 use crate::subagents::SubagentRunner;
 
@@ -112,12 +113,11 @@ async fn needs_plan(t: &Turn<'_>, prompt: String) -> (String, bool) {
     let answer = tokio::time::timeout(
         std::time::Duration::from_millis(wait_ms),
         tokio::task::spawn_blocking(move || {
-            let q = Question {
-                kind: Kind::Choice,
-                text: NEEDS_PLAN_QUESTION.into(),
-                options: NEEDS_PLAN_OPTIONS.map(str::to_string).to_vec(),
-            };
-            asker.ask(Use::NeedsPlan, &teff_gate::protocol::Card { text: card }, &[q]).remove(0)
+            let rendered = templates::render(
+                TemplateId::NeedsPlan,
+                &Vars::new(asker.counter()).set("card", card),
+            );
+            asker.ask(Use::NeedsPlan, &rendered.card, &rendered.questions).remove(0)
         }),
     )
     .await;
@@ -136,6 +136,15 @@ async fn needs_plan(t: &Turn<'_>, prompt: String) -> (String, bool) {
 async fn run(t: &mut Turn<'_>, prompt: String) -> Result<(), EngineError> {
     let (agent, io) = t.split();
     if agent.run(prompt, io).await?.cancelled {
+        return Err(EngineError::Cancelled);
+    }
+    Ok(())
+}
+
+/// [`run`] for a prompt the harness wrote: the nudge and the gate's refusals.
+async fn run_harness(t: &mut Turn<'_>, prompt: String) -> Result<(), EngineError> {
+    let (agent, io) = t.split();
+    if agent.run_harness(prompt, io).await?.cancelled {
         return Err(EngineError::Cancelled);
     }
     Ok(())
@@ -190,7 +199,7 @@ async fn get_plan(
     let mut plan = stated(t, plan_gate);
     if plan.is_none() {
         new_round(t, plan_gate);
-        run(t, NUDGE.into()).await?;
+        run_harness(t, NUDGE.into()).await?;
         plan = stated(t, plan_gate);
     }
     let Some(mut plan) = plan else {
@@ -242,11 +251,11 @@ async fn get_plan(
             }
         };
         new_round(t, plan_gate);
-        run(t, follow).await?;
+        run_harness(t, follow).await?;
         let mut next = stated(t, plan_gate);
         if next.is_none() {
             new_round(t, plan_gate);
-            run(t, NUDGE.into()).await?;
+            run_harness(t, NUDGE.into()).await?;
             next = stated(t, plan_gate);
         }
         plan = next.unwrap_or(plan);

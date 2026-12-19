@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use teff_store::{ProjectRef, TeffHome};
+use teff_store::ProjectRef;
 
 use crate::engine::Turn;
 use crate::git::runner::{Git, relative};
@@ -33,8 +33,7 @@ fn is_test_path(path: &str) -> bool {
 
 /// `<cache>/revert`, the folder the run's worktrees live in.
 fn revert_dir(t: &Turn<'_>) -> Option<PathBuf> {
-    let home = t.shared().folder.parent().and_then(Path::parent)?;
-    Some(TeffHome::at(home).cache().join("revert"))
+    crate::workflow::reload::session_home(t.shared()).map(|home| home.cache().join("revert"))
 }
 
 /// The session part of a worktree name; a character a path keeps is left alone.

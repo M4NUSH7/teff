@@ -12,8 +12,7 @@ use teff_gate::ask::{AnswerSink, Asker};
 use teff_gate::judge::JudgeMode;
 use teff_provider::catalogue::Catalogue;
 use teff_provider::decisions::{
-    DecisionSource, DecisionsClient, DecisionsData, cached_model_ids, capable_models, probe,
-    resolve_url, source_candidates,
+    DecisionProviders, DecisionSource, DecisionsClient, DecisionsData, Family, probe, resolve_url,
 };
 use teff_provider::gemini_decision::GeminiClient;
 use teff_provider::probe::{CAPABILITIES_FILE, CapabilityFile};
@@ -29,6 +28,7 @@ use crate::judge_avail::Lane;
 use crate::judge_band::band_for_source;
 use crate::judge_cache::{AnswerCache, DbAnswerCache};
 use crate::judge_dispatch::DispatchCfg;
+use crate::judge_discover::{self, Discovery, Found, PickFn};
 use crate::judge_gemini::GeminiTransport;
 use crate::judge_router::{LaneInfo, LaneReport, RouterCfg, SourcePref, SourceRouter};
 use crate::judge_transport::{JevTransport, Source};
@@ -88,7 +88,7 @@ impl Chosen {
 pub enum Why {
     /// A non-empty `workflow.roles.judge` list wins: nothing is probed.
     Explicit,
-    /// `judge.jev_gateway` names one source: no fall through.
+    /// `judge.provider` names one source: no fall through.
     Pinned,
     Auto,
 }
@@ -102,7 +102,7 @@ pub struct Resolution {
     pub cached: bool,
 }
 
-/// `cache/decision-source.json`; it holds a hash tag of the key, never the key.
+/// The Jev choice of `cache/decision-source.json`; it holds a hash tag of the key, never the key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CacheFile {
     pub provider: String,
@@ -114,6 +114,43 @@ pub struct CacheFile {
     pub pinned: bool,
 }
 
+/// One probe of one model, kept for `OK_TTL_S` or `FAIL_TTL_S`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Probe {
+    pub provider: String,
+    pub id: String,
+    pub ok: bool,
+    pub reason: Option<String>,
+    pub at: u64,
+    pub key_tag: String,
+}
+
+impl Probe {
+    pub(crate) fn fresh(&self, now: u64) -> bool {
+        now.saturating_sub(self.at) < if self.ok { OK_TTL_S } else { FAIL_TTL_S }
+    }
+}
+
+/// `cache/decision-source.json`: what was found, the probes and the choice; `found` marks the shape.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct Book {
+    pub found: Vec<Found>,
+    pub probes: Vec<Probe>,
+    #[serde(flatten)]
+    pub choice: Option<CacheFile>,
+}
+
+impl Book {
+    pub(crate) fn probe_of(&self, provider: &str, id: &str, key_tag: &str) -> Option<&Probe> {
+        self.probes.iter().find(|p| p.provider == provider && p.id == id && p.key_tag == key_tag)
+    }
+
+    pub(crate) fn keep(&mut self, probe: Probe) {
+        self.probes.retain(|p| p.provider != probe.provider || p.id != probe.id);
+        self.probes.push(probe);
+    }
+}
+
 pub type KeyFn = Arc<dyn Fn(&ProviderEntry) -> Option<Secret> + Send + Sync>;
 
 /// Everything a resolution reads besides the settings; tests supply fakes.
@@ -123,7 +160,11 @@ pub struct Deps {
     pub caps: CapabilityFile,
     pub data: DecisionsData,
     pub cache_dir: PathBuf,
+    /// The key of `/providers`.
     pub key: KeyFn,
+    /// The key typed on the decision-provider row; it comes first.
+    pub row_key: KeyFn,
+    pub pick: PickFn,
     pub now: Arc<dyn Fn() -> u64 + Send + Sync>,
 }
 
@@ -136,6 +177,10 @@ impl Deps {
             data: DecisionsData::default(),
             cache_dir,
             key: Arc::new(|e| teff_provider::keys::lookup(&e.id, &e.key_env).map(|(key, _)| key)),
+            row_key: Arc::new(|e| {
+                teff_provider::keys::lookup(&judge_discover::row_key_id(&e.id), &[]).map(|(key, _)| key)
+            }),
+            pick: judge_discover::default_pick(),
             now: Arc::new(unix_now),
         }
     }
@@ -153,6 +198,8 @@ impl Deps {
             caps: &self.caps,
             cache_dir: &self.cache_dir,
             key: &*self.key,
+            row_key: &*self.row_key,
+            pick: &self.pick,
             now: (self.now)(),
             force,
             write_cache: true,
@@ -168,6 +215,8 @@ pub struct Inputs<'a> {
     pub caps: &'a CapabilityFile,
     pub cache_dir: &'a Path,
     pub key: &'a (dyn Fn(&ProviderEntry) -> Option<Secret> + Send + Sync),
+    pub row_key: &'a (dyn Fn(&ProviderEntry) -> Option<Secret> + Send + Sync),
+    pub pick: &'a PickFn,
     /// Unix seconds.
     pub now: u64,
     /// Ignore the cache and probe.
@@ -200,18 +249,34 @@ pub fn key_tag(keys: &[&str]) -> String {
         .collect()
 }
 
-/// The table source `judge.jev_gateway` pins; `auto` or an id the table lacks is no pin.
-pub fn pin_from(settings: &Settings, data: &DecisionsData) -> Option<String> {
-    data.source(settings.config.judge.jev_gateway.trim())
-        .map(|s| s.provider.clone())
+/// The providers of the list that serve Jev, in the list's order, with no model yet.
+pub fn jev_sources() -> Vec<DecisionSource> {
+    DecisionProviders::default()
+        .providers
+        .into_iter()
+        .filter_map(|p| {
+            let path = p.paths.get(&Family::Jev)?.clone();
+            Some(DecisionSource { provider: p.id, model: None, path: Some(path) })
+        })
+        .collect()
 }
 
-pub fn read_cache(cache_dir: &Path) -> Option<CacheFile> {
-    serde_json::from_slice(&std::fs::read(cache_dir.join(CACHE_FILE)).ok()?).ok()
+/// The source `judge.provider` pins; `auto` or an id that serves no Jev is no pin.
+pub fn pin_from(settings: &Settings) -> Option<String> {
+    let named = settings.config.judge.provider.trim();
+    jev_sources().into_iter().find(|s| s.provider == named).map(|s| s.provider)
 }
 
-fn write_cache(cache_dir: &Path, file: &CacheFile) {
-    let Ok(text) = serde_json::to_string(file) else {
+/// An unreadable file, or one of an older shape, reads as empty and is replaced.
+pub(crate) fn read_book(cache_dir: &Path) -> Book {
+    std::fs::read(cache_dir.join(CACHE_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+pub(crate) fn write_book(cache_dir: &Path, book: &Book) {
+    let Ok(text) = serde_json::to_string(book) else {
         return;
     };
     let path = cache_dir.join(CACHE_FILE);
@@ -222,6 +287,10 @@ fn write_cache(cache_dir: &Path, file: &CacheFile) {
     if written.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
+}
+
+pub fn read_cache(cache_dir: &Path) -> Option<CacheFile> {
+    read_book(cache_dir).choice
 }
 
 /// A source the table lists, its provider entry when the registry has it, and its key.
@@ -243,19 +312,14 @@ impl Scoped {
     }
 }
 
-/// The model of a custom `decisions` provider: the TypeSafe default.
-const CUSTOM_MODEL: &str = "jev-latest";
-
 fn scope(i: &Inputs<'_>) -> Vec<Scoped> {
     let registry = Registry::from_catalogue(
         i.catalogue,
         &crate::providers::provider_settings(&i.settings.config),
     )
     .ok();
-    let mut sources: Vec<DecisionSource> = match &i.pin {
-        Some(id) => i.data.source(id).cloned().into_iter().collect(),
-        None => i.data.sources.clone(),
-    };
+    let mut sources = jev_sources();
+    let only = i.pin.as_deref().or_else(|| judge_discover::named(i.settings));
     if i.pin.is_none()
         && let Some(registry) = &registry
     {
@@ -264,7 +328,7 @@ fn scope(i: &Inputs<'_>) -> Vec<Scoped> {
             .filter(|e| {
                 is_decisions(e)
                     && !sources.iter().any(|s| s.provider == e.id)
-                    && (i.key)(e).is_some()
+                    && judge_discover::key_of(e, i.key, i.row_key).1.is_some()
             })
             .collect();
         custom.sort_by(|a, b| a.id.cmp(&b.id));
@@ -272,7 +336,7 @@ fn scope(i: &Inputs<'_>) -> Vec<Scoped> {
             .into_iter()
             .map(|e| DecisionSource {
                 provider: e.id.clone(),
-                model: Some(CUSTOM_MODEL.into()),
+                model: e.models.first().map(|m| m.id.clone()),
                 path: i
                     .settings
                     .config
@@ -283,6 +347,9 @@ fn scope(i: &Inputs<'_>) -> Vec<Scoped> {
             .collect();
         sources.extend(added);
     }
+    if let Some(id) = only {
+        sources.retain(|s| s.provider == id);
+    }
     sources
         .into_iter()
         .map(|source| {
@@ -290,7 +357,7 @@ fn scope(i: &Inputs<'_>) -> Vec<Scoped> {
                 .as_ref()
                 .and_then(|r| r.provider(&source.provider))
                 .cloned();
-            let key = entry.as_ref().and_then(|e| (i.key)(e));
+            let key = entry.as_ref().and_then(|e| judge_discover::key_of(e, i.key, i.row_key).0);
             Scoped { source, entry, key }
         })
         .collect()
@@ -298,8 +365,7 @@ fn scope(i: &Inputs<'_>) -> Vec<Scoped> {
 
 /// Whether any provider that `scope` lists for Jev (the bundled table, or a `decisions` entry) has a key.
 pub fn jev_configured(registry: &Registry, has_key: &dyn Fn(&ProviderEntry) -> bool) -> bool {
-    DecisionsData::default()
-        .sources
+    jev_sources()
         .iter()
         .filter_map(|source| registry.provider(&source.provider))
         .any(has_key)
@@ -334,6 +400,21 @@ fn untouched(scoped: &[Scoped]) -> Vec<Tried> {
         .collect()
 }
 
+/// The list of `s` holds a later model than `held`, and no recent probe refused it.
+fn later_is_due(i: &Inputs<'_>, s: &Scoped, held: &str) -> bool {
+    if s.source.model.is_some() {
+        return false;
+    }
+    let listed = judge_discover::listed(i.cache_dir, &s.source.provider);
+    let Some(picked) = (i.pick)(Family::Jev, &listed) else {
+        return false;
+    };
+    picked.id != held
+        && !read_book(i.cache_dir)
+            .probe_of(&s.source.provider, &picked.id, &s.tag())
+            .is_some_and(|p| !p.ok && p.fresh(i.now))
+}
+
 /// The cached answer when it is still good: no probe is made.
 fn cached(i: &Inputs<'_>, scoped: &[Scoped]) -> Option<Resolution> {
     if i.force {
@@ -352,7 +433,11 @@ fn cached(i: &Inputs<'_>, scoped: &[Scoped]) -> Option<Resolution> {
             .model
             .as_ref()
             .is_none_or(|m| *m == file.model);
-        if age >= OK_TTL_S || !scoped_one.usable() || !model_fits || scoped_one.tag() != file.key_tag
+        if age >= OK_TTL_S
+            || !scoped_one.usable()
+            || !model_fits
+            || scoped_one.tag() != file.key_tag
+            || later_is_due(i, scoped_one, &file.model)
         {
             return None;
         }
@@ -393,7 +478,7 @@ fn cached(i: &Inputs<'_>, scoped: &[Scoped]) -> Option<Resolution> {
 }
 
 /// Probe URL: the catalogue model's path, the provider's own `decisions_path`, the table's path, then the data file's.
-fn source_url(i: &Inputs<'_>, entry: &ProviderEntry, source: &DecisionSource, model: &str) -> String {
+pub(crate) fn source_url(i: &Inputs<'_>, entry: &ProviderEntry, source: &DecisionSource, model: &str) -> String {
     let path = i
         .catalogue
         .provider(&entry.id)
@@ -411,7 +496,7 @@ fn source_url(i: &Inputs<'_>, entry: &ProviderEntry, source: &DecisionSource, mo
     resolve_url(entry.base_for(&served), path, i.data, &entry.id)
 }
 
-fn short(reason: &str, key: Option<&Secret>) -> String {
+pub(crate) fn short(reason: &str, key: Option<&Secret>) -> String {
     let reason = key.map_or_else(|| reason.to_string(), |k| k.redact(reason));
     let line = reason.lines().next().unwrap_or("").trim();
     let mut out: String = line.chars().take(80).collect();
@@ -446,6 +531,8 @@ pub async fn probe_sources(i: &Inputs<'_>) -> Resolution {
     let mut tried: Vec<Tried> = Vec::new();
     let mut chosen: Option<(Chosen, String)> = None;
     let mut attempted = false;
+    let held = read_book(i.cache_dir).choice.filter(|c| c.ok);
+    let mut probes: Vec<Probe> = Vec::new();
     for s in &scoped {
         let mut record = Tried {
             provider: s.source.provider.clone(),
@@ -460,22 +547,22 @@ pub async fn probe_sources(i: &Inputs<'_>) -> Resolution {
         };
         attempted = true;
         record.at = Some(i.now);
-        let capable = if s.source.model.is_none() {
-            capable_models(
-                entry,
-                i.catalogue,
-                i.caps,
-                i.settings.config.providers.get(&entry.id),
-            )
-        } else {
-            Vec::new()
+        let candidates: Vec<String> = match &s.source.model {
+            Some(model) => vec![model.clone()],
+            None => {
+                let listed = judge_discover::listed(i.cache_dir, &entry.id);
+                let mut ids: Vec<String> =
+                    (i.pick)(Family::Jev, &listed).map(|picked| picked.id).into_iter().collect();
+                // the model in use stays until a later one has passed
+                if let Some(old) = held.as_ref().filter(|c| c.provider == entry.id)
+                    && !ids.contains(&old.model)
+                    && listed.iter().any(|e| e.id == old.model)
+                {
+                    ids.push(old.model.clone());
+                }
+                ids
+            }
         };
-        let cached_ids = if s.source.model.is_none() {
-            cached_model_ids(i.cache_dir, &entry.id)
-        } else {
-            Vec::new()
-        };
-        let candidates = source_candidates(&s.source, &capable, &cached_ids);
         let mut reason = "no model to probe".to_string();
         for model in candidates {
             let Some(client) = &client else {
@@ -484,6 +571,14 @@ pub async fn probe_sources(i: &Inputs<'_>) -> Resolution {
             };
             let url = source_url(i, entry, &s.source, &model);
             let report = probe(client, entry, s.key.as_ref(), &model, &url).await;
+            probes.push(Probe {
+                provider: entry.id.clone(),
+                id: model.clone(),
+                ok: report.ok,
+                reason: report.error.as_deref().map(|e| short(e, s.key.as_ref())),
+                at: i.now,
+                key_tag: s.tag(),
+            });
             if report.ok {
                 record.outcome = Outcome::Ok;
                 record.model = Some(model.clone());
@@ -505,32 +600,33 @@ pub async fn probe_sources(i: &Inputs<'_>) -> Resolution {
         tried.push(record);
     }
     let pinned = i.pin.is_some();
-    match (&chosen, i.write_cache) {
-        (Some((choice, tag)), true) => write_cache(
-            i.cache_dir,
-            &CacheFile {
-                provider: choice.provider.clone(),
-                model: choice.model.clone(),
-                path: choice.path.clone(),
-                ok: true,
-                probed_at: i.now,
-                key_tag: tag.clone(),
-                pinned,
-            },
-        ),
-        (None, true) if attempted => write_cache(
-            i.cache_dir,
-            &CacheFile {
-                provider: i.pin.clone().unwrap_or_default(),
-                model: String::new(),
-                path: None,
-                ok: false,
-                probed_at: i.now,
-                key_tag: all_tag(&scoped),
-                pinned,
-            },
-        ),
-        _ => {}
+    let choice = match &chosen {
+        Some((choice, tag)) => Some(CacheFile {
+            provider: choice.provider.clone(),
+            model: choice.model.clone(),
+            path: choice.path.clone(),
+            ok: true,
+            probed_at: i.now,
+            key_tag: tag.clone(),
+            pinned,
+        }),
+        None => attempted.then(|| CacheFile {
+            provider: i.pin.clone().unwrap_or_default(),
+            model: String::new(),
+            path: None,
+            ok: false,
+            probed_at: i.now,
+            key_tag: all_tag(&scoped),
+            pinned,
+        }),
+    };
+    if i.write_cache && choice.is_some() {
+        let mut book = read_book(i.cache_dir);
+        for probe in probes {
+            book.keep(probe);
+        }
+        book.choice = choice;
+        write_book(i.cache_dir, &book);
     }
     Resolution {
         chosen: chosen.map(|(c, _)| c),
@@ -569,11 +665,35 @@ fn pref_of(text: &str) -> SourcePref {
     }
 }
 
-fn google_lane(registry: &Registry, deps: &Deps, concurrency: usize) -> Option<LaneInfo> {
+/// The latest model once no probe refused it; until a later one passes, the one in use.
+fn google_model(deps: &Deps, key: &Secret) -> Option<String> {
+    let listed = judge_discover::listed(&deps.cache_dir, "google");
+    let latest = (deps.pick)(Family::GeminiDecision, &listed)?.id;
+    let book = read_book(&deps.cache_dir);
+    let tag = key_tag(&[key.expose()]);
+    let probed = book.probe_of("google", &latest, &tag).filter(|p| p.fresh((deps.now)()));
+    if probed.is_some_and(|p| p.ok) {
+        return Some(latest);
+    }
+    let held = book
+        .found
+        .iter()
+        .filter(|f| f.provider == "google" && f.state == judge_discover::State::Ok)
+        .filter_map(|f| f.picked.as_ref())
+        .find(|p| p.family == Family::GeminiDecision && listed.iter().any(|e| e.id == p.id))
+        .map(|p| p.id.clone());
+    held.or_else(|| probed.is_none().then_some(latest))
+}
+
+fn google_lane(settings: &Settings, registry: &Registry, deps: &Deps, concurrency: usize) -> Option<LaneInfo> {
+    if judge_discover::named(settings).is_some_and(|id| id != "google") {
+        return None;
+    }
     let entry = registry.provider("google")?;
-    let key = (deps.key)(entry)?;
+    let key = judge_discover::key_of(entry, &*deps.key, &*deps.row_key).0?;
     let key_tag = teff_provider::keys::tag(&key);
-    let transport = GeminiTransport::new(entry.clone(), Some(key), GeminiClient::new().ok()?);
+    let model = google_model(deps, &key)?;
+    let transport = GeminiTransport::new(entry.clone(), Some(key), GeminiClient::new().ok()?, model);
     Some(LaneInfo {
         lane: Arc::new(Lane::new(Arc::new(transport), concurrency)),
         provider: "google".into(),
@@ -601,7 +721,7 @@ fn jev_lane(
         })
         .or_else(|| provider.and_then(|s| s.decisions_path.as_deref()));
     let served = entry.model_or_default(&chosen.model);
-    let secret = (deps.key)(entry);
+    let secret = judge_discover::key_of(entry, &*deps.key, &*deps.row_key).0;
     let key_tag = secret.as_ref().map(teff_provider::keys::tag).unwrap_or_default();
     let url = resolve_url(entry.base_for(&served), path, &deps.data, &entry.id);
     let rpm = provider.and_then(|s| s.rpm);
@@ -630,7 +750,7 @@ pub fn build_router(
     )
     .ok()?;
     let concurrency = judge.concurrency as usize;
-    let google = google_lane(&registry, deps, concurrency);
+    let google = google_lane(settings, &registry, deps, concurrency);
     let jev = chosen.and_then(|c| jev_lane(settings, &registry, deps, c, concurrency));
     let pref = pref_of(&judge.source);
     let (first, second) = if pref == SourcePref::Jev { (jev, google) } else { (google, jev) };
@@ -705,11 +825,31 @@ pub fn eligible(settings: &Settings) -> bool {
 
 /// A source is configured: Google has a key, or a Jev source in `scoped` can be called.
 fn configured(i: &Inputs<'_>, scoped: &[Scoped]) -> bool {
-    scoped.iter().any(Scoped::usable)
-        || Registry::from_catalogue(i.catalogue, &crate::providers::provider_settings(&i.settings.config))
-            .ok()
-            .and_then(|r| r.provider("google").cloned())
-            .is_some_and(|e| (i.key)(&e).is_some())
+    scoped.iter().any(Scoped::usable) || google_key(i).is_some()
+}
+
+/// The Google key when the settings let Google be used.
+fn google_key(i: &Inputs<'_>) -> Option<Secret> {
+    if judge_discover::named(i.settings).is_some_and(|id| id != "google") {
+        return None;
+    }
+    let registry =
+        Registry::from_catalogue(i.catalogue, &crate::providers::provider_settings(&i.settings.config)).ok()?;
+    judge_discover::key_of(registry.provider("google")?, i.key, i.row_key).0
+}
+
+/// The Google model has no good probe yet: it is probed before its lane is built.
+fn google_unprobed(i: &Inputs<'_>) -> bool {
+    let Some(key) = google_key(i) else {
+        return false;
+    };
+    let listed = judge_discover::listed(i.cache_dir, "google");
+    let Some(picked) = (i.pick)(Family::GeminiDecision, &listed) else {
+        return false;
+    };
+    !read_book(i.cache_dir)
+        .probe_of("google", &picked.id, &key_tag(&[key.expose()]))
+        .is_some_and(|p| p.fresh(i.now))
 }
 
 /// What the session knows about the decision source; the command reads it.
@@ -724,6 +864,7 @@ struct Inner {
     in_use: Option<Chosen>,
     last: Option<Resolution>,
     router: Option<Arc<SourceRouter>>,
+    discovery: Discovery,
 }
 
 impl SourceState {
@@ -745,6 +886,15 @@ impl SourceState {
 
     pub fn record(&self, resolution: &Resolution) {
         self.lock().last = Some(resolution.clone());
+    }
+
+    /// What was found per provider and family; the screens read it.
+    pub fn discovery(&self) -> Discovery {
+        self.lock().discovery.clone()
+    }
+
+    pub fn record_discovery(&self, discovery: Discovery) {
+        self.lock().discovery = discovery;
     }
 
     pub fn set_router(&self, router: Option<Arc<SourceRouter>>) {
@@ -797,25 +947,42 @@ impl Starter {
             return;
         }
         let deps = (self.deps)();
-        let pin = pin_from(&settings, &deps.data);
-        let (found, hit) = {
+        let pin = pin_from(&settings);
+        let (found, hit, unprobed) = {
             let inputs = deps.inputs(&settings, pin.clone(), false);
             let scoped = scope(&inputs);
-            (configured(&inputs, &scoped), cached(&inputs, &scoped))
+            (configured(&inputs, &scoped), cached(&inputs, &scoped), google_unprobed(&inputs))
         };
         // no key, no claim: a key added later starts the resolution at the next prompt
         if !found || !self.state.claim() {
             return;
         }
-        if let Some(hit) = hit {
-            self.finish(&settings, &deps, hit);
+        let this = self.clone();
+        if let Some(hit) = &hit
+            && !unprobed
+        {
+            self.finish(&settings, &deps, hit.clone());
+            self.handle.spawn(async move { this.discover(&settings, &deps).await });
             return;
         }
-        let this = self.clone();
         self.handle.spawn(async move {
-            let resolution = resolve(&deps.inputs(&settings, pin, false)).await;
+            let resolution = match hit {
+                Some(hit) => hit,
+                None => resolve(&deps.inputs(&settings, pin, false)).await,
+            };
+            this.discover(&settings, &deps).await;
             this.finish(&settings, &deps, resolution);
         });
+    }
+
+    /// The other providers of the list; Jev was probed by the resolution.
+    async fn discover(&self, settings: &Settings, deps: &Deps) {
+        let inputs = deps.inputs(settings, None, false);
+        let discovery = judge_discover::sweep(&inputs, Some(Family::Jev)).await;
+        for line in &discovery.changes {
+            self.sink.notice(line);
+        }
+        self.state.record_discovery(discovery);
     }
 
     fn finish(&self, settings: &Settings, deps: &Deps, resolution: Resolution) {

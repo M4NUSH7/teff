@@ -785,6 +785,8 @@
 {"output_modalities":["text"],"id":"openai/gpt-oss-120b","context":131000,"max_output":131000,"price":{"input":2.92,"output":2.92},"reasoning":true,"tool_call":true},
 {"output_modalities":["text"],"id":"speakleash/Bielik-11B-v3.0-Instruct","context":32000,"max_output":32000,"price":{"input":0.67,"output":0.67},"tool_call":true},
 {"output_modalities":["text"],"id":"zai-org/GLM-5.3","context":262144,"max_output":131072,"price":{"input":0.34,"output":4.48},"reasoning":true,"tool_call":true}]},
+{"id":"cloudflare-ai-gateway","name":"Cloudflare AI Gateway","base_url":"","key_env":["CLOUDFLARE_API_TOKEN"],"format":"chat_completions","models":[
+]},
 {"id":"commandcode","name":"CommandCode","base_url":"https://api.commandcode.ai/provider/v1","key_env":["CMD_API_KEY"],"format":"chat_completions","models":[
 {"output_modalities":["text"],"id":"MiniMaxAI/MiniMax-M2.5","context":200000,"max_output":131072,"price":{"input":0.3,"output":1.2,"cache_read":0.03},"reasoning":true,"tool_call":true},
 {"output_modalities":["text"],"id":"MiniMaxAI/MiniMax-M2.7","context":200000,"max_output":131072,"price":{"input":0.3,"output":1.2,"cache_read":0.06},"reasoning":true,"tool_call":true},

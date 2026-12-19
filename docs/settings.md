@@ -77,6 +77,22 @@ To switch it off, do one of these:
 
 An `rtk` that is installed by you is never changed and never removed. teff only takes over an `rtk` that it installed itself, or one that is exactly a build teff shipped before. `/help health` says `installed by you, not updated` for yours. A version of yours that is newer than the one teff ships is not a fault.
 
+### History, reasons and decisions
+
+These keys live in `config.toml`:
+
+| Key | Default | Range | Tier | Effect |
+|---|---|---|---|---|
+| `index.history.on` | `start, commit, merge, checkout, push, idle` | event names | advanced | Events that start reading the commit history; an empty list never reads it |
+| `history.reasons.model` | `decision` | `decision`, `off` | advanced | Who explains a commit with no recorded reason |
+| `history.reasons.backfill` | `false` | `true`, `false` | advanced | Also explain commits made before asking started |
+| `history.reasons.backfill_tokens` | `20000` | 0 to 10000000 | file | Most tokens spent explaining older commits |
+| `judge.decide_per_turn` | `3` | 0 to 20 | file | Most decide calls the model makes in one turn; 0 removes the tool |
+
+`judge.source` names the primary decision source. `auto` (default) picks per use and falls back when the primary is unavailable. `google` or `jev` names one source and is exclusive: when it is unreachable or has no key, the fixed rules answer and the other source is not asked.
+
+Project data lives in the project's `.teff/state/` folder; the teff home keeps the registry, trust pins, permission modes and rules, the shared parse cache, and the worktrees folder that `${library}` names.
+
 ## workflow.toml
 
 <!-- schema:begin -->
@@ -249,6 +265,10 @@ An `rtk` that is installed by you is never changed and never removed. teff only 
 | index.languages | string[] | [] |  | config.toml | no | no | Languages the code index covers; empty covers every supported language |
 | index.when | enum | "start" | start\|touch | config.toml | no | no | When the code index is built: at session start, or on the first file the model uses |
 | index.typed_ids | bool | false | true\|false | config.toml | no | no | Print symbol ids with a sym: prefix |
+| index.history.on | string[] | ["start", "commit", "merge", "checkout", "push", "idle"] |  | config.toml | no | no | Events that start reading the commit history; empty never reads it |
+| history.reasons.model | enum | "decision" | decision\|off | config.toml | no | no | Who explains a commit with no recorded reason: the decision model, or off |
+| history.reasons.backfill | bool | false | true\|false | config.toml | no | no | Also explain commits made before asking started |
+| history.reasons.backfill_tokens | int | 20000 | 0-10000000 | config.toml | no | no | Most tokens spent explaining those older commits |
 | subagents.max | int | 3 | 1-16 | config.toml | yes (lower) | no | Most subagents running at once |
 | orchestrators.ttl | duration | "30m" | 60000-86400000 ms | config.toml | yes (lower) | no | How long a stopped orchestrator session stays reachable |
 | providers.*.base_url | string |  |  | config.toml | no | no | Endpoint of a custom provider |
@@ -267,12 +287,13 @@ An `rtk` that is installed by you is never changed and never removed. teff only 
 | providers.*.models.*.context_window | int |  | 1-100000000 | config.toml | no | no | Context window in tokens |
 | judge.mode | enum | "auto" | auto\|remote\|off | config.toml | yes (remote<auto<off) | no | Decision layer: auto or remote (a configured source answers), off |
 | judge.source | enum | "auto" | auto\|google\|jev | config.toml | no | no | Which source answers: auto picks per use, or google, or jev |
-| judge.jev_gateway | enum | "auto" | auto\|openrouter\|vercel\|typesafe | config.toml | no | no | Which gateway serves Jev; auto probes in that order |
+| judge.provider | enum | "auto" | auto\|vercel\|cloudflare-ai-gateway\|tokenrouter\|openrouter\|google\|typesafe\|opencode-go\|opencode | config.toml | no | no | The one decision provider to use; auto takes the family's own provider, then the list order |
 | judge.redact | string[] | [] |  | config.toml | no | no | Regular expressions removed from cards before they leave |
 | judge.timeout_ms | int | 2000 | 500-30000 | config.toml | no | no | Milliseconds one decision request may take |
 | judge.batch_timeout_ms | int | 10000 | 1000-120000 | config.toml | no | no | Milliseconds one batch request may take |
 | judge.cooldown_s | int | 60 | 0-3600 | config.toml | no | no | Seconds of pause after a source fails |
 | judge.concurrency | int | 8 | 1-32 | config.toml | no | no | Requests of one call sent at once |
+| judge.decide_per_turn | int | 3 | 0-20 | config.toml | no | no | Most decide calls the model makes in one turn; 0 removes the tool |
 | judge.context_tokens | int | 1500 | 200-4000 | config.toml | no | no | Size of the harness context block |
 | judge.unsure_low | float | 0.3 | 0-1 | config.toml | no | no | A yes/no answer with P(true) at or below this is no |
 | judge.unsure_high | float | 0.9 | 0-1 | config.toml | no | no | A yes/no answer with P(true) at or above this is yes |

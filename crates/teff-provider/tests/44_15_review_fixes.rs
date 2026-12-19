@@ -140,6 +140,7 @@ fn score(key: &str) -> (String, GeminiQuestion) {
 #[tokio::test]
 async fn choice_and_score_outside_zero_one_are_absent() {
     let req = GeminiRequest {
+        model: "gemini-decision-1".into(),
         input: vec!["Card".into()],
         questions: vec![choice("c"), score("array"), score("object"), choice("edge"), score("full")],
     };
@@ -158,7 +159,7 @@ async fn choice_and_score_outside_zero_one_are_absent() {
 
 #[tokio::test]
 async fn invalid_request_is_refused_before_sending() {
-    let req = GeminiRequest { input: vec!["Card".into()], questions: vec![choice("q1"), choice("q1")] };
+    let req = GeminiRequest { model: "gemini-decision-1".into(), input: vec!["Card".into()], questions: vec![choice("q1"), choice("q1")] };
     let (result, server) = decide(r#"{"answers":{}}"#, &req).await;
     assert_eq!(result, Err(GeminiError::BadRequest));
     assert!(server.requests().is_empty());

@@ -9,7 +9,8 @@ use std::time::Duration;
 use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use teff_gate::ask::{Asker, Use};
-use teff_gate::protocol::{Answer, Card, Decoded, Kind, Question};
+use teff_gate::protocol::{Answer, Card, Decoded, Question};
+use teff_gate::templates::{self, TemplateId, Vars};
 use teff_provider::ProviderError;
 use teff_provider::fallback::ModelKey;
 use teff_provider::Usage;
@@ -555,12 +556,13 @@ sot_tags: only these keywords, or [] when none fits:\n{}",
         let items: Vec<(Card, Vec<Question>)> = candidates
             .iter()
             .map(|old| {
-                (
-                    Card {
-                        text: format!("A: {content}\nB: {}", old.content),
-                    },
-                    questions(),
-                )
+                let rendered = templates::render(
+                    TemplateId::MemoryCompile,
+                    &Vars::new(asker.counter())
+                        .set("new", content)
+                        .set("old", old.content.as_str()),
+                );
+                (rendered.card, rendered.questions)
             })
             .collect();
         tokio::task::spawn_blocking(move || asker.ask_batch(Use::MemoryCompile, &items))
@@ -600,34 +602,6 @@ impl Models for Counted<'_> {
     fn price(&self, key: &ModelKey, usage: &Usage) -> Option<f64> {
         self.inner.price(key, usage)
     }
-}
-
-fn questions() -> Vec<Question> {
-    let kinds = [
-        "fact: something true of the project",
-        "convention: a rule of how the code is written",
-        "preference: how the user likes things done",
-        "decision: a choice made, with its reason",
-        "user: something about the user",
-        "reference: where to find something",
-    ];
-    vec![
-        Question {
-            kind: Kind::Noul,
-            text: "Do A and B state the same fact?".into(),
-            options: vec![],
-        },
-        Question {
-            kind: Kind::Noul,
-            text: "Does A contradict B?".into(),
-            options: vec![],
-        },
-        Question {
-            kind: Kind::Choice,
-            text: "What kind of memory is A?".into(),
-            options: kinds.iter().map(|k| (*k).to_string()).collect(),
-        },
-    ]
 }
 
 type DecisionRow = (String, String, Option<String>, Vec<String>);

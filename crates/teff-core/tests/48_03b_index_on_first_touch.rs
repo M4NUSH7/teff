@@ -9,12 +9,12 @@ use std::time::Duration;
 
 use serde_json::json;
 use teff_core::code_tool::{CodeTools, Outline};
-use teff_core::index::CodeIndex;
+use teff_core::index::{CodeIndex, open_code};
 use teff_core::protocol::{FrontEnd, Op};
 use teff_core::session::{Approvals, BuilderFn, SessionHandle, SessionOptions, open, prepare_in};
 use teff_core::testing::{ScriptedProvider, StaticModels, text_reply};
 use teff_core::tool::{Tool, ToolProvider};
-use teff_store::{Db, TeffHome};
+use teff_store::{TeffHome, StorePaths};
 use tools_common::*;
 
 const FILES: [&str; 4] = ["src/a.rs", "src/b.rs", "src/c.rs", "src/d.rs"];
@@ -89,7 +89,7 @@ impl Open {
 /// An index over `root` that nothing has built, with its own database.
 fn bare_index(root: &Path) -> (CodeIndex, tempfile::TempDir) {
     let store = tempfile::tempdir().unwrap();
-    let db = Arc::new(Db::open(&store.path().join("teff.db")).unwrap());
+    let db = open_code(&StorePaths::at(store.path())).unwrap().db;
     (CodeIndex::open(db, root.to_path_buf()).unwrap(), store)
 }
 
@@ -151,7 +151,7 @@ async fn read_touches_before_shaping() {
     big.push_str("}\n");
     env.write("src/big.rs", &big);
     // No build: the index has not seen the file.
-    let index = Arc::new(CodeIndex::open(env.db.clone(), env.root.clone()).unwrap());
+    let index = Arc::new(CodeIndex::open(env.code_db(), env.root.clone()).unwrap());
     assert_eq!(count(&index), 0);
     let provider = env.provider(env.no_rtk(), &[]);
     provider.read_shaper(Arc::new(Outline));
