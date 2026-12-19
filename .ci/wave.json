@@ -1,0 +1,16 @@
+{
+  "lint": [
+    "cargo check -p teff --all-targets",
+    "cargo clippy -p teff --all-targets -- -D warnings",
+    "cargo check -p teff --all-targets",
+    "cargo clippy -p teff --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo accept -p teff --bin teff f54_13_popup_and_paste",
+    "cargo accept -p teff --bin teff f53_rules",
+    "cargo accept -p teff --bin teff f53_02_prompt_home",
+    "cargo accept -p teff --bin teff f50_02_prompt"
+  ],
+  "shards": 4,
+  "windows": false
+}

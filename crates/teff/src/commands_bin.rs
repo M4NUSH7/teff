@@ -1247,7 +1247,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_provider_menu_lists_providers_with_their_key_tags() {
+    async fn the_provider_menu_lists_providers_by_name_and_state() {
         let mut s = Session::new(&[("OPENROUTER_API_KEY", LONG_KEY)]).await;
         std::fs::write(
             s.home_file(),
@@ -1256,17 +1256,20 @@ mod tests {
         .unwrap();
         let opened = s.command("provider", "").await;
         let menu = menu_of(&opened, "provider");
-        let Event::Menu { columns, keys, rows, search, .. } = menu else { unreachable!() };
-        assert_eq!(columns, &["provider", "state", "key", "last check"]);
-        let names: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
-        assert_eq!(names, ["enter", "a", "x", "esc"]);
-        assert_eq!(search.as_ref().map(|s| s.hint.as_str()), Some("search providers"));
+        let Event::Menu { keys, rows, search, .. } = menu else { unreachable!() };
+        let names: Vec<&str> = keys.iter().map(|k| k.key.trim_start_matches("ctrl+")).collect();
+        assert_eq!(names, ["enter", "k", "a", "x", "esc"]);
+        assert!(search.is_none(), "the screen filters and ranks this list");
         // The connected provider comes first; every other catalogue provider follows, dimmed.
+        let state = |r: &teff_core::protocol::MenuRow| -> Vec<String> {
+            r.cells.iter().skip(1).chain(r.hint.iter()).filter(|t| !t.is_empty()).cloned().collect()
+        };
         let first_dim = rows.iter().position(|r| r.dim).expect("a provider is not connected");
-        assert!(rows[..first_dim].iter().any(|r| r.cells[0] == "openrouter"));
-        assert!(rows[first_dim..].iter().all(|r| r.dim && r.cells[1] == "not connected" && r.cells[2] == "-"));
-        let mine = rows.iter().find(|r| r.cells[0] == "openrouter").unwrap();
-        assert_eq!(&mine.cells[1..], &["connected", "env OPENROUTER_API_KEY", "never checked"]);
+        assert!(rows[..first_dim].iter().any(|r| r.key == "openrouter"));
+        assert!(rows[first_dim..].iter().all(|r| r.dim && state(r) == ["no key"]));
+        let mine = rows.iter().find(|r| r.key == "openrouter").unwrap();
+        assert_eq!(mine.cells[0], "OpenRouter");
+        assert_eq!(state(mine), ["connected"]);
         assert!(!format!("{opened:?}").contains(LONG_KEY), "the key never reaches the front end");
 
         // `list` shows the source and the tag, never the key
@@ -1280,11 +1283,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn the_provider_menu_adds_edits_and_clears_in_place() {
         let mut s = Session::new(&[]).await;
-        // a: the id prompt, then the add flow's secret prompt
-        s.command("provider", "").await;
-        let add = s
-            .menu("provider", "", "a", Some("mine http://127.0.0.2:1/v1 chat_completions"))
-            .await;
+        // the add flow's secret prompt for a custom endpoint given as words
+        let add = s.command("provider", "add mine http://127.0.0.2:1/v1 chat_completions").await;
         let Event::Menu { rows, keys, .. } = menu_of(&add, "provider-add") else { unreachable!() };
         assert!(keys[0].prompt.as_ref().unwrap().secret);
         let row = rows[0].key.clone();

@@ -804,30 +804,22 @@ mod tests {
             .unwrap_or_else(|| panic!("no {MENU} menu: {events:?}"))
     }
 
-    fn rows_of(event: &Event) -> Vec<(String, Vec<String>)> {
-        match event {
-            Event::Menu { rows, .. } => rows
-                .iter()
-                .map(|r| (r.key.clone(), r.cells.clone()))
-                .collect(),
-            _ => Vec::new(),
-        }
-    }
-
-    fn footer_of(event: &Event) -> String {
-        match event {
-            Event::Menu { footer, .. } => footer.clone().unwrap_or_default(),
-            _ => String::new(),
-        }
+    /// What row `id` shows besides its name: one state word.
+    fn state_of(event: &Event, id: &str) -> Vec<String> {
+        let Event::Menu { rows, .. } = event else {
+            return Vec::new();
+        };
+        let row = rows.iter().find(|r| r.key == id).unwrap_or_else(|| panic!("no row {id}: {rows:?}"));
+        row.cells.iter().skip(1).chain(row.hint.iter()).filter(|t| !t.is_empty()).cloned().collect()
     }
 
     const TS_ENV: &[(&str, &str)] = &[("TYPESAFE_API_KEY", "ts-from-environment-0123456789")];
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn p_probes_the_source_once_and_the_refresh_reuses_that_result() {
-        let mut s = Session::new(TS_ENV, 200).await;
+    async fn a_saved_key_probes_the_source_once_and_the_refresh_reuses_that_result() {
+        let mut s = Session::new(&[], 200).await;
         s.command("").await;
-        let out = s.menu("typesafe", "p", None).await;
+        let out = s.menu("typesafe", "k", Some(TYPED)).await;
         assert!(lines(&out).contains(&"probe ok: decisions from typesafe/jev-latest".to_string()), "{:?}", lines(&out));
         assert_eq!(s.requests().len(), 1, "one probe request: {:?}", s.requests());
         assert_eq!(s.in_use().as_deref(), Some("typesafe/jev-latest"));
@@ -835,51 +827,33 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_menu_has_a_row_per_source_with_key_and_state_and_the_footer() {
+    async fn the_menu_has_a_row_per_source_with_its_name_and_one_state() {
         let mut s = Session::new(&[("OPENROUTER_API_KEY", LONG_KEY)], 200).await;
         let opened = s.command("").await;
         let menu = menu_of(&opened);
-        let Event::Menu { columns, keys, .. } = menu else {
+        let Event::Menu { keys, rows, .. } = menu else {
             unreachable!()
         };
-        assert_eq!(columns, &["source", "key", "state"]);
-        let names: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
-        assert_eq!(names, ["k", "p", "enter", "a", "esc"]);
-        assert!(keys[0].prompt.as_ref().unwrap().secret, "the key is typed hidden");
-        let rows = rows_of(menu);
-        let ids: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
-        assert_eq!(ids, ["openrouter", "vercel", "typesafe"]);
-        assert_eq!(
-            rows[0].1,
-            [
-                "OpenRouter".to_string(),
-                format!("env OPENROUTER_API_KEY {}", keys::mask(LONG_KEY)),
-                "not probed".to_string()
-            ]
-        );
-        assert_eq!(rows[1].1, ["Vercel AI Gateway", "none", "no key"]);
-        assert_eq!(rows[2].1, ["TypeSafe", "none", "no key"]);
-        let footer = footer_of(menu);
-        assert_eq!(footer, "no source in use yet; k sets a key, p probes");
+        let names: Vec<&str> = keys.iter().map(|k| k.key.trim_start_matches("ctrl+")).collect();
+        assert_eq!(names, ["enter", "k", "esc"]);
+        assert!(keys[1].prompt.as_ref().unwrap().secret, "the key is typed hidden");
+        for (id, name) in [("openrouter", "OpenRouter"), ("vercel", "Vercel AI Gateway"), ("typesafe", "TypeSafe")] {
+            assert!(rows.iter().any(|r| r.key == id && r.cells[0] == name), "{name}: {rows:?}");
+        }
+        assert_eq!(state_of(menu, "openrouter"), ["connected"]);
+        assert_eq!(state_of(menu, "vercel"), ["no key"]);
+        assert_eq!(state_of(menu, "typesafe"), ["no key"]);
         assert!(
             !format!("{opened:?}").contains(LONG_KEY),
             "the key never reaches the front end"
         );
         assert!(s.requests().is_empty(), "opening the menu probes nothing");
 
-        let probed = s.menu("openrouter", "p", None).await;
-        assert!(
-            lines(&probed).contains(&"probe ok: decisions from openrouter/typesafe/jev-1.14".to_string()),
-            "{:?}",
-            lines(&probed)
-        );
-        assert_eq!(rows_of(menu_of(&probed))[0].1[2], "in use");
+        let picked = s.menu("openrouter", "enter", None).await;
+        assert_eq!(state_of(menu_of(&picked), "openrouter"), ["active"]);
         assert_eq!(s.in_use().as_deref(), Some("openrouter/typesafe/jev-1.14"));
         let again = s.command("").await;
-        assert_eq!(
-            footer_of(menu_of(&again)),
-            "in use: openrouter/typesafe/jev-1.14"
-        );
+        assert_eq!(state_of(menu_of(&again), "openrouter"), ["active"]);
         s.finish().await;
     }
 
@@ -918,9 +892,7 @@ mod tests {
             let shown = format!("{event:?}");
             assert!(!shown.contains(TYPED), "the typed key is in an event: {shown}");
         }
-        let rows = rows_of(menu_of(&out));
-        assert_eq!(rows[2].1[1], format!("keychain {}", keys::mask(TYPED)));
-        assert_eq!(rows[2].1[2], "in use");
+        assert_eq!(state_of(menu_of(&out), "typesafe"), ["active"]);
         assert_eq!(s.in_use().as_deref(), Some("typesafe/jev-latest"));
         s.finish().await;
     }
@@ -938,6 +910,7 @@ mod tests {
         );
         assert!(s.in_use().is_none());
         assert!(!format!("{out:?}").contains(TYPED));
+        assert_eq!(state_of(menu_of(&out), "vercel"), ["key not accepted"]);
         let empty = s.menu("openrouter", "k", Some("   ")).await;
         assert_eq!(errors(&empty), ["no key entered"]);
         assert!(s.vault.get("openrouter").is_none());
@@ -956,7 +929,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn enter_on_a_good_source_saves_it_and_a_writes_auto() {
+    async fn enter_on_a_good_source_saves_it_and_auto_writes_auto() {
         let mut s = Session::new(TS_ENV, 200).await;
         s.command("").await;
         let out = s.menu("typesafe", "enter", None).await;
@@ -971,7 +944,7 @@ mod tests {
             s.config()
         );
         assert_eq!(s.in_use().as_deref(), Some("typesafe/jev-latest"));
-        let auto = s.menu("typesafe", "a", None).await;
+        let auto = s.command("auto").await;
         assert!(
             s.config().contains("jev_gateway = \"auto\""),
             "{}",
