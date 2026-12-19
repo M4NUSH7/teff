@@ -101,9 +101,26 @@ pub struct Facts {
 
 impl Facts {
     pub fn new(db: Arc<Db>) -> Self {
+        // [SOT:facts:seq-after-resume] The per-turn counter starts at the highest seq stored for each session and turn.
+        let mut seqs = HashMap::new();
+        if db.flush().is_ok()
+            && let Ok(rows) = db.read(|c| {
+                let mut stmt = c.prepare(
+                    "SELECT session_id, turn, MAX(seq) FROM turn_facts GROUP BY session_id, turn",
+                )?;
+                let rows = stmt.query_map([], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, u32>(2)?))
+                })?;
+                Ok(rows.collect::<Result<Vec<_>, _>>()?)
+            })
+        {
+            for (session, turn, seq) in rows {
+                seqs.insert((session, turn), seq);
+            }
+        }
         Facts {
             db,
-            seqs: Mutex::new(HashMap::new()),
+            seqs: Mutex::new(seqs),
         }
     }
 

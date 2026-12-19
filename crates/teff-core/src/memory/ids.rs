@@ -69,7 +69,7 @@ pub fn parse(s: &str) -> Option<TypedId> {
         "tag" => Some(TypedId::Tag(rest.to_string())),
         "agent" => {
             let (name, short) = rest.rsplit_once(':')?;
-            if name.is_empty() || short.len() != 8 || !hex(short) {
+            if name.is_empty() || short.len() < 8 || !hex(short) {
                 return None;
             }
             Some(TypedId::Agent { name: name.to_string(), short: short.to_string() })
@@ -166,6 +166,40 @@ fn resolve_mem(db: &Db, raw: &str) -> Result<Option<String>> {
     Ok(None)
 }
 
+fn resolve_agent(db: &Db, name: &str, short: &str) -> Result<Option<String>> {
+    let name = name.to_string();
+    let short = short.to_string();
+    let runs: Vec<(String, String)> = db.read(move |c| {
+        let mut stmt = c.prepare("SELECT agent_id, session_id FROM subagent_runs")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    })?;
+    let mut session = None;
+    for (agent_id, id) in runs {
+        let label = agent_id.rsplit_once('-').map_or(agent_id.as_str(), |(label, _)| label);
+        if label == name && id.get(..short.len()).is_some_and(|p| p.eq_ignore_ascii_case(&short)) {
+            session = Some(id);
+            break;
+        }
+    }
+    let Some(session) = session else { return Ok(None) };
+    let head = format!("agent:{name}:");
+    let links: Vec<String> = db.read(|c| {
+        let mut stmt = c.prepare("SELECT from_id FROM links WHERE rel = 'spawned-by'")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    })?;
+    let found = links
+        .into_iter()
+        .filter_map(|from| from.strip_prefix(&head).map(|hex| format!("{head}{hex}")))
+        .filter(|id| {
+            let hex = &id[head.len()..];
+            hex.len() >= 8 && session.get(..hex.len()).is_some_and(|p| p.eq_ignore_ascii_case(hex))
+        })
+        .max_by_key(String::len);
+    Ok(Some(found.unwrap_or_else(|| format!("{head}{short}"))))
+}
+
 fn resolve_commit(db: &Db, sha: &str) -> Result<Option<String>> {
     let sha = sha.to_ascii_lowercase();
     if sha.len() >= 8 {
@@ -216,6 +250,6 @@ pub fn resolve(db: &Db, id: &str) -> Result<Option<String>> {
         TypedId::File(raw) => recall_id(db, &format!("f:{raw}")),
         TypedId::Src(raw) => recall_id(db, &format!("src:{raw}")),
         TypedId::Tag(raw) => recall_id(db, &format!("tag:{raw}")),
-        TypedId::Agent { name, short } => recall_id(db, &format!("agent:{name}:{short}")),
+        TypedId::Agent { name, short } => resolve_agent(db, &name, &short),
     }
 }

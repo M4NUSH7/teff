@@ -36,7 +36,7 @@ Shrink the context now
 
 Connect model providers
 
-Aliases: `/login`, `/provider`
+Aliases: `/login`
 
 | Child | What it does | Runs |
 |---|---|---|
@@ -277,3 +277,46 @@ A few notes are not faults. A background command that ends says `Background comm
 A command that ends in `&`, after a space and outside quotes, runs in the background. teff itself starts and lists the command: it appears in the Shell tab of the panel (`ctrl+t`) with its state, who started it and how long it has run. A background command ends with a line in the conversation, such as `job 3 ended: exit 0`.
 
 Up to eight background commands run at once. To stop one, open the panel with `ctrl+t`, go to the Shell tab, select it and press `ctrl+d`. Press `Enter` on it to read its output.
+
+## On the command line
+
+These commands run in a terminal, outside a session.
+
+### Projects
+
+```text
+teff projects list
+teff projects open <name>
+teff projects rm <name>
+teff projects rm <name> --data
+teff projects export <name> --out <dir>
+```
+
+`teff projects list` lists the registered projects with name, id, last opened time, whether the folder exists and its path. `teff projects open <name>` opens a session in that project. `teff projects rm <name>` removes the project and its pins from the registry and leaves the repository alone; `--data` also deletes the project's `.teff/state/` folder. `teff projects export <name>` copies `.teff/state/memory.teffdb` and `.teff/state/handoffs/` to an output folder, by default the current folder under the project folder name; `--out` picks another folder, and the project's own folder is refused. An exported copy is not upgraded.
+
+### Running a prompt
+
+```text
+teff run <prompt>
+teff run --resume
+```
+
+`teff run` runs one prompt to completion and prints the transcript; `--resume` continues the latest unfinished kernel run and takes no prompt. Exit code 0 is done, 1 is failed, 2 is bad arguments or a refused setting, 3 is paused by a rate limit or budget, and exit code 4 is blocked: the run ended with at least one denied action and the model's last message did not follow a successful tool call after the last denial. With exit code 4 the last line on stderr names how many actions were denied and the first command.
+
+### Providers and decisions
+
+```text
+teff provider list
+teff provider decisions
+teff provider add <id>
+teff provider check <id>
+teff provider rm <id>
+```
+
+`teff provider list` shows every provider the session can find a key for, with its name, its state and where the key comes from: an environment variable name, `keychain` or `file`. It never prints a key. `teff provider decisions` prints the decision-provider list: one line per provider with its state, the family and the model found, and where the key comes from (the row's own, `/providers`, the environment or the keychain).
+
+### Settings on a run
+
+`teff config <key> <value>` validates the value before writing. A value the key does not accept is refused with the key's name, the range or choices and the file, and the file is not changed. An unknown key names the nearest keys.
+
+`--set key=value` sets one key for a run only and is never written to a file. Every subcommand checks the pairs before it starts; an unknown key or a refused value ends the command with the refusal and exit 2. A merge directive is refused.

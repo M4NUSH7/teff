@@ -13,6 +13,7 @@ pub fn rows() -> Vec<Key> {
         Key::config("judge.batch_timeout_ms", ValueKind::Int { min: 1000, max: 120_000 }, "Milliseconds one batch request may take").d_int(10_000),
         Key::config("judge.cooldown_s", ValueKind::Int { min: 0, max: 3600 }, "Seconds of pause after a source fails").d_int(60),
         Key::config("judge.concurrency", ValueKind::Int { min: 1, max: 32 }, "Requests of one call sent at once").d_int(8),
+        Key::config("judge.decide_per_turn", ValueKind::Int { min: 0, max: 20 }, "Most decide calls the model makes in one turn; 0 removes the tool").d_int(3),
         Key::config("judge.context_tokens", ValueKind::Int { min: 200, max: 4000 }, "Size of the harness context block").d_int(1500),
         Key::config("judge.unsure_low", ValueKind::Float { min: 0.0, max: 1.0 }, "A yes/no answer with P(true) at or below this is no").d_float(0.30),
         Key::config("judge.unsure_high", ValueKind::Float { min: 0.0, max: 1.0 }, "A yes/no answer with P(true) at or above this is yes").d_float(0.90),

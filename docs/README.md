@@ -8,6 +8,7 @@
 | [`agents.md`](agents.md) | Agents, agent files, trust and presets |
 | [`workflows.md`](workflows.md) | Workflow files, checks and review, and the run kernel |
 | [`memory.md`](memory.md) | What is remembered, where, and how to delete it |
+| [`code.md`](code.md) | What the agent can ask about the code and its history |
 | [`settings.md`](settings.md) | Every key of `workflow.toml` and `config.toml`: type, default, range. Generated from the binary and checked by a test |
 | [`commands.md`](commands.md) | Every slash command and its children. Generated from the binary |
 | [`examples/workflows/`](examples/workflows/) | Complete workflow files for common setups. The test suite loads each one |

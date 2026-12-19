@@ -700,7 +700,15 @@ impl MemoryStore {
 
     pub fn insert(&self, n: &NewMemory) -> Result<Memory> {
         let n = self.prepared(n)?;
+        let symbols = n.symbols.clone();
         let made = self.db.write(move |tx| insert_in(tx, &n))?;
+        // The row is written; a code store that cannot be opened only leaves it unpinned.
+        if !symbols.is_empty()
+            && let Some(folder) = self.db.path().parent()
+            && let Ok(code) = crate::index::open_code(&teff_store::StorePaths::at(folder))
+        {
+            super::stale::pin(&self.db, &code.db, &self.root(), &made.id, &symbols);
+        }
         // A notified write is not queued as well, so `memory_write` fires once.
         match self.notifier() {
             Some(notify) => notify(MemoryWritten { id: made.id.clone(), kind: made.kind.as_str().to_string(), session: session_of(&made.sources) }),

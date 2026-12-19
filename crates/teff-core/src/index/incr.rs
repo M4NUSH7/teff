@@ -9,12 +9,12 @@ use std::sync::{Arc, Mutex};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use teff_store::{Db, now_ms};
 
-use super::extract::{FileFacts, RawCall, RawImport, StoredRefs};
+use super::extract::{Extracted, FileFacts, RawCall, RawImport, StoredRefs};
 use super::full::{apply_full, natural_identity};
 use super::gitblob::Blobs;
 use super::ids::{IdRow, assign};
 use super::lang::{Lang, SymbolKind};
-use super::parse_cache::{ParseCache, extract_cached};
+use super::parse_cache::{Extraction, ParseCache, extract_cached};
 use super::resolve::{self, FileView, IndexedSym, Universe, last_ident};
 use super::sql::{self, StoredFile, WriteFile};
 use super::walk::{IndexOptions, StatFile, read_walked, stat_one, walk_stat};
@@ -43,6 +43,8 @@ pub(crate) struct Run<'a> {
     pub cache: Option<&'a ParseCache>,
     /// Whether the folder is a git repository.
     pub is_git: bool,
+    /// The view whose rows this build reads and writes.
+    pub view: i64,
 }
 
 /// What a reconcile looks at.
@@ -66,6 +68,7 @@ pub(crate) struct Parsed {
     pub rel: String,
     pub lang: Lang,
     pub hash: String,
+    pub blob: Option<String>,
     pub lines: i64,
     pub mtime: i64,
     pub size: i64,
@@ -100,13 +103,13 @@ pub(crate) fn reconcile(run: &Run<'_>, scope: Scope) -> super::Result<Outcome> {
             if run.stop.load(Ordering::Relaxed) {
                 return Ok(Outcome { removed: 0 });
             }
-            let stored = run.db.read(|c| sql::stored_files(c, false))?;
+            let stored = run.db.read(|c| sql::stored_files(c, run.view, false))?;
             let on_disk: HashSet<&str> = walked.iter().map(|w| w.rel.as_str()).collect();
             let gone = stored.iter().filter(|s| !on_disk.contains(s.path.as_str())).map(|s| s.path.clone()).collect();
             (walked, stored, gone)
         }
         Scope::Marked | Scope::Asked => {
-            let stored = run.db.read(|c| sql::stored_files(c, true))?;
+            let stored = run.db.read(|c| sql::stored_files(c, run.view, true))?;
             let mut walked = Vec::new();
             let mut gone = Vec::new();
             for s in &stored {
@@ -162,6 +165,7 @@ pub(crate) fn reconcile(run: &Run<'_>, scope: Scope) -> super::Result<Outcome> {
         }
         let items = parse_batch(run.root, chunk, run.stop, run.reads, run.parses, run.cache, blobs.as_ref());
         let mut parsed: Vec<Parsed> = Vec::new();
+        let view = run.view;
         let mut rejected: Vec<Rejected> = Vec::new();
         let mut gone: Vec<String> = std::mem::take(&mut removed);
         outcome.removed += gone.len();
@@ -181,7 +185,7 @@ pub(crate) fn reconcile(run: &Run<'_>, scope: Scope) -> super::Result<Outcome> {
         done += handled;
         let progress = (done, total);
         let failed: Vec<(String, String)> = parsed.iter().filter_map(|p| p.error.clone().map(|e| (p.rel.clone(), e))).collect();
-        let n = run.db.write(move |tx| apply_batch(tx, &gone, &parsed, &rejected, progress))?;
+        let n = run.db.write(move |tx| apply_batch(tx, view, &gone, &parsed, &rejected, progress))?;
         if let Some(log) = run.error_log {
             for (rel, message) in failed {
                 log.submit(move |tx| sql::log_file_error(tx, &rel, &message, now_ms()));
@@ -262,10 +266,12 @@ fn parse_one(
     blobs: Option<&Blobs<'_>>,
 ) -> Item {
     if let Some(hit) = blobs.and_then(|b| b.cached(f)) {
+        let blob = blobs.and_then(|b| b.blob(&f.rel));
         return Item::Parsed(Box::new(Parsed {
             rel: f.rel.clone(),
             lang: f.lang,
             hash: hit.hash,
+            blob,
             lines: i64::from(hit.lines),
             mtime: f.mtime,
             size: f.size,
@@ -282,10 +288,15 @@ fn parse_one(
     if let Some(b) = blobs {
         b.link(f, &w.hash, w.lines);
     }
+    let blob = match blobs.and_then(|b| b.blob(&w.rel)) {
+        Some(blob) => blob,
+        None => crate::links::blob::blob_of(&w.bytes, crate::links::blob::object_format(root)),
+    };
     Item::Parsed(Box::new(Parsed {
         rel: w.rel,
         lang: w.lang,
         hash: w.hash,
+        blob: Some(blob),
         lines: i64::from(w.lines),
         mtime: f.mtime,
         size: f.size,
@@ -347,13 +358,15 @@ fn path_tokens(path: &str) -> Vec<String> {
 
 pub(crate) fn save_mentions(
     tx: &Transaction,
+    view: i64,
     path: &str,
     names: &BTreeSet<String>,
 ) -> teff_store::Result<()> {
-    tx.prepare_cached("DELETE FROM index_mentions WHERE file = ?1")?.execute([path])?;
-    let mut ins = tx.prepare_cached("INSERT OR IGNORE INTO index_mentions (name, file) VALUES (?1, ?2)")?;
+    tx.prepare_cached("DELETE FROM index_mentions WHERE view = ?1 AND file = ?2")?
+        .execute(params![view, path])?;
+    let mut ins = tx.prepare_cached("INSERT OR IGNORE INTO index_mentions (name, view, file) VALUES (?1, ?2, ?3)")?;
     for n in names {
-        ins.execute(params![n, path])?;
+        ins.execute(params![n, view, path])?;
     }
     Ok(())
 }
@@ -390,13 +403,13 @@ impl OldSym {
     }
 }
 
-fn old_symbols(tx: &Transaction, path: &str) -> teff_store::Result<Vec<OldSym>> {
+fn old_symbols(tx: &Transaction, view: i64, path: &str) -> teff_store::Result<Vec<OldSym>> {
     let mut stmt = tx.prepare_cached(
         "SELECT id, name, qualified, kind, signature, start_line, end_line, exported
-         FROM symbols WHERE file = ?1",
+         FROM symbols WHERE view = ?1 AND file = ?2",
     )?;
     let rows = stmt
-        .query_map([path], |r| {
+        .query_map(params![view, path], |r| {
             Ok(OldSym {
                 id: r.get(0)?,
                 name: r.get(1)?,
@@ -443,16 +456,18 @@ struct Changed<'a> {
 /// One transaction: the removed files out, the parsed files in, edges fixed up, rejected files noted. Returns the rows written.
 fn apply_batch(
     tx: &Transaction,
+    view: i64,
     removed: &[String],
     parsed: &[Parsed],
     rejected: &[Rejected],
     progress: (usize, usize),
 ) -> teff_store::Result<u64> {
-    let mut writes = apply_changes(tx, removed, parsed, progress)?;
+    let mut writes = apply_changes(tx, view, removed, parsed, progress)?;
     let now = now_ms();
     for r in rejected {
         sql::upsert_file(
             tx,
+            view,
             &WriteFile {
                 path: r.rel.clone(),
                 lang: None,
@@ -474,6 +489,7 @@ fn apply_batch(
 
 fn apply_changes(
     tx: &Transaction,
+    view: i64,
     removed: &[String],
     parsed: &[Parsed],
     progress: (usize, usize),
@@ -489,8 +505,8 @@ fn apply_changes(
     for p in parsed {
         let same: Option<(Option<String>, bool)> = tx
             .query_row(
-                "SELECT hash, lang IS NOT NULL FROM index_files WHERE path = ?1",
-                [&p.rel],
+                "SELECT hash, lang IS NOT NULL FROM index_files WHERE view = ?1 AND path = ?2",
+                params![view, &p.rel],
                 |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)),
             )
             .optional()?;
@@ -499,9 +515,10 @@ fn apply_changes(
         {
             tx.execute(
                 // A racy file (stamped within 2 s of its index time) gets a fresh index time so it stops being re-read.
-                "UPDATE index_files SET mtime = ?2, size = ?3, dirty = 0,
-                   indexed_at = CASE WHEN abs(indexed_at - ?2 / 1000000) < 2000 THEN ?4 ELSE indexed_at END WHERE path = ?1",
-                params![p.rel, p.mtime, p.size, now_ms()],
+                "UPDATE index_files SET mtime = ?3, size = ?4, dirty = 0,
+                   indexed_at = CASE WHEN abs(indexed_at - ?3 / 1000000) < 2000 THEN ?5 ELSE indexed_at END
+                 WHERE view = ?1 AND path = ?2",
+                params![view, p.rel, p.mtime, p.size, now_ms()],
             )?;
             writes += 1;
         } else {
@@ -511,17 +528,17 @@ fn apply_changes(
 
     if collisions && (!changed_in.is_empty() || !removed.is_empty()) {
         let owned: Vec<Parsed> = changed_in.iter().map(|p| (*p).clone()).collect();
-        return Ok(writes + apply_full(tx, removed, &owned)?);
+        return Ok(writes + apply_full(tx, view, removed, &owned)?);
     }
 
     // What the batch replaces.
     let mut old: HashMap<String, Vec<OldSym>> = HashMap::new();
     let mut was_indexed: HashMap<String, bool> = HashMap::new();
     for path in removed.iter().chain(changed_in.iter().map(|p| &p.rel)) {
-        old.insert(path.clone(), old_symbols(tx, path)?);
+        old.insert(path.clone(), old_symbols(tx, view, path)?);
         let indexed: i64 = tx.query_row(
-            "SELECT count(*) FROM index_files WHERE path = ?1 AND lang IS NOT NULL",
-            [path],
+            "SELECT count(*) FROM index_files WHERE view = ?1 AND path = ?2 AND lang IS NOT NULL",
+            params![view, path],
             |r| r.get(0),
         )?;
         was_indexed.insert(path.clone(), indexed > 0);
@@ -532,16 +549,16 @@ fn apply_changes(
     let mut claimed: HashMap<String, &str> = HashMap::new();
     for p in &changed_in {
         let Some(ids) = ids_for(&p.rel, &p.facts) else {
-            return full_instead(tx, removed, &changed_in, writes);
+            return full_instead(tx, view, removed, &changed_in, writes);
         };
         for id in &ids {
             let other: Option<String> = tx
-                .prepare_cached("SELECT file FROM symbols WHERE id = ?1")?
-                .query_row([id], |r| r.get(0))
+                .prepare_cached("SELECT file FROM symbols WHERE view = ?1 AND id = ?2")?
+                .query_row(params![view, id], |r| r.get(0))
                 .optional()?;
             let clash = other.is_some_and(|f| f != p.rel);
             if clash || claimed.insert(id.clone(), p.rel.as_str()).is_some_and(|f| f != p.rel) {
-                return full_instead(tx, removed, &changed_in, writes);
+                return full_instead(tx, view, removed, &changed_in, writes);
             }
         }
         let refs = StoredRefs::from_facts(&p.facts, &ids);
@@ -627,8 +644,9 @@ fn apply_changes(
 
     // Writes: removed files, then the changed ones.
     for path in removed {
-        tx.execute("DELETE FROM symbols WHERE file = ?1", [path])?;
-        tx.execute("DELETE FROM index_files WHERE path = ?1", [path])?;
+        tx.execute("DELETE FROM symbols WHERE view = ?1 AND file = ?2", params![view, path])?;
+        tx.execute("DELETE FROM index_files WHERE view = ?1 AND path = ?2", params![view, path])?;
+        super::tags::replace(tx, view, path, &[])?;
         writes += 1 + old[path].len() as u64;
     }
     let now = now_ms();
@@ -636,6 +654,7 @@ fn apply_changes(
         let p = c.parsed;
         sql::upsert_file(
             tx,
+            view,
             &WriteFile {
                 path: p.rel.clone(),
                 lang: Some(p.lang.as_str().to_string()),
@@ -650,23 +669,29 @@ fn apply_changes(
             },
             now,
         )?;
+        if let Some(blob) = &p.blob {
+            let extraction = Extraction(Extracted { facts: p.facts.clone(), error: p.error.clone() });
+            super::facts::put(tx, blob, p.lang, &extraction, now)?;
+        }
         writes += 1;
         let before = &old[&p.rel];
         let keep: HashSet<&str> = c.ids.iter().map(String::as_str).collect();
         for o in before.iter().filter(|o| !keep.contains(o.id.as_str())) {
-            tx.prepare_cached("DELETE FROM symbols WHERE id = ?1")?.execute([&o.id])?;
+            tx.prepare_cached("DELETE FROM symbols WHERE view = ?1 AND id = ?2")?
+                .execute(params![view, &o.id])?;
             writes += 1;
         }
         let before_by_id: HashMap<&str, &OldSym> =
             before.iter().map(|o| (o.id.as_str(), o)).collect();
         for s in &c.symbols {
             if before_by_id.get(s.id.0.as_str()) != Some(&&OldSym::of(s)) {
-                sql::upsert_symbol(tx, s)?;
+                sql::upsert_symbol(tx, view, s)?;
                 writes += 1;
             }
         }
+        super::tags::replace(tx, view, &p.rel, &p.facts.tags)?;
         let own = mentions(&p.facts);
-        save_mentions(tx, &p.rel, &own)?;
+        save_mentions(tx, view, &p.rel, &own)?;
         writes += own.len() as u64;
     }
 
@@ -674,33 +699,33 @@ fn apply_changes(
     let removed_set: HashSet<&str> = removed.iter().map(String::as_str).collect();
     let mut affected: BTreeSet<String> = changed.iter().map(|c| c.parsed.rel.clone()).collect();
     {
-        let mut stmt = tx.prepare_cached("SELECT file FROM index_mentions WHERE name = ?1")?;
+        let mut stmt = tx.prepare_cached("SELECT file FROM index_mentions WHERE view = ?1 AND name = ?2")?;
         for key in names.iter().cloned().chain(tokens.iter().map(|t| format!("\u{1}{t}"))) {
             let files = stmt
-                .query_map([key], |r| r.get::<_, String>(0))?
+                .query_map(params![view, key], |r| r.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             affected.extend(files.into_iter().filter(|f| !removed_set.contains(f.as_str())));
         }
     }
-    let universe = DbUniverse::new(tx);
+    let universe = DbUniverse::new(tx, view);
     for path in &affected {
-        let Some(view) = load_view(tx, path)? else {
+        let Some(stored) = load_view(tx, view, path)? else {
             continue;
         };
-        let new_edges = resolve::resolve_file(&view.as_view(), &universe);
-        let old_edges = stored_edges(tx, path)?;
+        let new_edges = resolve::resolve_file(&stored.as_view(), &universe);
+        let old_edges = stored_edges(tx, view, path)?;
         if new_edges == old_edges {
             continue;
         }
         graph_changed = true;
         for (a, b) in old_edges.difference(&new_edges) {
-            tx.prepare_cached("DELETE FROM edges WHERE caller = ?1 AND callee = ?2")?
-                .execute(params![a, b])?;
+            tx.prepare_cached("DELETE FROM edges WHERE view = ?1 AND caller = ?2 AND callee = ?3")?
+                .execute(params![view, a, b])?;
             writes += 1;
         }
         for (a, b) in new_edges.difference(&old_edges) {
-            tx.prepare_cached("INSERT OR IGNORE INTO edges (caller, callee) VALUES (?1, ?2)")?
-                .execute(params![a, b])?;
+            tx.prepare_cached("INSERT OR IGNORE INTO edges (view, caller, callee) VALUES (?1, ?2, ?3)")?
+                .execute(params![view, a, b])?;
             writes += 1;
         }
     }
@@ -713,20 +738,22 @@ fn apply_changes(
 
 fn full_instead(
     tx: &Transaction,
+    view: i64,
     removed: &[String],
     changed: &[&Parsed],
     writes: u64,
 ) -> teff_store::Result<u64> {
     let owned: Vec<Parsed> = changed.iter().map(|p| (*p).clone()).collect();
-    Ok(writes + apply_full(tx, removed, &owned)?)
+    Ok(writes + apply_full(tx, view, removed, &owned)?)
 }
 
-fn stored_edges(tx: &Transaction, path: &str) -> teff_store::Result<BTreeSet<(String, String)>> {
+fn stored_edges(tx: &Transaction, view: i64, path: &str) -> teff_store::Result<BTreeSet<(String, String)>> {
     let mut stmt = tx.prepare_cached(
-        "SELECT e.caller, e.callee FROM edges e JOIN symbols s ON s.id = e.caller WHERE s.file = ?1",
+        "SELECT e.caller, e.callee FROM edges e JOIN symbols s ON s.view = e.view AND s.id = e.caller
+         WHERE e.view = ?1 AND s.file = ?2",
     )?;
     let rows = stmt
-        .query_map([path], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .query_map(params![view, path], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
         .collect::<rusqlite::Result<BTreeSet<_>>>()?;
     Ok(rows)
 }
@@ -761,11 +788,11 @@ fn indexed_sym(r: &rusqlite::Row<'_>) -> rusqlite::Result<IndexedSym> {
     })
 }
 
-fn load_view(tx: &Transaction, path: &str) -> teff_store::Result<Option<StoredView>> {
+fn load_view(tx: &Transaction, view: i64, path: &str) -> teff_store::Result<Option<StoredView>> {
     let row: Option<(String, Option<String>)> = tx
         .query_row(
-            "SELECT lang, refs FROM index_files WHERE path = ?1 AND lang IS NOT NULL",
-            [path],
+            "SELECT lang, refs FROM index_files WHERE view = ?1 AND path = ?2 AND lang IS NOT NULL",
+            params![view, path],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
@@ -777,9 +804,10 @@ fn load_view(tx: &Transaction, path: &str) -> teff_store::Result<Option<StoredVi
     };
     let symbols = {
         let mut stmt = tx.prepare_cached(
-            "SELECT id, name, qualified, kind, exported FROM symbols WHERE file = ?1 ORDER BY start_line, id",
+            "SELECT id, name, qualified, kind, exported FROM symbols
+             WHERE view = ?1 AND file = ?2 ORDER BY start_line, id",
         )?;
-        stmt.query_map([path], indexed_sym)?
+        stmt.query_map(params![view, path], indexed_sym)?
             .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let stored = refs
@@ -829,6 +857,10 @@ fn load_view(tx: &Transaction, path: &str) -> teff_store::Result<Option<StoredVi
             symbols: Vec::new(),
             calls,
             imports,
+            type_uses: Vec::new(),
+            impls: Vec::new(),
+            tests: Vec::new(),
+            tags: Vec::new(),
         },
     }))
 }
@@ -836,6 +868,7 @@ fn load_view(tx: &Transaction, path: &str) -> teff_store::Result<Option<StoredVi
 /// The rest of the index as resolution asks for it, read from the open transaction.
 struct DbUniverse<'a> {
     c: &'a Connection,
+    view: i64,
     paths: RefCell<HashMap<String, bool>>,
     in_file: RefCell<HashMap<String, Vec<IndexedSym>>>,
     named: RefCell<HashMap<String, Vec<IndexedSym>>>,
@@ -843,9 +876,10 @@ struct DbUniverse<'a> {
 }
 
 impl<'a> DbUniverse<'a> {
-    fn new(c: &'a Connection) -> Self {
+    fn new(c: &'a Connection, view: i64) -> Self {
         Self {
             c,
+            view,
             paths: RefCell::default(),
             in_file: RefCell::default(),
             named: RefCell::default(),
@@ -871,9 +905,10 @@ impl<'a> DbUniverse<'a> {
     fn paths_like(&self, pattern: &str) -> Vec<String> {
         let found = (|| {
             let mut stmt = self.c.prepare_cached(
-                "SELECT path FROM index_files WHERE lang IS NOT NULL AND path LIKE ?1 ESCAPE '\\'",
+                "SELECT path FROM index_files
+                 WHERE view = ?1 AND lang IS NOT NULL AND path LIKE ?2 ESCAPE '\\'",
             )?;
-            stmt.query_map([pattern], |r| r.get::<_, String>(0))?
+            stmt.query_map(params![self.view, pattern], |r| r.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()
         })();
         self.keep(found)
@@ -892,8 +927,8 @@ impl Universe for DbUniverse<'_> {
         let found = self
             .c
             .query_row(
-                "SELECT count(*) FROM index_files WHERE path = ?1 AND lang IS NOT NULL",
-                [path],
+                "SELECT count(*) FROM index_files WHERE view = ?1 AND path = ?2 AND lang IS NOT NULL",
+                params![self.view, path],
                 |r| r.get::<_, i64>(0),
             )
             .map(|n| n > 0);
@@ -925,9 +960,10 @@ impl Universe for DbUniverse<'_> {
         }
         let found = (|| {
             let mut stmt = self.c.prepare_cached(
-                "SELECT id, name, qualified, kind, exported FROM symbols WHERE file = ?1 AND exported = 1",
+                "SELECT id, name, qualified, kind, exported FROM symbols
+                 WHERE view = ?1 AND file = ?2 AND exported = 1",
             )?;
-            stmt.query_map([path], indexed_sym)?
+            stmt.query_map(params![self.view, path], indexed_sym)?
                 .collect::<rusqlite::Result<Vec<_>>>()
         })();
         let found = self.keep(found);
@@ -941,9 +977,10 @@ impl Universe for DbUniverse<'_> {
         }
         let found = (|| {
             let mut stmt = self.c.prepare_cached(
-                "SELECT id, name, qualified, kind, exported FROM symbols WHERE name = ?1 AND exported = 1",
+                "SELECT id, name, qualified, kind, exported FROM symbols
+                 WHERE view = ?1 AND name = ?2 AND exported = 1",
             )?;
-            stmt.query_map([name], indexed_sym)?
+            stmt.query_map(params![self.view, name], indexed_sym)?
                 .collect::<rusqlite::Result<Vec<_>>>()
         })();
         let found = self.keep(found);

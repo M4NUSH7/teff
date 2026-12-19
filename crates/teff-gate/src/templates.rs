@@ -32,10 +32,13 @@ pub enum TemplateId {
     MemorySupport,
     MemoryCompile,
     Reviewer,
+    ChangeReason,
+    DecideCheck,
+    DecideChoice,
 }
 
 impl TemplateId {
-    pub const ALL: [TemplateId; 25] = [
+    pub const ALL: [TemplateId; 28] = [
         Self::NeedsPlan,
         Self::ShellRisk,
         Self::SotKeywordItem,
@@ -61,6 +64,9 @@ impl TemplateId {
         Self::MemorySupport,
         Self::MemoryCompile,
         Self::Reviewer,
+        Self::ChangeReason,
+        Self::DecideCheck,
+        Self::DecideChoice,
     ];
 }
 
@@ -197,6 +203,10 @@ impl Template {
         self.layout = Layout::Raw;
         self
     }
+    const fn open(mut self) -> Self {
+        self.open_to_model = true;
+        self
+    }
 }
 
 const BUDGET: usize = 800;
@@ -227,7 +237,7 @@ const PLAN_TASK: &[Field] = &[
 ];
 
 // [SOT:judge:templates] The table of decision templates, in `TemplateId` order.
-static TABLE: [Template; 25] = [
+static TABLE: [Template; 28] = [
     Template::new(
         TemplateId::NeedsPlan,
         Use::NeedsPlan,
@@ -477,11 +487,44 @@ static TABLE: [Template; 25] = [
             text("card", "{card}", 1, BUDGET).wrap("Card:\n", ""),
             text("question", "{question}", 1, BUDGET).wrap("\nQuestion:\n", ""),
             text("meaning", "\nFalse means: {false}\nTrue means: {true}", 1, BUDGET),
-            list("options", "options", "\n{i}. {item}", "", 1, BUDGET).wrap("\nOptions:", ""),
+            list("options", "options", "\n{i}. {item}", "", 1, BUDGET).wrap("\nOptions:", "").model(),
         ],
         budget: BUDGET,
         open_to_model: false,
     },
+    // One question per candidate; the card never holds a diff or file content.
+    Template::new(
+        TemplateId::ChangeReason,
+        Use::MemoryRelevant,
+        &[
+            text("subject", "{subject}", 1, 200),
+            list("paths", "paths", "{item}", ", ", 2, 300),
+            list("symbols", "symbols", "{item}", "; ", 3, 250),
+        ],
+        &[QuestionShape::noul("Does this explain the change? {header}").each("candidates")],
+    ),
+    // The two templates the main model may fill; the harness writes the records, the model the rest.
+    Template::new(
+        TemplateId::DecideCheck,
+        Use::Decide,
+        &[
+            list("records", "records", "{item}", "\n", 1, 500),
+            text("claim", "{claim}", 2, 100).model(),
+        ],
+        &[QuestionShape::noul("Do the records support the claim?")],
+    )
+    .open(),
+    Template::new(
+        TemplateId::DecideChoice,
+        Use::Decide,
+        &[
+            list("records", "records", "{item}", "\n", 1, 500),
+            text("goal", "{goal}", 2, 100).model(),
+            list("options", "options", "{item}", "; ", 3, 120).model(),
+        ],
+        &[QuestionShape::new(Kind::Choice, "Which option fits the goal best, given the records?").listed("options", "{item}")],
+    )
+    .open(),
 ];
 
 pub fn template(id: TemplateId) -> &'static Template {
