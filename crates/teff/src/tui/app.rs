@@ -325,7 +325,7 @@ impl App {
             turn_content: false,
             stopped: false,
             trust: None,
-            room: Room,
+            room: Room::default(),
         }
     }
 
