@@ -10,6 +10,7 @@ use ratatui::text::{Line as RLine, Span as RSpan};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 use teff_core::protocol::MenuTab;
 
+use super::menu::MenuState;
 use super::palette;
 use super::parts;
 use super::space::{self, Size};
@@ -101,6 +102,9 @@ pub fn surface(frame: &mut Frame, area: Rect, title: &str, width: u16, height: u
 pub fn compact(size: Size) -> bool {
     size.tiny() && palette::surface(Token::Panel).is_some()
 }
+
+// [SOT:tui:too-small] what a menu says in a window with no room for its panel
+pub fn too_small(_frame: &mut Frame, _area: Rect, _menu: &MenuState) {}
 
 // [SOT:tui:menu-panel] the panel of a menu: as wide as asked, as high as the table allows, centred on the whole screen
 pub fn panel(frame: &mut Frame, area: Rect, title: &str, width: u16, height: u16) -> Rect {

@@ -1,0 +1,20 @@
+{
+  "lint": [
+    "cargo check -p teff --all-targets",
+    "cargo clippy -p teff --all-targets -- -D warnings",
+    "cargo check -p teff --all-targets",
+    "cargo clippy -p teff --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo accept -p teff --bin teff f54_07_providers_screen",
+    "cargo accept -p teff --bin teff f53_rules",
+    "cargo accept -p teff --bin teff f53_03_menus",
+    "cargo accept -p teff --bin teff f50_04_controls",
+    "cargo accept -p teff --bin teff f50_03_select",
+    "cargo accept -p teff --bin teff commands_bin",
+    "cargo accept -p teff --bin teff t44_10_providers_dialog",
+    "cargo accept -p teff --bin teff tui::tests::editor::"
+  ],
+  "shards": 4,
+  "windows": false
+}

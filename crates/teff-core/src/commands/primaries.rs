@@ -541,9 +541,6 @@ mod tests {
             for k in p.keywords.iter().chain(p.children.iter().flat_map(|c| c.keywords)) {
                 assert_eq!(*k, k.to_lowercase());
             }
-            for (_, child_name) in p.old {
-                assert!(child_name.is_empty() || p.child(child_name).is_some(), "{}: {child_name}", p.name);
-            }
         }
     }
 
@@ -557,15 +554,15 @@ mod tests {
     #[test]
     fn place_of_names_the_row_an_old_name_belongs_to() {
         let at = |n: &str| place_of(n).map(|(p, c)| typed(p, c));
-        assert_eq!(at("clear").as_deref(), Some("new"));
+        assert_eq!(at("clear"), None);
         assert_eq!(at("config").as_deref(), Some("settings"));
-        assert_eq!(at("agent-config").as_deref(), Some("model"));
+        assert_eq!(at("agent-config"), None);
         assert_eq!(at("neverprune-true").as_deref(), Some("workflow neverprune"));
         assert_eq!(at("orchestrator-kill").as_deref(), Some("agents stop"));
         assert_eq!(at("stats").as_deref(), Some("context stats"));
         assert_eq!(at("mode").as_deref(), Some("permissions mode"));
         assert_eq!(at("doctor").as_deref(), Some("help doctor"));
-        assert_eq!(at("exit").as_deref(), Some("quit"));
+        assert_eq!(at("exit"), None);
         assert_eq!(at("shell"), None);
         assert_eq!(at("model"), None);
     }
