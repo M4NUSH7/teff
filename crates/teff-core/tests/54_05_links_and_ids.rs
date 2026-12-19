@@ -45,12 +45,10 @@ fn memory(db: &Db, id: &str, content: &str, extra: &[(&str, &str)]) {
     ));
 }
 
+/// The store's trigger writes the commit's recall row.
 fn commit(db: &Db, sha: &str, subject: &str) {
-    let short = &sha[..8];
     sql(db, format!(
-        "INSERT INTO commits (sha, session_id, turn, decision_id, subject, at) VALUES ('{sha}', 's1', 2, 'd1', '{subject}', 1);
-         INSERT INTO recall_rows (id, kind, at, valid_from, valid_to, trust, verify, source_ref, line, body, keys_path, keys_symbol, keys_tag, keys_meta)
-         SELECT 'commit:{short}', 'commit', 1, 1, NULL, 'harness', 'unchecked', '{sha}', '{subject}', '', '', '', '', ''"
+        "INSERT INTO commits (sha, session_id, turn, decision_id, subject, at) VALUES ('{sha}', 's1', 2, 'd1', '{subject}', 1)"
     ));
 }
 
