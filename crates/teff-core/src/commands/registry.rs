@@ -27,6 +27,8 @@ pub struct CommandSpec {
     pub dash_args: bool,
     /// What the `/` list shows the row as; `Command` unless a feature says otherwise.
     pub kind: CommandKind,
+    /// False refuses every argument.
+    pub takes_args: bool,
 }
 
 impl CommandSpec {
@@ -40,7 +42,14 @@ impl CommandSpec {
             args: Vec::new(),
             dash_args: false,
             kind: CommandKind::Command,
+            takes_args: true,
         }
+    }
+
+    // [SOT:cmd:takes-args] The same spec refusing every argument.
+    pub fn no_args(mut self) -> Self {
+        self.takes_args = false;
+        self
     }
 
     /// The same spec marked as a skill row.
@@ -66,6 +75,11 @@ impl CommandSpec {
         self.dash_args = true;
         self
     }
+}
+
+// [SOT:cmd:args-refusal] True when `/name args` is refused, so a front end acts on no side effect of it.
+pub fn refuses_args(_name: &str, _args: &str) -> bool {
+    false
 }
 
 /// One value a command offers for its first argument, with a short note.
