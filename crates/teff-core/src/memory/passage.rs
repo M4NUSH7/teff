@@ -1,7 +1,8 @@
 //! The passage check: the lines quoted from a record and whether they answer the question (47-10).
 
 use teff_gate::ask::{Asker, Use};
-use teff_gate::protocol::{Card, Decoded, Kind, Question};
+use teff_gate::protocol::{Card, Decoded, Question};
+use teff_gate::templates::{self, TemplateId, Vars};
 
 use super::keywords::keywords;
 
@@ -38,15 +39,14 @@ pub fn quote_lines(body: &str, question: &str, max: usize) -> Vec<String> {
 }
 
 /// One item: the lines between the sieve's delimiters and the single yes-or-no question.
-fn item(lines: &[String], asked: &str) -> (Card, Vec<Question>) {
-    let mut body = lines.join("\n");
-    // Repeats until none is left: one pass turns `>>>>` into `>>>`.
-    while body.contains("<<<") || body.contains(">>>") {
-        body = body.replace("<<<", "<<").replace(">>>", ">>");
-    }
-    let card = Card { text: format!("card: <<<CARD\n{body}\nCARD>>>") };
-    let question = Question { kind: Kind::Noul, text: asked.to_string(), options: Vec::new() };
-    (card, vec![question])
+fn item(asker: &Asker, lines: &[String], question: &str) -> (Card, Vec<Question>) {
+    let rendered = templates::render(
+        TemplateId::MemoryPassage,
+        &Vars::new(asker.counter())
+            .list("lines", lines.iter().cloned())
+            .set("question", question),
+    );
+    (rendered.card, rendered.questions)
 }
 
 /// One flag per row (id and quoted lines): kept when the model's probability of yes is at least `pass_at`; every row is kept with no model.
@@ -55,8 +55,7 @@ pub fn passage_check(asker: Option<&Asker>, question: &str, rows: &[(String, Vec
         return vec![true; rows.len()];
     };
     let head: String = question.chars().take(QUESTION_CHARS).collect();
-    let asked = format!("Do these lines answer the question: {head}?");
-    let items: Vec<(Card, Vec<Question>)> = rows.iter().map(|(_, lines)| item(lines, &asked)).collect();
+    let items: Vec<(Card, Vec<Question>)> = rows.iter().map(|(_, lines)| item(asker, lines, &head)).collect();
     let answers = asker.ask_batch(Use::MemoryRelevant, &items);
     (0..rows.len())
         .map(|i| match answers.get(i).and_then(|row| row.first()) {

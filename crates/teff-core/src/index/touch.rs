@@ -58,17 +58,24 @@ impl CodeIndex {
 
     /// [`CodeIndex::touch`] for a tool: a failure is logged and the tool answers anyway.
     pub(crate) fn touch_logged(&self, rel: &str) {
-        if let Err(e) = self.touch(rel) {
+        if let Err(e) = self.touch(rel)
+            && let Some(log) = self.error_log.get()
+        {
             let (rel, message) = (rel.to_string(), format!("index touch failed: {e}"));
-            self.db.submit(move |tx| sql::log_file_error(tx, &rel, &message, now_ms()));
+            log.submit(move |tx| sql::log_file_error(tx, &rel, &message, now_ms()));
         }
     }
 
     /// Touches the file that holds the symbol `id`, when the index knows it.
     pub(crate) fn touch_id(&self, id: &str) {
-        let file = self.read(|c| {
-            Ok(c.query_row("SELECT file FROM symbols WHERE id = ?1", [id], |r| r.get::<_, String>(0))
-                .optional()?)
+        let view = self.view();
+        let file = self.read(move |c| {
+            Ok(c.query_row(
+                "SELECT file FROM symbols WHERE view = ?1 AND id = ?2",
+                params![view, id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?)
         });
         if let Ok(Some(file)) = file {
             self.touch_logged(&file);
@@ -135,7 +142,8 @@ impl CodeIndex {
             return Ok(Vec::new());
         }
         let walked = self.walk_total()?;
-        let stored = self.read(|c| sql::stored_files(c, false))?;
+        let view = self.view();
+        let stored = self.read(|c| sql::stored_files(c, view, false))?;
         let held: HashMap<&str, Stamp> = stored
             .iter()
             .filter(|s| !s.dirty)
@@ -186,14 +194,17 @@ impl CodeIndex {
     }
 
     fn mark(&self, rels: Vec<String>) -> Result<()> {
-        self.write(move |tx| rels.iter().try_for_each(|rel| sql::mark_dirty_path(tx, rel)))
+        let view = self.view();
+        self.write(move |tx| rels.iter().try_for_each(|rel| sql::mark_dirty_path(tx, view, rel)))
     }
 
     fn file_row(&self, rel: &str) -> Result<Option<FileRow>> {
-        self.read(|c| {
+        let view = self.view();
+        let rel = rel.to_string();
+        self.read(move |c| {
             Ok(c.query_row(
-                "SELECT mtime, size, dirty, indexed_at, hash FROM index_files WHERE path = ?1",
-                [rel],
+                "SELECT mtime, size, dirty, indexed_at, hash FROM index_files WHERE view = ?1 AND path = ?2",
+                params![view, rel],
                 |r| {
                     Ok(FileRow {
                         mtime: r.get(0)?,

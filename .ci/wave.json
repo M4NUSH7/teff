@@ -1,0 +1,14 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff-core -p teff --all-targets",
+    "cargo clippy -p teff-core -p teff --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo accept -p teff-core --test 54_43_store_path_quickfix --test 54_03_code_db --test 54_02_store_callers"
+  ],
+  "shards": 4,
+  "windows": false
+}

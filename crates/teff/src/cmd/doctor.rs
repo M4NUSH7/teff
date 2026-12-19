@@ -402,13 +402,50 @@ fn database_backup(ctx: &DoctorContext) -> Option<PathBuf> {
     let project = teff_store::project::discover(&ctx.launch).ok()?;
     let library = teff_store::Library::open(&ctx.home).ok()?;
     let row = library.get(&project.id).ok()??;
-    Some(library.folder(&row).join("teff.db.bak"))
+    let state = teff_store::StorePaths::at(library.store_dir(&row.path));
+    Some(state.memory_db().with_extension("teffdb.bak"))
+}
+
+/// Shows the project store path and both files with their sizes; warns in a synced folder.
+pub struct StoreCheck;
+impl DoctorCheck for StoreCheck {
+    fn name(&self) -> &'static str {
+        "store"
+    }
+
+    fn check(&self, ctx: &DoctorContext) -> Vec<CheckResult> {
+        let project = match teff_store::project::discover(&ctx.launch) {
+            Ok(project) => project,
+            Err(_) => return vec![CheckResult::ok(self.name(), "no project here")],
+        };
+        let dir = teff_store::Library::open(&ctx.home)
+            .ok()
+            .and_then(|library| library.get(&project.id).ok().flatten().map(|row| library.store_dir(&row.path)))
+            .unwrap_or_else(|| ctx.home.store_dir(&project.root));
+        let paths = teff_store::StorePaths::at(dir);
+        let size = |path: &std::path::Path| {
+            std::fs::metadata(path)
+                .map_or_else(|_| "missing".to_string(), |meta| format!("{} bytes", meta.len()))
+        };
+        let detail = format!(
+            "{} (memory.teffdb {}, code.teffdb {})",
+            paths.state().display(),
+            size(&paths.memory_db()),
+            size(&paths.code_db()),
+        );
+        let mut results = vec![CheckResult::ok(self.name(), detail)];
+        if let Some(warning) = teff_core::session::synced_warning(paths.state()) {
+            results.push(CheckResult::warn(self.name(), warning));
+        }
+        results
+    }
 }
 
 pub fn default_checks() -> Vec<Box<dyn DoctorCheck>> {
     vec![
         Box::new(BinaryAndPathCheck),
         Box::new(LayoutCheck),
+        Box::new(StoreCheck),
         Box::new(ConfigAndWorkflowCheck),
         Box::new(ProjectTrustCheck),
         Box::new(RtkCheck),
@@ -442,6 +479,14 @@ pub fn run(deep: bool) -> ExitCode {
             if res.status == CheckStatus::Fail {
                 any_fail = true;
             }
+        }
+    }
+
+    let overrides = teff_core::config::layers::session_overrides();
+    if !overrides.is_empty() {
+        println!("overrides for this run:");
+        for (key, value) in overrides {
+            println!("  {key} = {value}");
         }
     }
 
@@ -565,7 +610,7 @@ impl JudgeCheck {
             let project = teff_store::project::discover(&ctx.launch).map_err(|e| e.to_string())?;
             let library = teff_store::Library::open(&ctx.home).map_err(|e| e.to_string())?;
             let Some(row) = library.get(&project.id).map_err(|e| e.to_string())? else { return Ok(None); };
-            let path = library.folder(&row).join("teff.db");
+            let path = teff_store::StorePaths::at(library.store_dir(&row.path)).memory_db();
             if !path.is_file() { return Ok(None); }
             teff_store::Db::open(&path).map(Some).map_err(|e| e.to_string())
         };
@@ -689,8 +734,9 @@ mod judge_tests {
     fn seed(ctx: &DoctorContext, remote: usize, unknown: usize, fallback: usize) {
         let project = teff_store::project::discover(&ctx.launch).unwrap();
         let library = teff_store::Library::open(&ctx.home).unwrap();
-        let folder = library.touch(&project).unwrap();
-        let db = teff_store::Db::open(&folder.join("teff.db")).unwrap();
+        library.touch(&project).unwrap();
+        let folder = project.root.join(".teff").join("state");
+        let db = teff_store::Db::open(&teff_store::memory_db(&folder)).unwrap();
         db.write(move |tx| {
             for i in 0..remote + fallback {
                 tx.execute("INSERT INTO judge_answers (id,use_no,card_sha,card,question,kind,options,probabilities,decoded,checkpoint,cached,created_at,judge)

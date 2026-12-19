@@ -10,9 +10,8 @@ use teff_core::protocol::Role;
 use teff_store::Db;
 
 // The first fifteen entries of the project list, in list order.
-const V15: [&str; 15] = [
+const V15: [&str; 14] = [
     include_str!("../../../teff-store/src/migrations/0001_core.sql"),
-    include_str!("../../../teff-store/src/migrations/0002_code_index.sql"),
     include_str!("../../../teff-store/src/migrations/0003_turns.sql"),
     include_str!("../../../teff-store/src/migrations/0004_sot.sql"),
     include_str!("../../../teff-store/src/migrations/0010_mcp.sql"),
@@ -33,7 +32,7 @@ fn version_15(path: &Path) {
     for sql in V15 {
         c.execute_batch(sql).unwrap();
     }
-    c.pragma_update(None, "user_version", 15).unwrap();
+    c.pragma_update(None, "user_version", 14).unwrap();
 }
 
 fn insert(db: &Db, id: &str, path: &str, outcome: &str, judge: Option<&str>, expires: Option<i64>) -> teff_store::Result<()> {

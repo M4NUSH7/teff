@@ -2,8 +2,8 @@ use super::LifecycleError;
 use crate::engine::Shared;
 use std::collections::HashMap;
 use teff_gate::ask::{Asker, Use};
-use teff_gate::card::CardBuilder;
-use teff_gate::protocol::{Decoded, Kind, Question};
+use teff_gate::protocol::Decoded;
+use teff_gate::templates::{self, TemplateId, Vars};
 use teff_provider::{Message, Part, Role};
 
 pub struct StubCfg {
@@ -86,24 +86,18 @@ pub(crate) async fn replace(
             let turn_age = current_turn.saturating_sub(starts.partition_point(|start| *start <= i));
             let stale = rule_stale(u32::try_from(turn_age).unwrap_or(u32::MAX), content.len(), &cfg);
             let decoded = if let Some(asker) = asker.clone() {
-                let mut card = CardBuilder::new(asker.counter(), 800);
-                card.field("task", task, 2).field(
-                    "result",
-                    &format!(
-                        "{tool} {target}, {}",
-                        content.chars().take(300).collect::<String>()
-                    ),
-                    1,
+                let rendered = templates::render(
+                    TemplateId::StaleResult,
+                    &Vars::new(asker.counter())
+                        .set("task", task)
+                        .set("tool", tool.as_str())
+                        .set("target", target.as_str())
+                        .set("content", content.chars().take(300).collect::<String>()),
                 );
-                let card = card.build();
+                let (card, questions) = (rendered.card, rendered.questions);
                 tokio::task::spawn_blocking(move || {
-                    let q = Question {
-                        kind: Kind::Noul,
-                        text: "still relevant".into(),
-                        options: vec![],
-                    };
                     asker
-                        .ask(Use::StaleResult, &card, &[q])
+                        .ask(Use::StaleResult, &card, &questions)
                         .first()
                         .map(|a| a.decoded)
                 })

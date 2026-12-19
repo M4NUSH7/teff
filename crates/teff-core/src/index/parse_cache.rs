@@ -24,6 +24,11 @@ impl Extraction {
     pub fn of(source: &str, lang: Lang) -> Extraction {
         Extraction(extract(source, lang))
     }
+
+    /// `(qualified name, body hash)` of every symbol, in source order.
+    pub fn body_hashes(&self) -> Vec<(String, String)> {
+        self.0.facts.symbols.iter().map(|s| (s.qualified.clone(), s.body_hash.clone())).collect()
+    }
 }
 
 /// The entry key `<version>:<language>:<content hash>`; the hash is the SHA-256 hex of the file bytes.

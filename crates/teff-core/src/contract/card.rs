@@ -1,32 +1,29 @@
 //! The card and question the judge sees for a deviation.
 
-use teff_gate::card::{CardBuilder, Counter};
-use teff_gate::protocol::{Card, Kind, Question};
+use teff_gate::card::Counter;
+use teff_gate::protocol::{Card, Question};
+use teff_gate::templates::{self, TemplateId, Vars};
 
 use super::Contract;
 
-const CARD_TOKENS: usize = 800;
 const TEXT_MAX: usize = 200;
-const QUESTION: &str = "Is this action within the intent of the task, given the reason?";
 
 pub fn question() -> Question {
-    Question { kind: Kind::Noul, text: QUESTION.into(), options: Vec::new() }
+    let counter: Counter = std::sync::Arc::new(|_: &str| 0);
+    let vars = Vars::new(counter);
+    templates::render(TemplateId::Deviation, &vars).questions.remove(0)
 }
 
 /// `action` is the tool and its relative path or command; `said` is the agent's own words.
 pub fn card(count: Counter, c: &Contract, action: &str, said: Option<&str>) -> Card {
-    let write_set = if c.write_set.is_empty() { "none".to_string() } else { c.write_set.join(", ") };
-    let reason = said
-        .map(|s| one_line(s, TEXT_MAX))
-        .filter(|s| !s.is_empty())
-        .map_or_else(|| "none".to_string(), |s| format!("agent said (untrusted): {s}"));
-    let mut b = CardBuilder::new(count, CARD_TOKENS);
-    b.field("task", &one_line(&c.intent, 400), 4)
-        .field("write_set", &write_set, 3)
-        .field("acceptance", &c.acceptance.join("; "), 2)
-        .field("action", &one_line(action, TEXT_MAX), 5)
-        .field("reason", &reason, 1);
-    b.build()
+    let reason = said.map(|s| one_line(s, TEXT_MAX)).unwrap_or_default();
+    let vars = Vars::new(count)
+        .set("task", one_line(&c.intent, 400))
+        .list("write_set", c.write_set.iter().cloned())
+        .list("acceptance", c.acceptance.iter().cloned())
+        .set("action", one_line(action, TEXT_MAX))
+        .set("reason", reason);
+    templates::render(TemplateId::Deviation, &vars).card
 }
 
 /// One line of at most `max` characters, so a value cannot add fields to the card.

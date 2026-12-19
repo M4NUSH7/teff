@@ -23,6 +23,8 @@ enabled = true                  # code index (symbols, call graph) for the proje
 max_files = 20000               # a folder without git above this is not indexed; 0 = no limit
 # exclude = ["docs/**"]         # extra globs to skip (added to .gitignore and .teffignore)
 # languages = ["rust", "python"] # rust, typescript, tsx, javascript, python, go; empty = all
+# [index.history]               # on = ["start", "commit", "merge", "checkout", "push", "idle"]; [] never reads history
+# [history.reasons]             # model = "decision" or "off"; backfill = false; backfill_tokens = 20000
 
 [subagents]
 max = 3
@@ -32,12 +34,13 @@ max = 3
 [judge]
 # mode = "auto"                 # decision layer: "auto" or "remote" (a configured source answers), "off"
 # source = "auto"               # "auto", "google" or "jev"
-# jev_gateway = "auto"          # "auto", "openrouter", "vercel" or "typesafe"
+# provider = "auto"             # "auto" or one decision provider, e.g. "openrouter"
 # redact = []                   # regular expressions removed from cards before they leave
 # timeout_ms = 2000             # 500-30000, one decision request
 # batch_timeout_ms = 10000      # 1000-120000, one batch request
 # cooldown_s = 60               # 0-3600, pause after a source fails
 # concurrency = 8               # 1-32, requests of one call sent at once
+# decide_per_turn = 3           # 0-20, decide calls of the model in one turn; 0 removes the tool
 # context_tokens = 1500         # 200-4000, harness context block size
 # unsure_low = 0.30             # 0-1, a yes/no answer at or below this P(true) is no
 # unsure_high = 0.90            # 0-1, at or above this is yes; between is unsure
