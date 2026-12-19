@@ -556,6 +556,16 @@ async fn ask(t: &mut Turn<'_>, prompt: &str) -> Result<(), String> {
     Ok(())
 }
 
+// [SOT:session:harness-origin] The kernel's nudge is stored as a harness message.
+async fn ask_harness(t: &mut Turn<'_>, prompt: &str) -> Result<(), String> {
+    let (agent, io) = t.split();
+    let outcome = agent.run_harness(prompt.to_string(), io).await.map_err(|e| e.to_string())?;
+    if matches!(&outcome.stop, StopReason::Other(reason) if reason == "error") {
+        return Err("the model failed".to_string());
+    }
+    Ok(())
+}
+
 /// The task list the session agent stated this turn.
 fn stated(t: &Turn<'_>, gate: &PlanGate) -> Option<Plan> {
     let stated = gate.current(t.session(), t.number(), None)?;
@@ -570,7 +580,7 @@ async fn ask_plan(t: &mut Turn<'_>, gate: &PlanGate, prompt: &str) -> Result<Pla
     }
     gate.allow_revision(t.session(), t.number(), None);
     t.agent().reset_repeat_failures();
-    ask(t, PLAN_NUDGE).await?;
+    ask_harness(t, PLAN_NUDGE).await?;
     stated(t, gate).ok_or_else(|| "no plan: the model did not call the plan tool with tasks".to_string())
 }
 

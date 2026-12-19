@@ -3,16 +3,18 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use futures_util::{StreamExt, stream};
+use teff_gate::ask::Use;
 use teff_gate::judge::{Judge, JudgeError, JudgeReply, JudgeRequest, Limits, Tier};
 use teff_gate::labels::{answer_from_probabilities, labels_for};
-use teff_gate::protocol::{Answer, Kind};
+use teff_gate::protocol::{Answer, Kind, Question};
 use teff_provider::catalogue::{self, Catalogue};
 use teff_provider::decisions::{DecisionsData, DecisionsRequest, WireKind, WireQuestion, resolve_url};
 use teff_provider::{ProviderEntry, Registry, Secret};
 use tokio::runtime::Handle;
 
 use crate::config::{Settings, TeffHome};
-use crate::judge_transport::{DecisionTransport, JevTransport, TransportError};
+use crate::judge_context::redact_secrets;
+use crate::judge_transport::{DecisionTransport, JevTransport, Source, TransportError};
 
 struct Model {
     entry: Option<ProviderEntry>,
@@ -30,6 +32,28 @@ struct Cooldown {
 
 pub const BAND_WARNING: &str = "judge remote: unsure band is not 0-1 with low at most high; using 0.30-0.90";
 pub const MALFORMED_WARNING: &str = "judge remote: malformed reply";
+
+/// How many probabilities a full answer to `q` holds.
+pub(crate) fn answer_len(q: &Question) -> usize {
+    if q.kind == Kind::Noul { 1 } else { q.options.len() }
+}
+
+/// The placeholder for a question the reply did not answer: its wrong count reads as unknown and is never cascaded.
+pub(crate) fn unreadable(use_: Use, q: &Question) -> Vec<f32> {
+    // memory routing reads a low first value as "out of scope", so it gets the middle
+    let value = if use_ == Use::MemoryRelevant { 0.5 } else { 0.0 };
+    vec![value; answer_len(q) + 1]
+}
+
+/// The note for a reply teff could not read: what, why (80 characters, redacted), what happens next.
+pub(crate) fn malformed_note(source: Source, why: &str) -> String {
+    let why: String = redact_secrets(why, &[]).chars().take(80).collect();
+    let name = match source {
+        Source::Google => "Google",
+        Source::Jev => "Jev",
+    };
+    format!("{name} sent an answer teff could not read ({why}); teff uses its fixed rules for this step")
+}
 
 // [SOT:judge:remote] The remote tier bridges synchronous asks to at most four concurrent cards.
 pub struct RemoteJudge {
@@ -218,11 +242,12 @@ impl RemoteJudge {
                         .first()
                         .and_then(|answers| answers.get(i))
                         .cloned()
-                        .flatten();
-                    if p.is_none() {
-                        malformed = true;
-                    }
-                    answer_from_probabilities(q, p.unwrap_or_default(), self.band, &checkpoint)
+                        .flatten()
+                        .unwrap_or_else(|| {
+                            malformed = true;
+                            unreadable(req.use_, q)
+                        });
+                    answer_from_probabilities(q, p, self.band, &checkpoint)
                 })
                 .collect::<Vec<Answer>>();
             if malformed && !self.warned.swap(true, Ordering::Relaxed) {
@@ -261,11 +286,13 @@ impl RemoteJudge {
     pub fn route_warnings(&mut self, ask: &Arc<teff_gate::ask::Asker>) {
         // weak: the asker owns this judge, so a strong handle would be a cycle that never drops
         let ask = Arc::downgrade(ask);
+        let source = self.models.first().map_or(Source::Jev, |m| m.transport.source());
         self.warning = Arc::new(move |message| {
-            if let Some(cause) = [BAND_WARNING, MALFORMED_WARNING].into_iter().find(|c| *c == message)
-                && let Some(ask) = ask.upgrade()
-            {
-                ask.warn_once(cause);
+            let Some(ask) = ask.upgrade() else { return };
+            if message == BAND_WARNING {
+                ask.warn_once(BAND_WARNING);
+            } else if message == MALFORMED_WARNING {
+                ask.warn_text(&malformed_note(source, "the reply had no usable answer"));
             }
         });
     }

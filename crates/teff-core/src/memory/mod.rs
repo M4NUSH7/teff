@@ -33,6 +33,7 @@ pub mod failures;
 pub mod harness_lookups;
 pub mod hash;
 pub mod ids;
+pub mod inject;
 pub mod ledger;
 pub mod lookup;
 pub mod packet;

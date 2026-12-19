@@ -16,6 +16,7 @@ use teff_core::session::{Approvals, SessionOptions, open, prepare_in};
 use teff_core::testing::{
     ScriptedProvider, StaticModels, engine_with, text_reply, tool_reply,
 };
+use teff_provider::StreamEvent;
 
 fn mode_changes(events: &[Event]) -> Vec<PermissionMode> {
     events
@@ -214,14 +215,27 @@ async fn handoff_result(front: &mut FrontEnd, events: Vec<Event>) -> Vec<String>
 #[tokio::test]
 async fn compact_asks_for_a_compaction_and_handoff_waits_for_its_slot() {
     let env = Env::new();
-    let (mut front, handle) = session(&env, ScriptedProvider::new(vec![text_reply("Continue the work.")]));
+    // one long answered message first: an empty or nearly empty session is not compacted or handed over
+    let mut first = text_reply(&"word ".repeat(2_000));
+    for event in &mut first {
+        if let StreamEvent::Usage(usage) = event {
+            usage.input = 18_000;
+        }
+    }
+    let next = || text_reply("Continue the work.");
+    let script = ScriptedProvider::new(vec![first, next(), next(), next()]);
+    let models = script.clone();
+    let (mut front, handle) = engine_with(&env.root, script, Approvals::Interactive, move |b| {
+        b.models(Arc::new(StaticModels::new(Arc::new(models)).with_window(60_000)));
+    });
     start(&mut front).await;
+    turn(&mut front, &"a first question ".repeat(1_000)).await;
 
     let compact = command(&mut front, "compact", "").await;
     assert!(errors(&compact).is_empty(), "{compact:?}");
     assert!(compact.iter().any(|event| matches!(event,
         Event::Status { verb, target, .. }
-            if verb == "compacted" && target.starts_with("0% -> ") && target.ends_with('%')
+            if verb == "compacted" && target.contains(" -> ") && target.ends_with('%')
     )), "{compact:?}");
 
     let handoff = command(&mut front, "handoff", "").await;

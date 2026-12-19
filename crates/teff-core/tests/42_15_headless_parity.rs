@@ -272,7 +272,7 @@ async fn headless_consumer_sees_the_same_events() {
     assert!(seen.turn_ended, "{:?}", seen.events);
     assert!(!seen.failed, "{:?}", seen.events);
     assert_eq!(seen.paused, None, "a finished run has no pause");
-    assert_eq!(exit_code(seen.paused.as_deref(), seen.failed), 0);
+    assert_eq!(exit_code(seen.paused.as_deref(), seen.failed, false), 0);
 }
 
 #[tokio::test]
@@ -285,7 +285,7 @@ async fn budget_pause_is_one_paused_event_no_error() {
     let reason = seen.paused.clone().expect("the consumer saw the pause");
     assert_eq!(reason, "budget");
     assert!(!seen.failed);
-    assert_eq!(exit_code(Some(&reason), seen.failed), 3);
+    assert_eq!(exit_code(Some(&reason), seen.failed, false), 3);
 }
 
 // ---------------------------------------------------------------------------------------

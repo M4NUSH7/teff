@@ -144,16 +144,23 @@ pub struct CodeStore {
 /// Opens the code store of `paths`.
 pub fn open_code(paths: &teff_store::StorePaths) -> teff_store::Result<CodeStore> {
     let path = paths.code_db();
-    let empty = std::fs::metadata(&path).is_ok_and(|m| m.len() == 0);
-    if !empty && let Ok(db) = teff_store::Db::open_as(&path, teff_store::StoreKind::Code) {
-        return Ok(CodeStore { db: Arc::new(db), rebuilt: false });
+    let empty = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == 0);
+    if !empty {
+        match teff_store::Db::open_as(&path, teff_store::StoreKind::Code) {
+            Ok(db) => return Ok(CodeStore { db: Arc::new(db), rebuilt: false }),
+            Err(teff_store::StoreError::Invalid(_)) => {}
+            Err(teff_store::StoreError::Sqlite(e))
+                if matches!(e.sqlite_error_code(), Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)) => {}
+            // Busy, locked or unopenable: the file may be live, so it stays where it is.
+            Err(e) => return Err(e),
+        }
     }
     set_aside(&path)?;
     let db = Arc::new(teff_store::Db::open_as(&path, teff_store::StoreKind::Code)?);
     Ok(CodeStore { db, rebuilt: true })
 }
 
-/// Renames a code file that cannot be opened to `code.teffdb.bad-<unix seconds>`.
+/// Renames an empty, damaged or foreign code file to `code.teffdb.bad-<unix seconds>`.
 fn set_aside(path: &Path) -> teff_store::Result<()> {
     if !path.exists() {
         return Ok(());

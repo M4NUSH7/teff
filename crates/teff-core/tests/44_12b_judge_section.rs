@@ -13,7 +13,7 @@ use teff_core::judge_transport::Source;
 use teff_gate::ask::{JudgeStatus, TierCount, Use};
 use teff_gate::judge::{JudgeMode, Tier};
 
-const JUDGE_KEYS: [&str; 16] = [
+const JUDGE_KEYS: [&str; 17] = [
     "judge.mode",
     "judge.source",
     "judge.provider",
@@ -22,6 +22,7 @@ const JUDGE_KEYS: [&str; 16] = [
     "judge.batch_timeout_ms",
     "judge.cooldown_s",
     "judge.concurrency",
+    "judge.decide_per_turn",
     "judge.context_tokens",
     "judge.unsure_low",
     "judge.unsure_high",

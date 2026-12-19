@@ -38,6 +38,8 @@ async fn a_stopped_orchestrator_expires_after_the_ttl_and_stays_listed_until_kil
     });
     let (mut front, handle) = (o.front, o.handle);
     let (first, _) = started(&mut front).await;
+    let turn = run_turn(&mut front, "first").await;
+    assert!(error_messages(&turn).is_empty(), "{turn:?}");
 
     command(&mut front, "handoff-next", "").await;
     until(&mut front, |e| orchestrators(e).is_some_and(|(l, c)| c == "orchestrator-2" && l.len() == 2)).await;

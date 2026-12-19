@@ -325,6 +325,8 @@ pub struct JudgeConfig {
     pub batch_timeout_ms: u64,
     pub cooldown_s: u64,
     pub concurrency: u32,
+    /// Most `decide` calls in one turn; 0 offers no tool.
+    pub decide_per_turn: u32,
     pub context_tokens: u32,
     pub unsure_low: f64,
     pub unsure_high: f64,
@@ -346,6 +348,7 @@ impl Default for JudgeConfig {
             batch_timeout_ms: 10_000,
             cooldown_s: 60,
             concurrency: 8,
+            decide_per_turn: 3,
             context_tokens: 1500,
             unsure_low: 0.30,
             unsure_high: 0.90,
