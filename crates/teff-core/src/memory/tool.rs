@@ -14,6 +14,7 @@ use super::verify::Verifier;
 use super::tools::MemoryTools;
 use super::{MemoryStore, MemoryType, NewMemory, Trust};
 use crate::facts::{FactKind, Facts};
+use crate::links::{self, HeadLink, Origin, Rec};
 use crate::protocol::SessionId;
 use crate::tool::{Action, ActionError, ActionKind, Tool, ToolCx, ToolDef, ToolOutput};
 
@@ -207,7 +208,7 @@ fn run(
 ) -> std::result::Result<String, String> {
     match request.op {
         Op::Ask => ask(memory, session, turn, budget, request),
-        Op::Open => open(memory, request),
+        Op::Open => open(memory, session, request),
         Op::Note => note(memory, session, turn, request),
     }
 }
@@ -235,8 +236,12 @@ fn ask(
     Ok(answer.text)
 }
 
-fn open(memory: &MemoryTools, request: &Request) -> std::result::Result<String, String> {
+fn open(memory: &MemoryTools, session: &SessionId, request: &Request) -> std::result::Result<String, String> {
     let typed = request.id.clone().unwrap_or_default();
+    let typed = match short_agent_id(memory, session, &typed)? {
+        Some(stable) => stable,
+        None => typed,
+    };
     let id = match &request.section {
         Some(section) => format!("{typed}#{}", section_slug(section)),
         None => typed.clone(),
@@ -244,6 +249,9 @@ fn open(memory: &MemoryTools, request: &Request) -> std::result::Result<String, 
     let Some(resolved) = ids::resolve(&memory.db, &id).map_err(|e| e.to_string())? else {
         return Err(format!("no record for {typed}; use ask to find it"));
     };
+    if resolved.starts_with("agent:") {
+        return agent_card(memory, &resolved);
+    }
     let mut out = memory.show(&resolved, false).map_err(|e| e.to_string())?;
     if let Some(raw) = resolved.strip_prefix("mem:") {
         let store = MemoryStore::new(memory.db.clone());
@@ -252,6 +260,118 @@ fn open(memory: &MemoryTools, request: &Request) -> std::result::Result<String, 
             let state = verifier.cite_state_of(&row);
             out.push_str(&format!("cite: {}\n", state.as_str()));
         }
+    }
+    Ok(out)
+}
+
+/// The stable id of the helper `<name>-<n>` started in the calling session.
+fn short_agent_id(
+    memory: &MemoryTools,
+    session: &SessionId,
+    typed: &str,
+) -> std::result::Result<Option<String>, String> {
+    if typed.contains(':') {
+        return Ok(None);
+    }
+    memory.db.flush().map_err(|e| e.to_string())?;
+    let (caller, agent_id) = (session.0.clone(), typed.to_string());
+    let found: Option<String> = memory
+        .db
+        .read(move |c| {
+            Ok(c.query_row(
+                "SELECT session_id FROM subagent_runs
+                 WHERE (parent_session = ?1 OR session_id = ?1) AND agent_id = ?2 ORDER BY rowid DESC LIMIT 1",
+                rusqlite::params![caller, agent_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?)
+        })
+        .map_err(|e| e.to_string())?;
+    let Some(helper_session) = found else { return Ok(None) };
+    let name = typed.rsplit_once('-').map_or(typed, |(name, _)| name);
+    let hex: String = helper_session.chars().take(8).collect();
+    Ok(Some(format!("agent:{name}:{hex}")))
+}
+
+/// The card of a helper: its header line, then its return text once it has ended.
+fn agent_card(memory: &MemoryTools, id: &str) -> std::result::Result<String, String> {
+    let Some(rest) = id.strip_prefix("agent:") else {
+        return Err(format!("no record for {id}; use ask to find it"));
+    };
+    let Some((name, short)) = rest.rsplit_once(':') else {
+        return Err(format!("no record for {id}; use ask to find it"));
+    };
+    let (wanted_name, wanted_short) = (name.to_string(), short.to_string());
+    let row: Option<(String, String, Option<i64>, Option<String>)> = memory
+        .db
+        .read(move |c| {
+            let mut stmt = c.prepare("SELECT agent_id, session_id, brief, started_at, ret FROM subagent_runs")?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                ))
+            })?;
+            for row in rows {
+                let (agent_id, session, brief, started_at, ret) = row?;
+                let label = agent_id.rsplit_once('-').map_or(agent_id.as_str(), |(label, _)| label);
+                if label == wanted_name
+                    && session.get(..wanted_short.len()).is_some_and(|p| p.eq_ignore_ascii_case(&wanted_short))
+                {
+                    return Ok(Some((session, brief, started_at, ret)));
+                }
+            }
+            Ok(None)
+        })
+        .map_err(|e| e.to_string())?;
+    let Some((session, brief, started_at, ret)) = row else {
+        return Err(format!("no record for {id}; use ask to find it"));
+    };
+    let summary = brief.lines().next().unwrap_or_default().to_string();
+    let turn = format!("turn:{session}:");
+    let changes: Vec<String> = memory
+        .db
+        .read({
+            let session = session.clone();
+            move |c| {
+                let mut stmt = c.prepare("SELECT id FROM changes WHERE session_id = ?1")?;
+                let rows = stmt.query_map([&session], |r| r.get::<_, String>(0))?;
+                Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    let inside = |end: &str| end == id || end.starts_with(&turn) || changes.iter().any(|c| c == end);
+    let mut heads: Vec<HeadLink> = Vec::new();
+    for link in links::of(&memory.db, id).map_err(|e| e.to_string())? {
+        let other = match (inside(&link.from), inside(&link.to)) {
+            (true, false) => link.to,
+            (false, true) => link.from,
+            _ => continue,
+        };
+        let head = HeadLink {
+            rel: Some(link.rel),
+            id: other,
+            inferred: matches!(link.origin, Origin::Inferred(_)),
+        };
+        if !heads.contains(&head) {
+            heads.push(head);
+        }
+    }
+    let rec = Rec {
+        id: id.to_string(),
+        kind: "agent".to_string(),
+        at: started_at,
+        summary,
+        links: heads,
+        stale: false,
+    };
+    let mut out = links::header(&rec);
+    if let Some(text) = ret.filter(|r| !r.is_empty()) {
+        out.push('\n');
+        out.push_str(&text);
     }
     Ok(out)
 }

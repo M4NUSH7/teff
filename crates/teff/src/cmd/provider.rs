@@ -73,6 +73,8 @@ pub enum ProviderCommand {
     },
     /// Configured providers, where each key comes from, and the last check
     List,
+    /// The decision-provider list: state, family, model found and key source
+    Decisions,
     /// Remove a provider's config section and keychain entry
     Rm {
         id: String,
@@ -170,6 +172,11 @@ pub trait Keychain {
     /// `false` when there was no entry.
     fn delete(&self, provider: &str) -> Result<bool, String>;
 
+    /// Whether the stored key of `provider` lives in the credentials file.
+    fn file_stored(&self, _provider: &str) -> bool {
+        false
+    }
+
     /// The key names of `provider` in insertion order.
     fn names(&self, provider: &str) -> Vec<String> {
         self.get(provider).map(|_| keys::DEFAULT_KEY.to_string()).into_iter().collect()
@@ -214,6 +221,10 @@ impl Keychain for OsKeychain {
 
     fn delete(&self, provider: &str) -> Result<bool, String> {
         OsVault::default_location().delete(provider)
+    }
+
+    fn file_stored(&self, provider: &str) -> bool {
+        OsVault::default_location().stored_ids().iter().any(|id| id == provider)
     }
 
     fn names(&self, provider: &str) -> Vec<String> {
@@ -341,6 +352,12 @@ pub async fn execute(ctx: &Ctx, deps: &Deps<'_>, cmd: ProviderCommand) -> Result
         }
         ProviderCommand::List => {
             for line in list_lines(&statuses(ctx, deps)?, SystemTime::now()) {
+                deps.ui.say(&line);
+            }
+            Ok(true)
+        }
+        ProviderCommand::Decisions => {
+            for line in decision_lines(ctx, deps)? {
                 deps.ui.say(&line);
             }
             Ok(true)
@@ -838,33 +855,40 @@ struct Status {
     local: bool,
     key_vars: Vec<String>,
     key: Option<KeySource>,
+    /// The key was found in the credentials file rather than the OS keychain.
+    from_file: bool,
     /// `<name> <tag>` of the key (`keys::tag`); never the key.
     masked: Option<String>,
     base_url: String,
     last: Option<LastCheck>,
 }
 
+// [SOT:cli:provider-sources] The provider list and doctor share this session lookup and key source word.
 fn statuses(ctx: &Ctx, deps: &Deps<'_>) -> Result<Vec<Status>, String> {
     let cfg = load_config(ctx)?;
     let registry = registry(ctx, &cfg)?;
     let capabilities = CapabilityFile::load(&ctx.capabilities_path());
-    Ok(cfg
-        .providers
-        .keys()
-        .filter_map(|id| registry.provider(id))
-        .map(|entry| {
-            let found = find_key(entry, deps);
-            Status {
-                id: entry.id.clone(),
-                local: entry.local,
-                key_vars: entry.key_env.clone(),
-                masked: found.as_ref().map(|(secret, source)| name_and_tag(deps, &entry.id, secret, source)),
-                key: found.map(|(_, source)| source),
-                base_url: entry.base_url.clone(),
-                last: capabilities.last_check(&entry.id),
-            }
-        })
-        .collect())
+    let mut statuses = Vec::new();
+    for entry in registry.providers() {
+        let configured = cfg.providers.contains_key(&entry.id);
+        let found = find_key(entry, deps);
+        if found.is_none() && !configured {
+            continue;
+        }
+        let from_file = matches!(found.as_ref().map(|(_, source)| source), Some(KeySource::Keychain))
+            && deps.keychain.file_stored(&entry.id);
+        statuses.push(Status {
+            id: entry.id.clone(),
+            local: entry.local,
+            key_vars: entry.key_env.clone(),
+            masked: found.as_ref().map(|(secret, source)| name_and_tag(deps, &entry.id, secret, source)),
+            key: found.map(|(_, source)| source),
+            from_file,
+            base_url: entry.base_url.clone(),
+            last: capabilities.last_check(&entry.id),
+        });
+    }
+    Ok(statuses)
 }
 
 /// `<name> <tag>` of a stored key, the tag alone of an environment key: the only forms of a key a screen may show.
@@ -898,9 +922,18 @@ fn last_text(last: Option<LastCheck>, now: SystemTime) -> String {
 /// Where the key comes from, never the key.
 fn source_text(s: &Status) -> String {
     match (&s.key, s.local) {
+        (Some(KeySource::Keychain), _) if s.from_file => "file".to_string(),
         (Some(source), _) => describe_source(source),
         (None, true) => "none needed".to_string(),
         (None, false) => "missing".to_string(),
+    }
+}
+
+fn state_text(s: &Status) -> &'static str {
+    if s.key.is_some() {
+        "key found"
+    } else {
+        "no key"
     }
 }
 
@@ -910,8 +943,8 @@ fn list_lines(statuses: &[Status], now: SystemTime) -> Vec<String> {
         return vec!["no providers configured; run `teff provider add <id>`".to_string()];
     }
     let mut lines = vec![format!(
-        "{:<16}  {:<40}  {}",
-        "provider", "key", "last check"
+        "{:<16}  {:<9}  {:<40}  {}",
+        "provider", "state", "key", "last check"
     )];
     for s in statuses {
         let key = match &s.masked {
@@ -919,13 +952,69 @@ fn list_lines(statuses: &[Status], now: SystemTime) -> Vec<String> {
             None => source_text(s),
         };
         lines.push(format!(
-            "{:<16}  {:<40}  {}",
+            "{:<16}  {:<9}  {:<40}  {}",
             s.id,
+            state_text(s),
             key,
             last_text(s.last, now)
         ));
     }
     lines
+}
+
+fn decision_lines(ctx: &Ctx, deps: &Deps<'_>) -> Result<Vec<String>, String> {
+    let cfg = load_config(ctx)?;
+    let registry = registry(ctx, &cfg)?;
+    let list = teff_provider::decisions::DecisionProviders::default();
+    let cache = ctx.cache();
+    let mut lines = Vec::new();
+    for provider in &list.providers {
+        let entry = registry.provider(&provider.id);
+        let row = teff_core::judge_discover::row_key_id(&provider.id);
+        let own = keys::lookup_with(&row, &[], deps.env, &AsStore(deps.keychain));
+        let (key_from, source) = match own {
+            Some((_, source)) => ("own".to_string(), decision_source(&row, &source, deps)),
+            None => match entry.and_then(|e| find_key(e, deps)) {
+                Some((_, source)) => (
+                    "/providers".to_string(),
+                    decision_source(&provider.id, &source, deps),
+                ),
+                None => ("none".to_string(), "no key".to_string()),
+            },
+        };
+        let state = if source == "no key" { "no key" } else { "key found" };
+        let entries = teff_provider::model_list::cached_entries(&cache, &provider.id);
+        let models: Vec<String> = if entries.is_empty() {
+            vec!["no model list".to_string()]
+        } else {
+            provider
+                .paths
+                .keys()
+                .filter_map(|family| {
+                    teff_provider::decision_family::pick(*family, &entries)
+                        .map(|picked| format!("{} {}", family.as_str(), picked.id))
+                })
+                .collect()
+        };
+        let models = if models.is_empty() {
+            "no decision model".to_string()
+        } else {
+            models.join(", ")
+        };
+        lines.push(format!(
+            "{:<22}  {:<9}  {:<30}  key from {} ({source})",
+            provider.id, state, models, key_from
+        ));
+    }
+    Ok(lines)
+}
+
+fn decision_source(id: &str, source: &KeySource, deps: &Deps<'_>) -> String {
+    match source {
+        KeySource::Env(var) => format!("env {var}"),
+        KeySource::Keychain if deps.keychain.file_stored(id) => "file".to_string(),
+        KeySource::Keychain => "keychain".to_string(),
+    }
 }
 
 // ---- the `/provider` menu's reads and edits ----
@@ -1280,48 +1369,35 @@ fn doctor_results(name: &str, statuses: &[Status], now: SystemTime) -> Vec<Check
     if statuses.is_empty() {
         return vec![CheckResult::warn(
             name,
-            "none configured; run `teff provider add <id>`",
+            "no providers configured; run `teff provider add <id>`",
         )];
     }
+    let lines = list_lines(statuses, now);
     statuses
         .iter()
-        .map(|s| {
+        .zip(lines.into_iter().skip(1))
+        .map(|(s, line)| {
             let id = &s.id;
-            let Some(source) = &s.key else {
+            if s.key.is_none() {
                 if s.local {
-                    return CheckResult::ok(name, format!("{id}: local, no key needed"));
+                    return CheckResult::ok(name, format!("{line} (local, no key needed)"));
                 }
                 let var = s.key_vars.first().map_or("a key", String::as_str);
                 return CheckResult::fail(
                     name,
-                    format!("{id}: no key (set {var} or run `teff provider add {id}`)"),
+                    format!("{line}; no key (set {var} or run `teff provider add {id}`)"),
                 );
-            };
-            let source = describe_source(source);
+            }
             let secs = |check: LastCheck| probe::unix_secs(now).saturating_sub(check.at);
             match s.last {
-                None => CheckResult::warn(
-                    name,
-                    format!("{id}: key from {source}; never checked (run `teff provider check {id}`)"),
-                ),
-                Some(check) if Duration::from_secs(secs(check)) > STALE_AFTER => CheckResult::warn(
-                    name,
-                    format!(
-                        "{id}: key from {source}; last check {} (older than 7 days)",
-                        age(secs(check))
-                    ),
-                ),
-                Some(check) if !check.ok => CheckResult::warn(
-                    name,
-                    format!(
-                        "{id}: key from {source}; last check failed {} (run `teff provider check {id}`)",
-                        age(secs(check))
-                    ),
-                ),
-                Some(check) => CheckResult::ok(
-                    name,
-                    format!("{id}: key from {source}; checked {}", age(secs(check))),
-                ),
+                None => CheckResult::warn(name, format!("{line} (run `teff provider check {id}`)")),
+                Some(check) if Duration::from_secs(secs(check)) > STALE_AFTER => {
+                    CheckResult::warn(name, format!("{line} (older than 7 days)"))
+                }
+                Some(check) if !check.ok => {
+                    CheckResult::warn(name, format!("{line} (run `teff provider check {id}`)"))
+                }
+                Some(check) => CheckResult::ok(name, format!("{line} (checked {})", age(secs(check)))),
             }
         })
         .collect()
@@ -1831,6 +1907,7 @@ mod tests {
             local: false,
             key_vars: vec![format!("{}_API_KEY", id.to_ascii_uppercase())],
             key,
+            from_file: false,
             masked: None,
             base_url: String::new(),
             last,

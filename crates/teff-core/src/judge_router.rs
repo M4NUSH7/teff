@@ -10,9 +10,11 @@ use teff_gate::protocol::{Card, Question};
 use tokio::runtime::Handle;
 
 use crate::gate::store::RequestStatus;
+use crate::gate::view::judge::verdict_text;
 use crate::judge_avail::{Availability, Lane, Verdict};
 use crate::judge_cache::{AnswerCache, lookup};
 use crate::judge_dispatch::{DispatchCfg, ItemOutcome, LaneFailure, WireLog, WireStatus, run_on_lane};
+use crate::judge_remote::{answer_len, malformed_note, unreadable};
 use crate::judge_transport::Source;
 
 /// Which source a call goes to first.
@@ -53,25 +55,19 @@ pub fn primary_with(
     available: &[Source],
 ) -> Option<Source> {
     let has = |source: Source| available.contains(&source);
-    match available {
-        [] => None,
-        [only] => Some(*only),
-        _ => {
-            let wanted = match pref {
-                SourcePref::Google => Source::Google,
-                SourcePref::Jev => Source::Jev,
-                SourcePref::Auto => measured
-                    .iter()
-                    .find(|(u, source)| *u == use_ && has(*source))
-                    .map(|(_, source)| *source)
-                    .unwrap_or(if GATING.contains(&use_) { Source::Jev } else { Source::Google }),
-            };
-            if has(wanted) {
-                Some(wanted)
-            } else {
-                available.iter().copied().find(|source| *source != wanted)
-            }
-        }
+    let wanted = match pref {
+        SourcePref::Google => return has(Source::Google).then_some(Source::Google),
+        SourcePref::Jev => return has(Source::Jev).then_some(Source::Jev),
+        SourcePref::Auto => measured
+            .iter()
+            .find(|(u, source)| *u == use_ && has(*source))
+            .map(|(_, source)| *source)
+            .unwrap_or(if GATING.contains(&use_) { Source::Jev } else { Source::Google }),
+    };
+    if has(wanted) {
+        Some(wanted)
+    } else {
+        available.iter().copied().find(|source| *source != wanted)
     }
 }
 
@@ -119,6 +115,7 @@ pub struct LaneReport {
 struct RouterState {
     last: Option<Source>,
     unavailable: Vec<Source>,
+    malformed: Vec<Source>,
 }
 
 // [SOT:judge:router] One call goes whole to one source; the other gets it only when the first is unavailable.
@@ -138,6 +135,7 @@ struct Attempt {
     blocked: Vec<usize>,
     /// Whether a request left for the source; a call answered from the cache sent none.
     sent: bool,
+    malformed: bool,
 }
 
 fn source_of_lane(info: &LaneInfo) -> Source {
@@ -191,7 +189,7 @@ impl SourceRouter {
             log,
             notice,
             handle,
-            state: Mutex::new(RouterState { last: None, unavailable: Vec::new() }),
+            state: Mutex::new(RouterState { last: None, unavailable: Vec::new(), malformed: Vec::new() }),
         }
     }
 
@@ -208,12 +206,16 @@ impl SourceRouter {
         self.lanes.iter().map(source_of_lane).collect()
     }
 
+    // [SOT:judge:named-source-only] A named source is the only one tried; auto keeps the fallback order.
     /// The lanes to try, primary first.
     fn order(&self, use_: Use) -> Vec<&LaneInfo> {
         let sources = self.sources();
         let Some(primary) = primary_for(use_, self.cfg.pref, &sources) else {
             return Vec::new();
         };
+        if self.cfg.pref != SourcePref::Auto {
+            return self.lane_of(primary).into_iter().collect();
+        }
         std::iter::once(primary)
             .chain(sources.into_iter().filter(|source| *source != primary))
             .filter_map(|source| self.lane_of(source))
@@ -304,6 +306,7 @@ impl SourceRouter {
             });
         }
         let mut blocked = Vec::new();
+        let mut malformed = false;
         if !sent.is_empty() {
             let batch: Vec<JudgeRequest<'_>> = sent.iter().map(|i| reborrow(&reqs[*i])).collect();
             let run = run_on_lane(&info.lane, &batch, &self.cfg.dispatch, &*self.cfg.now, &info.key_tag).await;
@@ -326,7 +329,13 @@ impl SourceRouter {
                             .iter()
                             .enumerate()
                             .map(|(k, q)| {
-                                let p = answers.get(k).cloned().flatten().unwrap_or_default();
+                                let p = match answers.get(k).cloned().flatten() {
+                                    Some(p) => p,
+                                    None => {
+                                        malformed = true;
+                                        unreadable(req.use_, q)
+                                    }
+                                };
                                 answer_from_probabilities(q, p, band, &run.model)
                             })
                             .collect();
@@ -342,7 +351,7 @@ impl SourceRouter {
                 }
             }
         }
-        Ok(Attempt { results, blocked, sent: !sent.is_empty() })
+        Ok(Attempt { results, blocked, sent: !sent.is_empty(), malformed })
     }
 
     /// Per item, the cached probabilities of every question, or `None` when any is missing.
@@ -354,8 +363,11 @@ impl SourceRouter {
             reqs.iter().map(|r| (r.card.clone(), r.questions.to_vec())).collect();
         lookup(cache.as_ref(), source, model, &items)
             .into_iter()
-            .map(|found| {
-                if found.is_empty() || found.iter().any(Option::is_none) {
+            .zip(reqs)
+            .map(|(found, req)| {
+                // a stored placeholder has a wrong count, so it is asked again
+                let fits = found.iter().zip(req.questions).all(|(p, q)| p.as_ref().is_some_and(|p| p.len() == answer_len(q)));
+                if found.is_empty() || !fits {
                     None
                 } else {
                     Some(found.into_iter().flatten().collect())
@@ -391,6 +403,25 @@ impl SourceRouter {
         };
         if let Some(text) = text {
             (self.notice)(&text);
+        }
+    }
+
+    /// A new prompt: an unreadable reply is reported again.
+    pub(crate) fn new_turn(&self) {
+        self.lock().malformed.clear();
+    }
+
+    fn note_malformed(&self, source: Source) {
+        let fresh = {
+            let mut state = self.lock();
+            let fresh = !state.malformed.contains(&source);
+            if fresh {
+                state.malformed.push(source);
+            }
+            fresh
+        };
+        if fresh {
+            (self.notice)(&malformed_note(source, "the reply had no usable answer"));
         }
     }
 
@@ -444,18 +475,49 @@ impl SourceRouter {
                     }
                     if attempt.sent {
                         self.announce(source, failed);
+                        if attempt.malformed {
+                            self.note_malformed(source);
+                        }
+                    }
+                    // a cached verdict is still the model's, so it is shown too
+                    if let Some(Ok(reply)) = attempt.results.first()
+                        && let Some(answer) = reply.answers.first()
+                        && let Some(text) = verdict_text(source, reqs[0].use_, answer)
+                    {
+                        (self.notice)(&text);
                     }
                     return attempt.results;
                 }
             }
         }
-        let mut state = self.lock();
-        for source in down {
-            if !state.unavailable.contains(&source) {
-                state.unavailable.push(source);
+        if self.cfg.pref != SourcePref::Auto {
+            if let Some((source, reason)) = failed {
+                let text = {
+                    let mut state = self.lock();
+                    let fresh = !state.unavailable.contains(&source);
+                    if fresh {
+                        state.unavailable.push(source);
+                    }
+                    state.last = None;
+                    fresh.then(|| {
+                        format!(
+                            "decisions: {} is not reachable ({reason}); fixed rules answer",
+                            source.as_str()
+                        )
+                    })
+                };
+                if let Some(text) = text {
+                    (self.notice)(&text);
+                }
+            }
+        } else {
+            let mut state = self.lock();
+            for source in down {
+                if !state.unavailable.contains(&source) {
+                    state.unavailable.push(source);
+                }
             }
         }
-        drop(state);
         reqs.iter().map(|_| Err(last_error)).collect()
     }
 }
