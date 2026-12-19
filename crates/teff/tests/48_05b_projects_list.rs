@@ -71,6 +71,9 @@ fn projects_list_prints_prefixed_ids() {
 fn rm_and_export_accept_the_prefix() {
     let (temp_home, proj_dir, home) = registered();
     let typed = "proj:abcdef123456";
+    // Export copies a store, so the project needs one.
+    let store = teff_store::StorePaths::at(proj_dir.path().join(".teff").join("state")).memory_db();
+    teff_store::Db::open_as(&store, teff_store::StoreKind::Memory).expect("make the project's store");
 
     let export_dir = tempfile::tempdir().expect("tempdir");
     let export = common::run_teff(
