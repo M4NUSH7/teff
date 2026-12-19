@@ -86,7 +86,7 @@ pub struct Query {
     pub content_only: bool,
 }
 
-/// One ranked hit: id, kind, date, tags, verify state and the one-line summary.
+/// One ranked hit: id, kind, date, tags, verify state, the one-line summary and the relevance.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
     pub id: String,
@@ -95,6 +95,8 @@ pub struct Hit {
     pub tags: Vec<String>,
     pub verify: VerifyState,
     pub line: String,
+    /// `-bm25` of the word match, higher is better; 0 for a hit with no word match (newest rows, trigram).
+    pub score: f64,
 }
 
 /// One message the deep search found: where it was said and the words around the match.
@@ -257,19 +259,19 @@ fn conditions(f: &Filters) -> (Vec<&'static str>, Vec<Value>) {
     (conds, args)
 }
 
-type HitRow = (String, String, i64, String, String, String, Option<i64>);
+type HitRow = (String, String, i64, String, String, String, Option<i64>, f64);
 
 /// Hits from fetched rows; a row ended by the `as_of` day is tagged `superseded`.
 fn to_hits(found: Vec<HitRow>, as_of: Option<i64>) -> Vec<Hit> {
     found
         .into_iter()
-        .filter_map(|(id, kind, at, tags, verify, line, valid_to)| {
+        .filter_map(|(id, kind, at, tags, verify, line, valid_to, score)| {
             let mut tags: Vec<String> = tags.split_whitespace().map(str::to_string).collect();
             if as_of.zip(valid_to).is_some_and(|(day, end)| end <= day) {
                 tags.push("superseded".to_string());
             }
             let verify = VerifyState::parse(&verify).unwrap_or_default();
-            Some(Hit { id, kind: RecallKind::parse(&kind)?, at, tags, verify, line })
+            Some(Hit { id, kind: RecallKind::parse(&kind)?, at, tags, verify, line, score })
         })
         .collect()
 }
@@ -322,7 +324,7 @@ impl RecallIndex {
             let mut args: Vec<Value> = filter_args.clone();
             args.push(Value::Integer(limit as i64));
             let sql = format!(
-                "SELECT r.id, r.kind, r.at, r.keys_tag, r.verify, r.line, r.valid_to
+                "SELECT r.id, r.kind, r.at, r.keys_tag, r.verify, r.line, r.valid_to, 0.0
                  FROM recall_rows r WHERE 1 = 1{filter} ORDER BY r.at DESC, r.id LIMIT ?"
             );
             hits = to_hits(self.fetch(&sql, &args)?, as_of);
@@ -333,7 +335,7 @@ impl RecallIndex {
             args.extend(filter_args);
             args.push(Value::Integer(limit as i64));
             let sql = format!(
-                "SELECT r.id, r.kind, r.at, r.keys_tag, r.verify, r.line, r.valid_to
+                "SELECT r.id, r.kind, r.at, r.keys_tag, r.verify, r.line, r.valid_to, 0.0
                  FROM recall_tri t JOIN recall_rows r ON r.rowid = t.rowid AND r.id = t.id
                  WHERE recall_tri MATCH ?{filter} ORDER BY bm25(recall_tri), r.at DESC, r.id LIMIT ?"
             );
@@ -344,6 +346,7 @@ impl RecallIndex {
                 }
             }
         }
+        super::stale::order(&self.db, &mut hits);
         Ok(hits)
     }
 
@@ -399,7 +402,7 @@ impl RecallIndex {
                 Some(floor) => -row.7 >= floor,
                 None => true,
             })
-            .map(|(id, kind, at, tags, verify, line, valid_to, _)| (id, kind, at, tags, verify, line, valid_to))
+            .map(|(id, kind, at, tags, verify, line, valid_to, bm25)| (id, kind, at, tags, verify, line, valid_to, -bm25))
             .collect())
     }
 
@@ -421,7 +424,7 @@ impl RecallIndex {
         Ok(self.db.read(|c| {
             let mut stmt = c.prepare(sql)?;
             let rows = stmt.query_map(params_from_iter(args.iter()), |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
             })?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })?)

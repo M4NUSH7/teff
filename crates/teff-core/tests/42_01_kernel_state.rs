@@ -7,8 +7,8 @@ use teff_core::kernel::types::{KernelState, PauseReason, Size, Stage};
 use teff_store::rows::{self, Message, Session};
 use teff_store::{Db, now_ms};
 
-/// A hit the scan accepts, as `crates/<crate>/src/<file>:<line>`. The tree has none today.
-const ALLOWED: &[&str] = &[];
+/// A hit the scan accepts, as `crates/<crate>/src/<file>:<line>`: only the origin flag of a stored message (M1).
+const ALLOWED: &[&str] = &["crates/teff-store/src/rows.rs:98"];
 
 fn open() -> (tempfile::TempDir, Db) {
     let dir = tempfile::tempdir().unwrap();

@@ -61,6 +61,7 @@ fn index_over(root: &Path, cache: &Arc<ParseCache>) -> (CodeIndex, tempfile::Tem
     let store = tempfile::tempdir().unwrap();
     let db = open_code(&StorePaths::at(store.path())).unwrap().db;
     let index = CodeIndex::open(db, root.to_path_buf()).unwrap();
+    index.set_view(0);
     index.set_parse_cache(cache.clone());
     (index, store)
 }

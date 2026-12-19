@@ -248,17 +248,23 @@ async fn loop_all_error_result_paths_count_as_failures() {
         let (session, _) = started(&mut front).await;
         run_turn(&mut front, "go").await;
         finish(front, handle).await;
-        assert_eq!(script.requests().len(), 8, "{mode}");
+        let expected = if mode == "headless" { 3 } else { 8 };
+        assert_eq!(script.requests().len(), expected, "{mode}");
+        let stop = if mode == "headless" {
+            StopReason::Other("denied_repeat".into())
+        } else {
+            StopReason::Other("repeated_failure".into())
+        };
         assert_eq!(
             outcomes.lock().unwrap()[0].as_ref().unwrap().stop,
-            StopReason::Other("repeated_failure".into()),
+            stop,
             "{mode}"
         );
         let rows = env
             .db()
             .read(|c| teff_store::rows::tool_calls(c, &session.0))
             .unwrap();
-        assert_eq!(rows.len(), 8);
+        assert_eq!(rows.len(), expected);
         assert!(
             rows.iter().all(|r| r.status
                 == if matches!(mode, "denial" | "guard" | "headless") {

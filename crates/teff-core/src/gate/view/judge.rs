@@ -2,9 +2,12 @@ use std::collections::BTreeMap;
 
 use teff_gate::ask::{CascadeCount, JudgeStatus, TierCount, Use};
 use teff_gate::judge::{JudgeMode, Tier};
+use teff_gate::protocol::{Answer, Decoded};
 use teff_store::Db;
 
 use crate::judge_privacy::destination;
+use crate::plan_gate::REQUEST_TYPE_MIN_P;
+use crate::trace::collect::use_name;
 use crate::judge_router::{LaneReport, LaneReportState};
 use crate::judge_transport::Source;
 
@@ -150,6 +153,101 @@ pub fn source_change_text(from: Option<Source>, to: Source, reason: Option<&str>
         }
         _ => format!("decisions: {}", to.as_str()),
     }
+}
+
+// [SOT:judge:verdict-shown] The line the user reads when the model decided a change needs a plan: source, answer, score.
+pub fn verdict_text(source: Source, use_: Use, answer: &Answer) -> Option<String> {
+    let Decoded::Choice(i) = answer.decoded else { return None };
+    let p = *answer.probabilities.get(i)?;
+    // request types 2 and 3 are a feature and a fix
+    let needs_plan = use_ == Use::NeedsPlan && matches!(i, 2 | 3) && p >= REQUEST_TYPE_MIN_P;
+    let name = match source {
+        Source::Google => "Google",
+        Source::Jev => "Jev",
+    };
+    needs_plan.then(|| format!("{name}: needs a plan ({p:.2})"))
+}
+
+pub const NO_VERDICT: &str = "No decision yet in this session.";
+
+struct Verdict {
+    at: i64,
+    use_no: i64,
+    source: String,
+    options: String,
+    probabilities: String,
+    decoded: String,
+    behaviour: Option<String>,
+}
+
+/// The answer in words, its score, and what it led to where no gate result says so.
+fn verdict_parts(v: &Verdict) -> (String, String, &'static str) {
+    let probabilities: Vec<f32> = serde_json::from_str(&v.probabilities).unwrap_or_default();
+    let options: Vec<String> = serde_json::from_str(&v.options).unwrap_or_default();
+    let decoded: serde_json::Value = serde_json::from_str(&v.decoded).unwrap_or_default();
+    let index = |key: &str| decoded.get(key).and_then(serde_json::Value::as_u64).map(|i| i as usize);
+    let (answer, score, chosen) = if let Some(i) = index("choice").or_else(|| index("score")) {
+        let option = options.get(i).and_then(|o| o.split(':').next()).map_or_else(|| i.to_string(), str::to_string);
+        (option, probabilities.get(i), Some(i))
+    } else if let Some(yes) = decoded.get("noul").and_then(serde_json::Value::as_bool) {
+        (if yes { "yes" } else { "no" }.to_string(), probabilities.first(), None)
+    } else {
+        return ("unknown".into(), "-".into(), "rule: fixed rules decided");
+    };
+    let action = match chosen {
+        Some(i) if v.use_no == Use::NeedsPlan as i64 => match score {
+            Some(p) if *p < REQUEST_TYPE_MIN_P => "rule: fixed rules decided",
+            _ if i >= 2 => "plan with steps",
+            _ => "one-line plan",
+        },
+        _ => "answer used",
+    };
+    (answer, score.map_or_else(|| "-".into(), |p| format!("{p:.2}")), action)
+}
+
+/// The last 20 decisions a model made in `session`, newest first; empty when there is none.
+pub fn verdict_lines(db: &Db, session: &str) -> Result<Vec<String>, String> {
+    db.flush().map_err(|e| e.to_string())?;
+    let verdicts = db
+        .read(|c| {
+            let mut statement = c.prepare(
+                "SELECT a.created_at, a.use_no, COALESCE(a.source, a.judge), a.options, a.probabilities, a.decoded, d.behaviour
+                 FROM judge_answers a LEFT JOIN gate_decisions d ON d.id = a.gate_decision_id
+                 WHERE (a.session_id = ?1 OR (a.session_id IS NULL AND a.created_at >= (SELECT created_at FROM sessions WHERE id = ?1)))
+                 AND a.judge <> 'fallback'
+                 ORDER BY a.created_at DESC, a.rowid DESC LIMIT 20",
+            )?;
+            Ok(statement
+                .query_map([session], |row| {
+                    Ok(Verdict {
+                        at: row.get(0)?,
+                        use_no: row.get(1)?,
+                        source: row.get(2)?,
+                        options: row.get(3)?,
+                        probabilities: row.get(4)?,
+                        decoded: row.get(5)?,
+                        behaviour: row.get(6)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .map_err(|e| e.to_string())?;
+    let now = teff_store::now_ms();
+    let lines = verdicts.iter().map(|v| {
+        let (answer, score, action) = verdict_parts(v);
+        format!(
+            "  {}  {}  {}  {answer}  {score}  {}",
+            crate::when::local(v.at, now, crate::when::offset_at(v.at)),
+            use_name(v.use_no),
+            v.source,
+            v.behaviour.as_deref().unwrap_or(action)
+        )
+    });
+    let mut out: Vec<String> = lines.collect();
+    if !out.is_empty() {
+        out.insert(0, "verdicts of this session (time, use, source, answer, score, action)".into());
+    }
+    Ok(out)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

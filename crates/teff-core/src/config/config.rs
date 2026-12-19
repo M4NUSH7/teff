@@ -38,6 +38,45 @@ pub struct Config {
     pub harness: Harness,
     /// `[index]`: the project code index (symbols and call graph).
     pub index: IndexConfig,
+    /// `[history]`: what is derived from the repository's commits.
+    pub history: HistoryConfig,
+}
+
+// [SOT:history:reasons_config] Whether a model explains commits, and how much it may spend doing it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReasonsConfig {
+    /// `decision` asks the configured decision model; `off` sends nothing.
+    pub model: String,
+    /// Also ask about commits made before asking started.
+    pub backfill: bool,
+    /// Most tokens spent on those older commits.
+    pub backfill_tokens: u64,
+}
+
+impl Default for ReasonsConfig {
+    fn default() -> Self {
+        ReasonsConfig { model: "decision".into(), backfill: false, backfill_tokens: 20_000 }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HistoryConfig {
+    pub reasons: ReasonsConfig,
+}
+
+// [SOT:history:events] The repository events that start a history read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IndexHistory {
+    pub on: Vec<String>,
+}
+
+impl Default for IndexHistory {
+    fn default() -> Self {
+        IndexHistory { on: ["start", "commit", "merge", "checkout", "push", "idle"].map(String::from).to_vec() }
+    }
 }
 
 // [SOT:index:config] Whether the code index is built and the file cap for folders without git.
@@ -58,11 +97,13 @@ pub struct IndexConfig {
     pub when: String,
     /// Symbol ids print with a `sym:` prefix; off until measured.
     pub typed_ids: bool,
+    /// `[index.history]`: when the commit history is read.
+    pub history: IndexHistory,
 }
 
 impl Default for IndexConfig {
     fn default() -> Self {
-        IndexConfig { enabled: true, max_files: 20_000, exclude: Vec::new(), languages: Vec::new(), nav_tools: false, candidates: 0, when: "start".into(), typed_ids: false }
+        IndexConfig { enabled: true, max_files: 20_000, exclude: Vec::new(), languages: Vec::new(), nav_tools: false, candidates: 0, when: "start".into(), typed_ids: false, history: IndexHistory::default() }
     }
 }
 
@@ -284,6 +325,8 @@ pub struct JudgeConfig {
     pub batch_timeout_ms: u64,
     pub cooldown_s: u64,
     pub concurrency: u32,
+    /// Most `decide` calls in one turn; 0 offers no tool.
+    pub decide_per_turn: u32,
     pub context_tokens: u32,
     pub unsure_low: f64,
     pub unsure_high: f64,
@@ -305,6 +348,7 @@ impl Default for JudgeConfig {
             batch_timeout_ms: 10_000,
             cooldown_s: 60,
             concurrency: 8,
+            decide_per_turn: 3,
             context_tokens: 1500,
             unsure_low: 0.30,
             unsure_high: 0.90,

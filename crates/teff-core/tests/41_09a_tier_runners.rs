@@ -33,13 +33,13 @@ fn row(id: &str, kind: RecallKind, line: &str) -> RecallRow {
     }
 }
 
-/// A store of three rows: `mem:a`, `dec:b` and `turn:s:1`.
+/// A store of three rows: `mem:a`, `mem:b` and `turn:s:1`.
 fn rig() -> Rig {
     let tmp = tempfile::tempdir().unwrap();
     let db = Arc::new(Db::open(&tmp.path().join("teff.db")).unwrap());
     let index = RecallIndex::new(db.clone(), RecallWeights::default());
     index.upsert(&row("mem:a", RecallKind::Memory, "zebra module owned by priya")).unwrap();
-    index.upsert(&row("dec:b", RecallKind::Decision, "quartz decision about the caching layer")).unwrap();
+    index.upsert(&row("mem:b", RecallKind::Memory, "quartz decision about the caching layer")).unwrap();
     index.upsert(&row("turn:s:1", RecallKind::Summary, "widgets discussion during standup")).unwrap();
     Rig { _tmp: tmp, db, index }
 }
@@ -59,10 +59,10 @@ fn set_of(questions: &[String]) -> EvalSet {
 /// The five-question set: two hit at T0, one misses on an unwritten id, one more hits, one abstains.
 fn five() -> EvalSet {
     set_of(&[
-        question("q1", "who", "zebra module priya", &["mem:a", "dec:b"]),
+        question("q1", "who", "zebra module priya", &["mem:a", "mem:b"]),
         question("q2", "when", "zebra module priya", &["mem:a", "mem:zz"]),
         question("q3", "why", "widgets standup", &["turn:s:1"]),
-        question("q4", "decision", "quartz caching layer", &["dec:b"]),
+        question("q4", "decision", "quartz caching layer", &["mem:b"]),
         question("q5", "abstention", "quartz caching layer", &[]),
     ])
 }
@@ -130,10 +130,10 @@ fn t0_does_not_score_abstention() {
 #[test]
 fn t1_names_the_stage_of_each_miss() {
     let r = rig();
-    // q1 hits; q2 finds mem:a but not dec:b (resolves); q3 wants an unwritten id.
+    // q1 hits; q2 finds mem:a but not mem:b (resolves); q3 wants an unwritten id.
     let set = set_of(&[
         question("q1", "who", "zebra module priya", &["mem:a"]),
-        question("q2", "when", "zebra module priya", &["dec:b"]),
+        question("q2", "when", "zebra module priya", &["mem:b"]),
         question("q3", "why", "zebra module priya", &["mem:zz"]),
     ]);
     let base = score_on_index(&set, &r.index).unwrap();
@@ -165,7 +165,7 @@ fn render_has_the_loss_table_the_gold_line_and_the_store() {
     let r = rig();
     // Three distinct gold ids, two of which resolve.
     let set = set_of(&[
-        question("q1", "who", "zebra module priya", &["mem:a", "dec:b"]),
+        question("q1", "who", "zebra module priya", &["mem:a", "mem:b"]),
         question("q2", "when", "zebra module priya", &["mem:zz"]),
     ]);
     let t0 = run_t0(&set, &r.db).unwrap();

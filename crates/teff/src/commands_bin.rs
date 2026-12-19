@@ -1320,10 +1320,17 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn provider_list_uses_the_cli_logic_and_never_prints_a_key() {
         let mut s = Session::new(&[("OPENROUTER_API_KEY", "sk-from-env")]).await;
-        assert_eq!(
-            lines(&s.command("provider", "list").await),
-            ["no providers configured; run `teff provider add <id>`"]
+        let out = lines(&s.command("provider", "list").await);
+        assert_eq!(out.len(), 2, "{out:?}");
+        assert!(out[0].starts_with("provider") && out[0].contains("last check"));
+        assert!(
+            out[1].starts_with("openrouter")
+                && out[1].contains("key found")
+                && out[1].contains("env OPENROUTER_API_KEY")
+                && out[1].contains("never checked"),
+            "{out:?}"
         );
+        assert!(!out.iter().any(|l| l.contains("sk-from-env")));
         std::fs::write(
             s.home_file(),
             "[providers.openrouter]\nkey_env = \"OPENROUTER_API_KEY\"\n",

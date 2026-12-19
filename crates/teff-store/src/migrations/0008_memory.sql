@@ -18,7 +18,8 @@ CREATE TABLE memories (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   compiled_at INTEGER,
-  branch TEXT                          -- the branch it was learned on
+  branch TEXT,                         -- the branch it was learned on
+  stale_since INTEGER                  -- set while a cited symbol's body differs from the pinned one
 );
 CREATE INDEX memories_type_staleness ON memories(type, staleness);
 

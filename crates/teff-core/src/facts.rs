@@ -101,17 +101,33 @@ pub struct Facts {
 
 impl Facts {
     pub fn new(db: Arc<Db>) -> Self {
+        // Writes an earlier writer queued must be visible to the first read of a counter; a failed flush only loses that.
+        let _ = db.flush();
         Facts {
             db,
             seqs: Mutex::new(HashMap::new()),
         }
     }
 
-    /// Queues the write; never waits.
+    /// The highest seq stored for this session and turn, 0 when there is none or it cannot be read.
+    fn stored_seq(&self, session: &SessionId, turn: u32) -> u32 {
+        self.db
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT coalesce(MAX(seq), 0) FROM turn_facts WHERE session_id = ?1 AND turn = ?2",
+                    (session.0.as_str(), turn),
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap_or(0)
+    }
+
+    /// Queues the write; waits for none.
     pub fn record(&self, session: &SessionId, turn: u32, fact: Fact) {
         let seq = {
             let mut seqs = self.seqs.lock().unwrap_or_else(|p| p.into_inner());
-            let n = seqs.entry((session.0.clone(), turn)).or_insert(0);
+            // [SOT:facts:seq-after-resume] A counter starts at the highest stored seq, read on the first use of its turn.
+            let n = seqs.entry((session.0.clone(), turn)).or_insert_with(|| self.stored_seq(session, turn));
             *n += 1;
             *n
         };

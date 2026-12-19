@@ -288,7 +288,16 @@ fn main() -> ExitCode {
     let yolo = cli.yolo;
     // W18 seam: `--set` pairs become the session layer (20/01 reads them).
     match parse_set(&cli.set) {
-        Ok(pairs) => teff_core::config::layers::set_session_overrides(pairs),
+        Ok(pairs) => {
+            // [SOT:config:set-check] Every --set pair is checked before any subcommand runs.
+            for (key, value) in &pairs {
+                if let Err(message) = teff_core::config::check_value(key, value) {
+                    eprintln!("error  {message}");
+                    return ExitCode::from(2);
+                }
+            }
+            teff_core::config::layers::set_session_overrides(pairs);
+        }
         Err(bad) => {
             eprintln!("error  --set needs key=value, got `{bad}`");
             return ExitCode::from(2);
