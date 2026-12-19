@@ -59,7 +59,7 @@ fn seed_requests(f: &Fixture, source: Source, limited: usize, total: usize) {
     let project = teff_store::project::discover(&f.ctx.launch).unwrap();
     let library = teff_store::Library::open(&f.ctx.home).unwrap();
     let folder = library.touch(&project).unwrap();
-    let db = teff_store::Db::open(&folder.join("teff.db")).unwrap();
+    let db = teff_store::Db::open(&teff_store::memory_db(&folder)).unwrap();
     for i in 0..total {
         let status = if i < limited { RequestStatus::RateLimited } else { RequestStatus::Ok };
         record_request(&db, source, status, 1);

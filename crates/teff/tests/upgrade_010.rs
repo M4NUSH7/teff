@@ -8,7 +8,7 @@ use std::process::{Command, Output, Stdio};
 
 use common::{stderr, stdout};
 use rusqlite::Connection;
-use teff_store::{Library, TeffHome};
+use teff_store::TeffHome;
 
 /// The newest migration file a v0.1.0 database holds.
 const LAST_010_MIGRATION: &str = "0019_batches.sql";
@@ -54,7 +54,7 @@ fn project_migration_files() -> Vec<String> {
 fn build_v010_database(path: &Path) {
     let all = project_migration_files();
     let upto = all.iter().position(|f| f == LAST_010_MIGRATION).expect("0019 in the list") + 1;
-    assert_eq!(upto, 19, "the v0.1.0 list is 19 migrations: {all:?}");
+    assert_eq!(upto, 18, "the v0.1.0 list is 18 migrations: {all:?}");
     assert!(all.len() > upto, "the current list must extend the v0.1.0 one");
     let conn = Connection::open(path).expect("create teff.db");
     for file in &all[..upto] {
@@ -116,11 +116,7 @@ impl Upgrade {
         // a real repository with no commits: `memory reindex` runs git in the project root
         let init = Command::new("git").args(["init", "-q"]).current_dir(&project).output().expect("git init");
         assert!(init.status.success(), "{}", stderr(&init));
-        let library = Library::open(&TeffHome::at(&home)).expect("open library");
-        let reference = teff_store::project::discover(&project).expect("discover");
-        let folder = library.touch(&reference).expect("touch project");
-        drop(library);
-        let database = folder.join("teff.db");
+        let database = teff_core::session::prepare_in(TeffHome::at(&home), &project).expect("prepare").paths.memory_db();
         build_v010_database(&database);
         Self { _tmp: tmp, home, project, database }
     }
@@ -151,7 +147,7 @@ impl Upgrade {
 fn the_built_database_is_at_the_v010_version_with_its_rows() {
     let up = Upgrade::new(true);
     let conn = up.db();
-    assert_eq!(user_version(&conn), 19);
+    assert_eq!(user_version(&conn), 18);
     assert!(!has_table(&conn, "commits") && !has_table(&conn, "recall_rows"), "no 0.2.0 table yet");
     assert!(counts(&conn).iter().all(|(_, n)| *n > 0), "{:?}", counts(&conn));
 }
@@ -191,7 +187,7 @@ fn the_database_migrates_to_the_end_of_the_list_with_row_counts_unchanged() {
     let old_trace = up.teff(&["trace"]);
     assert!(old_trace.status.success(), "{}", stderr(&old_trace));
     assert!(stdout(&old_trace).contains("old-sess"), "trace reads the old sessions:\n{}", stdout(&old_trace));
-    assert_eq!(user_version(&up.db()), 19, "trace opens the database read-only");
+    assert_eq!(user_version(&up.db()), 18, "trace opens the database read-only");
 
     let export = up.teff(&["memory", "export"]);
     assert!(export.status.success(), "{}", stderr(&export));

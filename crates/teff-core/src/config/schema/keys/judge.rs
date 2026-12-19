@@ -7,7 +7,7 @@ pub fn rows() -> Vec<Key> {
     vec![
         Key::config("judge.mode", ValueKind::Choice(&["auto", "remote", "off"]), "Decision layer: auto or remote (a configured source answers), off").d_text("auto").locked(Strict::Order(&["remote", "auto", "off"])),
         Key::config("judge.source", ValueKind::Choice(&["auto", "google", "jev"]), "Which source answers: auto picks per use, or google, or jev").d_text("auto"),
-        Key::config("judge.jev_gateway", ValueKind::Choice(&["auto", "openrouter", "vercel", "typesafe"]), "Which gateway serves Jev; auto probes in that order").d_text("auto"),
+        Key::config("judge.provider", ValueKind::Choice(&["auto", "vercel", "cloudflare-ai-gateway", "tokenrouter", "openrouter", "google", "typesafe", "opencode-go", "opencode"]), "The one decision provider to use; auto takes the family's own provider, then the list order").d_text("auto"),
         Key::config("judge.redact", ValueKind::Text, "Regular expressions removed from cards before they leave").with_range("string[]").d_list(&[]),
         Key::config("judge.timeout_ms", ValueKind::Int { min: 500, max: 30_000 }, "Milliseconds one decision request may take").d_int(2000),
         Key::config("judge.batch_timeout_ms", ValueKind::Int { min: 1000, max: 120_000 }, "Milliseconds one batch request may take").d_int(10_000),

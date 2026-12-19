@@ -2,7 +2,7 @@ mod common;
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
-use teff_store::{Db, Library, TeffHome};
+use teff_store::{Db, TeffHome};
 
 struct Fixture {
     _tmp: tempfile::TempDir,
@@ -19,9 +19,7 @@ fn fixture() -> Fixture {
     std::fs::create_dir(root.join(".git")).unwrap();
     let home = TeffHome::at(tmp.path().join("home"));
     home.ensure().unwrap();
-    let library = Library::open(&home).unwrap();
-    let project = teff_store::project::discover(&root).unwrap();
-    let database = library.touch(&project).unwrap().join("teff.db");
+    let database = teff_core::session::prepare_in(home.clone(), &root).unwrap().paths.memory_db();
     let db = Db::open(&database).unwrap();
     db.write(|tx| {
         tx.execute("INSERT INTO sessions (id,role,mode,output_style,created_at,updated_at) VALUES ('root-session','worker','manual','efficient',1000,1000)", [])?;
@@ -30,7 +28,6 @@ fn fixture() -> Fixture {
         Ok(())
     }).unwrap();
     drop(db);
-    drop(library);
     let index = home.library().join("index.db");
     Fixture { _tmp: tmp, root, home, database, index }
 }

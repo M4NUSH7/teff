@@ -121,6 +121,19 @@ pub struct CodeIndex {
     updating: Mutex<()>,
 }
 
+/// The database of the code index, and whether it had to be made again.
+pub struct CodeStore {
+    pub db: Arc<teff_store::Db>,
+    pub rebuilt: bool,
+}
+
+/// Opens the code store of `paths`.
+pub fn open_code(paths: &teff_store::StorePaths) -> teff_store::Result<CodeStore> {
+    // Until the code line has its tables, the index shares the session's file.
+    let db = Arc::new(teff_store::Db::open(&paths.memory_db())?);
+    Ok(CodeStore { db, rebuilt: false })
+}
+
 impl CodeIndex {
     /// Opens against a migrated project database; an older index layout is brought up in place and rebuilt once.
     pub fn open(db: Arc<teff_store::Db>, root: PathBuf) -> Result<Self> {

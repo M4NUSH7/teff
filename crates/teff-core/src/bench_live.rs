@@ -580,7 +580,7 @@ async fn run_one(task: &LiveTask, arm: Arm, run: u32, root: &Path, mut p: Prepar
             }
         }) as BuilderFn)
     } else { builder };
-    let db = Arc::new(Db::open(&p.folder.join("teff.db"))?);
+    let db = Arc::new(Db::open(&p.paths.memory_db())?);
     let (mut front, handle) = session::open(p, SessionOptions {
         approvals: Approvals::DenyAll, mode: Some(PermissionMode::Auto), builder, ..Default::default()
     })?;

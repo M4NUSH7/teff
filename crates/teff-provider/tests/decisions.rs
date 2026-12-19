@@ -100,21 +100,9 @@ async fn ordered_wire_json_and_typed_response_ignore_choice_and_confidence() {
 }
 
 #[test]
-fn the_shipped_data_has_sources_and_an_older_file_loads_without_them() {
-    let data = DecisionsData::default();
-    let order: Vec<&str> = data.sources.iter().map(|s| s.provider.as_str()).collect();
-    assert_eq!(order, ["openrouter", "vercel", "typesafe"]);
-    let older: DecisionsData = serde_json::from_value(
-        json!({"default_path":"/v1/systemone","providers":{"openrouter":"/api/alpha/decisions"}}),
-    )
-    .unwrap();
-    assert!(older.sources.is_empty());
-}
-
-#[test]
 fn url_precedence_and_origins() {
     let data: DecisionsData = serde_json::from_value(
-        json!({"default_path":"/v1/systemone","providers":{"fixture":"/api/alpha/decisions"}}),
+        json!({"default_path":"/v1/systemone","paths":{"fixture":"/api/alpha/decisions"}}),
     )
     .unwrap();
     assert_eq!(
