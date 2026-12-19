@@ -241,7 +241,7 @@ impl ChangeRecord {
         if shell {
             let format = object_format(&self.root);
             for path in touched {
-                if recorded.iter().any(|seen| *seen == path.as_str()) {
+                if recorded.contains(&path.as_str()) {
                     continue;
                 }
                 let Ok(bytes) = std::fs::read(self.root.join(path)) else { continue };
