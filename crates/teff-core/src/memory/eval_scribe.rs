@@ -325,7 +325,7 @@ async fn replay(case: &ScribeCase, tags: &[String]) -> Result<Vec<Memory>, Strin
     let name = format!("teff-scribe-eval-{}-{}", std::process::id(), SCRATCH_COUNT.fetch_add(1, Ordering::Relaxed));
     // Declared before the store so the database closes before its folder is removed.
     let scratch = Scratch(std::env::temp_dir().join(name));
-    let db = Arc::new(Db::open(&scratch.0.join("teff.db")).map_err(|e| e.to_string())?);
+    let db = Arc::new(Db::open(&teff_store::memory_db(&scratch.0)).map_err(|e| e.to_string())?);
     let store = MemoryStore::new(db).with_root(scratch.0.clone());
     let models = ReplayModels(Arc::new(Replay(case.reply.clone())));
     match run_scribe(&models, &store, &case.span, tags, None).await {

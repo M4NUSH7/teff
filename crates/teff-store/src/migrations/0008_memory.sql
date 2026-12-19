@@ -17,7 +17,8 @@ CREATE TABLE memories (
   deleted_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
-  compiled_at INTEGER
+  compiled_at INTEGER,
+  branch TEXT                          -- the branch it was learned on
 );
 CREATE INDEX memories_type_staleness ON memories(type, staleness);
 

@@ -1,0 +1,25 @@
+{
+  "lint": [
+    "cargo check -p teff -p teff-core --all-targets",
+    "cargo clippy -p teff -p teff-core --all-targets -- -D warnings",
+    "cargo check -p teff-core --all-targets",
+    "cargo clippy -p teff-core --all-targets -- -D warnings",
+    "cargo check -p teff --all-targets",
+    "cargo clippy -p teff --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo accept -p teff-core --test 54_02_store_callers",
+    "cargo accept -p teff --test projects_test",
+    "cargo accept -p teff --test 48_05b_projects_list",
+    "cargo accept -p teff-core --test suite -- memory_archive:: commands_session:: perm_cmd:: skills_wired::",
+    "cargo accept -p teff --bin teff -- cmd::stats::",
+    "cargo accept -p teff --test 49_01h_cli_renames_and_upgrade",
+    "cargo accept -p teff --test 49_13_export_same_folder",
+    "cargo accept -p teff --test 49_15_export_keeps_backup",
+    "cargo accept -p teff --test trace_test",
+    "cargo accept -p teff --test tui_menu -- stats_"
+  ],
+  "shards": 4,
+  "windows": false
+}
