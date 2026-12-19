@@ -407,13 +407,13 @@ impl HandoffWriter {
 
     fn has_assistant(shared: &Shared, session: &SessionId) -> Result<bool, LifecycleError> {
         shared.db.flush()?;
-        shared.db.read(|c| {
+        Ok(shared.db.read(|c| {
             Ok(c.query_row(
                 "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id = ?1 AND role = 'assistant')",
                 [&session.0],
                 |r| r.get::<_, i64>(0),
             )? != 0)
-        })
+        })?)
     }
 
     fn log_store_error(shared: &Shared, session: &SessionId, error: &LifecycleError) {

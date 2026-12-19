@@ -12,8 +12,7 @@
     "cargo accept -p teff-core --test 54_22_resume_and_compact",
     "cargo accept -p teff --bin teff f54_22_resume_scene",
     "cargo accept -p teff-core --test 52_04_handoff_rename_times",
-    "cargo accept -p teff-core --test suite -- commands_session:: lifecycle_",
-    "cargo accept -p teff-core --test suite -- loop_store::"
+    "cargo accept -p teff-core --test suite -- commands_session:: lifecycle_"
   ],
   "shards": 4,
   "windows": false

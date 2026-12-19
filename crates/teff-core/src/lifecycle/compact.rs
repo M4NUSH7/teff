@@ -48,17 +48,6 @@ impl Lifecycle {
         let last_window = t.agent().last_call().map(|c| c.window);
         let before = t.agent().context_used();
         let before_tokens: u64 = t.agent().context().breakdown().rows.iter().map(|(_, n)| n).sum();
-        let has_assistant = t.agent().context().history().iter().any(|m| m.role == MsgRole::Assistant);
-        if !has_assistant || last_window.is_some_and(|w| w > 0 && before < 0.05) {
-            t.io()
-                .emit(Event::Text {
-                    kind: TextKind::Finding,
-                    text: "Nothing to compact yet.".into(),
-                    done: true,
-                })
-                .await;
-            return Ok(());
-        }
         let window = last_window
             .or_else(|| shared.models.pick(role).ok().map(|p| p.entry.context))
             .unwrap_or(0);
@@ -69,6 +58,17 @@ impl Lifecycle {
         } else {
             before
         };
+        let has_assistant = t.agent().context().history().iter().any(|m| m.role == MsgRole::Assistant);
+        if !has_assistant || (window > 0 && reported_before < 0.05) {
+            t.io()
+                .emit(Event::Text {
+                    kind: TextKind::Finding,
+                    text: "Nothing to compact yet.".into(),
+                    done: true,
+                })
+                .await;
+            return Ok(());
+        }
         if shared.settings.workflow.kernel.enabled {
             return rewrite_from_log(t).await;
         }
