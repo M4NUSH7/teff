@@ -118,7 +118,7 @@ fn two_candidates_give_no_edge() {
         ("src/d.rs", "pub fn one() {}\n"),
         ("src/c.rs", "fn run() {\n    dup();\n    one();\n}\n"),
     ]);
-    assert!(!edges.iter().any(|e| e.dst.ends_with("#dup")), "two candidates: {edges:#?}");
+    assert!(!edges.iter().any(|e| e.rel != EdgeKind::Contains && e.dst.ends_with("#dup")), "two candidates: {edges:#?}");
     assert_eq!(origin(&edges, "src/c.rs#run", EdgeKind::Calls, "src/d.rs#one"), Some(EdgeOrigin::Inferred), "one candidate is taken");
 }
 

@@ -91,6 +91,14 @@ impl Graph {
         self.code.write(move |tx| Ok(tx.execute_batch(&text)?)).unwrap();
     }
 
+    /// Stamps `path` as indexed at its file's time and size, so the tool's touch keeps these rows.
+    fn settle(&self, path: &str) {
+        let meta = std::fs::metadata(self.env.root.join(path)).unwrap();
+        let ns = meta.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as i64;
+        let at = ns / 1_000_000 + 10_000;
+        self.sql(format!("UPDATE index_files SET mtime = {ns}, size = {}, dirty = 0, indexed_at = {at} WHERE path = '{path}'", meta.len()));
+    }
+
     async fn ask(&self, input: Value) -> String {
         let mut cx = self.env.cx("c1");
         cx.index = Some(self.index.clone());
@@ -218,6 +226,7 @@ async fn explain_card() {
     let mut edges: Vec<Row> = (0..7).map(|i| calls(1, 10 + i)).collect();
     edges.extend([calls(2, 1), edge(&sid(3), "tests", &sid(1)), edge(&sid(1), "uses-type", &sid(4)), edge(&sid(1), "tagged", "tag:store")]);
     g.put(&symbols, edges);
+    g.settle("src/x.rs");
     let out = g.ask(json!({"op": "explain", "id": sid(1)})).await;
     for part in [sid(1).as_str(), "pub fn explain_me()", "src/x.rs", "caller_of_x", "Settings", "check_x", "tag:store", "teach the card"] {
         at(&out, part);
@@ -254,6 +263,7 @@ async fn file_card() {
         "UPDATE symbols SET exported = 0 WHERE name = 'aaa_hidden';
          INSERT INTO tags (view, path, line, tag) VALUES ({view}, 'src/card.rs', 1, 'store')"
     ));
+    g.settle("src/card.rs");
     let out = g.ask(json!({"op": "file", "path": "src/card.rs"})).await;
     assert!(at(&out, "zzz_public") < at(&out, "aaa_hidden"), "exported first:\n{out}");
     for part in ["src/dep.rs", "serde", "src/user.rs", "check_card", "store", "change four", "change three", "change two", "src/pair.rs"] {
