@@ -125,17 +125,58 @@ impl Editor {
         self.text = self.choices[self.cursor].clone();
     }
 
-    /// The text as drawn: `*` per character when secret.
+    /// The text as drawn: one dot per character when secret.
     fn shown(&self) -> Vec<char> {
-        if self.secret { vec!['*'; self.len()] } else { self.text.chars().collect() }
+        if self.secret { vec!['\u{2022}'; self.len()] } else { self.text.chars().collect() }
     }
+}
+
+/// Moves a stepped prompt to its next field, keeping the editor open; `false` when it submits.
+fn advance(e: &mut Editor) -> bool {
+    match e.label.as_str() {
+        "key name" if !e.secret => {
+            let name = e.text.trim().to_owned();
+            e.key = format!("key:{name}");
+            e.secret = true;
+            e.label = "API key (hidden)".into();
+        }
+        "Provider id" => {
+            let id = e.text.trim().to_owned();
+            e.key = format!("custom|{id}");
+            e.label = "Base URL".into();
+        }
+        "Base URL" => {
+            let url = e.text.trim().to_owned();
+            let prefix = e.key.clone();
+            e.key = format!("{prefix}|{url}");
+            e.label = "Wire format".into();
+        }
+        "Wire format" => {
+            let typed = e.text.trim();
+            let format_name = if typed.is_empty() { "chat_completions" } else { typed };
+            let prefix = e.key.clone();
+            e.key = format!("{prefix}|{format_name}");
+            e.secret = true;
+            e.label = "API key (hidden)".into();
+        }
+        _ => return false,
+    }
+    e.text.clear();
+    e.cursor = 0;
+    e.selected = false;
+    true
 }
 
 pub fn on_key(e: &mut Editor, key: KeyEvent) -> Outcome {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     match key.code {
         KeyCode::Esc => return Outcome::Cancel,
-        KeyCode::Enter => return Outcome::Submit(e.text.clone()),
+        KeyCode::Enter => {
+            if advance(e) {
+                return Outcome::Continue;
+            }
+            return Outcome::Submit(e.text.clone());
+        }
         _ => {}
     }
     if !e.choices.is_empty() {

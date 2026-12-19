@@ -1,0 +1,15 @@
+{
+  "lint": [
+    "cargo check -p teff -p teff-core --all-targets",
+    "cargo clippy -p teff -p teff-core --all-targets -- -D warnings",
+    "cargo check -p teff-core --all-targets",
+    "cargo clippy -p teff-core --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo accept -p teff-core --test 54_15_graph_edges",
+    "cargo accept -p teff-core --test suite -- index_extract index_resolve"
+  ],
+  "shards": 4,
+  "windows": false
+}

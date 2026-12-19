@@ -84,7 +84,7 @@ pub fn eval_agentic(
     let prepared = teff_core::session::prepare_in(home.clone(), launch).map_err(|e| e.to_string())?;
     let (text, label) = super::memory::load_set(set)?;
     let set = EvalSet::parse(&text).map_err(|e| e.at(&label))?;
-    let db = Arc::new(Db::open(&prepared.folder.join("teff.db")).map_err(|e| e.to_string())?);
+    let db = Arc::new(Db::open(&prepared.paths.memory_db()).map_err(|e| e.to_string())?);
     let settings = Arc::new(prepared.settings);
     let memory = MemoryTools::new(db.clone(), prepared.project.root.clone(), settings.clone());
     let tools = memory.tools(&AgentInfo {

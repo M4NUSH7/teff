@@ -70,7 +70,7 @@ impl Env {
 }
 
 pub fn hub_of(p: &Prepared) -> Arc<McpHub> {
-    let db = Arc::new(Db::open(&p.folder.join("teff.db")).unwrap());
+    let db = Arc::new(Db::open(&p.paths.memory_db()).unwrap());
     McpHub::new(&p.settings, &p.home, &p.project.root, db)
 }
 

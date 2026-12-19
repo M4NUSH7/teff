@@ -12,7 +12,7 @@ use chrono::{DateTime, Local, Timelike};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use teff_store::{Db, Library, ProjectRef, TeffHome};
+use teff_store::{Db, Library, ProjectRef, StorePaths, TeffHome};
 
 use crate::config::{self, Settings};
 use crate::lifecycle::LifecycleError;
@@ -192,7 +192,7 @@ fn collect(
         let db = match live.take_if(|_| is_current) {
             Some(db) => db,
             None => {
-                let path = library.folder(&row).join("teff.db");
+                let path = StorePaths::at(row.path.join(".teff").join("state")).memory_db();
                 if !path.is_file() {
                     continue;
                 }

@@ -12,6 +12,7 @@ use teff_core::config::Settings;
 use teff_core::config::renamed::rewrite;
 use teff_core::engine::EngineBuilder;
 use teff_core::gate::DecisionSink;
+use teff_core::judge_discover::PickFn;
 use teff_core::judge_privacy::{self, JudgeRefresh};
 use teff_core::judge_source::{self, Deps, SourceState, build_router, eligible};
 use teff_core::judge_transport::Source;
@@ -19,7 +20,9 @@ use teff_gate::ask::Asker;
 use teff_gate::judge::{Judge, JudgeMode};
 use teff_gate::protocol::{Answer, Decoded};
 use teff_provider::catalogue::Catalogue;
-use teff_provider::decisions::DecisionsData;
+use teff_provider::decision_family::ListEntry;
+use teff_provider::decisions::{DecisionsData, Family, Picked};
+use teff_provider::model_list::ListFile;
 use teff_provider::probe::CapabilityFile;
 use teff_provider::{ProviderEntry, Secret};
 use teff_store::Db;
@@ -28,6 +31,30 @@ const MOCK: &str = "[providers.mock]\nbase_url='https://mock.invalid/v1'\nformat
 
 const OLD_CONSENT: &str = "# machine settings\n[judge]\nmode = \"auto\"\n\n# who may receive cards\n[judge.consent]\ngoogle = true\n";
 
+/// The highest `<family>[-<digits.dots>]` or `-latest` id of the list.
+fn fake_pick() -> PickFn {
+    Arc::new(|family: Family, entries: &[ListEntry]| -> Option<Picked> {
+        entries
+            .iter()
+            .filter_map(|e| {
+                let tail = e.id.rsplit('/').next()?.to_ascii_lowercase();
+                let tail = tail.strip_prefix(family.as_str())?;
+                let version = match tail {
+                    "" | "-latest" => "",
+                    t => t.strip_prefix('-').filter(|v| v.split('.').all(|p| p.parse::<u32>().is_ok()))?,
+                };
+                Some(Picked { id: e.id.clone(), family, version: version.to_string(), alias: tail == "-latest" })
+            })
+            .max_by_key(|p| p.version.split('.').map(|n| n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>())
+    })
+}
+
+/// The cached model list of each provider the picks read.
+fn write_lists(cache_dir: &std::path::Path) {
+    let file = ListFile { fetched_at: 1, models: vec!["gemini-decision-1".to_string()] };
+    teff_provider::model_list::write(cache_dir, "google", &file).unwrap();
+}
+
 /// A Google key and nothing else; the server address is never reached by these tests.
 fn deps(cache_dir: PathBuf, key: bool) -> Deps {
     let catalogue: Catalogue = serde_json::from_value(json!({"source": "fixture", "providers": [{
@@ -35,12 +62,15 @@ fn deps(cache_dir: PathBuf, key: bool) -> Deps {
         "format": "gemini", "local": false, "models": []
     }]}))
     .unwrap();
+    write_lists(&cache_dir);
     Deps {
         catalogue,
         caps: CapabilityFile::default(),
         data: DecisionsData::default(),
         cache_dir,
         key: Arc::new(move |entry: &ProviderEntry| (key && entry.id == "google").then(|| Secret::new("secret".to_string()))),
+        row_key: Arc::new(|_| None),
+        pick: fake_pick(),
         now: Arc::new(|| 1_000_000),
     }
 }
