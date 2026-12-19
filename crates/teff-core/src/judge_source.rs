@@ -997,7 +997,18 @@ impl Starter {
 
     /// The other providers of the list; Jev was probed by the resolution.
     async fn discover(&self, settings: &Settings, deps: &Deps) {
-        let inputs = deps.inputs(settings, None, false);
+        // a named source is exclusive: the key of any other one is not read
+        let pref = pref_of(&settings.config.judge.source);
+        let named = |id: &str| match pref {
+            SourcePref::Auto => true,
+            SourcePref::Google => crate::judge_transport::source_of(id) == Source::Google,
+            SourcePref::Jev => crate::judge_transport::source_of(id) == Source::Jev,
+        };
+        let key = |e: &ProviderEntry| if named(&e.id) { (deps.key)(e) } else { None };
+        let row_key = |e: &ProviderEntry| if named(&e.id) { (deps.row_key)(e) } else { None };
+        let mut inputs = deps.inputs(settings, None, false);
+        inputs.key = &key;
+        inputs.row_key = &row_key;
         let discovery = judge_discover::sweep(&inputs, Some(Family::Jev)).await;
         for line in &discovery.changes {
             self.sink.notice(line);
@@ -1033,11 +1044,16 @@ impl Hook for PromptStart {
         "judge source"
     }
     fn wants(&self, kind: HookKind, _: Option<&str>) -> bool {
-        kind == HookKind::UserPrompt && !self.0.state.started()
+        kind == HookKind::UserPrompt
     }
     fn run<'a>(&'a self, _: &'a HookEvent) -> BoxFuture<'a, HookReply> {
         Box::pin(async move {
-            self.refresh();
+            if let Some(router) = self.0.state.router() {
+                router.new_turn();
+            }
+            if !self.0.state.started() {
+                self.refresh();
+            }
             HookReply::default()
         })
     }

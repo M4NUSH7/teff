@@ -6,13 +6,15 @@ use std::time::Instant;
 use teff_gate::ask::Use;
 use teff_gate::judge::{Judge, JudgeError, JudgeReply, JudgeRequest, Limits, Tier};
 use teff_gate::labels::answer_from_probabilities;
-use teff_gate::protocol::{Card, Kind, Question};
+use teff_gate::protocol::{Card, Question};
 use tokio::runtime::Handle;
 
 use crate::gate::store::RequestStatus;
+use crate::gate::view::judge::verdict_text;
 use crate::judge_avail::{Availability, Lane, Verdict};
 use crate::judge_cache::{AnswerCache, lookup};
 use crate::judge_dispatch::{DispatchCfg, ItemOutcome, LaneFailure, WireLog, WireStatus, run_on_lane};
+use crate::judge_remote::{answer_len, malformed_note, unreadable};
 use crate::judge_transport::Source;
 
 /// Which source a call goes to first.
@@ -134,14 +136,6 @@ struct Attempt {
     /// Whether a request left for the source; a call answered from the cache sent none.
     sent: bool,
     malformed: bool,
-}
-
-fn neutral(q: &Question) -> Vec<f32> {
-    if q.kind == Kind::Noul {
-        return vec![0.5];
-    }
-    let n = q.options.len();
-    if n == 0 { vec![0.5] } else { vec![1.0 / n as f32; n] }
 }
 
 fn source_of_lane(info: &LaneInfo) -> Source {
@@ -339,7 +333,7 @@ impl SourceRouter {
                                     Some(p) => p,
                                     None => {
                                         malformed = true;
-                                        neutral(q)
+                                        unreadable(req.use_, q)
                                     }
                                 };
                                 answer_from_probabilities(q, p, band, &run.model)
@@ -369,8 +363,11 @@ impl SourceRouter {
             reqs.iter().map(|r| (r.card.clone(), r.questions.to_vec())).collect();
         lookup(cache.as_ref(), source, model, &items)
             .into_iter()
-            .map(|found| {
-                if found.is_empty() || found.iter().any(Option::is_none) {
+            .zip(reqs)
+            .map(|(found, req)| {
+                // a stored placeholder has a wrong count, so it is asked again
+                let fits = found.iter().zip(req.questions).all(|(p, q)| p.as_ref().is_some_and(|p| p.len() == answer_len(q)));
+                if found.is_empty() || !fits {
                     None
                 } else {
                     Some(found.into_iter().flatten().collect())
@@ -409,21 +406,22 @@ impl SourceRouter {
         }
     }
 
-    fn note_malformed(&self, source: Source, malformed: bool) {
-        let text = {
+    /// A new prompt: an unreadable reply is reported again.
+    pub(crate) fn new_turn(&self) {
+        self.lock().malformed.clear();
+    }
+
+    fn note_malformed(&self, source: Source) {
+        let fresh = {
             let mut state = self.lock();
-            if !malformed {
-                state.malformed.retain(|held| *held != source);
-                None
-            } else if state.malformed.contains(&source) {
-                None
-            } else {
+            let fresh = !state.malformed.contains(&source);
+            if fresh {
                 state.malformed.push(source);
-                Some(crate::judge_remote::malformed_note(source, "the reply had no usable answer"))
             }
+            fresh
         };
-        if let Some(text) = text {
-            (self.notice)(&text);
+        if fresh {
+            (self.notice)(&malformed_note(source, "the reply had no usable answer"));
         }
     }
 
@@ -476,16 +474,17 @@ impl SourceRouter {
                         self.retry_blocked(next, reqs, &attempt.blocked, &mut attempt.results).await;
                     }
                     if attempt.sent {
-                        if reqs[0].use_ == Use::NeedsPlan
-                            && let Some(Ok(reply)) = attempt.results.first()
-                            && let Some(answer) = reply.answers.first()
-                        {
-                            (self.notice)(&crate::gate::view::judge::verdict_text(
-                                source, reqs[0].use_, answer,
-                            ));
-                        }
-                        self.note_malformed(source, attempt.malformed);
                         self.announce(source, failed);
+                        if attempt.malformed {
+                            self.note_malformed(source);
+                        }
+                    }
+                    // a cached verdict is still the model's, so it is shown too
+                    if let Some(Ok(reply)) = attempt.results.first()
+                        && let Some(answer) = reply.answers.first()
+                        && let Some(text) = verdict_text(source, reqs[0].use_, answer)
+                    {
+                        (self.notice)(&text);
                     }
                     return attempt.results;
                 }
