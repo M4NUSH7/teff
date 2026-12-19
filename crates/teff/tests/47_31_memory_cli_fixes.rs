@@ -44,7 +44,7 @@ impl Sandbox {
     /// One memory written straight into the project's database, with its index row removed; returns its id.
     fn seed_unindexed(&self) -> String {
         let prepared = session::prepare_in(TeffHome::at(self.home.path()), self.project.path()).expect("prepare");
-        let db = std::sync::Arc::new(Db::open(&prepared.folder.join("teff.db")).expect("db"));
+        let db = std::sync::Arc::new(Db::open(&prepared.paths.memory_db()).expect("db"));
         let store = MemoryStore::new(db.clone());
         let new = NewMemory::new("The login lookup is cached per session", MemoryType::Fact);
         let id = store.insert(&new).expect("insert").id;

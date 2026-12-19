@@ -1,7 +1,6 @@
 //! `/harness`: harness controls with value and origin, toggled for the session or saved to a file.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::Mutex;
 
 use futures_util::future::BoxFuture;
@@ -161,12 +160,7 @@ fn set_control(h: &mut Harness, key: &str, on: bool) {
 }
 
 fn home_of(cx: &CommandCx<'_>) -> Result<TeffHome, String> {
-    // The project folder is `<home>/library/<name>-<id>/`.
-    cx.folder()
-        .parent()
-        .and_then(Path::parent)
-        .map(TeffHome::at)
-        .ok_or_else(|| format!("no teff home above {}", cx.folder().display()))
+    crate::workflow::reload::session_home(cx.shared()).ok_or_else(|| "this session has no teff home".to_string())
 }
 
 /// The keys the global workflow file locks (`[policy].lock`).

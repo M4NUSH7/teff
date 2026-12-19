@@ -27,6 +27,8 @@ pub const GUTTER: u16 = space::TEXT;
 
 /// The words at the right of a message that waits for its turn.
 const QUEUED: &str = "queued, sent when this answer ends";
+/// The words at the right of a command that waits for its turn.
+const QUEUED_COMMAND: &str = "queued, runs when this answer ends";
 
 /// What the builder puts before the first row of a tool result, and before the later rows.
 const RESULT_LEAD: &str = "  \u{23bf}  ";
@@ -188,7 +190,7 @@ fn user_block(text: &str, agent: Option<&str>, state: UserState, width: u16, ctx
         }
     }
     if state == UserState::Queued {
-        let words = vec![RSpan::styled(QUEUED, dim)];
+        let words = vec![RSpan::styled(if text.starts_with('/') { QUEUED_COMMAND } else { QUEUED }, dim)];
         let room = parts::spans_width(&words) + 1;
         match rows.pop() {
             Some(last) if parts::spans_width(&last) + room <= tw => rows.push(parts::spread(last, words, tw)),
@@ -837,6 +839,22 @@ impl Store {
         self.blocks.push(block);
     }
 
+    /// Rewrites the words of the last short-pause note to `Paused for <seconds> s`.
+    pub fn set_paused_seconds(&mut self, seconds: i64) {
+        let next = format!("Paused for {seconds} s");
+        for block in self.blocks.iter_mut().rev() {
+            if let Block::Note { what, .. } = block
+                && what.starts_with("Paused for ")
+            {
+                if *what != next {
+                    what.clone_from(&next);
+                    self.cache.clear();
+                }
+                break;
+            }
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.blocks.len()
     }
@@ -1175,8 +1193,8 @@ mod live_rows {
     fn a_note_that_names_a_file_and_a_command_have_the_path_colour() {
         let home = std::env::home_dir();
         let path = home.as_ref().map_or_else(
-            || "~/.teff/handoff/notes.md".to_owned(),
-            |h| h.join(".teff").join("handoff").join("notes.md").display().to_string(),
+            || "~/.teff/state/handoffs/notes.md".to_owned(),
+            |h| h.join(".teff").join("state").join("handoffs").join("notes.md").display().to_string(),
         );
         let note = Block::Note {
             tone: NoteTone::Ok,

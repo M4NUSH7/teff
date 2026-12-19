@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use super::edge::{Edge, EdgeKind, EdgeOrigin};
 use super::extract::FileFacts;
 use super::lang::{Lang, SymbolKind};
 
@@ -73,8 +74,7 @@ impl Universe for MemUniverse<'_> {
     }
 }
 
-/// Edges as (caller, callee) pairs. No self-edges. Set semantics.
-pub(crate) fn resolve(files: &[FileView<'_>]) -> BTreeSet<(String, String)> {
+fn in_memory<'a>(files: &'a [FileView<'a>]) -> MemUniverse<'a> {
     let by_path: HashMap<&str, &FileView<'_>> = files.iter().map(|f| (f.path, f)).collect();
     let mut exported: HashMap<String, Vec<IndexedSym>> = HashMap::new();
     for f in files {
@@ -82,12 +82,31 @@ pub(crate) fn resolve(files: &[FileView<'_>]) -> BTreeSet<(String, String)> {
             exported.entry(s.name.clone()).or_default().push(s.clone());
         }
     }
-    let universe = MemUniverse { by_path, exported };
+    MemUniverse { by_path, exported }
+}
+
+/// Edges as (caller, callee) pairs. No self-edges. Set semantics.
+pub(crate) fn resolve(files: &[FileView<'_>]) -> BTreeSet<(String, String)> {
+    let universe = in_memory(files);
     let mut edges = BTreeSet::new();
     for f in files {
         edges.extend(resolve_file(f, &universe));
     }
     edges
+}
+
+/// [`relations`] over files held in memory.
+pub(crate) fn relations_all(files: &[FileView<'_>]) -> BTreeSet<Edge> {
+    let universe = in_memory(files);
+    files.iter().flat_map(|f| relations(f, &universe)).collect()
+}
+
+/// The typed edges that start in `f`; only calls until the other kinds are read.
+pub(crate) fn relations(f: &FileView<'_>, u: &dyn Universe) -> BTreeSet<Edge> {
+    resolve_file(f, u)
+        .into_iter()
+        .map(|(src, dst)| Edge { src, rel: EdgeKind::Calls, dst, origin: EdgeOrigin::Extracted })
+        .collect()
 }
 
 /// The edges whose caller is a symbol of `f`.

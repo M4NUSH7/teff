@@ -7,7 +7,7 @@ use futures_util::future::BoxFuture;
 use teff_gate::judge::{JudgeRequest, JudgeUsage};
 use teff_gate::protocol::{Kind, Question};
 use teff_provider::gemini_decision::{
-    GEMINI_DECISION_MODEL, GeminiAnswer, GeminiClient, GeminiError, GeminiQuestion, GeminiReply,
+    GeminiAnswer, GeminiClient, GeminiError, GeminiQuestion, GeminiReply,
     GeminiRequest, MAX_INPUT_TOKENS, MAX_QUESTIONS, cost_usd,
 };
 use teff_provider::{ProviderEntry, Secret};
@@ -25,11 +25,12 @@ pub struct GeminiTransport {
     entry: ProviderEntry,
     key: Option<Secret>,
     client: GeminiClient,
+    model: String,
 }
 
 impl GeminiTransport {
-    pub fn new(entry: ProviderEntry, key: Option<Secret>, client: GeminiClient) -> Self {
-        Self { entry, key, client }
+    pub fn new(entry: ProviderEntry, key: Option<Secret>, client: GeminiClient, model: String) -> Self {
+        Self { entry, key, client, model }
     }
 }
 
@@ -54,7 +55,7 @@ pub fn build_request(reqs: &[JudgeRequest<'_>]) -> GeminiRequest {
             questions.push((question_key(i, j), wire_question(question, instructions)));
         }
     }
-    GeminiRequest { input, questions }
+    GeminiRequest { model: String::new(), input, questions }
 }
 
 pub fn map_reply(reqs: &[JudgeRequest<'_>], reply: &GeminiReply) -> Vec<Vec<Option<Vec<f32>>>> {
@@ -95,7 +96,7 @@ impl DecisionTransport for GeminiTransport {
     }
 
     fn model(&self) -> &str {
-        GEMINI_DECISION_MODEL
+        &self.model
     }
 
     fn limits(&self) -> TransportLimits {
@@ -115,7 +116,8 @@ impl DecisionTransport for GeminiTransport {
             let Some(key) = self.key.as_ref() else {
                 return Err(TransportError::Unavailable("no key"));
             };
-            let wire = build_request(reqs);
+            let mut wire = build_request(reqs);
+            wire.model = self.model.clone();
             // The wire refuses an empty request, so nothing is sent when every question was skipped.
             let reply = if wire.questions.is_empty() {
                 GeminiReply {
@@ -129,7 +131,7 @@ impl DecisionTransport for GeminiTransport {
                     .map_err(map_error)?
             };
             Ok(TransportReply {
-                model: GEMINI_DECISION_MODEL.to_string(),
+                model: self.model.clone(),
                 answers: map_reply(reqs, &reply),
                 usage: reply.input_tokens.map(|input_tokens| JudgeUsage {
                     input_tokens,

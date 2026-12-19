@@ -12,12 +12,14 @@ use super::recall::sources::section_slug;
 use super::tagging::tags_by_path;
 use super::verify::Verifier;
 use super::tools::MemoryTools;
-use super::{MemoryStore, MemoryType, NewMemory, Trust};
+use super::{MemoryStore, MemoryType, NewMemory, Staleness, Trust};
 use crate::facts::{FactKind, Facts};
+use crate::index::{CodeIndex, SymbolId};
+use crate::links::{self, HeadLink, Origin, Rec, header};
 use crate::protocol::SessionId;
 use crate::tool::{Action, ActionError, ActionKind, Tool, ToolCx, ToolDef, ToolOutput};
 
-const DESCRIPTION: &str = "Project memory. ask(question, scope?, since?, exhaustive?) answers from evidence or says no record; open(id, section?) shows one record; note(text) saves one decision with its reason. Example: {\"op\":\"ask\",\"question\":\"why did we drop the local judge?\"}";
+const DESCRIPTION: &str = "Project memory. ask(question, scope?, since?, exhaustive?) answers from evidence or says no record; open(id, section?) shows one record; note(text) saves one decision with its reason. Rows start with an id that open and code accept. Example: {\"op\":\"ask\",\"question\":\"why did we drop the local judge?\"}";
 
 /// Which operation an input names, and the field each operation owns.
 const FIELDS: [(&str, &str); 7] = [
@@ -188,7 +190,8 @@ impl Tool for MemoryTool {
             let session = cx.session.clone();
             let turn = cx.turn;
             let budget = cx.settings.config.context.memory_budget as usize;
-            let work = tokio::task::spawn_blocking(move || run(&memory, &session, turn, budget, &request));
+            let index = cx.index.clone();
+            let work = tokio::task::spawn_blocking(move || run(&memory, &session, turn, budget, index.as_deref(), &request));
             match work.await {
                 Ok(Ok(text)) => ToolOutput::ok(text),
                 Ok(Err(message)) => ToolOutput::failed(message),
@@ -203,11 +206,12 @@ fn run(
     session: &SessionId,
     turn: u32,
     budget: usize,
+    index: Option<&CodeIndex>,
     request: &Request,
 ) -> std::result::Result<String, String> {
     match request.op {
         Op::Ask => ask(memory, session, turn, budget, request),
-        Op::Open => open(memory, request),
+        Op::Open => open(memory, index, request),
         Op::Note => note(memory, session, turn, request),
     }
 }
@@ -235,25 +239,273 @@ fn ask(
     Ok(answer.text)
 }
 
-fn open(memory: &MemoryTools, request: &Request) -> std::result::Result<String, String> {
+// [SOT:mem:open-any-id] Open any typed id or unique prefix: header line, text, then its links as header lines.
+fn open(memory: &MemoryTools, index: Option<&CodeIndex>, request: &Request) -> std::result::Result<String, String> {
     let typed = request.id.clone().unwrap_or_default();
     let id = match &request.section {
         Some(section) => format!("{typed}#{}", section_slug(section)),
         None => typed.clone(),
     };
-    let Some(resolved) = ids::resolve(&memory.db, &id).map_err(|e| e.to_string())? else {
-        return Err(format!("no record for {typed}; use ask to find it"));
+    let found = links::resolve(&memory.db, &memory.root, &id).map_err(|e| e.to_string())?;
+    let resolved = match found.len() {
+        0 => match resolve_index(index, &id) {
+            Some(found) => found,
+            None => return Err(format!("no record for {typed}; use ask to find it")),
+        },
+        1 => found.into_iter().next().unwrap_or_default(),
+        _ => return Err(format!("{typed} names {} records; give more of the id", found.len())),
     };
-    let mut out = memory.show(&resolved, false).map_err(|e| e.to_string())?;
+    let (rec, text) = record(memory, index, &resolved)?;
+    let mut out = header(&rec);
+    if let Some(text) = text && !text.is_empty() {
+        out.push('\n');
+        out.push_str(&text);
+    }
     if let Some(raw) = resolved.strip_prefix("mem:") {
         let store = MemoryStore::new(memory.db.clone());
         if let Some(row) = store.get(raw).map_err(|e| e.to_string())? {
             let verifier = Verifier::new(memory.db.clone(), memory.root.clone());
             let state = verifier.cite_state_of(&row);
-            out.push_str(&format!("cite: {}\n", state.as_str()));
+            out.push_str(&format!("\ncite: {}", state.as_str()));
         }
     }
+    let links = links::of(&memory.db, &resolved).map_err(|e| e.to_string())?;
+    let mut shown = 0usize;
+    let mut rest = 0usize;
+    for link in &links {
+        let other = if link.from == resolved { link.to.as_str() } else { link.from.as_str() };
+        if other == resolved.as_str() {
+            continue;
+        }
+        if shown < 12 {
+            let (rec, _) = record(memory, index, other)?;
+            out.push('\n');
+            out.push_str(&header(&rec));
+            shown += 1;
+        } else {
+            rest += 1;
+        }
+    }
+    if rest > 0 {
+        out.push_str(&format!("\n+{rest} more links"));
+    }
     Ok(out)
+}
+
+// [SOT:ids:header-line] The header line in use: one record as id, kind, date, summary and links.
+fn record(
+    memory: &MemoryTools,
+    index: Option<&CodeIndex>,
+    id: &str,
+) -> std::result::Result<(Rec, Option<String>), String> {
+    if let Some(raw) = id.strip_prefix("mem:")
+        && let Some(row) = MemoryStore::new(memory.db.clone()).get(raw).map_err(|e| e.to_string())?
+    {
+        let stale = row.staleness == Staleness::Stale || stale_since(&memory.db, raw)?;
+        let rec = Rec {
+            id: ids::mem_display(&row.id, row.created_at),
+            kind: row.kind.as_str().to_string(),
+            at: Some(row.created_at),
+            summary: row.content.clone(),
+            links: head_links(&memory.db, id)?,
+            stale,
+        };
+        return Ok((rec, Some(row.content)));
+    }
+    if let Some(rest) = id.strip_prefix("commit:")
+        && let Some((sha, subject, at)) = commit_row(&memory.db, rest)?
+    {
+        let canonical = format!("commit:{sha}");
+        let rec = Rec {
+            id: format!("commit:{}", short_hash(&sha)),
+            kind: "commit".into(),
+            at: Some(at),
+            summary: subject,
+            links: head_links(&memory.db, &canonical)?,
+            stale: false,
+        };
+        return Ok((rec, None));
+    }
+    if let Some(index) = index
+        && let Some(raw) = id.strip_prefix("sym:")
+        && let Some(sym) = index.symbol(&SymbolId(raw.to_string())).map_err(|e| e.to_string())?
+    {
+        let mut links = vec![HeadLink {
+            rel: None,
+            id: format!("f:{}:{}-{}", sym.file, sym.start_line, sym.end_line),
+            inferred: false,
+        }];
+        links.extend(head_links(&memory.db, id)?);
+        let rec = Rec {
+            id: format!("sym:{}", sym.id.0),
+            kind: "symbol".into(),
+            at: None,
+            summary: sym.signature,
+            links,
+            stale: false,
+        };
+        return Ok((rec, None));
+    }
+    if let Some(tag) = id.strip_prefix("tag:") {
+        let rec = Rec {
+            id: id.to_string(),
+            kind: "tag".into(),
+            at: None,
+            summary: tag_place(index, tag)?.unwrap_or_default(),
+            links: head_links(&memory.db, id)?,
+            stale: false,
+        };
+        return Ok((rec, None));
+    }
+    if let Some(hash) = id.strip_prefix("b:") {
+        let rec = Rec {
+            id: format!("b:{}", short_hash(hash)),
+            kind: "blob".into(),
+            at: None,
+            summary: String::new(),
+            links: head_links(&memory.db, id)?,
+            stale: false,
+        };
+        return Ok((rec, None));
+    }
+    if let Some((kind, at, line, body)) = recall_row(&memory.db, id)? {
+        let summary = if line.is_empty() { body.clone() } else { line };
+        let text = (!body.is_empty()).then_some(body);
+        let rec = Rec {
+            id: id.to_string(),
+            kind,
+            at: Some(at),
+            summary,
+            links: head_links(&memory.db, id)?,
+            stale: false,
+        };
+        return Ok((rec, text));
+    }
+    let kind = id.split_once(':').map_or("record", |(prefix, _)| match prefix {
+        "f" => "file",
+        "agent" => "worker",
+        "src" => "source",
+        "md" => "markdown",
+        _ => "record",
+    });
+    let rec = Rec {
+        id: id.to_string(),
+        kind: kind.to_string(),
+        at: None,
+        summary: String::new(),
+        links: head_links(&memory.db, id)?,
+        stale: false,
+    };
+    Ok((rec, None))
+}
+
+fn resolve_index(index: Option<&CodeIndex>, id: &str) -> Option<String> {
+    let index = index?;
+    if let Some(raw) = id.strip_prefix("sym:")
+        && index.symbol(&SymbolId(raw.to_string())).ok().flatten().is_some()
+    {
+        return Some(format!("sym:{raw}"));
+    }
+    if let Some(tag) = id.strip_prefix("tag:") {
+        let view = index.view();
+        let key = tag.to_string();
+        let found = index.db().read(move |c| {
+            Ok(c.query_row(
+                "SELECT count(*) FROM tags WHERE view = ?1 AND tag = ?2",
+                rusqlite::params![view, key],
+                |r| r.get::<_, i64>(0),
+            )? > 0)
+        }).ok()?;
+        if found {
+            return Some(format!("tag:{tag}"));
+        }
+    }
+    None
+}
+
+fn tag_place(index: Option<&CodeIndex>, tag: &str) -> std::result::Result<Option<String>, String> {
+    let Some(index) = index else { return Ok(None) };
+    let view = index.view();
+    let key = tag.to_string();
+    let place: Option<(String, i64)> = index.db().read(move |c| {
+        Ok(c.query_row(
+            "SELECT path, line FROM tags WHERE view = ?1 AND tag = ?2 ORDER BY path, line LIMIT 1",
+            rusqlite::params![view, key],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+        ).optional()?)
+    }).map_err(|e| e.to_string())?;
+    Ok(place.map(|(path, line)| format!("{path}:{line}")))
+}
+
+fn commit_row(db: &Db, sha: &str) -> std::result::Result<Option<(String, String, i64)>, String> {
+    let pattern = format!("{}%", sha.to_ascii_lowercase());
+    db.read(move |c| {
+        Ok(c.query_row(
+            "SELECT sha, subject, at FROM commits WHERE lower(sha) LIKE ?1 ORDER BY sha LIMIT 1",
+            [&pattern],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)),
+        ).optional()?)
+    }).map_err(|e| e.to_string())
+}
+
+fn recall_row(db: &Db, id: &str) -> std::result::Result<Option<(String, i64, String, String)>, String> {
+    let id = id.to_string();
+    db.read(move |c| {
+        Ok(c.query_row(
+            "SELECT kind, at, line, body FROM recall_rows WHERE id = ?1",
+            [&id],
+            |r| Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            )),
+        ).optional()?)
+    }).map_err(|e| e.to_string())
+}
+
+fn stale_since(db: &Db, raw: &str) -> std::result::Result<bool, String> {
+    let raw = raw.to_string();
+    let since: Option<Option<i64>> = db.read(move |c| {
+        Ok(c.query_row("SELECT stale_since FROM memories WHERE id = ?1", [&raw], |r| r.get::<_, Option<i64>>(0)).optional()?)
+    }).map_err(|e| e.to_string())?;
+    Ok(since.flatten().is_some())
+}
+
+fn head_links(db: &Db, id: &str) -> std::result::Result<Vec<HeadLink>, String> {
+    let mut out = Vec::new();
+    for link in links::of(db, id).map_err(|e| e.to_string())? {
+        let other = if link.from == id { link.to.clone() } else { link.from.clone() };
+        out.push(HeadLink {
+            rel: Some(link.rel),
+            id: shown_id(db, &other)?,
+            inferred: matches!(link.origin, Origin::Inferred(_)),
+        });
+    }
+    Ok(out)
+}
+
+fn shown_id(db: &Db, id: &str) -> std::result::Result<String, String> {
+    if let Some(rest) = id.strip_prefix("commit:") {
+        return Ok(format!("commit:{}", short_hash(rest)));
+    }
+    if let Some(rest) = id.strip_prefix("b:") {
+        return Ok(format!("b:{}", short_hash(rest)));
+    }
+    if let Some(raw) = id.strip_prefix("mem:") {
+        let key = raw.to_string();
+        let created: Option<i64> = db.read(move |c| {
+            Ok(c.query_row("SELECT created_at FROM memories WHERE id = ?1", [&key], |r| r.get(0)).optional()?)
+        }).map_err(|e| e.to_string())?;
+        if let Some(at) = created {
+            return Ok(ids::mem_display(raw, at));
+        }
+    }
+    Ok(id.to_string())
+}
+
+fn short_hash(hash: &str) -> String {
+    hash.chars().take(8).collect()
 }
 
 fn note(

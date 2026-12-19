@@ -88,8 +88,9 @@ impl<'a, 's> TurnExec<'a, 's> {
         let cancel = t.io().cancel_rx();
         let cfg = &settings.workflow.git;
         let iso = (git.is_some() && cfg.enabled && cfg.mode == "waves" && cfg.isolation == "worktree").then(|| {
-            let folder = &t.shared().folder;
-            Iso { library: folder.parent().unwrap_or(folder).to_path_buf(), units: Mutex::new(HashMap::new()), listed: AtomicBool::new(false) }
+            let shared = t.shared();
+            let library = crate::workflow::reload::session_home(shared).map_or_else(|| shared.folder.clone(), |home| home.library());
+            Iso { library, units: Mutex::new(HashMap::new()), listed: AtomicBool::new(false) }
         });
         Self { t: RwLock::new(t), runner, gate, flow, git, plan, result, settings, root, session, turn, plan_id, cancel, seen: Mutex::new(HashMap::new()), iso, held: AtomicBool::new(false) }
     }
