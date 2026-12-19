@@ -3,31 +3,103 @@
 use std::io::{self, BufRead, Write};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use teff_core::protocol::{ApprovalDecision, Event};
+use teff_core::protocol::{ApprovalDecision, ContextCategory, Event};
+use teff_core::tokens;
 
 use super::app::App;
 use super::input::Input;
+use super::prompt_box::Question;
+use super::theme::Token;
+use super::view;
 
-/// Puts pasted text into the prompt, with one kind of line end.
+/// A paste longer than this many lines becomes one chip.
+const CHIP_LINES: usize = 8;
+/// A paste longer than this many characters becomes one chip.
+const CHIP_CHARS: usize = 2000;
+/// The title of the reader a chip opens.
+pub const READER_TITLE: &str = "Pasted text";
+
+/// `n` with a comma between each group of three digits.
+fn commas(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+// [SOT:tui:paste-chip] a long paste stands as one chip over its whole text
+/// Puts pasted text into the prompt, with one kind of line end; a long paste becomes one chip.
 pub fn paste(input: &mut Input, text: &str) {
-    input.insert_str(&text.replace("\r\n", "\n").replace('\r', "\n"));
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let lines = text.split('\n').count();
+    let chars = text.chars().count();
+    if lines > CHIP_LINES || chars > CHIP_CHARS {
+        let token = format!("[pasted {} characters, {} lines]", commas(chars), commas(lines));
+        input.insert_chip(token, text);
+    } else {
+        input.insert_str(&text);
+    }
 }
 
 /// What the model's window has room for, from the events the screen sees.
 // [SOT:tui:chip-reader] opens the text of a pasted chip; true when it took the key
-pub fn open_chip(_app: &mut App) -> bool {
-    false
+pub fn open_chip(app: &mut App) -> bool {
+    let Some(text) = app.input.chip_text() else {
+        return false;
+    };
+    app.asking = Some(Question {
+        title: READER_TITLE.to_owned(),
+        subject: text,
+        reason: String::new(),
+        buttons: vec![('q', "Close".to_owned())],
+        due: None,
+        accent: Token::Dim,
+    });
+    true
 }
 
 #[derive(Debug, Default)]
-pub struct Room;
+pub struct Room {
+    model: String,
+    window: u64,
+    system: u64,
+}
 
 impl Room {
-    pub fn observe(&mut self, _event: &Event) {}
+    pub fn observe(&mut self, event: &Event) {
+        if let Event::ContextReport { report } = event {
+            self.model.clone_from(&report.model);
+            self.window = report.window;
+            self.system = report
+                .rows
+                .iter()
+                .filter(|row| row.category == ContextCategory::System)
+                .map(|row| row.tokens)
+                .fold(0u64, u64::saturating_add);
+        }
+    }
 
     /// The sentence that refuses a message the window has no room for.
-    pub fn refusal(&self, _text: &str) -> Option<String> {
-        None
+    pub fn refusal(&self, text: &str) -> Option<String> {
+        if self.window == 0 {
+            return None;
+        }
+        let room = self.window.saturating_sub(self.system);
+        let used = tokens::count(text) as u64;
+        if used <= room {
+            return None;
+        }
+        Some(format!(
+            "This message is too long for {}: about {} tokens, the window has room for {}. Next: shorten it, or /model.",
+            self.model,
+            view::tokens(used),
+            view::tokens(room)
+        ))
     }
 }
 

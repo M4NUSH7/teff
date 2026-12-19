@@ -27,6 +27,8 @@ type EnvFn = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 type Vault = Arc<dyn KeyVault + Send + Sync>;
 
 const MENU: &str = "decisions-source";
+/// The menu's title; the panel knows the decisions screen by it.
+pub(crate) const TITLE: &str = "Typed-decision source";
 const USAGE: &str = "/providers-decisions [auto | vercel | openrouter | typesafe | opencode-go | opencode]";
 /// The reason `judge_source` gives when it has no model to ask.
 const NO_MODEL: &str = "no model to probe";
@@ -657,7 +659,7 @@ impl DecisionSource {
             "providers-decisions",
             Menu {
                 menu: MENU.into(),
-                title: "Typed-decision source".into(),
+                title: TITLE.into(),
                 columns: ["source", "state"].into_iter().map(String::from).collect(),
                 rows,
                 keys: vec![

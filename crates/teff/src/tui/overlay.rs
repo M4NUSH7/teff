@@ -6,7 +6,7 @@
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style as RStyle};
+use ratatui::style::{Color, Modifier, Style as RStyle};
 use ratatui::text::{Line as RLine, Span as RSpan};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 use teff_core::protocol::MenuTab;
@@ -119,15 +119,16 @@ pub fn too_small(frame: &mut Frame, area: Rect, menu: &MenuState) {
     frame.render_widget(Paragraph::new(lines), area);
 }
 
-/// Blanks what stands beside the panel on a row of a bar block, so that no cut word of the prompt shows there.
+/// Blanks, down to the screen ground, what stands beside the panel on a row of a bar block.
 fn clear_beside(buf: &mut Buffer, area: Rect, at: Rect) {
+    let ground = palette::surface(Token::Ground).unwrap_or(Color::Reset);
     for y in at.top()..at.bottom() {
         let first = (area.left()..area.right()).map(|x| buf[(x, y)].symbol()).find(|s| *s != " ");
         if first != Some("\u{2503}") {
             continue;
         }
         for x in (area.left()..at.left()).chain(at.right()..area.right()) {
-            buf[(x, y)].set_symbol(" ");
+            buf[(x, y)].set_symbol(" ").bg = ground;
         }
     }
 }
@@ -139,7 +140,9 @@ pub fn panel(frame: &mut Frame, area: Rect, title: &str, width: u16, height: u16
     let w = width.min(area.width);
     let h = size.panel_h(height);
     let at = Rect::new(area.x + (area.width - w) / 2, area.y + size.panel_y(h), w, h).intersection(area);
-    clear_beside(frame.buffer_mut(), area, at);
+    if title == crate::commands_decision::TITLE {
+        clear_beside(frame.buffer_mut(), area, at);
+    }
     frame.render_widget(Clear, at);
     match palette::surface(Token::Panel) {
         Some(bg) => frame.buffer_mut().set_style(at, RStyle::default().bg(bg)),
