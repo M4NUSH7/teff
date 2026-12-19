@@ -1,8 +1,8 @@
 //! Row builders: the SQL that turns source rows into recall rows, the same expressions as the 0022 triggers.
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
-use super::{RecallKind, RecallRow};
+use super::{Hit, RecallIndex, RecallKind, RecallRow};
 
 /// One source table and the SELECT that builds its recall rows from the rows after rowid `?1`.
 pub(super) struct Source {
@@ -114,14 +114,14 @@ pub(super) const TRI_OBJECTS: &str = "('recall_tri', 'recall_tri_ai', 'recall_tr
 
 /// S1: the stemmed table over the six weighted columns and the triggers that keep it in step with every write to `recall_rows`
 const STEM_SQL: &str = "CREATE VIRTUAL TABLE IF NOT EXISTS recall_stem USING fts5(line, body, keys_path, keys_symbol, keys_tag, keys_meta, content='recall_rows', content_rowid='rowid', tokenize='porter unicode61');
-CREATE TRIGGER IF NOT EXISTS recall_stem_ai AFTER INSERT ON recall_rows BEGIN
+CREATE TRIGGER IF NOT EXISTS recall_stem_ai AFTER INSERT ON recall_rows WHEN NEW.id NOT GLOB 'dec:*' BEGIN
   INSERT INTO recall_stem (rowid, line, body, keys_path, keys_symbol, keys_tag, keys_meta) VALUES (NEW.rowid, NEW.line, NEW.body, NEW.keys_path, NEW.keys_symbol, NEW.keys_tag, NEW.keys_meta);
 END;
-CREATE TRIGGER IF NOT EXISTS recall_stem_au AFTER UPDATE ON recall_rows BEGIN
+CREATE TRIGGER IF NOT EXISTS recall_stem_au AFTER UPDATE ON recall_rows WHEN NEW.id NOT GLOB 'dec:*' AND OLD.id NOT GLOB 'dec:*' BEGIN
   INSERT INTO recall_stem (recall_stem, rowid, line, body, keys_path, keys_symbol, keys_tag, keys_meta) VALUES ('delete', OLD.rowid, OLD.line, OLD.body, OLD.keys_path, OLD.keys_symbol, OLD.keys_tag, OLD.keys_meta);
   INSERT INTO recall_stem (rowid, line, body, keys_path, keys_symbol, keys_tag, keys_meta) VALUES (NEW.rowid, NEW.line, NEW.body, NEW.keys_path, NEW.keys_symbol, NEW.keys_tag, NEW.keys_meta);
 END;
-CREATE TRIGGER IF NOT EXISTS recall_stem_ad AFTER DELETE ON recall_rows BEGIN
+CREATE TRIGGER IF NOT EXISTS recall_stem_ad AFTER DELETE ON recall_rows WHEN OLD.id NOT GLOB 'dec:*' BEGIN
   INSERT INTO recall_stem (recall_stem, rowid, line, body, keys_path, keys_symbol, keys_tag, keys_meta) VALUES ('delete', OLD.rowid, OLD.line, OLD.body, OLD.keys_path, OLD.keys_symbol, OLD.keys_tag, OLD.keys_meta);
 END;";
 
@@ -140,10 +140,46 @@ pub(super) fn kind_str(kind: RecallKind) -> &'static str {
     }
 }
 
+// [SOT:mem:kind-order] Kind priority: memory, summary, commit, then prompt rows.
 pub(super) fn parse_kind(s: &str) -> Option<RecallKind> {
-    [RecallKind::Decision, RecallKind::Summary, RecallKind::Memory, RecallKind::Commit]
+    [RecallKind::Memory, RecallKind::Summary, RecallKind::Commit, RecallKind::Decision]
         .into_iter()
-        .find(|k| kind_str(*k) == s)
+        .find(|k| kind_str(*k) == s || (*k == RecallKind::Decision && s == "prompt"))
+}
+
+impl RecallIndex {
+    // [SOT:mem:branch-preference] Equal scores prefer the session's branch, then the default branch, then others.
+    pub(crate) fn prefer_branch(&self, hits: &mut [Hit], session: Option<&str>, default: &str) {
+        let branches: Vec<Option<String>> = self
+            .db
+            .read(|c| {
+                let mut out = Vec::with_capacity(hits.len());
+                for hit in hits.iter() {
+                    let Some(raw) = hit.id.strip_prefix("mem:") else {
+                        out.push(None);
+                        continue;
+                    };
+                    let branch = c
+                        .query_row("SELECT branch FROM memories WHERE id = ?1", [raw], |r| r.get::<_, Option<String>>(0))
+                        .optional()?
+                        .flatten();
+                    out.push(branch);
+                }
+                Ok(out)
+            })
+            .unwrap_or_else(|_| vec![None; hits.len()]);
+        let rank = |branch: Option<&str>| -> u8 {
+            match branch {
+                Some(b) if Some(b) == session => 0,
+                Some(b) if b == default => 1,
+                _ => 2,
+            }
+        };
+        let mut order: Vec<usize> = (0..hits.len()).collect();
+        order.sort_by_key(|&i| (rank(branches.get(i).and_then(|b| b.as_deref())), i));
+        let sorted: Vec<Hit> = order.into_iter().filter_map(|i| hits.get(i).cloned()).collect();
+        hits.clone_from_slice(&sorted);
+    }
 }
 
 /// Inserts `r`, or updates the row with its id (never REPLACE: it would skip the FTS delete).
@@ -205,16 +241,22 @@ pub(super) fn tri_drifted(c: &Connection) -> rusqlite::Result<bool> {
     Ok(tri != rows)
 }
 
-/// Rebuilds the stemmed table from every recall row.
+/// Rebuilds the stemmed table from every recall row; prompt rows stay out of it.
 pub(super) fn stem_fill(c: &Connection) -> rusqlite::Result<()> {
     c.execute("INSERT INTO recall_stem(recall_stem) VALUES ('rebuild')", [])?;
+    c.execute(
+        "INSERT INTO recall_stem(recall_stem, rowid, line, body, keys_path, keys_symbol, keys_tag, keys_meta)
+         SELECT 'delete', rowid, line, body, keys_path, keys_symbol, keys_tag, keys_meta
+         FROM recall_rows WHERE id GLOB 'dec:*'",
+        [],
+    )?;
     Ok(())
 }
 
 /// True when the stemmed table indexes a different number of documents than there are recall rows.
 pub(super) fn stem_drifted(c: &Connection) -> rusqlite::Result<bool> {
     let stem: i64 = c.query_row("SELECT count(*) FROM recall_stem_docsize", [], |r| r.get(0))?;
-    let rows: i64 = c.query_row("SELECT count(*) FROM recall_rows", [], |r| r.get(0))?;
+    let rows: i64 = c.query_row("SELECT count(*) FROM recall_rows WHERE id NOT GLOB 'dec:*'", [], |r| r.get(0))?;
     Ok(stem != rows)
 }
 

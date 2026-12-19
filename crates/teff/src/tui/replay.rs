@@ -2,7 +2,7 @@
 
 #![allow(dead_code, reason = "the full-frame launcher calls the replay")]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use teff_core::facts::codec;
@@ -18,14 +18,16 @@ const CAP: usize = 500;
 // [SOT:tui:replay] the earlier conversation of a session as blocks: user messages, agent text and tool head lines
 /// The blocks of `session`'s conversation in the store at `db_path`; `folder` is the project folder for image blobs.
 pub fn load(db_path: &Path, session: &str, folder: &Path) -> Result<Vec<Block>, String> {
-    let db = teff_store::Db::open(db_path).map_err(|e| e.to_string())?;
-    let (messages, calls) = db
+    let db = teff_store::Db::open(db_path).map_err(store_note)?;
+    let (messages, calls, harness) = db
         .read(|c| {
             let messages = teff_store::rows::messages(c, session)?;
             let calls = teff_store::rows::tool_calls(c, session)?;
-            Ok((messages, calls))
+            let harness = teff_store::rows::harness_messages(c, session)?;
+            Ok((messages, calls, harness))
         })
-        .map_err(|e| e.to_string())?;
+        .map_err(store_note)?;
+    let harness: HashSet<String> = harness.into_iter().collect();
     let stored: HashMap<&str, &ToolCall> = calls.iter().map(|c| (c.id.as_str(), c)).collect();
     let mut blocks = Vec::new();
     // messages left out before any block was built, and where each built message starts in `blocks`
@@ -33,6 +35,9 @@ pub fn load(db_path: &Path, session: &str, folder: &Path) -> Result<Vec<Block>, 
     let mut starts = Vec::new();
     let mut new_group = false;
     for m in &messages[skipped..] {
+        if harness.contains(&m.id) {
+            continue;
+        }
         starts.push(blocks.len());
         let parts = match m.blocks.as_deref() {
             Some(json) => match codec::from_blocks(json, folder) {
@@ -49,7 +54,7 @@ pub fn load(db_path: &Path, session: &str, folder: &Path) -> Result<Vec<Block>, 
         match m.role.as_str() {
             "user" => {
                 let text = user_text(m.content.as_deref(), &parts);
-                if text.is_empty() {
+                if text.is_empty() || looks_harness(&text) {
                     continue;
                 }
                 // the same block as a message of this session
@@ -109,6 +114,22 @@ pub fn load(db_path: &Path, session: &str, folder: &Path) -> Result<Vec<Block>, 
         blocks.insert(0, note(format!("{left} older messages are not drawn")));
     }
     Ok(blocks)
+}
+
+fn store_note(error: teff_store::StoreError) -> String {
+    let text = error.to_string();
+    let rest = text.strip_prefix("teff-store: ").unwrap_or(&text);
+    let why = rest.strip_prefix("sqlite: ").unwrap_or(rest);
+    teff_core::trouble::build("The session could not be saved", why, "/handoff keeps your work; then start again")
+}
+
+/// A harness prompt stored before the origin flag existed: the plan nudge and a gate refusal.
+fn looks_harness(text: &str) -> bool {
+    text.starts_with("call the plan tool now with {\"summary\": \"<what changes and where")
+        || text.starts_with("missing past_failure:")
+        || text.starts_with("investigate exactly these items, then call the plan tool again")
+        || text.starts_with("re-plan; treat as constraints:")
+        || text.starts_with("planning is skipped for this turn;")
 }
 
 /// What the stored call adds to its head line: the counts of a change, the reason of a failure.

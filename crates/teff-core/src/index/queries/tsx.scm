@@ -64,3 +64,14 @@
 ; --- imports -----------------------------------------------------------------
 
 (import_statement) @import
+
+; --- graph edges -------------------------------------------------------------
+
+(type_identifier) @type.use
+
+(class_declaration) @impl
+
+(abstract_class_declaration) @impl
+
+(call_expression
+  function: (identifier)) @test

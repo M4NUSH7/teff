@@ -22,7 +22,17 @@ teff provider add <id> --base-url <url> --format chat_completions
 
 The formats are `chat_completions`, `responses`, `messages`, `gemini` and `decisions`. The last is for a typed-decision endpoint, not for chat; see [decisions.md](decisions.md).
 
-In a session, `/providers` (also `/login`) does the same from a dialog.
+In a session, `/providers` (also `/login`) does the same from the screen below.
+
+## The providers screen
+
+`/providers` lists providers as ranked rows. Type to narrow the list and put the best match first. A row is the provider name and one state: `connected`, `key not accepted`, `no key` or `local`. It shows no key tail and no time. `Enter` opens the pane with where the key comes from, the last four characters, the last check with its time and the base address.
+
+`ctrl+k` adds or replaces the key of the marked row; on a row without a provider entry it starts the add flow. `ctrl+a` adds a provider. The key row shows `enter open`, `ctrl+k key`, `ctrl+a add`, `x remove` and `esc`.
+
+Adding a provider takes two steps: pick a catalogue id from the ranked list, then type the key. `Custom endpoint` is the first row and asks for the id, the base address and the format in three fields. The key field is hidden, has the focus as soon as it opens, shows one mask character per character and never the text. `Enter` stores the key, runs the check and shows `Saved` or `Not saved` with the reason; `Esc` leaves without storing. A stored key is used by the next request in the session.
+
+The decision-provider screen is `/providers-decisions`, described in [decisions.md](decisions.md).
 
 ## Models
 
@@ -83,4 +93,4 @@ The full list is in [settings.md](settings.md).
 
 ## The local model commands are gone
 
-Earlier versions ran decision models on your machine. There is no local model now: the model management commands and the old `local` section were removed. A file that still holds the old `local` section is refused; run `teff config upgrade` to move the settings that still exist (`--dry-run` shows what it would do, and it keeps a `.bak` copy). See [ADR 0049](adr/0049-removed-keys-and-the-upgrade-command.md) for the other removed keys.
+Earlier versions ran decision models on your machine. There is no local model now: the model management commands and the old `local` section were removed. A file that still holds the old `local` section is refused. See [ADR 0049](adr/0049-removed-keys-and-the-upgrade-command.md) for the other removed keys.

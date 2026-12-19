@@ -134,6 +134,7 @@ pub enum Use {
     OverrideIntent = 17,
     Deviation = 20,
     StepDone = 21,
+    Decide = 22,
 }
 pub trait AnswerSink: Send + Sync {
     fn record(&self, use_: Use, card: &Card, q: &Question, a: &Answer);

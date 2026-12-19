@@ -95,7 +95,7 @@ async fn code_install_offers_the_tool_and_shapes_read_and_search() {
         results[1]
     );
     assert!(
-        results[2].contains("pub fn step_7(a: u32) -> u32  src/big.rs:64-71"),
+        results[2].contains("| symbol | - | pub fn step_7(a: u32) -> u32 | f:src/big.rs:64-71"),
         "{}",
         results[2]
     );
