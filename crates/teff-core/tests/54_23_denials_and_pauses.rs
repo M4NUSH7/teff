@@ -18,7 +18,7 @@ use teff_provider::fallback::ModelKey;
 use teff_provider::{ProviderError, StreamEvent, Usage};
 use teff_store::rows;
 
-const RM: &str = "rm -rf dist";
+const RM: &str = "rm -r dist";
 const AGAIN: &str = "denied: you said no to this in this turn. Do not ask again; do something else or stop and say what is blocked.";
 const THRICE: &str = "denied: you refused this 3 times. /permissions shows how to allow it.";
 
@@ -70,7 +70,7 @@ async fn a_denied_action_is_not_asked_again() {
 #[tokio::test]
 async fn the_same_command_through_a_wrapper_is_the_same() {
     let env = Env::new();
-    let script = ScriptedProvider::new(vec![shell("a", RM), shell("b", "rtk rm -rf dist"), text_reply("I stopped.")]);
+    let script = ScriptedProvider::new(vec![shell("a", RM), shell("b", "rtk rm -r dist"), text_reply("I stopped.")]);
     let (mut front, handle) = session(&env, script);
     let (id, _) = start(&mut front).await;
     let (_, asked) = refused_turn(&mut front, "clean up").await;
