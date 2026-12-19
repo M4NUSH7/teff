@@ -1955,6 +1955,15 @@ impl Agent {
         {
             set.retire_call(&name, &input, &paths, self.shared.index.as_deref());
         }
+        if matches!(name.as_str(), "edit" | "write" | "shell") && !(out.diffs.is_empty() && touched.is_empty()) {
+            let memories = self
+                .turn_sections
+                .iter()
+                .filter(|(section, _)| *section == DynamicSection::Memories)
+                .flat_map(|(_, text)| crate::provenance::hook::memory_ids(text))
+                .collect();
+            crate::provenance::hook::stash(&self.spec.session, &call, &out.diffs, memories);
+        }
         let post = self
             .shared
             .hooks

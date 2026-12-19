@@ -209,7 +209,7 @@ async fn the_reason_and_its_origin() {
         .db
         .write(|tx| {
             tx.execute_batch(
-                "INSERT INTO decisions (id, session_id, turn, input, created_at, updated_at)
+                "INSERT INTO prompts (id, session_id, turn, input, created_at, updated_at)
                  SELECT 'd1', id, 2, 'use a backoff', 1, 1 FROM sessions",
             )?;
             Ok(())

@@ -56,7 +56,7 @@ fn store(env: &Env) -> Db {
     db.write(|tx| {
         Ok(tx.execute_batch(
             "INSERT INTO sessions (id, role, mode, output_style, created_at, updated_at) VALUES ('s1', 'orchestrator', 'auto', 'efficient', 1, 1);
-             INSERT INTO decisions (id, session_id, turn, input, created_at, updated_at) VALUES ('d1', 's1', 1, 'change it', 1, 1)",
+             INSERT INTO prompts (id, session_id, turn, input, created_at, updated_at) VALUES ('d1', 's1', 1, 'change it', 1, 1)",
         )?)
     })
     .unwrap();

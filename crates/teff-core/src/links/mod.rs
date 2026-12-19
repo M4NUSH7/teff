@@ -124,6 +124,36 @@ pub fn of(db: &Db, id: &str) -> teff_store::Result<Vec<Link>> {
     if id.starts_with("agent:") {
         return agent::of(db, id);
     }
-    let _ = (db, id);
-    unimplemented!("54-05: links::of")
+    type Row = (String, String, String, String, Option<String>, i64);
+    db.flush()?;
+    let id = id.to_string();
+    let rows: Vec<Row> = db.read(move |c| {
+        let mut stmt = c.prepare(
+            "SELECT from_id, rel, to_id, origin, evidence, created_at FROM links_all
+             WHERE from_id = ?1 OR to_id = ?1
+             ORDER BY created_at, from_id, rel, to_id",
+        )?;
+        let rows = stmt.query_map([&id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, i64>(5)?,
+            ))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    })?;
+    let mut links = Vec::new();
+    for (from, rel, to, origin, evidence, at) in rows {
+        let Some(rel) = Relation::parse(&rel) else { continue };
+        let Some(origin) = Origin::parse(&origin) else { continue };
+        let evidence = evidence
+            .filter(|text| !text.is_empty())
+            .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+            .unwrap_or_default();
+        links.push(Link { from, rel, to, origin, evidence, at });
+    }
+    Ok(links)
 }

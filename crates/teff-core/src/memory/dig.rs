@@ -62,8 +62,14 @@ fn archive_for(root: &Path) -> Option<(PathBuf, PathBuf)> {
         return None;
     }
     let project = teff_store::project::discover(root).ok()?;
-    let library = home.library().join(project.folder_name());
     let shelf = teff_store::Library::open(&home).ok()?;
+    let row = shelf.get(&project.id).ok()??;
+    if !row.path.is_dir() {
+        return None;
+    }
+    let library = teff_store::StorePaths::at(row.path.join(".teff").join("state"))
+        .state()
+        .to_path_buf();
     let settings = crate::config::load_with_sources(&home, &project, &shelf, root).ok()?.0;
     archive_dir(root, &library, &settings).map(|dir| (dir, library))
 }

@@ -53,7 +53,7 @@ pub struct Reaction {
 impl MenuState {
     // [SOT:tui:name-box] a menu that asks for a name has no search row
     pub fn asks_for_a_name(&self) -> bool {
-        false
+        self.id == "rename"
     }
 
     /// Builds the state from an `Event::Menu`; other events give `None`.
@@ -78,7 +78,7 @@ impl MenuState {
             .as_ref()
             .and_then(|key| rows.iter().position(|r| &r.key == key))
             .unwrap_or(0);
-        Some(MenuState {
+        let mut state = MenuState {
             id: menu.clone(),
             title: title.clone(),
             columns: columns.clone(),
@@ -93,7 +93,14 @@ impl MenuState {
             empty: empty.clone(),
             tabs: tabs.clone(),
             tab: *tab,
-        })
+        };
+        if state.asks_for_a_name()
+            && let Some(prompt) = state.selected_row().and_then(|r| r.prompt.clone())
+        {
+            let editor = menu_editor::open(&state, "enter", &prompt);
+            state.editor = Some(editor);
+        }
+        Some(state)
     }
 
     /// A newer menu with the same id redraws in place: the row under the cursor stays under

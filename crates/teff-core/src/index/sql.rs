@@ -70,106 +70,12 @@ pub(crate) fn schema_ok(c: &Connection) -> Result<bool> {
     Ok(meta_get(c, "schema")?.as_deref() == Some(SCHEMA))
 }
 
-fn has_column(c: &Connection, table: &str, column: &str) -> Result<bool> {
-    let n: i64 = c.query_row(
-        "SELECT count(*) FROM pragma_table_info(?1) WHERE name = ?2",
-        [table, column],
-        |r| r.get(0),
-    )?;
-    Ok(n > 0)
-}
-
-fn add_column(c: &Connection, table: &str, column: &str, decl: &str) -> Result<()> {
-    if !has_column(c, table, column)? {
-        c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"))?;
-    }
-    Ok(())
-}
-
-/// SQL for the number a symbol id stands for (8 base32 characters = 40 bits), the trigram table's rowid.
-fn id_row(id: &str) -> String {
-    let terms: Vec<String> = (0..8)
-        .map(|i| {
-            format!(
-                "(instr('abcdefghijklmnopqrstuvwxyz234567', substr({id}, {}, 1)) - 1) * {}",
-                i + 1,
-                1u64 << (5 * (7 - i))
-            )
-        })
-        .collect();
-    format!("({})", terms.join(" + "))
-}
-
-/// Brings the tables to the current layout in place; rows of an older layout are cleared and rebuilt once.
+/// Clears an older layout once and marks the current schema, so it is rebuilt.
 pub(crate) fn migrate(tx: &Transaction) -> Result<()> {
-    tx.execute_batch(
-        "CREATE TABLE IF NOT EXISTS index_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID",
-    )?;
-    if meta_get(tx, "schema")?.as_deref() == Some(SCHEMA) {
-        return Ok(());
-    }
-    tx.execute_batch(
-        "CREATE TABLE IF NOT EXISTS index_files (
-           path TEXT PRIMARY KEY, lang TEXT, hash TEXT, lines INTEGER, dirty INTEGER NOT NULL DEFAULT 0,
-           refs TEXT, error TEXT, indexed_at INTEGER
-         );
-         CREATE TABLE IF NOT EXISTS symbols (
-           id TEXT PRIMARY KEY, file TEXT NOT NULL REFERENCES index_files(path) ON DELETE CASCADE,
-           name TEXT NOT NULL, qualified TEXT NOT NULL, kind TEXT NOT NULL, signature TEXT NOT NULL,
-           start_line INTEGER NOT NULL, end_line INTEGER NOT NULL, exported INTEGER NOT NULL, rank REAL NOT NULL DEFAULT 0
-         );
-         CREATE TABLE IF NOT EXISTS edges (
-           caller TEXT NOT NULL REFERENCES symbols(id) ON DELETE CASCADE,
-           callee TEXT NOT NULL REFERENCES symbols(id) ON DELETE CASCADE,
-           PRIMARY KEY (caller, callee)
-         );
-         CREATE INDEX IF NOT EXISTS symbols_file ON symbols(file, start_line);
-         CREATE INDEX IF NOT EXISTS symbols_name ON symbols(name);
-         CREATE INDEX IF NOT EXISTS edges_callee ON edges(callee);",
-    )?;
-    tx.execute_batch(
-        "DROP TRIGGER IF EXISTS symbols_tri_ai;
-         DROP TRIGGER IF EXISTS symbols_tri_ad;
-         DROP TRIGGER IF EXISTS symbols_tri_au;
-         DROP TABLE IF EXISTS symbols_tri;",
-    )?;
-    add_column(tx, "index_files", "mtime", "INTEGER")?;
-    add_column(tx, "index_files", "size", "INTEGER")?;
-    add_column(tx, "symbols", "name_lc", "TEXT NOT NULL DEFAULT ''")?;
-    add_column(tx, "symbols", "qual_rev", "TEXT NOT NULL DEFAULT ''")?;
-    tx.execute_batch(
-        "CREATE TABLE IF NOT EXISTS index_mentions (
-           name TEXT NOT NULL,
-           file TEXT NOT NULL REFERENCES index_files(path) ON DELETE CASCADE,
-           PRIMARY KEY (name, file)
-         ) WITHOUT ROWID;
-         CREATE INDEX IF NOT EXISTS index_mentions_file ON index_mentions(file);
-         CREATE INDEX IF NOT EXISTS symbols_name_lc ON symbols(name_lc);
-         CREATE INDEX IF NOT EXISTS symbols_qual_rev ON symbols(qual_rev);
-         DELETE FROM edges;
-         DELETE FROM symbols;
-         DELETE FROM index_files;
-         CREATE VIRTUAL TABLE symbols_tri USING fts5(id UNINDEXED, name, qualified, signature, tokenize='trigram');",
-    )?;
-    let (new_row, old_row) = (id_row("new.id"), id_row("old.id"));
-    tx.execute_batch(&format!(
-        "CREATE TRIGGER symbols_tri_ai AFTER INSERT ON symbols BEGIN
-           INSERT INTO symbols_tri (rowid, id, name, qualified, signature)
-           VALUES ({new_row}, new.id, new.name, new.qualified, new.signature);
-         END;
-         CREATE TRIGGER symbols_tri_ad AFTER DELETE ON symbols BEGIN
-           DELETE FROM symbols_tri WHERE rowid = {old_row};
-         END;
-         CREATE TRIGGER symbols_tri_au AFTER UPDATE OF name, qualified, signature ON symbols BEGIN
-           DELETE FROM symbols_tri WHERE rowid = {old_row};
-           INSERT INTO symbols_tri (rowid, id, name, qualified, signature)
-           VALUES ({new_row}, new.id, new.name, new.qualified, new.signature);
-         END;"
-    ))?;
+    tx.execute_batch("DELETE FROM edges; DELETE FROM symbols; DELETE FROM index_files;")?;
     meta_set(tx, "rank_dirty", "0")?;
     meta_set(tx, "collisions", "0")?;
-    meta_set(tx, "schema", SCHEMA)?;
-    Ok(())
+    meta_set(tx, "schema", SCHEMA)
 }
 
 /// Records the index state (`off`, `skipped`, `building`, `partial`, `ready`) and the reason shown with it.

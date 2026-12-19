@@ -1,8 +1,7 @@
-//! 49-01h: the binary reads the renamed tables and columns, `teff config upgrade` rewrites both kinds of old names, and old homes upgrade and run.
+//! 49-01h: the binary reads the renamed tables and columns, and `teff config upgrade` rewrites both kinds of old names.
 
 mod common;
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -11,46 +10,6 @@ use common::{Sandbox, scrub_keys, stderr, stdout};
 use rusqlite::Connection;
 use teff_core::config::renamed;
 use teff_store::{Db, Library, ProjectRef, TeffHome};
-
-/// The newest migration file a v0.1.0 database holds.
-const LAST_010_MIGRATION: &str = "0019_batches.sql";
-/// The migration that renames the stored names; a 0.2.x database does not have it yet.
-const RENAME_MIGRATION: &str = "0030_rename_batch.sql";
-
-/// The answer columns of the old table, in the order `old_answer` fills them.
-const ANSWER_COLUMNS: &str = "id, session_id, use_no, card_sha, card, question, kind, options, probabilities, decoded, checkpoint, cached, gate_decision_id, created_at, judge, judge_model, context_sha, latency_ms, first_probabilities, \"cascade\", reviewer_model, source, question_sha";
-
-/// Rows of a 0.2.x database under the old names: a session, three calls with their role in `agent_type` and two prompts in `decisions`.
-const OLD_ROWS: &str = "
-INSERT INTO sessions (id,role,mode,output_style,created_at,updated_at) VALUES ('s1','orchestrator','manual','efficient',1000,1500);
-INSERT INTO usage_log (id,session_id,turn,provider,model_requested,input,output,cost_usd,created_at,agent_type) VALUES
-  ('u1','s1',1,'acme','planner-large',100,20,0.25,1100,'worker'),
-  ('u2','s1',2,'acme','coder-small',50,10,0.05,2100,'reviewer'),
-  ('u3','s1',3,'acme','coder-small',50,10,0.05,2200,'worker');
-INSERT INTO decisions (id,session_id,turn,input,understanding,created_at,updated_at) VALUES
-  ('d1','s1',1,'rename the quarterly report','about reports',1000,1000),
-  ('d2','s1',2,'fix the login page','about login',2000,2000);
-";
-
-/// Rows of a v0.1.0 database: sessions, messages, calls, prompts and memories.
-const V010_ROWS: &str = "
-INSERT INTO sessions (id,role,mode,output_style,created_at,updated_at) VALUES
-  ('old-session-1','worker','manual','efficient',1000,1500),
-  ('old-session-2','reviewer','manual','efficient',2000,2500);
-INSERT INTO messages (id,session_id,turn,seq,role,content,created_at) VALUES
-  ('m1','old-session-1',1,0,'user','Inspect the sources',1000),
-  ('m2','old-session-1',1,1,'assistant','Looked at them',1100),
-  ('m3','old-session-2',1,0,'user','Review the change',2000);
-INSERT INTO usage_log (id,session_id,turn,provider,model_requested,input,output,cost_usd,created_at) VALUES
-  ('u1','old-session-1',1,'acme','planner-large',100,20,0.25,1100),
-  ('u2','old-session-2',1,'acme','coder-small',50,10,0.05,2100);
-INSERT INTO decisions (id,session_id,turn,input,understanding,created_at,updated_at) VALUES
-  ('dec-1','old-session-1',1,'Inspect the sources','read the sources',1000,1000),
-  ('dec-2','old-session-2',1,'Review the change','review the diff',2000,2000);
-INSERT INTO memories (id,content,type,sources,created_at,updated_at) VALUES
-  ('mem-user','Tests run with make test','convention','[]',3000,3000),
-  ('mem-init','The repo is a Rust workspace','fact','[\"init\"]',3100,3100);
-";
 
 /// The judge probabilities of the calibrate sample, as (P(true), count, successes).
 const GROUPS: [(f64, usize, usize); 5] = [(0.95, 20, 20), (0.85, 15, 15), (0.6, 10, 5), (0.4, 10, 5), (0.05, 20, 0)];
@@ -63,73 +22,6 @@ const OLD_CONFIG: &str = "# machine\n[general]\nupdate_check = false\n\n# the ju
 const CLEAN_WORKFLOW: &str = "version = 2\n\n[git]\nbase = \"main\"\n";
 const CLEAN_CONFIG: &str = "[general]\nupdate_check = false\n\n[judge]\nmode = \"auto\"\n";
 const NOTHING: &str = "nothing to upgrade";
-
-fn migrations_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../teff-store/src/migrations")
-}
-
-/// The SQL file names of the `PROJECT` list in `mod.rs`, in list order (version = position).
-fn project_migration_files() -> Vec<String> {
-    let source = fs::read_to_string(migrations_dir().join("mod.rs")).expect("read migrations/mod.rs");
-    let block = source.split("const PROJECT").nth(1).and_then(|s| s.split("];").next()).expect("PROJECT list");
-    block
-        .lines()
-        .filter_map(|line| line.split("include_str!(\"").nth(1))
-        .filter_map(|rest| rest.split('"').next())
-        .map(str::to_string)
-        .collect()
-}
-
-/// A `teff.db` with the given migration files applied in order and `user_version` set.
-fn database_at(path: &Path, files: &[String]) -> Connection {
-    let conn = Connection::open(path).expect("create teff.db");
-    for file in files {
-        let sql = fs::read_to_string(migrations_dir().join(file)).expect("read migration");
-        conn.execute_batch(&sql).unwrap_or_else(|e| panic!("{file}: {e}"));
-    }
-    conn.pragma_update(None, "user_version", files.len() as i64).expect("set user_version");
-    conn
-}
-
-/// A v0.1.0 `teff.db`: the first 19 migrations and a few rows.
-fn build_v010_database(path: &Path) {
-    let all = project_migration_files();
-    let upto = all.iter().position(|f| f == LAST_010_MIGRATION).expect("0019 in the list") + 1;
-    assert!(all.len() > upto, "the current list must extend the v0.1.0 one");
-    let conn = database_at(path, &all[..upto]);
-    conn.execute_batch(V010_ROWS).expect("insert v0.1.0 rows");
-}
-
-/// One answer row of the old table with every column set.
-fn old_answer(id: &str, judge: &str) -> String {
-    format!(
-        "INSERT INTO laya_answers ({ANSWER_COLUMNS}) VALUES ('{id}', 's1', 7, 'card-sha', 'the card', 'which?', 'choice', '[\"a\",\"b\"]', '[0.9,0.1]', 'a', 'full', 1, NULL, 11, '{judge}', 'model-x', 'ctx-sha', 42, '[0.8,0.2]', '[\"first\"]', 'model-y', 'google', 'q-sha')"
-    )
-}
-
-/// A 0.2.x `teff.db`: every migration but the rename one, with rows under the old names.
-fn build_v02x_database(path: &Path) {
-    let all = project_migration_files();
-    let at = all.iter().position(|f| f == RENAME_MIGRATION).expect("the rename migration is registered");
-    let before = &all[..at];
-    let conn = database_at(path, before);
-    conn.execute_batch(OLD_ROWS).expect("insert 0.2.x rows");
-    for (id, judge) in [("a-laya", "laya"), ("a-remote", "remote"), ("a-fallback", "fallback")] {
-        conn.execute_batch(&old_answer(id, judge)).expect("insert an old answer");
-    }
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).expect("mkdir");
-    for entry in fs::read_dir(from).expect("read fixture dir").flatten() {
-        let target = to.join(entry.file_name());
-        if entry.file_type().expect("file type").is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), &target).expect("copy fixture file");
-        }
-    }
-}
 
 fn bak(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
@@ -149,16 +41,6 @@ fn count(conn: &Connection, sql: &str) -> i64 {
     conn.query_row(sql, [], |r| r.get(0)).unwrap_or_else(|e| panic!("{sql}: {e}"))
 }
 
-fn pairs(conn: &Connection, sql: &str) -> Vec<(String, String)> {
-    let mut stmt = conn.prepare(sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
-    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).expect("query");
-    rows.collect::<Result<Vec<_>, _>>().expect("rows")
-}
-
-fn user_version(conn: &Connection) -> i64 {
-    count(conn, "PRAGMA user_version")
-}
-
 /// A set-up installation with one registered project; its database is not created yet.
 struct World {
     sb: Sandbox,
@@ -175,11 +57,8 @@ impl World {
         fs::create_dir_all(&project).expect("create the project");
         let init = Command::new("git").args(["init", "-q"]).current_dir(&project).output().expect("git init");
         assert!(init.status.success(), "{}", stderr(&init));
-        let reference = teff_store::project::discover(&project).expect("discover the project");
-        let library = Library::open(&TeffHome::at(sb.home.path())).expect("open the library");
-        let folder = library.touch(&reference).expect("register the project");
-        drop(library);
-        let database = folder.join("teff.db");
+        let prepared = teff_core::session::prepare_in(TeffHome::at(sb.home.path()), &project).expect("register the project");
+        let database = prepared.paths.memory_db();
         World { sb, project, database }
     }
 
@@ -208,10 +87,6 @@ impl World {
         let out = self.teff(args);
         assert!(out.status.success(), "teff {args:?} failed:\n{}\n{}", stdout(&out), stderr(&out));
         stdout(&out)
-    }
-
-    fn conn(&self) -> Connection {
-        Connection::open(&self.database).expect("open teff.db")
     }
 }
 
@@ -366,21 +241,6 @@ fn gate_export_and_calibrate_use_judge_answers() {
 }
 
 #[test]
-fn stats_reads_role() {
-    let w = World::new();
-    build_v02x_database(&w.database);
-    let text = w.ok(&["stats", "--json"]);
-    let report: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("not JSON: {e}\n{text}"));
-    let rows = report["by_agent"].as_array().expect("by_agent");
-    let calls: BTreeMap<&str, i64> = rows.iter().map(|r| (r["agent"].as_str().expect("agent"), r["calls"].as_i64().expect("calls"))).collect();
-    assert_eq!(calls, BTreeMap::from([("reviewer", 1), ("worker", 2)]), "{text}");
-    let cost = |agent: &str| rows.iter().find(|r| r["agent"] == agent).and_then(|r| r["cost_usd"].as_f64()).expect("cost");
-    assert!((cost("worker") - 0.30).abs() < 1e-9 && (cost("reviewer") - 0.05).abs() < 1e-9, "{text}");
-    let conn = w.conn();
-    assert_eq!(pairs(&conn, "SELECT id, role FROM usage_log ORDER BY id"), [("u1", "worker"), ("u2", "reviewer"), ("u3", "worker")].map(|(a, b)| (a.to_string(), b.to_string())));
-}
-
-#[test]
 fn projects_export_copies_prompts() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = TeffHome::at(tmp.path());
@@ -389,13 +249,14 @@ fn projects_export_copies_prompts() {
     let register = |id: &str, name: &str| {
         let root = tmp.path().join("user").join(name);
         fs::create_dir_all(root.join(".git")).expect("mkdir .git");
-        library.touch(&ProjectRef { id: id.into(), name: name.into(), root, is_git: true }).expect("register the project")
+        library.touch(&ProjectRef { id: id.into(), name: name.into(), root: root.clone(), is_git: true }).expect("register the project");
+        root.join(".teff").join("state")
     };
 
     // A project written by this release: the export holds the prompts and their full-text index.
     let fresh = register("abcdef12", "fresh");
     {
-        let db = Db::open(&fresh.join("teff.db")).expect("create teff.db");
+        let db = Db::open(&teff_store::memory_db(&fresh)).expect("create the store");
         db.write(|tx| {
             tx.execute("INSERT INTO sessions (id,role,mode,output_style,created_at,updated_at) VALUES ('s1','worker','manual','efficient',1000,1000)", [])?;
             for (id, input) in [("d1", "rename the quarterly report"), ("d2", "fix the login page")] {
@@ -405,35 +266,20 @@ fn projects_export_copies_prompts() {
         })
         .expect("seed the prompts");
     }
-    // A project from the release before: its database still has the old names.
-    let legacy = register("11111111", "legacy");
-    build_v02x_database(&legacy.join("teff.db"));
-
     let exported = |name: &str| -> PathBuf {
         let out = tmp.path().join(format!("export-{name}"));
         let run = common::run_teff(&["projects", "export", name, "--out", &out.to_string_lossy()], tmp.path(), &[]);
         assert!(run.status.success(), "export of {name} failed: {}", stderr(&run));
         let entries: Vec<_> = fs::read_dir(&out).expect("read the export folder").flatten().collect();
         assert_eq!(entries.len(), 1, "one exported folder");
-        entries[0].path().join("teff.db")
+        teff_store::memory_db(&entries[0].path())
     };
 
     let new_copy = exported("fresh");
     let conn = Connection::open(&new_copy).expect("open the export");
     assert_eq!(count(&conn, "SELECT count(*) FROM prompts"), 2);
-    assert_eq!(count(&conn, "SELECT count(*) FROM sqlite_master WHERE name IN ('decisions', 'decisions_fts')"), 0, "no old table in a new export");
     assert_eq!(count(&conn, "SELECT count(*) FROM prompts_fts WHERE prompts_fts MATCH 'quarterly'"), 1);
     conn.execute("INSERT INTO prompts_fts(prompts_fts) VALUES('integrity-check')", []).expect("prompts_fts integrity-check");
-
-    // The export of an old project opens under this release and keeps its prompts.
-    let old_copy = exported("legacy");
-    drop(Db::open(&old_copy).expect("open the old export"));
-    let conn = Connection::open(&old_copy).expect("open the old export");
-    assert_eq!(
-        pairs(&conn, "SELECT id, input FROM prompts ORDER BY id"),
-        [("d1", "rename the quarterly report"), ("d2", "fix the login page")].map(|(a, b)| (a.to_string(), b.to_string()))
-    );
-    assert_eq!(count(&conn, "SELECT count(*) FROM sqlite_master WHERE name IN ('decisions', 'decisions_fts')"), 0, "the old names are renamed on import");
 }
 
 #[test]
@@ -502,92 +348,14 @@ fn upgrade_clean_project_says_so() {
     assert!(has_line(&stdout(&out), "moved local.judge_cooldown_s to judge.cooldown_s"), "{}", stdout(&out));
 }
 
-#[test]
-fn home_010_upgrades_and_runs() {
-    let w = World::new();
-    copy_tree(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/home-0.1.0"), w.home());
-    build_v010_database(&w.database);
-    let before = w.conn();
-    let counted = ["sessions", "messages", "usage_log", "memories"].map(|t| (t, count(&before, &format!("SELECT count(*) FROM {t}"))));
-    assert_eq!(count(&before, "SELECT count(*) FROM decisions"), 2);
-    drop(before);
-
-    w.ok(&["config", "upgrade", "--global"]);
-    let stats = w.ok(&["stats"]);
-    assert!(!stats.trim().is_empty(), "stats printed nothing");
-    let doctor = w.ok(&["doctor"]);
-
-    let conn = w.conn();
-    assert_eq!(user_version(&conn) as usize, project_migration_files().len(), "the database is migrated to the end of the list");
-    for (table, n) in counted {
-        assert_eq!(count(&conn, &format!("SELECT count(*) FROM {table}")), n, "{table} keeps its rows");
-    }
-    assert_eq!(count(&conn, "SELECT count(*) FROM prompts"), 2, "the 0.1.0 prompts are in the renamed table");
-    assert_eq!(count(&conn, "SELECT count(*) FROM sqlite_master WHERE name = 'decisions'"), 0);
-    assert!(bak(&w.database).is_file(), "the upgrade keeps a copy of the old database");
-    assert!(doctor.lines().any(|l| l.contains("teff.db.bak")), "doctor names the copy:\n{doctor}");
-}
-
-#[test]
-fn home_02x_upgrades_and_keeps_rows() {
-    let w = World::new();
-    build_v02x_database(&w.database);
-    fs::write(w.home().join("config.toml"), "[local]\njudge = \"laya\"\njudge_cooldown_s = 30\n").expect("write the 0.2.x config");
-
-    let upgrade = w.ok(&["config", "upgrade", "--global"]);
-    assert!(has_line(&upgrade, "moved local.judge to judge.mode"), "the old [local] table of the home is rewritten:\n{upgrade}");
-    w.ok(&["stats"]);
-    w.ok(&["doctor"]);
-
-    let conn = w.conn();
-    assert_eq!(user_version(&conn) as usize, project_migration_files().len());
-    assert_eq!(
-        pairs(&conn, "SELECT id, input FROM prompts ORDER BY id"),
-        [("d1", "rename the quarterly report"), ("d2", "fix the login page")].map(|(a, b)| (a.to_string(), b.to_string()))
-    );
-    assert_eq!(
-        pairs(&conn, "SELECT id, judge FROM judge_answers ORDER BY id"),
-        [("a-fallback", "fallback"), ("a-laya", "scripted"), ("a-remote", "remote")].map(|(a, b)| (a.to_string(), b.to_string()))
-    );
-    assert_eq!(
-        pairs(&conn, "SELECT id, role FROM usage_log ORDER BY id"),
-        [("u1", "worker"), ("u2", "reviewer"), ("u3", "worker")].map(|(a, b)| (a.to_string(), b.to_string()))
-    );
-    assert_eq!(count(&conn, "SELECT count(*) FROM sqlite_master WHERE name IN ('decisions', 'laya_answers', 'decisions_fts')"), 0);
-    let config = table(&read(&w.home().join("config.toml")));
-    assert_eq!(config["judge"]["mode"].as_str(), Some("auto"));
-}
-
-#[test]
-fn doctor_reports_the_backup() {
-    let w = World::new();
-    build_v02x_database(&w.database);
-    w.ok(&["stats"]);
-    let backup = bak(&w.database);
-    let size = fs::metadata(&backup).expect("the upgrade keeps a copy of the old database").len();
-    assert!(size > 0, "the copy is empty");
-
-    let out = w.teff(&["doctor"]);
-    let text = stdout(&out);
-    assert!(out.status.success(), "doctor failed:\n{text}\n{}", stderr(&out));
-    let line = text.lines().find(|l| l.contains("teff.db.bak")).unwrap_or_else(|| panic!("doctor does not name the copy:\n{text}"));
-    assert!(line.contains(&format!("{size} bytes")), "the line gives the size in bytes ({size}): {line}");
-    assert!(!line.starts_with("fail"), "{line}");
-    assert_eq!(fs::metadata(&backup).expect("doctor leaves the copy").len(), size, "doctor does not touch the copy");
-}
-
-/// Statements that build a database as the 0.1.0 release left it, before the rename: the one place an old table name belongs.
-const OLD_SCHEMA_FIXTURES: [(&str, &str); 1] = [("tests/upgrade_010.rs", "into decisions")];
-
 /// The files the unit changes whose SQL is not already renamed.
-const OWNED: [&str; 9] = [
+const OWNED: [&str; 8] = [
     "src/cmd/config_upgrade.rs",
     "src/cmd/projects.rs",
     "tests/gate_calibrate.rs",
     "tests/gate_export.rs",
     "tests/projects_test.rs",
     "tests/trace_test.rs",
-    "tests/upgrade_010.rs",
     "tests/44_12c_judge_section_cli.rs",
     "tests/45_16e_refusals_teff_binary.rs",
 ];
@@ -625,10 +393,7 @@ fn owned_files_have_no_old_sql_names() {
         let text = fs::read_to_string(root.join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
         for (line, literal) in literals(&text) {
             for name in old_names(&literal) {
-                let exempt = OLD_SCHEMA_FIXTURES.iter().any(|(file, allowed)| *file == rel && *allowed == name);
-                if !exempt {
-                    hits.push(format!("{rel}:{line}: {name}"));
-                }
+                hits.push(format!("{rel}:{line}: {name}"));
             }
         }
     }

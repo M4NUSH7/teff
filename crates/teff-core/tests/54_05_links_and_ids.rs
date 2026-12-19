@@ -45,12 +45,10 @@ fn memory(db: &Db, id: &str, content: &str, extra: &[(&str, &str)]) {
     ));
 }
 
+/// The store's trigger writes the commit's recall row.
 fn commit(db: &Db, sha: &str, subject: &str) {
-    let short = &sha[..8];
     sql(db, format!(
-        "INSERT INTO commits (sha, session_id, turn, decision_id, subject, at) VALUES ('{sha}', 's1', 2, 'd1', '{subject}', 1);
-         INSERT INTO recall_rows (id, kind, at, valid_from, valid_to, trust, verify, source_ref, line, body, keys_path, keys_symbol, keys_tag, keys_meta)
-         SELECT 'commit:{short}', 'commit', 1, 1, NULL, 'harness', 'unchecked', '{sha}', '{subject}', '', '', '', '', ''"
+        "INSERT INTO commits (sha, session_id, turn, decision_id, subject, at) VALUES ('{sha}', 's1', 2, 'd1', '{subject}', 1)"
     ));
 }
 
@@ -64,7 +62,7 @@ fn world() -> (tempfile::TempDir, Db) {
     git(&root, &["add", "src/retry.rs"]);
     let db = Db::open(&tmp.path().join("memory.teffdb")).unwrap();
     sql(&db, "INSERT INTO sessions (id, role, mode, output_style, title, created_at, updated_at) VALUES ('s1', 'orchestrator', 'auto', 'efficient', 'first', 1, 1);
-              INSERT INTO decisions (id, session_id, turn, input, created_at, updated_at) VALUES ('d1', 's1', 2, 'use a backoff', 1, 1)".into());
+              INSERT INTO prompts (id, session_id, turn, input, created_at, updated_at) VALUES ('d1', 's1', 2, 'use a backoff', 1, 1)".into());
     (tmp, db)
 }
 
@@ -194,7 +192,7 @@ fn ids_never_change() {
     let before: Vec<Vec<String>> = ids.iter().map(|id| names(id)).collect();
     assert!(before.iter().all(|found| found.len() == 1), "{before:?}");
     sql(&db, format!("UPDATE memories SET content = 'retry waits longer each time', updated_at = 2 WHERE id = '{M1}';
-                      UPDATE decisions SET understanding = 'backoff', updated_at = 2 WHERE id = 'd1';
+                      UPDATE prompts SET understanding = 'backoff', updated_at = 2 WHERE id = 'd1';
                       UPDATE sessions SET title = 'renamed', updated_at = 2 WHERE id = 's1'"));
     let after: Vec<Vec<String>> = ids.iter().map(|id| names(id)).collect();
     assert_eq!(after, before);

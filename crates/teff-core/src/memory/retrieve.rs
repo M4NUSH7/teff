@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures_util::future::BoxFuture;
 use teff_gate::ask::{Asker, Use};
-use teff_gate::card::{CardBuilder, Counter};
-use teff_gate::protocol::{Decoded, Kind, Question};
+use teff_gate::card::Counter;
+use teff_gate::protocol::Decoded;
+use teff_gate::templates::{self, TemplateId, Vars};
 
 use super::ask::{AskAnswer, AskPipeline, AskRequest};
 use super::keywords::{has_short_word, keywords_with};
@@ -19,8 +20,6 @@ use crate::config::RecallWeights;
 use crate::context::{DynamicSection, TurnInfo, TurnPart};
 use teff_store::now_ms;
 
-/// Tokens of the gate card.
-const CARD_TOKENS: usize = 800;
 /// Tokens of the prompt in the card: the rest is the label.
 const PROMPT_TOKENS: usize = 700;
 
@@ -159,14 +158,11 @@ fn has_keywords(index: &RecallIndex, caught_up: &AtomicBool, text: &str) -> bool
 async fn relevant(asker: Arc<Asker>, prompt: &str) -> bool {
     let counter = asker.counter();
     let prompt = head_within(prompt, &counter, PROMPT_TOKENS);
-    let mut card = CardBuilder::new(counter, CARD_TOKENS);
-    card.field("prompt", &prompt, 1);
-    let question = Question {
-        kind: Kind::Noul,
-        text: "relevant: does the project's memory bear on the prompt?".into(),
-        options: Vec::new(),
-    };
-    let items = vec![(card.build(), vec![question])];
+    let rendered = templates::render(
+        TemplateId::MemoryRelevantPrompt,
+        &Vars::new(counter).set("prompt", prompt),
+    );
+    let items = vec![(rendered.card, rendered.questions)];
     let answers = tokio::task::spawn_blocking(move || asker.ask_batch(Use::MemoryRelevant, &items))
         .await
         .unwrap_or_default();

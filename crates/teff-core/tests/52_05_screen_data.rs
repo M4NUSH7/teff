@@ -791,9 +791,10 @@ async fn each_menu_has_its_search_words() {
             assert!(hint.starts_with("Search ") && !hint.contains("type to"), "{id}: `{hint}`");
         }
     }
-    // the screen ranks these three itself: no engine search
-    for id in ["settings", "models", "screen-help"] {
-        let found: Vec<&Menu> = menus.iter().filter(|m| m.menu == id).collect();
+    // the screen ranks these itself: a list opened without a word declares no engine search
+    for id in ["settings", "screen-help"] {
+        let bare = |m: &&Menu| m.menu == id && m.search.as_ref().is_none_or(|s| s.query.is_empty());
+        let found: Vec<&Menu> = menus.iter().filter(bare).collect();
         assert!(!found.is_empty(), "no menu {id}");
         for menu in found {
             assert_eq!(hint_of(menu), None, "{id}");

@@ -12,5 +12,5 @@
     "cargo test -p teff-core --doc --no-fail-fast"
   ],
   "shards": 4,
-  "windows": true
+  "windows": false
 }

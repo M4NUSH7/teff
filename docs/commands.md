@@ -138,6 +138,8 @@ Type `/` to list the commands and keep typing to narrow the list. Words after a 
 | `/help` | `keys`, `commands`, `health`, or a command name |
 | `/quit` | nothing |
 
+Commands without arguments refuse one: they change nothing and say so.
+
 ### What the `/` list shows
 
 The `/` list shows commands and their children, and nothing else: no settings, skills, agents or models. It is as wide as the prompt and shows 10 rows, then `+N more`. Each row is the name and one line of what it does; when the line is too long, the chosen row's whole line shows under the list.
@@ -164,25 +166,6 @@ You can type while either runs. Your message waits, like a message sent during a
 ### Two editors of the roles
 
 `/workflow roles` edits the roles, routing, gate and checks of this project, in `.teff/workflow.toml`. `/workflow-global` (the same screen as `/settings workflow`) edits the same for every project, in `~/.teff/workflow.toml`. A bare `/workflow` opens the waves, not an editor.
-
-### Old names that still work
-
-Every command name of earlier versions still runs, so scripts and habits keep working. The ones that moved:
-
-| Old name | Now |
-|---|---|
-| `/clear` | `/new` |
-| `/exit` | `/quit` |
-| `/config` | `/settings` |
-| `/login`, `/provider` | `/providers` |
-| `/agent-config` and `/agent-config-<role>` | `/model` and `/model <role>` |
-| `/harness`, `/cache`, `/hooks` | `/settings harness`, `/settings cache`, `/settings hooks` |
-| `/output-style` | `/settings output` |
-| `/usage` | `/context usage` |
-| `/waves`, `/gate`, `/git`, `/branches` | `/workflow waves`, `/workflow gate`, `/workflow git`, `/workflow branches` |
-| `/reply`, `/batch`, `/direct` | `/agents reply`, `/agents batch`, `/agents direct` |
-| `/compile-memory`, `/sot` | `/memory compile`, `/memory keywords` |
-| `/doctor` | `/help health` |
 
 ## Keys of the full screen
 

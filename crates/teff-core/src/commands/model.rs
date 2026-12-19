@@ -8,8 +8,9 @@ use teff_provider::fallback::ModelKey;
 use std::path::PathBuf;
 
 use super::agent_config::{role_rows, rows as role_menu_rows};
-use super::menu::{complain, menu_row, say, say_sections};
-use super::models_screen::{DECISION, MAIN, Screen, row_for};
+use super::menu::{complain, say, say_sections};
+use super::models_screen::{DECISION, MAIN, Screen, model_row, row_for};
+use super::MODEL_COLUMNS;
 use super::registry::{Command, CommandSpec};
 use crate::config::{self, Target, TeffHome};
 use crate::engine::CommandCx;
@@ -92,16 +93,6 @@ pub(crate) fn parse_key(text: &str) -> Option<ModelKey> {
     })
 }
 
-/// The effort as a menu cell. A role without one runs at the provider's medium.
-fn effort_cell(effort: Option<Effort>) -> &'static str {
-    match effort.unwrap_or(Effort::Medium) {
-        Effort::Low => "low",
-        Effort::Medium => "med",
-        Effort::High => "high",
-        Effort::None => "none",
-    }
-}
-
 /// `f`: low, medium, high, low.
 pub(super) fn next_effort(effort: Option<Effort>) -> Effort {
     match effort.unwrap_or(Effort::Medium) {
@@ -112,54 +103,14 @@ pub(super) fn next_effort(effort: Option<Effort>) -> Effort {
     }
 }
 
-fn context_cell(tokens: u64) -> String {
-    match tokens {
-        0 => "-".into(),
-        t if t >= 1_000_000 && t % 1_000_000 == 0 => format!("{}M", t / 1_000_000),
-        t if t >= 1_000 => format!("{}k", t / 1_000),
-        t => t.to_string(),
-    }
-}
-
-fn price_cell(c: &ModelChoice) -> String {
-    match &c.price {
-        None => "-".into(),
-        Some(p) if p.input == 0.0 && p.output == 0.0 => "free".into(),
-        Some(p) => format!("${}/${}", p.input, p.output),
-    }
-}
-
 /// The columns of every model picker.
 pub(crate) fn choice_columns() -> Vec<String> {
-    ["model", "variant", "ctx", "tools", "img", "effort", "price"]
-        .into_iter()
-        .map(String::from)
-        .collect()
+    MODEL_COLUMNS.map(String::from).to_vec()
 }
 
 /// One row per choice, keyed `provider/model`; models of providers without a key are dim.
-/// `effort` is the effort a reasoning model would run at.
-pub(crate) fn choice_rows(choices: &[ModelChoice], effort: Option<Effort>) -> Vec<MenuRow> {
-    choices
-        .iter()
-        .map(|c| {
-            let key = c.key.to_string();
-            let mut row = menu_row(
-                &key,
-                vec![
-                    key.clone(),
-                    c.variant.clone().unwrap_or_else(|| "-".into()),
-                    context_cell(c.context),
-                    if c.tools { "yes" } else { "no" }.into(),
-                    if c.image_input { "yes" } else { "-" }.into(),
-                    if c.reasoning { effort_cell(effort) } else { "-" }.into(),
-                    price_cell(c),
-                ],
-            );
-            row.dim = !c.has_key;
-            row
-        })
-        .collect()
+pub(crate) fn choice_rows(choices: &[ModelChoice], _effort: Option<Effort>) -> Vec<MenuRow> {
+    choices.iter().map(model_row).collect()
 }
 
 /// The first model of `workflow.roles.<role>` as the files hold it now.

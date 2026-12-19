@@ -4,6 +4,7 @@ use teff_store::Db;
 
 use super::Result;
 
+// [SOT:ids:typed] The typed id kinds the reader accepts.
 /// One evidence id of a question's gold list, by form.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TypedId {
@@ -17,6 +18,11 @@ pub enum TypedId {
     Msg(i64),
     Md { path: String, anchor: Option<String> },
     Sym(String),
+    Blob(String),
+    File(String),
+    Src(String),
+    Tag(String),
+    Agent { name: String, short: String },
 }
 
 fn digits(s: &str) -> bool {
@@ -46,11 +52,27 @@ pub fn parse(s: &str) -> Option<TypedId> {
             }
             Some(TypedId::Turn { session: session.to_string(), n: n.parse().ok()? })
         }
-        "commit" => {
+        "commit" | "c" => {
             if !(7..=64).contains(&rest.len()) || !hex(rest) {
                 return None;
             }
             Some(TypedId::Commit(rest.to_string()))
+        }
+        "b" => {
+            if !(4..=64).contains(&rest.len()) || !hex(rest) {
+                return None;
+            }
+            Some(TypedId::Blob(rest.to_string()))
+        }
+        "f" => Some(TypedId::File(rest.to_string())),
+        "src" => Some(TypedId::Src(rest.to_string())),
+        "tag" => Some(TypedId::Tag(rest.to_string())),
+        "agent" => {
+            let (name, short) = rest.rsplit_once(':')?;
+            if name.is_empty() || short.len() != 8 || !hex(short) {
+                return None;
+            }
+            Some(TypedId::Agent { name: name.to_string(), short: short.to_string() })
         }
         "adr" => digits(rest).then(|| TypedId::Adr(rest.to_string())),
         "learn" => {
@@ -190,5 +212,10 @@ pub fn resolve(db: &Db, id: &str) -> Result<Option<String>> {
         TypedId::Md { path, anchor } => resolve_md(db, &path, anchor.as_deref()),
         TypedId::Sym(raw) => Ok(exists(db, "SELECT count(*) FROM cited_symbols WHERE symbol_id = ?1", &raw)?
             .then(|| format!("sym:{raw}"))),
+        TypedId::Blob(raw) => recall_id(db, &format!("b:{raw}")),
+        TypedId::File(raw) => recall_id(db, &format!("f:{raw}")),
+        TypedId::Src(raw) => recall_id(db, &format!("src:{raw}")),
+        TypedId::Tag(raw) => recall_id(db, &format!("tag:{raw}")),
+        TypedId::Agent { name, short } => recall_id(db, &format!("agent:{name}:{short}")),
     }
 }

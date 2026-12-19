@@ -75,23 +75,14 @@ fn trace_cli_summary_markdown_json_conflict_output_and_unknown() {
 }
 
 #[test]
-fn trace_reads_current_and_older_databases_without_changing_bytes() {
+fn trace_reads_the_store_without_changing_bytes() {
     let f = fixture();
-    for old in [false, true] {
-        if old {
-            let conn = rusqlite::Connection::open(&f.database).unwrap();
-            conn.execute("DROP TABLE overrides", []).unwrap();
-            conn.execute("DROP TABLE agent_messages", []).unwrap();
-            conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).unwrap();
-        }
-        let before = std::fs::read(&f.database).unwrap();
-        let index = std::fs::read(&f.index).unwrap();
-        for args in [&[][..], &["--md"][..], &["--json"][..]] {
-            let output = command(&f, args);
-            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-            if old { assert!(String::from_utf8_lossy(&output.stdout).contains("no overrides in this database")); }
-            assert_eq!(std::fs::read(&f.database).unwrap(), before);
-            assert_eq!(std::fs::read(&f.index).unwrap(), index);
-        }
+    let before = std::fs::read(&f.database).unwrap();
+    let index = std::fs::read(&f.index).unwrap();
+    for args in [&[][..], &["--md"][..], &["--json"][..]] {
+        let output = command(&f, args);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(std::fs::read(&f.database).unwrap(), before);
+        assert_eq!(std::fs::read(&f.index).unwrap(), index);
     }
 }
