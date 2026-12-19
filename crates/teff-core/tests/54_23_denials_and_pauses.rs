@@ -13,8 +13,7 @@ use teff_core::kernel::resume::{Blocked, exit_code};
 use teff_core::models::{ModelChoice, Models, PickError, Picked};
 use teff_core::protocol::{ApprovalDecision, Event, FrontEnd, Op, Role};
 use teff_core::session::Approvals;
-use teff_core::testing::{ScriptedProvider, StaticModels, Step, engine_with, test_home, text_reply, tool_reply};
-use teff_core::tools::BuiltinTools;
+use teff_core::testing::{ScriptedProvider, StaticModels, Step, engine_with, text_reply, tool_reply};
 use teff_provider::fallback::ModelKey;
 use teff_provider::{ProviderError, StreamEvent, Usage};
 use teff_store::rows;
@@ -22,15 +21,6 @@ use teff_store::rows;
 const RM: &str = "rm -r dist";
 const AGAIN: &str = "denied: you said no to this in this turn. Do not ask again; do something else or stop and say what is blocked.";
 const THRICE: &str = "denied: you refused this 3 times. /permissions shows how to allow it.";
-
-/// A session whose model has the built-in tools, so a `shell` call reaches the approval step.
-fn shell_session(env: &Env, script: ScriptedProvider) -> (FrontEnd, teff_core::session::SessionHandle) {
-    let home = test_home(&env.root);
-    let tools = Arc::new(BuiltinTools::new(home.clone(), home.join("no-such-rtk"), Vec::new()));
-    engine_with(&env.root, script, Approvals::Interactive, move |b| {
-        b.tools(tools);
-    })
-}
 
 fn shell(id: &str, command: &str) -> Vec<StreamEvent> {
     tool_reply("", &[(id, "shell", json!({"command": command}))])
@@ -68,7 +58,7 @@ async fn a_denied_action_is_not_asked_again() {
     let calls: Vec<(&str, &str, serde_json::Value)> =
         ["a", "b", "c", "d", "e"].iter().map(|id| (*id, "shell", json!({"command": RM}))).collect();
     let script = ScriptedProvider::new(vec![tool_reply("", &calls), text_reply("I stopped.")]);
-    let (mut front, handle) = shell_session(&env, script);
+    let (mut front, handle) = session(&env, script);
     let (id, _) = start(&mut front).await;
     let (_, asked) = refused_turn(&mut front, "clean up").await;
     finish(front, handle).await;
@@ -81,7 +71,7 @@ async fn a_denied_action_is_not_asked_again() {
 async fn the_same_command_through_a_wrapper_is_the_same() {
     let env = Env::new();
     let script = ScriptedProvider::new(vec![shell("a", RM), shell("b", "rtk rm -r dist"), text_reply("I stopped.")]);
-    let (mut front, handle) = shell_session(&env, script);
+    let (mut front, handle) = session(&env, script);
     let (id, _) = start(&mut front).await;
     let (_, asked) = refused_turn(&mut front, "clean up").await;
     finish(front, handle).await;
@@ -97,7 +87,7 @@ async fn a_new_turn_asks_once_more() {
         script.push(shell(id, RM));
         script.push(text_reply("I stopped."));
     }
-    let (mut front, handle) = shell_session(&env, ScriptedProvider::new(script));
+    let (mut front, handle) = session(&env, ScriptedProvider::new(script));
     let (id, _) = start(&mut front).await;
     let mut asked = Vec::new();
     for _ in 0..4 {
@@ -113,7 +103,7 @@ async fn a_new_turn_asks_once_more() {
 async fn the_turn_ends_after_two_repeats() {
     let env = Env::new();
     let script = ScriptedProvider::new(vec![shell("a", RM), shell("b", RM), shell("c", RM), text_reply("never asked for")]);
-    let (mut front, handle) = shell_session(&env, script.clone());
+    let (mut front, handle) = session(&env, script.clone());
     start(&mut front).await;
     let (events, asked) = refused_turn(&mut front, "clean up").await;
     finish(front, handle).await;
@@ -145,7 +135,7 @@ async fn headless_exit_is_4_when_blocked() {
         tool_reply("", &[("c", "echo", json!({"text": "another way"}))]),
         text_reply("Done another way."),
     ]);
-    let (mut front, handle) = shell_session(&env, script);
+    let (mut front, handle) = session(&env, script);
     start(&mut front).await;
     let (every_refused, _) = refused_turn(&mut front, "clean up").await;
     let (one_refused, _) = refused_turn(&mut front, "clean up another way").await;

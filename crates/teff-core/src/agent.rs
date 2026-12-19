@@ -1144,7 +1144,7 @@ impl Agent {
                     };
                     let wait = wait.min(cap.saturating_sub(limit_wait));
                     io.emit(Event::Paused {
-                        reason: trouble::build("Paused by a limit", "", ""),
+                        reason: limit_reason(&self.limited_providers()),
                         until: Some(rfc3339(SystemTime::now() + wait)),
                     })
                     .await;
@@ -1791,7 +1791,6 @@ impl Agent {
     /// One tool call through the call site: hooks, permission, approval, the call, events,
     /// the store row and `PostTool` hooks.
     async fn exec_call(&self, io: &TurnIo, msg_id: &str, id: String, name: String, input: Value) -> CallDone {
-        eprintln!("DBG enter exec_call name={name} input={input}");
         let turn = io.turn();
         let call = CallId(id.clone());
         let started = Instant::now();
@@ -1811,7 +1810,6 @@ impl Agent {
 
         // 1. Unknown tool, or input that is not an object.
         let Some(tool) = self.tools.iter().find(|t| t.def().name == name).cloned() else {
-            eprintln!("DBG unknown tool {name}");
             self.refused(io, &name, &format!("there is no tool called {name}")).await;
             return fail(
                 format!("unknown tool `{name}`; next: call one of the tools you were given"),
@@ -1872,9 +1870,8 @@ impl Agent {
         }
 
         // 3. What the call will do.
-        eprintln!("DBG found tool {name}");
         let actions = match tool.actions(&input, &cx) {
-            Ok(a) => { eprintln!("DBG actions ok {a:?}"); a }
+            Ok(a) => a,
             // A guard refusal is shown like any other denial; bad arguments are a failed result.
             Err(ActionError::Refused { reason }) => {
                 if reason.starts_with("outside write_set:")
@@ -1912,7 +1909,6 @@ impl Agent {
         };
 
         // 3a. Agent read globs, then (in the tool guard) write globs and the lease, then the contract.
-        eprintln!("DBG before guard");
         if let Err(ActionError::Refused { reason }) = crate::tools::guard::check_actions(&cx, &actions) {
             return self.denied(io, msg_id, &id, &name, &target, &input, started, reason, ctx).await;
         }
@@ -1929,7 +1925,6 @@ impl Agent {
         }
 
         // 4. Permission.
-        eprintln!("DBG before permission");
         let req = PermissionRequest {
             tool: &name,
             input: &input,
@@ -1941,7 +1936,6 @@ impl Agent {
             hook: pre.decision,
         };
         let verdict = self.shared.permissions.check_in(&self.spec.session.0, &req).await;
-        eprintln!("DBG check verdict={verdict:?} req_mode={:?}", req.mode);
         if let Verdict::Deny { reason } = &verdict {
             // The gate's text names no rule; the rule is found among its pending refusals.
             let shown = reason
@@ -1958,7 +1952,6 @@ impl Agent {
         if !tool.def().read_only {
             for check in &self.shared.write_checks {
                 if let Err(reason) = check.check(&name, &input, &actions, &cx).await {
-                    eprintln!("DBG write check error={reason}");
                     self.refused(io, &target, &reason).await;
                     return fail(format!("gate: {reason}"), ToolStatus::Failed);
                 }
@@ -1967,7 +1960,6 @@ impl Agent {
 
         // 5. Ask.
         let key = denial_key(&name, &target, &actions);
-        eprintln!("DBG verdict={verdict:?} mode={:?} approvals={:?} name={name} target={target} key={key:?}", self.shared.mode(), io.approvals());
         let approval = match verdict {
             Verdict::Allow { by } => {
                 self.denial_allowed(turn, &key);
@@ -1985,6 +1977,10 @@ impl Agent {
                 }
                 let action = actions.iter().map(|a| a.display.as_str()).collect::<Vec<_>>().join("; ");
                 let prompting = self.approval_lock.lock().await;
+                // A parallel call of the same action may have been refused while this one waited.
+                if let Some(answer) = self.denial_answer(turn, &key) {
+                    return self.denied(io, msg_id, &id, &name, &target, &input, started, answer, ctx).await;
+                }
                 let wait = keepalive::watch(&self.shared, &self.spec.session, io.events_tx());
                 // A call that waited for another prompt shows none after an interrupt.
                 let decision = if io.cancelled() {
@@ -2222,14 +2218,13 @@ fn provider_name(id: &str) -> String {
 }
 
 /// The reason of a pause by a limit: the providers named, no first part before it, and the same next step.
-#[cfg(test)]
 fn limit_reason(providers: &[String]) -> String {
     let (who, verb) = match providers {
         [] => ("Every model".to_string(), "allows"),
         [one] => (one.clone(), "allows"),
         many => (many.join(" and "), "allow"),
     };
-    trouble::build(&format!("{who} {verb} no more requests before then. teff goes on by itself."), "", "wait, or /model to use another model")
+    trouble::build(&format!("{who} {verb} no more requests before then. teff goes on by itself."), "", "wait")
 }
 
 /// The stop state after a pause by a limit used its retries: used up, else paused by a limit.
@@ -2583,7 +2578,7 @@ mod limit_pause {
     /// Fails before the unit: the reason began `Paused by a limit` and said `No model`, naming no provider.
     #[test]
     fn a_pause_by_a_limit_names_the_providers() {
-        let next = "wait, or /model to use another model";
+        let next = "wait";
         assert_eq!(
             limit_reason(&["Acme".to_string()]),
             trouble::build("Acme allows no more requests before then. teff goes on by itself.", "", next)
