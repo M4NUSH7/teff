@@ -1,13 +1,14 @@
 //! Who uses a keyword: tagged files (through the index's walker), and decision, summary and
 //! memory rows whose `sot_tags` hold it. Tables without that column count 0.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension};
 use teff_store::{Db, StorePaths};
 
 use super::check::tags_in;
+use super::vocab::Vocabulary;
 
 /// Files larger than this are not scanned for tags (the index's limit).
 const MAX_SCAN_BYTES: u64 = 1024 * 1024;
@@ -42,14 +43,41 @@ pub(crate) fn read_tags(abs: &Path) -> Vec<String> {
     walk_tags(abs)
 }
 
+/// The keyword names of the project's vocabulary; `None` when it has no `sot.toml`.
+fn vocabulary_names(root: &Path) -> Option<HashSet<String>> {
+    if !root.join(".teff").join("sot.toml").is_file() {
+        return None;
+    }
+    let v = Vocabulary::load(root).ok()?;
+    Some(v.all().iter().map(|k| k.name.clone()).collect())
+}
+
 /// The distinct tags of one path from the code table, when its view is indexed.
 fn table_file_tags(root: &Path, rel: &str) -> Option<Vec<String>> {
     let c = indexed_connection(root)?;
-    let mut stmt = c
-        .prepare("SELECT DISTINCT tag FROM tags WHERE view = 0 AND path = ?1 ORDER BY tag")
+    let indexed: i64 = c
+        .query_row(
+            "SELECT count(*) FROM index_files WHERE view = 0 AND path = ?1 AND lang IS NOT NULL",
+            [rel],
+            |r| r.get(0),
+        )
         .ok()?;
-    let rows = stmt.query_map([rel], |r| r.get::<_, String>(0)).ok()?;
-    Some(rows.flatten().collect())
+    if indexed == 0 {
+        return None;
+    }
+    let tags: Vec<String> = {
+        let mut stmt = c
+            .prepare("SELECT DISTINCT tag FROM tags WHERE view = 0 AND path = ?1 ORDER BY tag")
+            .ok()?;
+        let rows = stmt.query_map([rel], |r| r.get::<_, String>(0)).ok()?;
+        rows.flatten().collect()
+    };
+    if let Some(names) = vocabulary_names(root)
+        && tags.iter().any(|t| !names.contains(t))
+    {
+        return None;
+    }
+    Some(tags)
 }
 
 /// A read connection to the code file when the view has indexed files.
@@ -89,19 +117,57 @@ fn walk_tags(abs: &Path) -> Vec<String> {
 /// The tag rows of the indexed view, by tag; `None` when the view is not indexed.
 fn table_tags(root: &Path) -> Option<BTreeMap<String, Vec<String>>> {
     let c = indexed_connection(root)?;
-    let mut stmt = c
-        .prepare("SELECT tag, path FROM tags WHERE view = 0 ORDER BY tag, path")
-        .ok()?;
-    let rows = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        .ok()?;
+    let mut indexed: HashSet<String> = HashSet::new();
+    {
+        let mut stmt = c
+            .prepare("SELECT path FROM index_files WHERE view = 0 AND lang IS NOT NULL")
+            .ok()?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).ok()?;
+        indexed.extend(rows.flatten());
+    }
+    let names = vocabulary_names(root);
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for row in rows.flatten() {
-        let (tag, path) = row;
-        let files = out.entry(tag).or_default();
-        if files.last() != Some(&path) {
-            files.push(path);
+    let mut stale: HashSet<String> = HashSet::new();
+    {
+        let mut stmt = c
+            .prepare("SELECT tag, path FROM tags WHERE view = 0 ORDER BY tag, path")
+            .ok()?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .ok()?;
+        for (tag, path) in rows.flatten() {
+            if names.as_ref().is_some_and(|n| !n.contains(&tag)) {
+                stale.insert(path);
+                continue;
+            }
+            let files = out.entry(tag).or_default();
+            if files.last() != Some(&path) {
+                files.push(path);
+            }
         }
+    }
+    let mut walker = crate::index::walker(root);
+    walker.filter_entry(|e| e.file_name() != ".git");
+    for entry in walker.build().flatten() {
+        if !entry.file_type().is_some_and(|t| t.is_file()) {
+            continue;
+        }
+        let rel = entry
+            .path()
+            .strip_prefix(root)
+            .unwrap_or(entry.path())
+            .to_string_lossy()
+            .replace('\\', "/");
+        if indexed.contains(&rel) && !stale.contains(&rel) {
+            continue;
+        }
+        for tag in walk_tags(entry.path()) {
+            out.entry(tag).or_default().push(rel.clone());
+        }
+    }
+    for files in out.values_mut() {
+        files.sort();
+        files.dedup();
     }
     Some(out)
 }
