@@ -51,13 +51,8 @@ impl Lifecycle {
         let window = last_window
             .or_else(|| shared.models.pick(role).ok().map(|p| p.entry.context))
             .unwrap_or(0);
-        let reported_before = if last_window.is_some_and(|w| w > 0) {
-            before
-        } else if window > 0 {
-            before_tokens as f32 / window as f32
-        } else {
-            before
-        };
+        // The last call can report less than the history now holds, so the larger of the two counts.
+        let reported_before = if window > 0 { before.max(before_tokens as f32 / window as f32) } else { before };
         let has_assistant = t.agent().context().history().iter().any(|m| m.role == MsgRole::Assistant);
         if !has_assistant || (window > 0 && reported_before < 0.05) {
             t.io()
@@ -110,6 +105,7 @@ impl Lifecycle {
                 .map(|i| fallback_start + i as u32)
                 .collect()
         };
+        let old_count = starts.len().saturating_sub(2);
         let deadline = Instant::now() + COMPILER_WAIT;
         let mut cancel = t.io().cancel_rx();
         let compile = async {
@@ -122,7 +118,8 @@ impl Lifecycle {
                 .await;
             loop {
                 let mut complete = true;
-                for turn in &turns {
+                // Only a summarised turn needs its summary, and a numbered fallback turn may not exist.
+                for turn in turns[..old_count].iter().filter(|turn| turn_numbers.contains(turn)) {
                     if shared.facts.summary(&session, *turn)?.is_none() {
                         complete = false;
                     }
@@ -145,7 +142,6 @@ impl Lifecycle {
             .iter()
             .filter_map(|d| d.understanding.as_ref().map(|u| (d.turn as u32, u)))
             .collect();
-        let old_count = starts.len().saturating_sub(2);
         let has_summary = had_synthetic && history.first().is_some_and(synthetic);
         let mut summary = if has_summary {
             text(&history[0])
