@@ -54,7 +54,7 @@ async fn mode_shows_the_row_and_sets_the_mode() {
     assert!(shown[0].starts_with("mode  auto  runs edits and routine commands"), "{shown:?}");
 
     let bad = errors(&command(&mut front, "mode", "reckless").await);
-    assert!(bad[0].contains("unknown mode `reckless`"), "{bad:?}");
+    assert_eq!(bad, ["/mode does not take \"reckless\". It takes: manual, auto, yolo."], "{bad:?}");
 
     // yolo is confirmed first; a denied question changes nothing
     let yolo = command(&mut front, "mode", "yolo").await;

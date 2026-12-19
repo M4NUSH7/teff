@@ -119,6 +119,16 @@ const CHILDREN: [(&str, &[&str]); 17] = [
     ("quit", &[]),
 ];
 
+/// The first-argument words each primary offers after its name: every child, listed or not.
+const ROW_ARGS: [(&str, &[&str]); 6] = [
+    ("providers", &["add", "check", "remove", "decisions"]),
+    ("agents", &["list", "orchestrator", "stop", "reply", "batch", "direct"]),
+    ("memory", &["show", "compile", "sot", "keywords"]),
+    ("mcp", &["add", "remove", "list"]),
+    ("workflow", &["waves", "gate", "git", "branches", "neverprune", "roles"]),
+    ("help", &["keys", "commands", "doctor", "health"]),
+];
+
 /// The children of each command that routes, listed or not: those of today and the six that are new.
 const ALL_CHILDREN: [(&str, usize); 12] = [
     ("model", 7),
@@ -149,8 +159,9 @@ async fn the_rows_hold_the_sixteen_commands_in_order_with_their_listed_children(
     assert_eq!(summaries, SUMMARIES);
     for (primary, children) in CHILDREN {
         let row = primaries.iter().find(|r| r.name == primary).unwrap();
-        if !children.is_empty() {
-            assert_eq!(row.args, children, "/{primary}: the args are the listed child names");
+        if let Some((_, accepted)) = ROW_ARGS.iter().find(|(name, _)| *name == primary) {
+            let want: Vec<String> = accepted.iter().map(|word| (*word).to_string()).collect();
+            assert_eq!(row.args, want, "/{primary}: the args are the words the page lists after it");
         }
         let child_rows: Vec<&str> = rows
             .iter()
@@ -184,7 +195,7 @@ async fn hidden_commands_are_rows_that_point_at_the_child_they_belong_to() {
     assert!(!rows.iter().any(|r| r.name == "clear"), "/clear is no command");
     assert!(!rows.iter().any(|r| r.hidden && r.name == "new"), "/new is a listed command, not a hidden row");
     // The old settings pages of the model have no place: every model row passes its words through.
-    for old in ["agent-config", "agent-config-worker", "agent-config-default"] {
+    for old in ["agent-config", "agent-config-worker", "agent-config-default", "output-style-efficient", "workflow-global"] {
         assert_eq!(hidden(old).canonical, None, "/{old}");
     }
     assert_eq!(hidden("config").canonical.as_deref(), Some("settings"));
@@ -193,8 +204,6 @@ async fn hidden_commands_are_rows_that_point_at_the_child_they_belong_to() {
     for (name, command) in [
         ("mode", "permissions"),
         ("doctor", "help"),
-        ("output-style-efficient", "settings"),
-        ("workflow-global", "settings"),
         ("orchestrator-kill", "agents"),
         ("providers-decisions", "providers"),
     ] {
@@ -508,9 +517,9 @@ async fn an_unknown_session_child_names_the_children() {
     let (mut front, handle) = session_with(&env, &[], ScriptedProvider::new(vec![]));
     start(&mut front).await;
     let err = errors(&command(&mut front, "session", "new1").await);
-    assert_eq!(err, ["session has no new1; children: new, resume, compact, handoff, quit"], "{err:?}");
+    assert_eq!(err, ["/session does not take \"new1\". It takes: new, resume, compact, handoff, quit."], "{err:?}");
     let err = errors(&command(&mut front, "session", "bogus extra words").await);
-    assert_eq!(err, ["session has no bogus; children: new, resume, compact, handoff, quit"], "{err:?}");
+    assert_eq!(err, ["/session does not take \"bogus\". It takes: new, resume, compact, handoff, quit."], "{err:?}");
     finish(front, handle).await;
 }
 

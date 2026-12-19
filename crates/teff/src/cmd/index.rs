@@ -1,6 +1,7 @@
 //! `teff index`: rebuild the project's code index from the shell.
 
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use teff_core::index::CodeIndex;
 use teff_core::session;
@@ -26,6 +27,8 @@ fn run_inner() -> Result<(), String> {
     let db = teff_core::index::open_code(&prepared.paths).map_err(|e| e.to_string())?.db;
     let index =
         CodeIndex::open(db.clone(), prepared.project.root.clone()).map_err(|e| e.to_string())?;
+    let memory = Db::open(&prepared.paths.memory_db()).map_err(|e| e.to_string())?;
+    index.set_error_log(Arc::new(memory));
     let report = index.rebuild().map_err(|e| e.to_string())?;
     println!(
         "indexed {} files, {} symbols, {} edges in {:.1} s",

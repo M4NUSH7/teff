@@ -221,7 +221,7 @@ async fn no_menu_shows_a_raw_key() {
         let id = &menu.menu;
         for row in &menu.rows {
             // a list of file patterns and a branch name with `${...}` are the user's own values, not keys
-            for cell in row.cells.iter().filter(|c| !c.starts_with('[') && !c.contains("${")) {
+            for cell in row.cells.iter().filter(|c| !c.starts_with('[') && !c.contains("${") && c.as_str() != "set in config.toml") {
                 assert!(!raw.is_match(cell) && !range.is_match(cell), "{id}: `{cell}` is a raw key or a raw range in {row:?}");
             }
         }

@@ -151,21 +151,29 @@ fn refusal(name: &str, command: &Arc<dyn Command>, args: &str) -> Option<String>
     if trimmed.is_empty() {
         return None;
     }
-    let primary = primaries::find(name);
+    let primary = primaries::find(name).or_else(|| primaries::find(&command.spec().name));
     let shown = primary.map_or(command.spec().name.as_str(), |p| p.name);
     if !command.spec().takes_args {
         return Some(format!("/{shown} takes no argument. Next: send /{shown} alone."));
     }
-    let list = match primary {
-        Some(p) if !open_primary(p) => primary_words(p),
-        Some(_) => Vec::new(),
-        None => command.spec().args.clone(),
+    let (offered, allowed): (Vec<String>, Vec<String>) = match primary {
+        Some(p) if open_primary(p) => (Vec::new(), Vec::new()),
+        Some(p) => {
+            let offered = primary_words(p);
+            let mut allowed = offered.clone();
+            allowed.extend(command.spec().args.iter().cloned());
+            (offered, allowed)
+        }
+        None => {
+            let args = command.spec().args.clone();
+            (args.clone(), args)
+        }
     };
     let word = trimmed.split_whitespace().next().unwrap_or_default();
-    if list.is_empty() || list.iter().any(|a| a.as_str() == word) {
+    if offered.is_empty() || allowed.iter().any(|a| a.as_str() == word) {
         return None;
     }
-    Some(format!("/{shown} does not take \"{word}\". It takes: {}.", list.join(", ")))
+    Some(format!("/{shown} does not take \"{word}\". It takes: {}.", offered.join(", ")))
 }
 
 /// One value a command offers for its first argument, with a short note.

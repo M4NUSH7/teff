@@ -82,7 +82,7 @@ pub fn install(b: &mut EngineBuilder, p: &Prepared) {
         Arc::new(builtin::Quit::default()),
         Arc::new(init::InitCommand::default()),
         Arc::new(model::ModelCommand::new(p.home.clone(), p.launch.clone())),
-        Arc::new(hooks_cmd::Hooks::default()),
+        Arc::new(hooks_cmd::Hooks::new(p.home.clone())),
         Arc::new(harness_cmd::HarnessCommand::default()),
         Arc::new(group::GroupCommand::session()),
         Arc::new(crate::workflow::waves::view::WavesCommand::default()),
