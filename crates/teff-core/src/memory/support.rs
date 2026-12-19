@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
 use teff_gate::ask::{Asker, Use};
-use teff_gate::card::CardBuilder;
-use teff_gate::protocol::{Decoded, Kind, Question};
+use teff_gate::protocol::Decoded;
+use teff_gate::templates::{self, TemplateId, Vars};
 use teff_store::{Db, new_id, now_ms, rows};
 
 use super::ask::Packet;
@@ -112,17 +112,6 @@ fn push_sentence(sentence: &str, out: &mut Vec<String>) {
     out.push(s.chars().take(300).collect::<String>().trim_end().to_string());
 }
 
-/// The packets' quoted lines between the sieve's card delimiters, marker runs inside neutralised.
-fn card_text(packets: &[Packet]) -> String {
-    let lines: Vec<&str> = packets
-        .iter()
-        .flat_map(|p| &p.items)
-        .flat_map(|i| i.lines.iter().map(String::as_str))
-        .collect();
-    let text = lines.join("\n").replace("<<<", "<<").replace(">>>", ">>");
-    format!("<<<CARD\n{text}\nCARD>>>")
-}
-
 // [SOT:mem:support] One decision request over the packets' lines, one question per claim.
 pub fn check(asker: Option<&Asker>, claims: &[String], packets: &[Packet]) -> SupportReport {
     if claims.is_empty() || packets.is_empty() {
@@ -137,18 +126,21 @@ pub fn check(asker: Option<&Asker>, claims: &[String], packets: &[Packet]) -> Su
     let Some(asker) = asker.filter(|a| a.has_model_tier()) else {
         return unchecked();
     };
-    let mut builder = CardBuilder::new(asker.counter(), 800);
-    builder.field("text", &card_text(packets), 1);
-    let card = builder.build();
+    let lines: Vec<&str> = packets
+        .iter()
+        .flat_map(|p| &p.items)
+        .flat_map(|i| i.lines.iter().map(String::as_str))
+        .collect();
     let items: Vec<_> = claims
         .iter()
         .map(|claim| {
-            let q = Question {
-                kind: Kind::Noul,
-                text: format!("Do the records support this claim: {claim}?"),
-                options: Vec::new(),
-            };
-            (card.clone(), vec![q])
+            let rendered = templates::render(
+                TemplateId::MemorySupport,
+                &Vars::new(asker.counter())
+                    .list("lines", lines.iter().copied())
+                    .list("claims", [claim.as_str()]),
+            );
+            (rendered.card, rendered.questions)
         })
         .collect();
     let answers = asker.ask_batch(Use::MemoryRelevant, &items);

@@ -8,7 +8,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use teff_core::engine::{EngineError, Pipeline, Turn};
 use teff_core::gate::{DecisionSink, GateBridge};
-use teff_core::index::{CodeIndex, symbols_in_source};
+use teff_core::index::{CodeIndex, symbols_in_source, open_code};
 use teff_core::quality::{QualityReport, scan_changed};
 use teff_core::session::{Approvals, SessionOptions, prepare_in};
 use teff_core::testing::{ScriptedProvider, StaticModels, text_reply, tool_reply};
@@ -17,7 +17,7 @@ use teff_gate::evidence::QualityFinding;
 use teff_gate::plan::{Plan, TaskPlan};
 use teff_gate::protocol::{Answer, Decoded};
 use teff_gate::{Attempt, GateResult};
-use teff_store::Db;
+use teff_store::StorePaths;
 
 struct Project {
     dir: tempfile::TempDir,
@@ -31,8 +31,8 @@ fn project(files: &[(&str, &str)]) -> Project {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, src).unwrap();
     }
-    let db = Db::open(&dir.path().join("teff.db")).unwrap();
-    let index = CodeIndex::open(Arc::new(db), dir.path().to_path_buf()).unwrap();
+    let db = open_code(&StorePaths::at(dir.path())).unwrap().db;
+    let index = CodeIndex::open(db, dir.path().to_path_buf()).unwrap();
     Project { dir, index }
 }
 
@@ -323,6 +323,7 @@ async fn the_review_stores_the_quality_findings_in_the_decision_evidence() {
 
     let prepared = prepare_in(teff_store::TeffHome::at(env.home()), &env.root).unwrap();
     let (settings, root, folder) = (Arc::new(prepared.settings.clone()), prepared.project.root.clone(), prepared.folder.clone());
+    let code = open_code(&prepared.paths).unwrap().db;
     let script = ScriptedProvider::new(vec![
         tool_reply("I will write the file.", &[("w", "write", json!({"path": "a.py", "content": edited}))]),
         text_reply("done"),
@@ -337,7 +338,7 @@ async fn the_review_stores_the_quality_findings_in_the_decision_evidence() {
             let asker = Asker::scripted(Arc::new(|_, _, qs| {
                 qs.iter().map(|_| Answer { probabilities: vec![0.9], decoded: Decoded::Noul(true), checkpoint: "fixture".into(), cached: false }).collect()
             }));
-            let index = Arc::new(CodeIndex::open(db.clone(), root.clone()).unwrap());
+            let index = Arc::new(CodeIndex::open(code, root.clone()).unwrap());
             let gate = Arc::new(GateBridge::new(
                 Arc::new(asker.with_sink(sink.clone())),
                 db,

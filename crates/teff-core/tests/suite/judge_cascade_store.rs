@@ -8,10 +8,9 @@ use teff_gate::judge::{AnswerMeta, CascadeMeta, Tier};
 use teff_gate::protocol::{Answer, Card, Decoded, Kind, Question};
 use teff_store::Db;
 
-// The first twenty-three entries of the project list, in list order.
-const V23: [&str; 23] = [
+// The first twenty-two entries of the project list, in list order.
+const V22: [&str; 22] = [
     include_str!("../../../teff-store/src/migrations/0001_core.sql"),
-    include_str!("../../../teff-store/src/migrations/0002_code_index.sql"),
     include_str!("../../../teff-store/src/migrations/0003_turns.sql"),
     include_str!("../../../teff-store/src/migrations/0004_sot.sql"),
     include_str!("../../../teff-store/src/migrations/0010_mcp.sql"),
@@ -45,9 +44,9 @@ fn answer(p: f32, decoded: Decoded, checkpoint: &str) -> Answer {
     Answer { probabilities: vec![p], decoded, checkpoint: checkpoint.into(), cached: false }
 }
 
-fn version_23(path: &Path) {
+fn version_22(path: &Path) {
     let c = rusqlite::Connection::open(path).unwrap();
-    for sql in V23 {
+    for sql in V22 {
         c.execute_batch(sql).unwrap();
     }
     c.execute(
@@ -57,7 +56,7 @@ fn version_23(path: &Path) {
         [],
     )
     .unwrap();
-    c.pragma_update(None, "user_version", 23).unwrap();
+    c.pragma_update(None, "user_version", 22).unwrap();
 }
 
 fn columns(db: &Db, card: &str) -> Cols {
@@ -83,7 +82,7 @@ fn record(sink: &DecisionSink, card: &str, a: &Answer, cascade: Option<CascadeMe
 fn migration_24_adds_three_nullable_columns_and_keeps_old_rows_readable() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("teff.db");
-    version_23(&path);
+    version_22(&path);
     let db = Arc::new(Db::open(&path).unwrap());
     let version: i64 = db.read(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?)).unwrap();
     assert!(version >= 25, "{version}");

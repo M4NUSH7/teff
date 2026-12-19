@@ -48,7 +48,7 @@ fn fixture(ask: Option<Decoded>, hook: Option<Arc<dyn Hook>>) -> Fixture {
     let root = temp.path().join("project");
     std::fs::create_dir(&root).unwrap();
     let prepared = prepare_in(TeffHome::at(temp.path().join("home")), &root).unwrap();
-    let db = Arc::new(Db::open(&prepared.folder.join("teff.db")).unwrap());
+    let db = Arc::new(Db::open(&prepared.paths.memory_db()).unwrap());
     seed_session(&db, "parent", None);
     let facts = Arc::new(Facts::new(db.clone()));
     let mut b = EngineBuilder::new();

@@ -247,7 +247,13 @@ pub(crate) fn walker_with(root: &Path, exclude: &[String]) -> WalkBuilder {
         .add_custom_ignore_filename(".teffignore")
         .follow_links(false)
         .overrides(overrides)
-        .filter_entry(|e| e.file_name() != ".git");
+        .filter_entry(|e| {
+            e.file_name() != ".git"
+                && !(e.file_name() == "state"
+                    && e.path()
+                        .parent()
+                        .is_some_and(|p| p.file_name() == Some(std::ffi::OsStr::new(".teff"))))
+        });
     b
 }
 
@@ -283,6 +289,10 @@ fn ignore_missing(root: &Path, rel: &str) -> bool {
 
 fn default_excluded(rel: &str, exclude: &[String]) -> bool {
     let parts: Vec<&str> = rel.split('/').collect();
+    // [SOT:store:state-excluded] The state folder is never project content, even when .teff is re-included.
+    if parts.windows(2).any(|w| w[0] == ".teff" && w[1] == "state") {
+        return true;
+    }
     if parts.iter().any(|p| {
         matches!(
             *p,
