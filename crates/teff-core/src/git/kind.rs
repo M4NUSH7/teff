@@ -1,7 +1,7 @@
 use teff_gate::ask::{Asker, Use};
-use teff_gate::card::CardBuilder;
 use teff_gate::plan::Plan;
-use teff_gate::protocol::{Decoded, Kind, Question};
+use teff_gate::protocol::Decoded;
+use teff_gate::templates::{self, TemplateId, Vars};
 
 pub fn decide(asker: Option<&Asker>, plan: &Plan) -> String {
     let paths: Vec<_> = plan.tasks.iter().flat_map(|t| &t.write_set).collect();
@@ -26,30 +26,14 @@ pub fn decide(asker: Option<&Asker>, plan: &Plan) -> String {
         return "feature".into();
     };
     let kinds = ["feature", "fix", "refactor", "docs", "chore"];
-    let options = [
-        "feature: new behaviour",
-        "fix: corrects a bug",
-        "refactor: restructures code without changing behaviour",
-        "docs: documentation only",
-        "chore: build, config, dependencies or tooling",
-    ];
-    let mut card = CardBuilder::new(asker.counter(), 800);
-    card.field("understanding", &plan.understanding, 2).field(
-        "paths",
-        &paths
-            .iter()
-            .map(|p| p.as_str())
-            .collect::<Vec<_>>()
-            .join(", "),
-        1,
+    let rendered = templates::render(
+        TemplateId::GitKind,
+        &Vars::new(asker.counter())
+            .set("understanding", plan.understanding.as_str())
+            .list("paths", paths.iter().map(|p| p.as_str())),
     );
-    let q = Question {
-        kind: Kind::Choice,
-        text: "What kind of change is this?".into(),
-        options: options.map(String::from).to_vec(),
-    };
     match asker
-        .ask(Use::GitKind, &card.build(), &[q])
+        .ask(Use::GitKind, &rendered.card, &rendered.questions)
         .first()
         .map(|a| &a.decoded)
     {

@@ -11,11 +11,12 @@ use super::agent_config::{files_setting, role_rows, scope_menu};
 use super::confirm::{self, Scope};
 use super::menu::{applied, close_menu, complain, menu_key, menu_row, open_menu, say};
 use super::model::{DEFAULT_ROLE, next_effort, parse_key, parse_role, write_role};
+use super::MODEL_COLUMNS;
 use crate::config::{self, Settings, Target, TeffHome};
 use crate::engine::CommandCx;
 use crate::judge_source::SourceState;
 use crate::models::ModelChoice;
-use crate::protocol::{Menu, MenuAct, MenuRow, MenuSearch, MenuTab, Role, RowMark};
+use crate::protocol::{Menu, MenuAct, MenuRow, MenuTab, Role, RowMark};
 
 const SCREEN: &str = "models";
 const SCOPE: &str = "models.scope";
@@ -234,7 +235,7 @@ impl Screen {
             Menu {
                 menu: SCREEN.into(),
                 title,
-                columns: Vec::new(),
+                columns: MODEL_COLUMNS.map(String::from).to_vec(),
                 rows,
                 keys: vec![
                     menu_key("enter", "use"),
@@ -243,7 +244,7 @@ impl Screen {
                     menu_key("esc", "close"),
                 ],
                 selected,
-                search: Some(MenuSearch { query, hint: "Search models".into() }),
+                search: None,
                 tabs: TABS.iter().map(|(role, name)| MenuTab { label: (*name).into(), run: format!("model {role}") }).collect(),
                 tab: at,
                 ..Menu::default()
@@ -463,27 +464,54 @@ impl Screen {
     }
 }
 
-/// One model as a row keyed `provider/model`: the whole name, the window and the price class, under its provider.
-fn model_row(choice: &ModelChoice) -> MenuRow {
+// [SOT:models:row] One model as a row for both pickers: the whole name, the input price and the output price.
+pub(crate) fn model_row(choice: &ModelChoice) -> MenuRow {
     let name = match &choice.variant {
         Some(variant) => format!("{} {variant}", choice.key.model),
         None => choice.key.model.clone(),
     };
-    let mut row = menu_row(&choice.key.to_string(), vec![name, window(choice.context), price_class(choice)]);
+    let (input, output) = price_cells(choice);
+    let mut row = menu_row(&choice.key.to_string(), vec![name, input, output]);
     row.group = Some(choice.key.provider.clone());
     row.dim = !choice.has_key;
-    let mut notes: Vec<&str> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    notes.push(window(choice.context));
+    notes.push(choice.key.provider.clone());
+    if let Some(read) = choice.price.as_ref().and_then(|p| p.cache_read) {
+        notes.push(format!("cache read {}", price_text(read)));
+    }
+    if let Some(write) = choice.price.as_ref().and_then(|p| p.cache_write) {
+        notes.push(format!("cache write {}", price_text(write)));
+    }
     if choice.reasoning {
-        notes.push("reasoning");
+        notes.push("reasoning".into());
     }
     if !choice.tools {
-        notes.push("no tools");
+        notes.push("no tools".into());
     }
     if choice.image_input {
-        notes.push("images");
+        notes.push("images".into());
     }
     row.hint = (!notes.is_empty()).then(|| notes.join(", "));
     row
+}
+
+/// The two price cells of a model, in dollars per million tokens.
+fn price_cells(choice: &ModelChoice) -> (String, String) {
+    match &choice.price {
+        None => (String::new(), String::new()),
+        Some(p) if p.input == 0.0 && p.output == 0.0 => ("free".into(), "free".into()),
+        Some(p) => (price_text(p.input), price_text(p.output)),
+    }
+}
+
+/// A price in dollars: two decimals, three when under `$0.10`.
+fn price_text(value: f64) -> String {
+    if value < 0.10 {
+        format!("${value:.3}")
+    } else {
+        format!("${value:.2}")
+    }
 }
 
 /// The context window as people say it: `200k`, `1M`.
@@ -493,18 +521,6 @@ fn window(tokens: u64) -> String {
         t if t >= 1_000_000 && t.is_multiple_of(1_000_000) => format!("{}M", t / 1_000_000),
         t if t >= 1_000 => format!("{}k", t / 1_000),
         t => t.to_string(),
-    }
-}
-
-/// What the model costs, in dollar signs by its output price; `free` and `-` when it has none.
-fn price_class(choice: &ModelChoice) -> String {
-    match &choice.price {
-        None => "-".into(),
-        Some(p) if p.input == 0.0 && p.output == 0.0 => "free".into(),
-        Some(p) if p.output <= 1.0 => "$".into(),
-        Some(p) if p.output <= 5.0 => "$$".into(),
-        Some(p) if p.output <= 20.0 => "$$$".into(),
-        Some(_) => "$$$$".into(),
     }
 }
 

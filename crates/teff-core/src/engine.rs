@@ -698,14 +698,7 @@ impl<'s> CommandCx<'s> {
 
     /// [`Self::reload_settings`] and the keys that differ from the previous reload (start-up before the first).
     pub fn reload_changed(&mut self) -> Result<(Vec<String>, Vec<String>), String> {
-        // The project folder is `<home>/library/<name>-<id>/`.
-        let home = self
-            .shared
-            .folder
-            .parent()
-            .and_then(Path::parent)
-            .map(config::TeffHome::at)
-            .ok_or_else(|| format!("no teff home above {}", self.shared.folder.display()))?;
+        let home = crate::workflow::reload::session_home(self.shared).ok_or("this session has no teff home")?;
         let project = &self.state.project;
         // Read before the load, so an edit made during it is still seen at the next turn boundary.
         let reload = self.shared.get::<crate::workflow::reload::ReloadState>().map(|state| {

@@ -32,7 +32,7 @@ fn fixture() -> Fixture {
         "pub fn render() -> String {\n    String::new()\n}\n",
     );
     env.write("notes.txt", "not code\n");
-    let index = Arc::new(CodeIndex::open(env.db.clone(), env.root.clone()).unwrap());
+    let index = Arc::new(CodeIndex::open(env.code_db(), env.root.clone()).unwrap());
     index.rebuild().unwrap();
     let builtin = Arc::new(env.provider(env.no_rtk(), &[]));
     let provider = CodeTools::new(Some(builtin.clone()));

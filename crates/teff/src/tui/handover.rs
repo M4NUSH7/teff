@@ -26,6 +26,8 @@ const PAUSE_LIMIT: Duration = Duration::from_secs(2);
 /// The terminal events a screen reads: a reader thread, or a channel a test fills.
 pub struct Keys {
     rx: mpsc::UnboundedReceiver<CtEvent>,
+    /// An event read ahead of its turn.
+    held: Option<CtEvent>,
     /// Stops the reader thread when dropped; `None` for a channel and while paused.
     stop: Option<StopReader>,
     /// True while the reader thread runs.
@@ -38,17 +40,17 @@ impl Keys {
     /// Starts the reader thread on the terminal.
     pub fn spawn() -> Keys {
         let (rx, stop) = super::spawn_reader();
-        Keys { rx, stop: Some(stop), alive: Arc::new(AtomicBool::new(true)), terminal: true }
+        Keys { rx, held: None, stop: Some(stop), alive: Arc::new(AtomicBool::new(true)), terminal: true }
     }
 
     /// Keys from a channel, for tests; `pause` does nothing.
     pub fn from_channel(rx: mpsc::UnboundedReceiver<CtEvent>) -> Keys {
-        Keys { rx, stop: None, alive: Arc::new(AtomicBool::new(false)), terminal: false }
+        Keys { rx, held: None, stop: None, alive: Arc::new(AtomicBool::new(false)), terminal: false }
     }
 
     /// The next terminal event, or `None` when the source has ended.
     pub async fn recv(&mut self) -> Option<CtEvent> {
-        self.rx.recv().await
+        super::input::next(&mut self.rx, &mut self.held).await
     }
 
     /// True while the reader thread runs; false for keys made by `from_channel` and after `pause`.

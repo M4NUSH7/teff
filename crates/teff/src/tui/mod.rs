@@ -668,6 +668,7 @@ pub async fn drive_with<B: Backend>(
     let mut seen = screen.size;
     // one settle interval after the first frame (300 ms when the settle is 0) the size is read once more
     let mut startup_at = Some(Instant::now() + if settle.is_zero() { Duration::from_millis(300) } else { settle });
+    let mut ahead = None;
     loop {
         let mut lines = Vec::new();
         let mut ops = Vec::new();
@@ -680,7 +681,7 @@ pub async fn drive_with<B: Backend>(
                     lines.extend(app.on_event(&ev));
                 }
             }
-            ct = keys.recv() => {
+            ct = input::next(&mut keys, &mut ahead) => {
                 let Some(ct) = ct else { break };
                 match ct {
                     CtEvent::Key(key) => {

@@ -7,13 +7,13 @@ use teff_core::config::TeffHome;
 use teff_store::rows::{self, Message, Session};
 use teff_store::{Db, Library, ProjectRef};
 
-/// Registers a project and fills its `teff.db` with a session and two messages.
+/// Registers a project and fills its store with a session and two messages.
 fn seed(home: &Path, repo: &Path) -> PathBuf {
     let home = TeffHome::at(home);
     home.ensure().expect("ensure home");
     fs::create_dir_all(repo.join(".git")).expect("mkdir .git");
     let library = Library::open(&home).expect("open library");
-    let folder = library
+    library
         .touch(&ProjectRef {
             id: "abcdef12".to_string(),
             name: "test-proj".to_string(),
@@ -22,7 +22,8 @@ fn seed(home: &Path, repo: &Path) -> PathBuf {
         })
         .expect("touch project");
 
-    let db = Db::open(&folder.join("teff.db")).expect("open project db");
+    let state = repo.join(".teff").join("state");
+    let db = Db::open(&teff_store::memory_db(&state)).expect("open project db");
     db.write(|tx| {
         rows::insert_session(
             tx,
@@ -62,7 +63,7 @@ fn seed(home: &Path, repo: &Path) -> PathBuf {
         Ok(())
     })
     .expect("seed the database");
-    folder
+    state
 }
 
 fn message_count(db: &Path) -> i64 {
@@ -72,28 +73,10 @@ fn message_count(db: &Path) -> i64 {
 }
 
 #[test]
-fn export_into_own_folder_is_refused() {
-    let home = tempfile::tempdir().expect("tempdir");
-    let repo = tempfile::tempdir().expect("tempdir");
-    let folder = seed(home.path(), repo.path());
-    let projects_dir = folder.parent().expect("library projects folder");
-
-    let out = common::run_teff(
-        &["projects", "export", "test-proj", "--out", &projects_dir.to_string_lossy()],
-        home.path(),
-        &[],
-    );
-    assert!(!out.status.success(), "export must fail: {}", common::stdout(&out));
-    assert!(common::stderr(&out).contains("own folder"), "{}", common::stderr(&out));
-    assert!(folder.join("teff.db").is_file(), "the project database must survive");
-    assert_eq!(message_count(&folder.join("teff.db")), 2);
-}
-
-#[test]
 fn export_elsewhere_still_works() {
     let home = tempfile::tempdir().expect("tempdir");
     let repo = tempfile::tempdir().expect("tempdir");
-    let folder = seed(home.path(), repo.path());
+    let state = seed(home.path(), repo.path());
     let export = tempfile::tempdir().expect("tempdir");
 
     let out = common::run_teff(
@@ -102,7 +85,7 @@ fn export_elsewhere_still_works() {
         &[],
     );
     assert!(out.status.success(), "export failed: {}", common::stderr(&out));
-    let copy = export.path().join(folder.file_name().expect("folder name")).join("teff.db");
+    let copy = teff_store::memory_db(&export.path().join("test-proj-abcdef12"));
     assert_eq!(message_count(&copy), 2);
-    assert_eq!(message_count(&folder.join("teff.db")), 2);
+    assert_eq!(message_count(&teff_store::memory_db(&state)), 2);
 }

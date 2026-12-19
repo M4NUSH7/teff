@@ -1,8 +1,8 @@
 //! Tags for a span of work or a question: the path rule first, then one decision request (47-05).
 
 use teff_gate::ask::{Asker, Use};
-use teff_gate::card::CardBuilder;
-use teff_gate::protocol::{Decoded, Kind, MAX_QUESTIONS, Question};
+use teff_gate::protocol::{Decoded, MAX_QUESTIONS};
+use teff_gate::templates::{self, TemplateId, Vars};
 
 use crate::sot::Vocabulary;
 
@@ -71,20 +71,6 @@ pub fn globs_for(vocab: &Vocabulary, tags: &[String]) -> Vec<String> {
     out
 }
 
-/// One question per active keyword, naming its aliases when it has any.
-fn question(vocab: &Vocabulary, name: &str, description: &str) -> Question {
-    let mut text = format!("topic: does the text concern {name}? {name} means: {description}.");
-    let aliases = vocab.aliases(name);
-    if !aliases.is_empty() {
-        text.push_str(&format!(" Also called: {}.", aliases.join(", ")));
-    }
-    Question {
-        kind: Kind::Noul,
-        text,
-        options: Vec::new(),
-    }
-}
-
 // [SOT:mem:tags] One decision request over the vocabulary; keeps the keywords at 0.30 or more.
 pub fn pick_tags(asker: &Asker, vocab: &Vocabulary, text: &str) -> Vec<String> {
     if !asker.has_model_tier() {
@@ -94,17 +80,22 @@ pub fn pick_tags(asker: &Asker, vocab: &Vocabulary, text: &str) -> Vec<String> {
     if active.is_empty() {
         return Vec::new();
     }
-    let mut card = CardBuilder::new(asker.counter(), 800);
-    card.field("text", text, 1);
-    let card = card.build();
     let items: Vec<_> = active
         .chunks(MAX_QUESTIONS)
         .map(|chunk| {
-            let qs = chunk
-                .iter()
-                .map(|k| question(vocab, &k.name, &k.description))
-                .collect();
-            (card.clone(), qs)
+            let mut vars = Vars::new(asker.counter()).set("text", text);
+            for k in chunk {
+                let mut parts: Vec<(&str, &str)> = vec![
+                    ("name", k.name.as_str()),
+                    ("description", k.description.as_str()),
+                ];
+                for alias in vocab.aliases(&k.name) {
+                    parts.push(("alias", alias.as_str()));
+                }
+                vars = vars.item("keywords", &parts);
+            }
+            let rendered = templates::render(TemplateId::SotKeywordMemory, &vars);
+            (rendered.card, rendered.questions)
         })
         .collect();
     let mut picked: Vec<String> = Vec::new();

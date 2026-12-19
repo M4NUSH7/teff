@@ -386,6 +386,7 @@ impl Git {
             entries.push(Entry {
                 path: row[3..].into(),
                 staged,
+                untracked: row.starts_with("??"),
             });
             if (row.as_bytes()[0..2])
                 .iter()
@@ -397,6 +398,7 @@ impl Git {
                 entries.push(Entry {
                     path: old.into(),
                     staged,
+                    untracked: false,
                 });
             }
         }
@@ -404,7 +406,15 @@ impl Git {
     }
 
     pub async fn dirty(&self) -> Result<Vec<String>, GitError> {
-        Ok(self.entries().await?.into_iter().map(|e| e.path).collect())
+        let entries = self.entries().await?.into_iter();
+        Ok(entries.filter(|e| !self.own_ignore(e)).map(|e| e.path).collect())
+    }
+
+    // The untracked `.teff/.gitignore` that opening a session writes is not the user's change.
+    fn own_ignore(&self, entry: &Entry) -> bool {
+        entry.untracked
+            && entry.path == ".teff/.gitignore"
+            && std::fs::read(self.root.join(&entry.path)).is_ok_and(|c| c == b"state/\n")
     }
 
     pub async fn changed(&self, paths: &[String]) -> Result<Vec<String>, GitError> {
@@ -545,6 +555,7 @@ impl Git {
 struct Entry {
     path: String,
     staged: bool,
+    untracked: bool,
 }
 
 struct MessageFile(PathBuf);
