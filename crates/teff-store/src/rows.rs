@@ -92,6 +92,22 @@ pub struct Message {
     pub created_at: i64,
 }
 
+// [SOT:store:message-origin] A message the harness wrote for the model is marked after it is stored.
+pub fn set_harness_origin(c: &Connection, session_id: &str, turn: i64, seq: i64) -> Result<()> {
+    c.execute(
+        "UPDATE messages SET origin = 'harness' WHERE session_id = ?1 AND turn = ?2 AND seq = ?3",
+        params![session_id, turn, seq],
+    )?;
+    Ok(())
+}
+
+/// The ids of the messages of `session_id` that the harness wrote.
+pub fn harness_messages(c: &Connection, session_id: &str) -> Result<Vec<String>> {
+    let mut stmt = c.prepare("SELECT id FROM messages WHERE session_id = ?1 AND origin = 'harness' ORDER BY turn, seq")?;
+    let rows = stmt.query_map(params![session_id], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?)
+}
+
 pub fn insert_message(c: &Connection, m: &Message) -> Result<()> {
     c.execute(
         "INSERT INTO messages (id, session_id, turn, seq, role, content, blocks, tokens, created_at)

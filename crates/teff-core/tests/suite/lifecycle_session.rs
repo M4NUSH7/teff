@@ -348,6 +348,23 @@ async fn every_model_quota_pauses_until_reset_and_retries() {
     shutdown(front, handle).await;
 }
 
+/// Answers for every role but the utility one, so the handoff keeps its own hint.
+struct NoUtility(StaticModels);
+impl Models for NoUtility {
+    fn pick(&self, role: Role) -> Result<Picked, PickError> {
+        if role == Role::Utility {
+            return Err(PickError::NoModel { role, hint: "set the utility role".into() });
+        }
+        self.0.pick(role)
+    }
+    fn report(&self, key: &ModelKey, err: &ProviderError) {
+        self.0.report(key, err);
+    }
+    fn price(&self, key: &ModelKey, usage: &Usage) -> Option<f64> {
+        self.0.price(key, usage)
+    }
+}
+
 #[tokio::test]
 async fn handoff_command_prints_the_library_file() {
     let temp = tempfile::tempdir().unwrap();
@@ -355,14 +372,21 @@ async fn handoff_command_prints_the_library_file() {
     std::fs::create_dir(&root).unwrap();
     let prepared = prepare_in(TeffHome::at(temp.path().join("home")), &root).unwrap();
     let folder = prepared.folder.clone();
+    let models = NoUtility(StaticModels::new(Arc::new(ScriptedProvider::new(vec![text_reply("Tokens are in.")]))));
     let (mut front, handle) = open(
         prepared,
         SessionOptions {
             approvals: Approvals::DenyAll,
+            builder: Some(Box::new(move |b: &mut EngineBuilder| {
+                b.models(Arc::new(models));
+            })),
             ..Default::default()
         },
     )
     .unwrap();
+    // one answered message first: a session with none has nothing to hand over
+    front.ops.send(Op::UserPrompt { images: Vec::new(), text: "add tokens".into() }).await.unwrap();
+    while !matches!(next(&mut front).await, Event::TurnEnded { .. }) {}
     front
         .ops
         .send(Op::SlashCommand {

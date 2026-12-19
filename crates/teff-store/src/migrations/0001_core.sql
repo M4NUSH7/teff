@@ -31,6 +31,7 @@ CREATE TABLE messages (
   blocks TEXT,
   tokens INTEGER,
   created_at INTEGER NOT NULL,
+  origin TEXT NOT NULL DEFAULT 'user' CHECK (origin IN ('user', 'harness')),
   UNIQUE (session_id, turn, seq)
 );
 CREATE INDEX messages_session_turn_seq ON messages(session_id, turn, seq);

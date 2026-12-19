@@ -1,6 +1,9 @@
 //! The packet: the records an answer is built from and the text the lead model reads (47-10).
 
+use chrono::NaiveDate;
+
 use super::ask::{Coverage, Packet, PacketItem};
+use crate::links::{Rec, header};
 
 /// The last line of every rendered packet.
 const CLOSING: &str = "Answer only from these records and cite their ids; if they do not answer the question, say so and do not guess.";
@@ -20,10 +23,19 @@ pub fn build(mut items: Vec<PacketItem>, coverage: Coverage) -> Packet {
 
 /// The header line of one record and its quoted lines.
 fn block(item: &PacketItem) -> String {
-    let mut out = format!("{} | {} | {} | cite: {}", item.id, item.date, item.kind, item.cite);
-    if let Some(commit) = &item.commit {
-        out.push_str(&format!(" | commit: {commit}"));
-    }
+    let at = NaiveDate::parse_from_str(&item.date, "%Y-%m-%d")
+        .ok()
+        .and_then(|d| d.and_hms_opt(0, 0, 0))
+        .map(|d| d.and_utc().timestamp_millis());
+    let rec = Rec {
+        id: item.id.clone(),
+        kind: item.kind.clone(),
+        at,
+        summary: item.lines.first().cloned().unwrap_or_default(),
+        links: Vec::new(),
+        stale: false,
+    };
+    let mut out = header(&rec);
     for line in &item.lines {
         out.push_str("\n> ");
         out.push_str(line);

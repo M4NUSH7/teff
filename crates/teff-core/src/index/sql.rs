@@ -67,12 +67,20 @@ pub(crate) fn schema_ok(c: &Connection) -> Result<bool> {
     if meta == 0 {
         return Ok(false);
     }
-    Ok(meta_get(c, "schema")?.as_deref() == Some(SCHEMA))
+    Ok(meta_get(c, "schema")?.as_deref() == Some(SCHEMA)
+        && c.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'symbols_view_qual_rev'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? > 0)
 }
 
 /// Clears an older layout once and marks the current schema, so it is rebuilt.
 pub(crate) fn migrate(tx: &Transaction) -> Result<()> {
-    tx.execute_batch("DELETE FROM edges; DELETE FROM symbols; DELETE FROM index_files;")?;
+    tx.execute_batch(
+        "DELETE FROM edges; DELETE FROM symbols; DELETE FROM index_files;
+         CREATE INDEX IF NOT EXISTS symbols_view_qual_rev ON symbols(view, qual_rev);",
+    )?;
     meta_set(tx, "rank_dirty", "0")?;
     meta_set(tx, "collisions", "0")?;
     meta_set(tx, "schema", SCHEMA)
@@ -96,23 +104,23 @@ pub(crate) fn is_building(c: &Connection) -> Result<bool> {
     Ok(meta_get(c, "state")?.as_deref() == Some("building"))
 }
 
-pub(crate) fn clear_all(tx: &Transaction) -> Result<()> {
-    tx.execute("DELETE FROM edges", [])?;
-    tx.execute("DELETE FROM symbols", [])?;
-    tx.execute("DELETE FROM index_files", [])?;
+pub(crate) fn clear_all(tx: &Transaction, view: i64) -> Result<()> {
+    tx.execute("DELETE FROM edges WHERE view = ?1", [view])?;
+    tx.execute("DELETE FROM symbols WHERE view = ?1", [view])?;
+    tx.execute("DELETE FROM index_files WHERE view = ?1", [view])?;
     meta_set(tx, "rank_dirty", "0")?;
     meta_set(tx, "collisions", "0")
 }
 
 /// Every stored file row, or only the marked ones when `dirty_only`.
-pub(crate) fn stored_files(c: &Connection, dirty_only: bool) -> Result<Vec<StoredFile>> {
+pub(crate) fn stored_files(c: &Connection, view: i64, dirty_only: bool) -> Result<Vec<StoredFile>> {
     let mut stmt = c.prepare(if dirty_only {
-        "SELECT path, lang IS NOT NULL, mtime, size, dirty, indexed_at FROM index_files WHERE dirty = 1"
+        "SELECT path, lang IS NOT NULL, mtime, size, dirty, indexed_at FROM index_files WHERE view = ?1 AND dirty = 1"
     } else {
-        "SELECT path, lang IS NOT NULL, mtime, size, dirty, indexed_at FROM index_files"
+        "SELECT path, lang IS NOT NULL, mtime, size, dirty, indexed_at FROM index_files WHERE view = ?1"
     })?;
     let rows = stmt
-        .query_map([], |r| {
+        .query_map([view], |r| {
             Ok(StoredFile {
                 path: r.get(0)?,
                 indexed: r.get::<_, i64>(1)? != 0,
@@ -127,13 +135,13 @@ pub(crate) fn stored_files(c: &Connection, dirty_only: bool) -> Result<Vec<Store
 }
 
 /// Every indexed file with its stored references (the full-recompute path only).
-pub(crate) fn all_files(c: &Connection) -> Result<Vec<FileRow>> {
+pub(crate) fn all_files(c: &Connection, view: i64) -> Result<Vec<FileRow>> {
     let mut stmt = c.prepare(
         "SELECT path, lang, hash, lines, dirty, refs, error, mtime, size
-         FROM index_files WHERE lang IS NOT NULL ORDER BY path",
+         FROM index_files WHERE view = ?1 AND lang IS NOT NULL ORDER BY path",
     )?;
     let rows = stmt
-        .query_map([], |r| {
+        .query_map([view], |r| {
             Ok(FileRow {
                 path: r.get(0)?,
                 lang: r.get(1)?,
@@ -150,16 +158,18 @@ pub(crate) fn all_files(c: &Connection) -> Result<Vec<FileRow>> {
     Ok(rows)
 }
 
-pub(crate) fn caller_count_of(c: &Connection, id: &str) -> Result<usize> {
-    let n: i64 = c.query_row("SELECT count(*) FROM edges WHERE callee = ?1", [id], |r| {
-        r.get(0)
-    })?;
+pub(crate) fn caller_count_of(c: &Connection, view: i64, id: &str) -> Result<usize> {
+    let n: i64 = c.query_row(
+        "SELECT count(*) FROM edges WHERE view = ?1 AND callee = ?2",
+        params![view, id],
+        |r| r.get(0),
+    )?;
     Ok(n as usize)
 }
 
 const SYMBOL_SELECT: &str = "SELECT s.id, s.file, s.name, s.qualified, s.kind, s.signature, s.start_line, s.end_line,
                 s.exported, s.rank, f.lang
-         FROM symbols s JOIN index_files f ON f.path = s.file";
+         FROM symbols s JOIN index_files f ON f.view = s.view AND f.path = s.file";
 
 fn map_symbol(r: &rusqlite::Row<'_>) -> rusqlite::Result<Symbol> {
     let kind_s: String = r.get(4)?;
@@ -210,8 +220,8 @@ pub(crate) fn symbols_with_lang(
     )
 }
 
-pub(crate) fn find_rows(c: &Connection) -> Result<Vec<Symbol>> {
-    symbols_with_lang(c, "ORDER BY s.file, s.start_line, s.id", None)
+pub(crate) fn find_rows(c: &Connection, view: i64) -> Result<Vec<Symbol>> {
+    symbols_with_lang(c, &format!("WHERE s.view = {view} ORDER BY s.file, s.start_line, s.id"), None)
 }
 
 fn reversed(s: &str) -> String {
@@ -237,11 +247,11 @@ pub(crate) fn qual_rev(qualified: &str) -> String {
 }
 
 /// The SQL tail of one `find` tier (1 exact name, 2 qualified suffix, 3 name prefix, 4 signature); `q` is lower-cased.
-fn tier_query(tier: u8, q: &str, raw: &str, limit: usize) -> (String, Vec<Value>) {
+fn tier_query(tier: u8, view: i64, q: &str, raw: &str, limit: usize) -> (String, Vec<Value>) {
     let text = |s: &str| Value::Text(s.to_string());
     match tier {
         1 => (
-            "WHERE s.name_lc = ?1 ORDER BY (s.name = ?2) DESC, s.rank DESC, s.id LIMIT ?3".into(),
+            format!("WHERE s.view = {view} AND s.name_lc = ?1 ORDER BY (s.name = ?2) DESC, s.rank DESC, s.id LIMIT ?3"),
             vec![text(q), text(raw), limit_value(limit)],
         ),
         2 => {
@@ -251,11 +261,15 @@ fn tier_query(tier: u8, q: &str, raw: &str, limit: usize) -> (String, Vec<Value>
                 reversed(&format!(".{q}")),
             );
             (
-                "WHERE (s.qual_rev = ?1 OR (s.qual_rev >= ?2 AND s.qual_rev < ?3)
-                        OR (s.qual_rev >= ?4 AND s.qual_rev < ?5))
-                 ORDER BY s.rank DESC, s.id LIMIT ?6"
-                    .into(),
+                format!(
+                    "WHERE s.view = {view} AND s.qual_rev >= ?1 AND s.qual_rev < ?2
+                        AND (s.qual_rev = ?3 OR (s.qual_rev >= ?4 AND s.qual_rev < ?5)
+                            OR (s.qual_rev >= ?6 AND s.qual_rev < ?7))
+                 ORDER BY s.rank DESC, s.id LIMIT ?8"
+                ),
                 vec![
+                    text(&eq),
+                    text(&prefix_end(&eq)),
                     text(&eq),
                     text(&colons),
                     text(&prefix_end(&colons)),
@@ -266,14 +280,15 @@ fn tier_query(tier: u8, q: &str, raw: &str, limit: usize) -> (String, Vec<Value>
             )
         }
         3 => (
-            "WHERE s.name_lc >= ?1 AND s.name_lc < ?2 ORDER BY s.rank DESC, s.id LIMIT ?3".into(),
+            format!("WHERE s.view = {view} AND s.name_lc >= ?1 AND s.name_lc < ?2 ORDER BY s.rank DESC, s.id LIMIT ?3"),
             vec![text(q), text(&prefix_end(q)), limit_value(limit)],
         ),
         _ if q.chars().count() >= 3 => (
-            "WHERE s.id IN (SELECT id FROM symbols_tri WHERE symbols_tri MATCH ?1)
+            format!(
+                "WHERE s.view = {view} AND s.id IN (SELECT id FROM symbols_tri WHERE symbols_tri MATCH ?1)
                    AND instr(lower(s.signature), ?2) > 0
              ORDER BY s.rank DESC, s.id LIMIT ?3"
-                .into(),
+            ),
             vec![
                 text(&format!("signature : \"{}\"", q.replace('"', "\"\""))),
                 text(q),
@@ -281,7 +296,7 @@ fn tier_query(tier: u8, q: &str, raw: &str, limit: usize) -> (String, Vec<Value>
             ],
         ),
         _ => (
-            "WHERE instr(lower(s.signature), ?1) > 0 ORDER BY s.rank DESC, s.id LIMIT ?2".into(),
+            format!("WHERE s.view = {view} AND instr(lower(s.signature), ?1) > 0 ORDER BY s.rank DESC, s.id LIMIT ?2"),
             vec![text(q), limit_value(limit)],
         ),
     }
@@ -290,20 +305,21 @@ fn tier_query(tier: u8, q: &str, raw: &str, limit: usize) -> (String, Vec<Value>
 /// At most `limit` symbols of one `find` tier, in the order `find` returns them.
 pub(crate) fn find_tier(
     c: &Connection,
+    view: i64,
     tier: u8,
     q: &str,
     raw: &str,
     limit: usize,
 ) -> Result<Vec<Symbol>> {
-    let (suffix, params) = tier_query(tier, q, raw, limit);
+    let (suffix, params) = tier_query(tier, view, q, raw, limit);
     symbols_where(c, &suffix, params)
 }
 
 /// The query plan lines of every `find` tier.
-pub(crate) fn find_plans(c: &Connection, q: &str, raw: &str, limit: usize) -> Result<Vec<String>> {
+pub(crate) fn find_plans(c: &Connection, view: i64, q: &str, raw: &str, limit: usize) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for tier in 1..=4u8 {
-        let (suffix, params) = tier_query(tier, q, raw, limit);
+        let (suffix, params) = tier_query(tier, view, q, raw, limit);
         let mut stmt = c.prepare(&format!("EXPLAIN QUERY PLAN {SYMBOL_SELECT} {suffix}"))?;
         let lines = stmt
             .query_map(params_from_iter(params), |r| r.get::<_, String>(3))?
@@ -316,6 +332,7 @@ pub(crate) fn find_plans(c: &Connection, q: &str, raw: &str, limit: usize) -> Re
 /// The symbols of `scope` (a file or folder prefix), best first, and how many the scope holds.
 pub(crate) fn ranked_in_scope(
     c: &Connection,
+    view: i64,
     scope: Option<&str>,
     limit: usize,
 ) -> Result<(Vec<Symbol>, usize)> {
@@ -324,7 +341,7 @@ pub(crate) fn ranked_in_scope(
             let prefix = scope.trim_end_matches('/');
             let dir = format!("{prefix}/");
             (
-                "WHERE (s.file = ?1 OR (s.file >= ?2 AND s.file < ?3))",
+                "AND (s.file = ?1 OR (s.file >= ?2 AND s.file < ?3))",
                 vec![
                     Value::Text(prefix.to_string()),
                     Value::Text(dir.clone()),
@@ -335,7 +352,7 @@ pub(crate) fn ranked_in_scope(
         None => ("", Vec::new()),
     };
     let total: i64 = c.query_row(
-        &format!("SELECT count(*) FROM symbols s {filter}"),
+        &format!("SELECT count(*) FROM symbols s WHERE s.view = {view} {filter}"),
         params_from_iter(params.clone()),
         |r| r.get(0),
     )?;
@@ -343,42 +360,42 @@ pub(crate) fn ranked_in_scope(
     params.push(limit_value(limit));
     let top = symbols_where(
         c,
-        &format!("{filter} ORDER BY s.rank DESC, s.id LIMIT ?{}", n + 1),
+        &format!("WHERE s.view = {view} {filter} ORDER BY s.rank DESC, s.id LIMIT ?{}", n + 1),
         params,
     )?;
     Ok((top, total as usize))
 }
 
 /// PageRank over the stored graph, written back where it differs.
-pub(crate) fn recompute_ranks(tx: &Transaction) -> Result<()> {
+pub(crate) fn recompute_ranks(tx: &Transaction, view: i64) -> Result<()> {
     if !rank_dirty(tx)? {
         return Ok(());
     }
     let ids = {
-        let mut stmt = tx.prepare("SELECT id, exported FROM symbols")?;
-        stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? != 0)))?
+        let mut stmt = tx.prepare("SELECT id, exported FROM symbols WHERE view = ?1")?;
+        stmt.query_map([view], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? != 0)))?
             .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let edges = {
-        let mut stmt = tx.prepare("SELECT caller, callee FROM edges")?;
-        stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        let mut stmt = tx.prepare("SELECT caller, callee FROM edges WHERE view = ?1")?;
+        stmt.query_map([view], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let ranks = super::rank::rank(&ids, &edges);
     {
-        let mut upd = tx.prepare("UPDATE symbols SET rank = ?1 WHERE id = ?2 AND rank != ?1")?;
+        let mut upd = tx.prepare("UPDATE symbols SET rank = ?1 WHERE view = ?3 AND id = ?2 AND rank != ?1")?;
         for (id, rank) in &ranks {
-            upd.execute(params![rank, id])?;
+            upd.execute(params![rank, id, view])?;
         }
     }
     meta_set(tx, "rank_dirty", "0")
 }
 
-pub(crate) fn mark_dirty_path(tx: &Transaction, path: &str) -> Result<()> {
+pub(crate) fn mark_dirty_path(tx: &Transaction, view: i64, path: &str) -> Result<()> {
     tx.execute(
-        "INSERT INTO index_files (path, dirty) VALUES (?1, 1)
-         ON CONFLICT(path) DO UPDATE SET dirty = 1",
-        [path],
+        "INSERT INTO index_files (view, path, dirty) VALUES (?1, ?2, 1)
+         ON CONFLICT(view, path) DO UPDATE SET dirty = 1",
+        params![view, path],
     )?;
     Ok(())
 }
@@ -410,66 +427,80 @@ pub(crate) fn log_file_error(tx: &Transaction, path: &str, msg: &str, now: i64) 
 }
 
 /// Inserts or updates a file row; a re-indexed file keeps its symbol rows (see [`upsert_symbol`]).
-pub(crate) fn upsert_file(tx: &Transaction, f: &WriteFile, now: i64) -> Result<()> {
+pub(crate) fn upsert_file(tx: &Transaction, view: i64, f: &WriteFile, now: i64) -> Result<()> {
     tx.prepare_cached(
-        "INSERT INTO index_files (path, lang, hash, lines, dirty, refs, error, indexed_at, mtime, size)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-         ON CONFLICT(path) DO UPDATE SET lang = excluded.lang, hash = excluded.hash,
+        "INSERT INTO index_files (view, path, lang, hash, lines, dirty, refs, error, indexed_at, mtime, size)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+         ON CONFLICT(view, path) DO UPDATE SET lang = excluded.lang, hash = excluded.hash,
            lines = excluded.lines, dirty = excluded.dirty, refs = excluded.refs,
            error = excluded.error, indexed_at = excluded.indexed_at,
            mtime = excluded.mtime, size = excluded.size",
     )?
-    .execute(params![f.path, f.lang, f.hash, f.lines, f.dirty, f.refs, f.error, now, f.mtime, f.size])?;
+    .execute(params![
+        view,
+        f.path,
+        f.lang,
+        f.hash,
+        f.lines,
+        f.dirty,
+        f.refs,
+        f.error,
+        now,
+        f.mtime,
+        f.size,
+    ])?;
     Ok(())
 }
 
 /// Inserts a symbol, or updates the row with its id and leaves its rank alone.
-pub(crate) fn upsert_symbol(tx: &Transaction, s: &Symbol) -> Result<()> {
+pub(crate) fn upsert_symbol(tx: &Transaction, view: i64, s: &Symbol) -> Result<()> {
     tx.prepare_cached(
-        "INSERT INTO symbols (id, file, name, qualified, kind, signature, start_line, end_line, exported, rank, name_lc, qual_rev)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, ?11)
-         ON CONFLICT(id) DO UPDATE SET file = excluded.file, name = excluded.name,
+        "INSERT INTO symbols (view, id, file, name, qualified, kind, signature, start_line, end_line, exported, rank, name_lc, qual_rev)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?12)
+         ON CONFLICT(view, id) DO UPDATE SET file = excluded.file, name = excluded.name,
            qualified = excluded.qualified, kind = excluded.kind, signature = excluded.signature,
            start_line = excluded.start_line, end_line = excluded.end_line,
            exported = excluded.exported, name_lc = excluded.name_lc, qual_rev = excluded.qual_rev",
     )?
     .execute(params![
-            s.id.0,
-            s.file,
-            s.name,
-            s.qualified,
-            s.kind.as_str(),
-            s.signature,
-            s.start_line as i64,
-            s.end_line as i64,
-            s.exported as i64,
-            name_lc(&s.name),
-            qual_rev(&s.qualified),
-        ])?;
+        view,
+        s.id.0,
+        s.file,
+        s.name,
+        s.qualified,
+        s.kind.as_str(),
+        s.signature,
+        s.start_line as i64,
+        s.end_line as i64,
+        s.exported as i64,
+        name_lc(&s.name),
+        qual_rev(&s.qualified),
+    ])?;
     Ok(())
 }
 
 /// Replaces every indexed file, symbol and edge (dirty-only rows stay); used when ids may have changed.
 pub(crate) fn replace_all(
     tx: &Transaction,
+    view: i64,
     files: &[WriteFile],
     edges: &[(String, String)],
     ranks_dirty: bool,
 ) -> Result<()> {
-    tx.execute("DELETE FROM edges", [])?;
-    tx.execute("DELETE FROM symbols", [])?;
-    tx.execute("DELETE FROM index_files WHERE lang IS NOT NULL", [])?;
+    tx.execute("DELETE FROM edges WHERE view = ?1", [view])?;
+    tx.execute("DELETE FROM symbols WHERE view = ?1", [view])?;
+    tx.execute("DELETE FROM index_files WHERE view = ?1 AND lang IS NOT NULL", [view])?;
     let now = now_ms();
     for f in files {
-        upsert_file(tx, f, now)?;
+        upsert_file(tx, view, f, now)?;
         for s in &f.symbols {
-            upsert_symbol(tx, s)?;
+            upsert_symbol(tx, view, s)?;
         }
     }
     for (caller, callee) in edges {
         tx.execute(
-            "INSERT OR IGNORE INTO edges (caller, callee) VALUES (?1, ?2)",
-            params![caller, callee],
+            "INSERT OR IGNORE INTO edges (view, caller, callee) VALUES (?1, ?2, ?3)",
+            params![view, caller, callee],
         )?;
     }
     if ranks_dirty {
@@ -478,13 +509,42 @@ pub(crate) fn replace_all(
     Ok(())
 }
 
-pub(crate) fn dump_tables(c: &Connection) -> Result<String> {
+/// Replaces the rows of one view from its materialized files and edges.
+pub(crate) fn replace_view(
+    tx: &Transaction,
+    view: i64,
+    files: &[WriteFile],
+    edges: &[(String, String)],
+) -> Result<()> {
+    tx.execute("DELETE FROM tags WHERE view = ?1", [view])?;
+    tx.execute("DELETE FROM index_mentions WHERE view = ?1", [view])?;
+    tx.execute("DELETE FROM edges WHERE view = ?1", [view])?;
+    tx.execute("DELETE FROM symbols WHERE view = ?1", [view])?;
+    tx.execute("DELETE FROM index_files WHERE view = ?1", [view])?;
+    let now = now_ms();
+    for f in files {
+        upsert_file(tx, view, f, now)?;
+        for s in &f.symbols {
+            upsert_symbol(tx, view, s)?;
+        }
+    }
+    for (caller, callee) in edges {
+        tx.execute(
+            "INSERT OR IGNORE INTO edges (view, caller, callee) VALUES (?1, ?2, ?3)",
+            params![view, caller, callee],
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn dump_tables(c: &Connection, view: i64) -> Result<String> {
     let mut out = String::new();
     {
         let mut stmt = c.prepare(
-            "SELECT path, lang, hash, lines, refs, error FROM index_files WHERE lang IS NOT NULL ORDER BY path",
+            "SELECT path, lang, hash, lines, refs, error FROM index_files
+             WHERE view = ?1 AND lang IS NOT NULL ORDER BY path",
         )?;
-        let mut rows = stmt.query([])?;
+        let mut rows = stmt.query([view])?;
         while let Some(r) = rows.next()? {
             let path: String = r.get(0)?;
             let lang: Option<String> = r.get(1)?;
@@ -505,9 +565,9 @@ pub(crate) fn dump_tables(c: &Connection) -> Result<String> {
     {
         let mut stmt = c.prepare(
             "SELECT id, file, name, qualified, kind, signature, start_line, end_line, exported, rank
-             FROM symbols ORDER BY id",
+             FROM symbols WHERE view = ?1 ORDER BY id",
         )?;
-        let mut rows = stmt.query([])?;
+        let mut rows = stmt.query([view])?;
         while let Some(r) = rows.next()? {
             let id: String = r.get(0)?;
             let file: String = r.get(1)?;
@@ -527,8 +587,8 @@ pub(crate) fn dump_tables(c: &Connection) -> Result<String> {
         }
     }
     {
-        let mut stmt = c.prepare("SELECT caller, callee FROM edges ORDER BY caller, callee")?;
-        let mut rows = stmt.query([])?;
+        let mut stmt = c.prepare("SELECT caller, callee FROM edges WHERE view = ?1 ORDER BY caller, callee")?;
+        let mut rows = stmt.query([view])?;
         while let Some(r) = rows.next()? {
             let a: String = r.get(0)?;
             let b: String = r.get(1)?;
@@ -597,6 +657,7 @@ pub(crate) fn raw_from_symbol(s: &Symbol) -> RawSymbol {
         start_byte: 0,
         end_byte: 0,
         exported: s.exported,
+        body_hash: String::new(),
     }
 }
 
@@ -604,11 +665,11 @@ pub(crate) fn parse_refs(s: &str) -> Option<StoredRefs> {
     serde_json::from_str(s).ok()
 }
 
-pub(crate) fn is_indexed_row(c: &Connection, path: &str) -> Result<bool> {
+pub(crate) fn is_indexed_row(c: &Connection, view: i64, path: &str) -> Result<bool> {
     let row: Option<(Option<String>, Option<String>)> = c
         .query_row(
-            "SELECT error, lang FROM index_files WHERE path = ?1",
-            [path],
+            "SELECT error, lang FROM index_files WHERE view = ?1 AND path = ?2",
+            params![view, path],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;

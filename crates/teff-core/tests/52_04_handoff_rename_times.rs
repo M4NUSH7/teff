@@ -17,9 +17,8 @@ use teff_core::session::{Approvals, SessionHandle, SessionOptions, open, prepare
 use teff_core::testing::{EchoTools, ScriptedProvider, StaticModels, Step, engine_with, text_reply};
 use teff_core::trouble;
 use teff_core::when;
-use teff_provider::Usage;
 use teff_provider::fallback::ModelKey;
-use teff_provider::ProviderError;
+use teff_provider::{ProviderError, StreamEvent, Usage};
 use teff_store::{TeffHome, rows};
 use tokio::sync::mpsc;
 
@@ -107,15 +106,36 @@ fn handoffs(state: &Path) -> Vec<PathBuf> {
     files.flatten().map(|f| f.path()).collect()
 }
 
+/// One answer, then a helper that never answers.
 fn hang() -> ScriptedProvider {
-    ScriptedProvider::steps(vec![Step::Hang(Vec::new())])
+    ScriptedProvider::steps(vec![Step::Respond(text_reply("Done.")), Step::Hang(Vec::new()), Step::Hang(Vec::new())])
+}
+
+/// A session with one answered message: `/handoff` writes nothing without one.
+async fn one_answer(front: &mut FrontEnd) {
+    loop_common::run_turn(front, "add tokens to the refresh path").await;
+}
+
+const WINDOW: u64 = 60_000;
+
+/// A long answer whose usage puts the context well past the 5% a compaction needs.
+fn long_reply() -> Vec<StreamEvent> {
+    let mut events = text_reply(&"word ".repeat(2_000));
+    for event in &mut events {
+        if let StreamEvent::Usage(usage) = event {
+            usage.input = 18_000;
+        }
+    }
+    events
 }
 
 #[tokio::test]
 async fn handoff_sends_three_steps() {
     let env = Env::new();
-    let (mut front, handle) = session(&env, ScriptedProvider::new(vec![text_reply("Run the tests next.")]));
+    let script = ScriptedProvider::new(vec![text_reply("Done."), text_reply("Run the tests next."), text_reply("Run the tests next.")]);
+    let (mut front, handle) = session(&env, script);
     started(&mut front).await;
+    one_answer(&mut front).await;
     slash(&mut front, "handoff", "").await;
     let mut events = wait_for(&mut front, 20, is_result).await;
     events.extend(quiet(&mut front, 700).await);
@@ -132,6 +152,7 @@ async fn handoff_can_be_stopped() {
     let env = Env::new();
     let (mut front, handle) = session(&env, hang());
     started(&mut front).await;
+    one_answer(&mut front).await;
     slash(&mut front, "handoff", "").await;
     wait_for(&mut front, 5, |e| is_step(e, "2 of 3")).await;
     front.ops.send(Op::Interrupt).await.unwrap();
@@ -149,6 +170,7 @@ async fn the_loop_reads_while_it_runs() {
     let env = Env::new();
     let (mut front, handle) = session(&env, hang());
     started(&mut front).await;
+    one_answer(&mut front).await;
     slash(&mut front, "handoff", "").await;
     wait_for(&mut front, 5, |e| is_step(e, "2 of 3")).await;
     slash(&mut front, "help", "keys").await;
@@ -165,6 +187,7 @@ async fn slow_helper_still_writes_the_file() {
     let env = Env::new();
     let (mut front, handle) = session(&env, hang());
     started(&mut front).await;
+    one_answer(&mut front).await;
     let begun = tokio::time::Instant::now();
     slash(&mut front, "handoff", "").await;
     let events = wait_for(&mut front, 600, is_result).await;
@@ -181,8 +204,9 @@ async fn slow_helper_still_writes_the_file() {
 #[tokio::test]
 async fn a_file_that_cannot_be_written() {
     let env = Env::new();
-    let (mut front, handle) = session(&env, ScriptedProvider::new(vec![text_reply("Next.")]));
+    let (mut front, handle) = session(&env, ScriptedProvider::new(vec![text_reply("Done."), text_reply("Next."), text_reply("Next.")]));
     started(&mut front).await;
+    one_answer(&mut front).await;
     let folder = env.db_path().parent().expect("the project folder").to_path_buf();
     let target = folder.join("handoffs");
     if target.is_dir() {
@@ -208,7 +232,7 @@ async fn handoff_result_names_the_path_once() {
     let inside = env.root.join("teff-home");
     let prepared = prepare_in(TeffHome::at(&inside), &env.root).unwrap();
     let state = prepared.folder.clone();
-    let script = ScriptedProvider::new(vec![text_reply("Run the tests next.")]);
+    let script = ScriptedProvider::new(vec![text_reply("Done."), text_reply("Run the tests next."), text_reply("Run the tests next.")]);
     let options = SessionOptions {
         approvals: Approvals::Interactive,
         builder: Some(Box::new(move |b: &mut EngineBuilder| {
@@ -219,6 +243,7 @@ async fn handoff_result_names_the_path_once() {
     };
     let (mut front, handle) = open(prepared, options).unwrap();
     started(&mut front).await;
+    one_answer(&mut front).await;
     slash(&mut front, "handoff", "").await;
     let mut events = wait_for(&mut front, 20, is_result).await;
     events.extend(quiet(&mut front, 700).await);
@@ -237,16 +262,21 @@ async fn handoff_result_names_the_path_once() {
     assert!(env.root.join(&path).is_file(), "{path}");
 }
 
-async fn compaction(window: Option<u64>) -> Vec<Event> {
-    let env = Env::new();
-    let script = ScriptedProvider::new(Vec::new());
+/// A session with one long answered message, on a model with this window.
+async fn long_session(env: &Env, window: u64) -> (FrontEnd, SessionHandle) {
+    let script = ScriptedProvider::new(vec![long_reply()]);
     let models = script.clone();
     let (mut front, handle) = engine_with(&env.root, script, Approvals::Interactive, move |b| {
-        if let Some(window) = window {
-            b.models(Arc::new(StaticModels::new(Arc::new(models)).with_window(window)));
-        }
+        b.models(Arc::new(StaticModels::new(Arc::new(models)).with_window(window)));
     });
     started(&mut front).await;
+    loop_common::run_turn(&mut front, &"a first question ".repeat(1_000)).await;
+    (front, handle)
+}
+
+async fn compaction(window: u64) -> Vec<Event> {
+    let env = Env::new();
+    let (mut front, handle) = long_session(&env, window).await;
     front.ops.send(Op::Compact).await.unwrap();
     let mut events = wait_for(&mut front, 10, |e| matches!(e, Event::Status { verb, .. } if verb == "compacted")).await;
     events.extend(quiet(&mut front, 500).await);
@@ -256,12 +286,12 @@ async fn compaction(window: Option<u64>) -> Vec<Event> {
 
 #[tokio::test]
 async fn compaction_has_a_start_and_an_end() {
-    let known = compaction(None).await;
+    let known = compaction(WINDOW).await;
     let done = known.iter().position(|e| matches!(e, Event::Status { verb, .. } if verb == "compacted")).unwrap();
     let (start, end) = (known.iter().position(|e| is_phase(e, "Compacting")).expect("a start"), known.iter().rposition(|e| is_phase(e, "Idle")).expect("an end"));
     assert!(start < done && done < end, "{known:?}");
 
-    let unknown = compaction(Some(0)).await;
+    let unknown = compaction(0).await;
     let target = unknown
         .iter()
         .find_map(|e| match e {
@@ -272,9 +302,7 @@ async fn compaction_has_a_start_and_an_end() {
     assert!(target.ends_with(" tokens") && target.contains(" -> ") && !target.contains('%'), "{target}");
 
     let env = Env::new();
-    let (mut front, handle) = session(&env, ScriptedProvider::new(vec![text_reply("An answer.")]));
-    started(&mut front).await;
-    loop_common::run_turn(&mut front, "a first question").await;
+    let (mut front, handle) = long_session(&env, WINDOW).await;
     front.ops.send(Op::Compact).await.unwrap();
     wait_for(&mut front, 5, |e| is_phase(e, "Compacting")).await;
     front.ops.send(Op::Interrupt).await.unwrap();

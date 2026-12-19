@@ -402,7 +402,7 @@ fn database_backup(ctx: &DoctorContext) -> Option<PathBuf> {
     let project = teff_store::project::discover(&ctx.launch).ok()?;
     let library = teff_store::Library::open(&ctx.home).ok()?;
     let row = library.get(&project.id).ok()??;
-    let state = teff_store::StorePaths::at(row.path.join(".teff").join("state"));
+    let state = teff_store::StorePaths::at(library.store_dir(&row.path));
     Some(state.memory_db().with_extension("teffdb.bak"))
 }
 
@@ -418,13 +418,11 @@ impl DoctorCheck for StoreCheck {
             Ok(project) => project,
             Err(_) => return vec![CheckResult::ok(self.name(), "no project here")],
         };
-        let paths = teff_store::Library::open(&ctx.home)
+        let dir = teff_store::Library::open(&ctx.home)
             .ok()
-            .and_then(|library| library.get(&project.id).ok().flatten())
-            .map_or_else(
-                || teff_store::StorePaths::at(project.root.join(".teff").join("state")),
-                |row| teff_store::StorePaths::at(row.path.join(".teff").join("state")),
-            );
+            .and_then(|library| library.get(&project.id).ok().flatten().map(|row| library.store_dir(&row.path)))
+            .unwrap_or_else(|| ctx.home.store_dir(&project.root));
+        let paths = teff_store::StorePaths::at(dir);
         let size = |path: &std::path::Path| {
             std::fs::metadata(path)
                 .map_or_else(|_| "missing".to_string(), |meta| format!("{} bytes", meta.len()))
@@ -481,6 +479,14 @@ pub fn run(deep: bool) -> ExitCode {
             if res.status == CheckStatus::Fail {
                 any_fail = true;
             }
+        }
+    }
+
+    let overrides = teff_core::config::layers::session_overrides();
+    if !overrides.is_empty() {
+        println!("overrides for this run:");
+        for (key, value) in overrides {
+            println!("  {key} = {value}");
         }
     }
 
@@ -604,7 +610,7 @@ impl JudgeCheck {
             let project = teff_store::project::discover(&ctx.launch).map_err(|e| e.to_string())?;
             let library = teff_store::Library::open(&ctx.home).map_err(|e| e.to_string())?;
             let Some(row) = library.get(&project.id).map_err(|e| e.to_string())? else { return Ok(None); };
-            let path = teff_store::StorePaths::at(row.path.join(".teff").join("state")).memory_db();
+            let path = teff_store::StorePaths::at(library.store_dir(&row.path)).memory_db();
             if !path.is_file() { return Ok(None); }
             teff_store::Db::open(&path).map(Some).map_err(|e| e.to_string())
         };

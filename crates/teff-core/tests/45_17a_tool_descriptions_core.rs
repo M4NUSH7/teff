@@ -1,4 +1,4 @@
-//! The descriptions of `read`, `search`, `edit`, `write`, `shell` and `code`: one sentence, one example, a token cap; the schemas do not change.
+//! The descriptions of `read`, `search`, `edit`, `write` and `shell`: one sentence, one example, a token cap; `code` adds one line per verb.
 
 #[path = "suite/tools_common/mod.rs"]
 mod tools_common;
@@ -50,8 +50,10 @@ fn without_property_descriptions(schema: &Value) -> Value {
 fn each_description_is_one_sentence_and_one_example() {
     for (name, description, _) in six() {
         let (sentence, example) = parts(&name, &description);
-        assert!(sentence.ends_with('.') && sentence.matches('.').count() == 1, "{name}: one full stop, at the end: {sentence}");
-        assert!(!sentence.contains('\n'), "{name}: {sentence}");
+        if name != "code" {
+            assert!(sentence.ends_with('.') && sentence.matches('.').count() == 1, "{name}: one full stop, at the end: {sentence}");
+            assert!(!sentence.contains('\n'), "{name}: {sentence}");
+        }
         assert!(example.as_object().is_some_and(|o| !o.is_empty()), "{name}: the example is one JSON object with arguments: {example}");
     }
 }
@@ -68,22 +70,20 @@ fn the_example_uses_only_schema_arguments() {
 }
 
 #[test]
-fn each_description_is_within_45_tokens() {
+fn each_description_is_within_its_token_cap() {
     for (name, description, _) in six() {
         parts(&name, &description);
         let used = tokens::count(&description);
-        assert!(used <= 45, "{name}: {used} tokens: {description}");
+        let cap = if name == "code" { 200 } else { 45 };
+        assert!(used <= cap, "{name}: {used} tokens: {description}");
     }
 }
 
 #[test]
-fn the_six_together_are_within_240_tokens() {
+fn the_other_five_together_are_within_210_tokens() {
     let all = six();
-    for (name, description, _) in &all {
-        parts(name, description);
-    }
-    let used: usize = all.iter().map(|(_, description, _)| tokens::count(description)).sum();
-    assert!(used <= 240, "{used} tokens in all");
+    let used: usize = all.iter().filter(|(name, _, _)| name != "code").map(|(_, description, _)| tokens::count(description)).sum();
+    assert!(used <= 210, "{used} tokens in all");
 }
 
 #[test]
@@ -98,7 +98,8 @@ fn the_first_sentences_are_as_specified() {
         "Query the code index with one operation: map, find, show, callers, callees or pattern.".to_string(),
     ];
     for ((name, description, _), want) in six().iter().zip(&expected) {
-        assert_eq!(&parts(name, description).0, want, "{name}");
+        let sentence = parts(name, description).0;
+        assert_eq!(sentence.lines().next(), Some(want.as_str()), "{name}");
     }
 }
 
@@ -111,11 +112,16 @@ fn the_schemas_are_unchanged_but_for_property_descriptions() {
         json!({"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"]}),
         json!({"type": "object", "properties": {"command": {"type": "string"}, "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 600_000}, "cwd": {"type": "string"}}, "required": ["command"]}),
         json!({"type": "object", "properties": {
-            "op": {"type": "string", "enum": ["map", "find", "show", "callers", "callees", "pattern"]},
+            "op": {"type": "string", "enum": ["map", "find", "show", "callers", "callees", "pattern", "path", "affected", "explain", "file", "query", "hubs", "history", "diff"]},
             "path": {"type": "string"},
             "budget": {"type": "integer", "minimum": 100, "maximum": 8000},
             "query": {"type": "string"},
             "id": {"type": "string"},
+            "to": {"type": "string"},
+            "by": {"type": "string", "enum": ["in", "out", "total"]},
+            "commit": {"type": "string"},
+            "before": {"type": "string"},
+            "from_line": {"type": "integer", "minimum": 1},
             "limit": {"type": "integer", "minimum": 1, "maximum": 100},
             "pattern": {"type": "string"},
             "rule": {"type": "string"},

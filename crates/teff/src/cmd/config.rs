@@ -51,7 +51,16 @@ pub fn run(key: Option<&str>, value: Option<&str>, project: bool, origin: bool, 
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("teff config: {e}");
+            let said = match &e {
+                ConfigError::UnknownKey { key, nearest } if nearest.is_empty() => {
+                    format!("No setting named {key}.")
+                }
+                ConfigError::UnknownKey { key, nearest } => {
+                    format!("No setting named {key}. Nearest: {}.", nearest.join(", "))
+                }
+                _ => e.to_string(),
+            };
+            eprintln!("teff config: {said}");
             ExitCode::FAILURE
         }
     }

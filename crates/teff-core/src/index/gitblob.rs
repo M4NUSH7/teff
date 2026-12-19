@@ -49,6 +49,50 @@ fn tracked_clean_blocking(root: &Path, is_git: bool) -> Option<HashMap<String, S
     })
 }
 
+/// The branch, head commit and path-to-blob map of the checkout at `root`.
+pub(crate) fn view_snapshot(root: &Path, is_git: bool) -> Option<(String, String, HashMap<String, String>)> {
+    if !is_git {
+        return None;
+    }
+    let project = ProjectRef { id: "00000000".into(), name: String::new(), root: root.to_path_buf(), is_git: true };
+    std::thread::scope(|scope| {
+        let call = scope.spawn(|| -> Option<(String, String, HashMap<String, String>)> {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+            let git = Git::open(root, &project)?;
+            runtime.block_on(async {
+                let mut map = tracked_clean(&git, root).await?;
+                let format = crate::links::blob::object_format(root);
+                let modified = git.ls_files_modified().await.ok()?;
+                for path in modified.split('\0').filter(|p| !p.is_empty()) {
+                    let full = root.join(path);
+                    match std::fs::read(&full) {
+                        Ok(bytes) if full.is_file() => {
+                            map.insert(path.to_string(), crate::links::blob::blob_of(&bytes, format));
+                        }
+                        _ => {
+                            map.remove(path);
+                        }
+                    }
+                }
+                let untracked = git.run(&["ls-files", "--others", "--exclude-standard"]).await.ok()?;
+                for path in untracked.lines().map(str::trim).filter(|p| !p.is_empty()) {
+                    let full = root.join(path);
+                    if let Ok(bytes) = std::fs::read(&full)
+                        && full.is_file()
+                    {
+                        map.insert(path.to_string(), crate::links::blob::blob_of(&bytes, format));
+                    }
+                }
+                map.retain(|path, _| root.join(path).is_file());
+                let branch = git.current_branch().await.ok().flatten().unwrap_or_default();
+                let head = git.run(&["rev-parse", "--verify", "HEAD"]).await.ok().unwrap_or_default().trim().to_string();
+                Some((branch, head, map))
+            })
+        });
+        call.join().ok().flatten()
+    })
+}
+
 /// Cache key of the size and line count of one content, which a row needs when its file is not read.
 fn shape_key(hash: &str) -> String {
     format!("shape:{hash}")
@@ -81,6 +125,11 @@ impl<'a> Blobs<'a> {
         let mut clean = tracked_clean_blocking(root, is_git).unwrap_or_default();
         let map = files.filter_map(|f| clean.remove_entry(&f.rel)).collect();
         Self { root, opts, cache, map }
+    }
+
+    /// The git blob id linked to `rel`, when git gave one.
+    pub(crate) fn blob(&self, rel: &str) -> Option<String> {
+        self.map.get(rel).cloned()
     }
 
     /// The hash and extraction of `f` without reading it; a size other than the linked one (line endings) is a miss.
