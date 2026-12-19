@@ -78,9 +78,12 @@ impl CommandSpec {
     }
 }
 
+/// Marks a routed command whose arguments are refused, so the engine leaves it to this registry.
+const REFUSED: &str = "\u{1}";
+
 // [SOT:cmd:args-refusal] True when `/name args` is refused, so a front end acts on no side effect of it.
 pub fn refuses_args(name: &str, args: &str) -> bool {
-    let word = args.trim_start().split_whitespace().next().unwrap_or_default();
+    let word = args.split_whitespace().next().unwrap_or_default();
     if word.is_empty() {
         return false;
     }
@@ -134,7 +137,7 @@ fn primary_words(p: &Primary) -> Vec<String> {
 
 /// True when `args` starts with a word the primary does not take.
 fn refused_list(p: &Primary, args: &str) -> bool {
-    let word = args.trim_start().split_whitespace().next().unwrap_or_default();
+    let word = args.split_whitespace().next().unwrap_or_default();
     if word.is_empty() || open_primary(p) {
         return false;
     }
@@ -639,7 +642,14 @@ impl Commands for Registry {
 
     // [SOT:cmd:route] one function maps a typed name, child and separator to the command that runs.
     fn route(&self, name: &str, args: &str) -> (String, String) {
-        self.routed(name, args)
+        let (target, args) = self.routed(name, args);
+        let refused = primaries::find(name).is_some_and(|p| p.runs() == target)
+            && !args.trim().is_empty()
+            && self.find(&target).is_some_and(|c| !c.spec().takes_args);
+        if refused {
+            return (format!("{REFUSED}{target}"), args);
+        }
+        (target, args)
     }
 
     fn run<'a>(&'a self, name: &'a str, args: &'a str, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
@@ -647,6 +657,15 @@ impl Commands for Registry {
             // The pair is already routed (`Runtime::route_op`, `route`): routing it again would
             // read the word after a Bare child as a second child.
             let (name, mut args) = (name, args.to_string());
+            if let Some(target) = name.strip_prefix(REFUSED)
+                && let Ok(command) = self.resolve(target)
+                && let Some(message) = refusal(target, &command, &args)
+            {
+                let _ = cx.events().send(Event::Error { message }).await;
+            }
+            if name.starts_with(REFUSED) {
+                return;
+            }
             let command = match self.resolve(name) {
                 Ok(command) => command,
                 Err(fits) if !fits.is_empty() => {
