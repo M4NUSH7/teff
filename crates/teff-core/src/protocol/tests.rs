@@ -352,6 +352,7 @@ fn all_events() -> Vec<(Event, &'static str)> {
             },
             "menu_closed",
         ),
+        (Event::PromptDraft { text: "/review ".into() }, "prompt_draft"),
         (
             Event::ModeChanged {
                 mode: PermissionMode::Auto,
@@ -511,9 +512,10 @@ fn event_index(event: &Event) -> usize {
         Event::JobOutput { .. } => 35,
         Event::ToolTail { .. } => 36,
         Event::ReplyDeadline { .. } => 37,
+        Event::PromptDraft { .. } => 38,
     }
 }
-const EVENT_VARIANTS: usize = 38;
+const EVENT_VARIANTS: usize = 39;
 
 fn sample_context_report() -> ContextReport {
     ContextReport {

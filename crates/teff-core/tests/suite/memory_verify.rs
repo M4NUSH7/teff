@@ -99,12 +99,7 @@ fn each_citation_kind_resolves_or_goes_stale() {
     r.db
         .write(|tx| {
             tx.execute("INSERT INTO commits (sha, subject, at) VALUES ('abc1234def5678', 'a commit', 3)", [])?;
-            tx.execute("INSERT INTO index_files (path) VALUES ('src/b.rs')", [])?;
-            tx.execute(
-                "INSERT INTO symbols (id, file, name, qualified, kind, signature, start_line, end_line, exported)
-                 VALUES ('sym-b', 'src/b.rs', 'b', 'b', 'function', 'fn b()', 1, 1, 1)",
-                [],
-            )?;
+            tx.execute("INSERT INTO cited_symbols (symbol_id, file, name, qualified) VALUES ('sym-b', 'src/b.rs', 'b', 'b')", [])?;
             Ok(())
         })
         .unwrap();

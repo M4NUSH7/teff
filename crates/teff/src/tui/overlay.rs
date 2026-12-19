@@ -4,12 +4,14 @@
 #![allow(dead_code, reason = "the overlays of the full screen draw through it")]
 
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style as RStyle};
 use ratatui::text::{Line as RLine, Span as RSpan};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 use teff_core::protocol::MenuTab;
 
+use super::menu::MenuState;
 use super::palette;
 use super::parts;
 use super::space::{self, Size};
@@ -102,6 +104,35 @@ pub fn compact(size: Size) -> bool {
     size.tiny() && palette::surface(Token::Panel).is_some()
 }
 
+// [SOT:tui:too-small] what a menu says in a window with no room for its panel
+pub fn too_small(frame: &mut Frame, area: Rect, menu: &MenuState) {
+    let asks_key = menu.editor.as_ref().is_some_and(|e| e.secret)
+        || menu.keys.iter().any(|k| k.prompt.as_ref().is_some_and(|p| p.secret));
+    if !asks_key {
+        return;
+    }
+    let lines: Vec<RLine<'static>> = parts::wrap_at("Make the window larger to enter a key", usize::from(area.width))
+        .into_iter()
+        .map(RLine::from)
+        .collect();
+    frame.render_widget(Clear, area);
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+/// Blanks, down to the screen ground, what stands beside the panel on a row of a bar block.
+fn clear_beside(buf: &mut Buffer, area: Rect, at: Rect) {
+    let ground = palette::surface(Token::Ground).unwrap_or_default();
+    for y in at.top()..at.bottom() {
+        let first = (area.left()..area.right()).map(|x| buf[(x, y)].symbol()).find(|s| *s != " ");
+        if first != Some("\u{2503}") {
+            continue;
+        }
+        for x in (area.left()..at.left()).chain(at.right()..area.right()) {
+            buf[(x, y)].set_symbol(" ").bg = ground;
+        }
+    }
+}
+
 // [SOT:tui:menu-panel] the panel of a menu: as wide as asked, as high as the table allows, centred on the whole screen
 pub fn panel(frame: &mut Frame, area: Rect, title: &str, width: u16, height: u16) -> Rect {
     dim_behind(frame, area);
@@ -109,6 +140,9 @@ pub fn panel(frame: &mut Frame, area: Rect, title: &str, width: u16, height: u16
     let w = width.min(area.width);
     let h = size.panel_h(height);
     let at = Rect::new(area.x + (area.width - w) / 2, area.y + size.panel_y(h), w, h).intersection(area);
+    if title == crate::commands_decision::TITLE {
+        clear_beside(frame.buffer_mut(), area, at);
+    }
     frame.render_widget(Clear, at);
     match palette::surface(Token::Panel) {
         Some(bg) => frame.buffer_mut().set_style(at, RStyle::default().bg(bg)),

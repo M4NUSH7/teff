@@ -5,7 +5,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use teff_store::{Db, Library, TeffHome, project};
+use teff_store::{Db, TeffHome};
 
 struct Fixture {
     tmp: tempfile::TempDir,
@@ -28,10 +28,8 @@ impl Fixture {
     fn seed(&self) {
         let home = TeffHome::at(self.home());
         home.ensure().unwrap();
-        let library = Library::open(&home).unwrap();
-        let project = project::discover(&self.root).unwrap();
-        let folder = library.touch(&project).unwrap();
-        let db = Db::open(&folder.join("teff.db")).unwrap();
+        let paths = teff_core::session::prepare_in(home, &self.root).unwrap().paths;
+        let db = Db::open(&paths.memory_db()).unwrap();
         db.write(|tx| {
             tx.execute(
                 "INSERT INTO sessions (id, role, mode, output_style, created_at, updated_at)

@@ -128,7 +128,7 @@ async fn skills_list_enable_disable_and_the_next_session_honours_it() {
 }
 
 #[tokio::test]
-async fn the_skills_menu_lists_every_skill_and_space_toggles_the_selected_one() {
+async fn the_skills_menu_lists_every_skill_and_x_hides_the_selected_one() {
     let env = Env::new();
     install_valid(&env.teff_home());
     let script = ScriptedProvider::new(vec![]);
@@ -140,12 +140,10 @@ async fn the_skills_menu_lists_every_skill_and_space_toggles_the_selected_one() 
     let docker = rows.iter().find(|(k, _)| k == "docker-compose").unwrap();
     assert_eq!(docker.1, ["docker-compose", "global", "auto", "yes", "0", "-"]);
 
-    let events = menu_action(&mut front, "skills", Some("docker-compose"), "space", None).await;
+    let events = menu_action(&mut front, "skills", Some("docker-compose"), "x", None).await;
     assert_eq!(findings(&events), ["Hid skill docker-compose (takes effect in the next session)"]);
     let rows = menu_rows(menu_event(&events, "skills").expect("the menu reopens"));
     assert_eq!(rows.iter().find(|(k, _)| k == "docker-compose").unwrap().1[3], "no");
-    let events = menu_action(&mut front, "skills", Some("docker-compose"), "space", None).await;
-    assert_eq!(findings(&events), ["Showed skill docker-compose (takes effect in the next session)"]);
     finish(front, handle).await;
 }
 

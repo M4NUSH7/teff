@@ -15,7 +15,6 @@ use teff_provider::keys::{DEFAULT_KEY, Secret, Stored, tag};
 use crate::commands_bin::Provider;
 use crate::provider_cmd::Keychain;
 
-const NOT_CONNECTED: &str = "not connected";
 const CACHE_WARNING: &str = "a key on another account starts the prompt cache again";
 const QUOTA_NOTE: &str = "quota is per Google project, not per key";
 const DEFAULT_NOTE: &str = "default provider: its address cannot be changed";
@@ -266,7 +265,6 @@ fn reload_count(events: &[Event]) -> usize {
 /// One menu event, flattened.
 struct View {
     title: String,
-    columns: Vec<String>,
     /// Row key, cells and whether the row is dim.
     rows: Vec<(String, Vec<String>, bool)>,
     footer: String,
@@ -275,12 +273,11 @@ struct View {
 
 fn view(events: &[Event], id: &str) -> View {
     for event in events {
-        if let Event::Menu { menu, title, columns, rows, footer, search, .. } = event
+        if let Event::Menu { menu, title, rows, footer, search, .. } = event
             && menu == id
         {
             return View {
                 title: title.clone(),
-                columns: columns.clone(),
                 rows: rows.iter().map(|r| (r.key.clone(), r.cells.clone(), r.dim)).collect(),
                 footer: footer.clone().unwrap_or_default(),
                 search: search.as_ref().map(|s| (s.query.clone(), s.hint.clone())),
@@ -300,8 +297,9 @@ impl View {
             .unwrap_or_else(|| panic!("no row {name}: {:?}", self.rows))
     }
 
-    fn cells_of(&self, name: &str) -> Vec<String> {
-        self.rows.iter().find(|(_, cells, _)| cells.first().is_some_and(|c| c == name)).map(|(_, c, _)| c.clone()).unwrap()
+    /// The cells of the row whose key is `key`.
+    fn keyed(&self, key: &str) -> Vec<String> {
+        self.rows.iter().find(|(k, _, _)| k == key).map(|(_, c, _)| c.clone()).unwrap_or_else(|| panic!("no row {key}: {:?}", self.rows))
     }
 }
 
@@ -314,9 +312,7 @@ async fn t44_10_list_has_search_and_connected_first() {
     s.vault.put("anthropic", DEFAULT_KEY, "sk-anthropic-fixture-2");
     let opened = s.command("provider", "").await;
     let list = view(&opened, "provider");
-    assert_eq!(list.columns, ["provider", "state", "key", "last check"]);
-    assert_eq!(list.search, Some((String::new(), "search providers".to_string())));
-    assert!(list.footer.contains("keys are shown by their 8-character tag; changes apply to the next request"), "{}", list.footer);
+    assert_eq!(list.search, None, "the screen filters and ranks this list");
     assert!(list.footer.contains("decision sources: /providers-decisions"), "{}", list.footer);
     // Connected providers (a stored key, an environment key or a local one) first, in catalogue order; the rest dim.
     let catalogue = teff_provider::catalogue::embedded();
@@ -324,15 +320,15 @@ async fn t44_10_list_has_search_and_connected_first() {
     let mut want: Vec<String> = catalogue.providers.iter().filter(|p| connected(&p.id, p.local)).map(|p| p.id.clone()).collect();
     let up_front = want.len();
     want.extend(catalogue.providers.iter().filter(|p| !connected(&p.id, p.local)).map(|p| p.id.clone()));
-    let got: Vec<String> = list.rows.iter().map(|(_, cells, _)| cells[0].clone()).collect();
+    let got: Vec<String> = list.rows.iter().map(|(key, _, _)| key.clone()).collect();
     assert_eq!(got, want);
-    for (i, (_, cells, dim)) in list.rows.iter().enumerate() {
-        assert_eq!(*dim, i >= up_front, "{}", cells[0]);
+    for (i, (key, cells, dim)) in list.rows.iter().enumerate() {
+        assert_eq!(*dim, i >= up_front, "{key}");
+        let state: Vec<&String> = cells.iter().skip(1).filter(|c| !c.is_empty()).collect();
         if i >= up_front {
-            assert_eq!(cells[1], NOT_CONNECTED, "{}", cells[0]);
-            assert_eq!(cells[2], "-", "{}", cells[0]);
+            assert_eq!(state, ["no key"], "{key}");
         } else {
-            assert_ne!(cells[1], NOT_CONNECTED, "{}", cells[0]);
+            assert_ne!(state, ["no key"], "{key}");
         }
     }
     s.finish().await;
@@ -344,8 +340,8 @@ async fn t44_10_list_shows_name_and_tag_never_the_key() {
     let mut s = Session::new(&[]).await;
     s.vault.put("openai", DEFAULT_KEY, KEY);
     let opened = s.command("provider", "").await;
-    let list = view(&opened, "provider");
-    assert_eq!(list.cells_of("openai")[2], format!("default {}", tag_of(KEY)));
+    let row = view(&opened, "provider").keyed("openai");
+    assert!(!row.join(" ").contains(&tag_of(KEY)), "the list row shows no key tag: {row:?}");
     assert!(!format!("{opened:?}").contains(KEY), "the key never reaches the front end");
     // The CLI form prints the same text in its key column.
     std::fs::write(s.home_file(), "[providers.openai]\nkey_env = \"OPENAI_API_KEY\"\n").unwrap();
@@ -362,8 +358,10 @@ async fn t44_10_environment_key_wins_and_lists_no_names() {
     let mut s = Session::new(&[("OPENAI_API_KEY", ENV_KEY)]).await;
     s.vault.put("openai", "work", STORED);
     let opened = s.command("provider", "").await;
-    assert_eq!(view(&opened, "provider").cells_of("openai")[2], "env OPENAI_API_KEY");
+    let row = view(&opened, "provider").keyed("openai");
+    assert!(!row.join(" ").contains("OPENAI_API_KEY"), "the list row names no variable: {row:?}");
     let pane = s.pane("openai").await;
+    assert!(format!("{pane:?}").contains("env OPENAI_API_KEY"), "the pane names the key source: {pane:?}");
     let detail = view(&pane, "provider-edit");
     assert!(detail.rows.iter().all(|(_, cells, _)| cells[0] != "work"), "{:?}", detail.rows);
     for events in [&opened, &pane] {
@@ -433,9 +431,9 @@ async fn t44_10_add_key_with_name_stores_it_and_checks() {
     const FIRST: &str = "sk-first-fixture-0001";
     const SECOND: &str = "sk-second-fixture-0002";
     let mut s = Session::new(&[]).await;
-    // The list `a` flow: the first key is named default and becomes active.
+    // The `add` flow: the first key is named default and becomes active.
     s.command("provider", "").await;
-    let asked = s.menu("provider", "", "a", Some("mine http://127.0.0.2:1/v1 chat_completions")).await;
+    let asked = s.command("provider", "add mine http://127.0.0.2:1/v1 chat_completions").await;
     let added = s.type_key(&asked, FIRST).await;
     assert_eq!(s.vault.calls(), vec![("mine".to_string(), DEFAULT_KEY.to_string())]);
     assert_eq!(s.vault.active("mine"), DEFAULT_KEY);
@@ -523,16 +521,16 @@ async fn t44_10_cache_warning_only_with_two_keys_and_quota_note_only_for_google(
 async fn t44_10_custom_provider_formats() {
     let mut s = Session::new(&[]).await;
     s.command("provider", "").await;
-    let asked = s.menu("provider", "", "a", Some("my http://127.0.0.1:1/v1 decisions")).await;
+    let asked = s.command("provider", "add my http://127.0.0.1:1/v1 decisions").await;
     assert!(errors(&asked).is_empty(), "{asked:?}");
     s.type_key(&asked, "sk-fixture-decisions-0001").await;
     assert!(s.config().contains("format = \"decisions\""), "{}", s.config());
     for (id, format) in [("c1", "chat_completions"), ("c2", "responses"), ("c3", "messages"), ("c4", "gemini")] {
-        let events = s.menu("provider", "", "a", Some(&format!("{id} http://127.0.0.1:1/v1 {format}"))).await;
+        let events = s.command("provider", &format!("add {id} http://127.0.0.1:1/v1 {format}")).await;
         assert!(errors(&events).is_empty(), "{format}: {events:?}");
         assert!(events.iter().any(|e| matches!(e, Event::Menu { .. })), "{format}: {events:?}");
     }
-    let refused = errors(&s.menu("provider", "", "a", Some("c5 http://127.0.0.1:1/v1 grpc")).await);
+    let refused = errors(&s.command("provider", "add c5 http://127.0.0.1:1/v1 grpc").await);
     assert_eq!(refused.len(), 1, "{refused:?}");
     for word in ["chat_completions", "responses", "messages", "gemini", "decisions"] {
         assert!(refused[0].contains(word), "{word} is named: {refused:?}");

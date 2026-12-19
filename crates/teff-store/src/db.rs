@@ -20,6 +20,22 @@ type Job = Box<dyn FnOnce(&mut Connection) + Send>;
 
 pub const WRITER_THREAD: &str = "teff-store-writer";
 
+/// Which migration line a file follows; `application_id` marks it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoreKind {
+    Memory,
+    Code,
+}
+
+impl StoreKind {
+    pub const fn application_id(self) -> i32 {
+        match self {
+            StoreKind::Memory => 0x7465_664d,
+            StoreKind::Code => 0x7465_6643,
+        }
+    }
+}
+
 /// [SOT:store:wal-limit] Most bytes a `-wal` file keeps; a larger one is checkpointed (passive) after the write that grew it, and truncated at close.
 pub const WAL_SIZE_LIMIT: u64 = 32 * 1024 * 1024;
 
@@ -31,15 +47,42 @@ pub struct Db {
 }
 
 impl Db {
-    /// Opens or creates the database, applies the pragmas and every pending migration, and
-    /// starts the writer thread. Re-opening an up-to-date database changes nothing.
+    /// Opens or creates the memory store without checking whose file it is; a new file is marked.
     pub fn open(path: &Path) -> Result<Self> {
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent).map_err(io("create", parent))?;
+        create_parent(path)?;
+        let conn = connect(path)?;
+        if is_empty(&conn)? {
+            mark(&conn, StoreKind::Memory)?;
         }
-        let mut conn = connect(path)?;
-        let backup = backup_before_upgrade(&conn, path);
-        migrations::project().to_latest(&mut conn)?;
+        Self::start(path, conn, StoreKind::Memory)
+    }
+
+    // [SOT:store:open-as] Refuses a file that is neither new nor a teff store of `kind`.
+    pub fn open_as(path: &Path, kind: StoreKind) -> Result<Self> {
+        create_parent(path)?;
+        if path.exists() {
+            // Looked at before `connect`, which would switch a foreign file to WAL.
+            let conn = Connection::open(path)?;
+            let id = application_id(&conn)?;
+            if id != kind.application_id() && !(id == 0 && is_empty(&conn)?) {
+                return Err(StoreError::Invalid(format!("not a teff store: {}", path.display())));
+            }
+        }
+        let conn = connect(path)?;
+        mark(&conn, kind)?;
+        Self::start(path, conn, kind)
+    }
+
+    /// Applies the pragmas and every pending migration of `kind`, then starts the writer thread.
+    fn start(path: &Path, mut conn: Connection, kind: StoreKind) -> Result<Self> {
+        let backup = match kind {
+            StoreKind::Memory => backup_before_upgrade(&conn, path),
+            StoreKind::Code => Ok(()),
+        };
+        match kind {
+            StoreKind::Memory => migrations::project().to_latest(&mut conn)?,
+            StoreKind::Code => migrations::code().to_latest(&mut conn)?,
+        }
         let wal = wal_path(path);
 
         let sink: Arc<Mutex<ErrorSink>> = Arc::new(Mutex::new(default_sink()));
@@ -136,6 +179,30 @@ impl Drop for Db {
             let _ = writer.join();
         }
     }
+}
+
+fn create_parent(path: &Path) -> Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(io("create", parent))?;
+    }
+    Ok(())
+}
+
+fn application_id(conn: &Connection) -> Result<i32> {
+    Ok(conn.pragma_query_value(None, "application_id", |r| r.get(0))?)
+}
+
+/// No table, view, index or trigger yet.
+fn is_empty(conn: &Connection) -> Result<bool> {
+    let n: i64 = conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;
+    Ok(n == 0)
+}
+
+fn mark(conn: &Connection, kind: StoreKind) -> Result<()> {
+    if application_id(conn)? != kind.application_id() {
+        conn.pragma_update(None, "application_id", kind.application_id())?;
+    }
+    Ok(())
 }
 
 /// Opens a connection with the pragmas every connection of this crate carries.

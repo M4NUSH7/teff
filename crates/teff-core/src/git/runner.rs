@@ -200,8 +200,42 @@ pub fn allowed(args: &[&str]) -> bool {
         ["ls-files", "-s", "-z"] | ["ls-files", "-m", "-z"] => true,
         // [SOT:git:diff-since] the kernel's diff and name-status against a base commit or branch
         ["diff", "--no-color", "--no-ext-diff", "--unified=3", base] | ["diff", "--name-status", "-z", base] => commit_id(base) || branch_name(base),
+        // [SOT:git:history-shapes] the history read, a page at a time, and the commits one head reaches
+        ["log", "--no-ext-diff", "--no-textconv", "--raw", "--numstat", "-M", "-z", "--no-abbrev", format, page @ ..] => *format == LOG_FORMAT && history_page(page),
+        ["rev-list", tip] => tip_commit(tip),
+        // [SOT:git:content-shapes] one path between two commits, and the bytes of one blob
+        ["diff", "--no-color", "--no-ext-diff", "--unified=3", old, new, "--", path] => commit_id(old) && commit_id(new) && relative(path),
+        ["cat-file", "blob", sha] => sha.len() == 40 && commit_id(sha),
         _ => false,
     }
+}
+
+/// One record per commit: marker, id, parents, commit time and subject.
+pub const LOG_FORMAT: &str = "--format=%x01%H%x00%P%x00%ct%x00%s";
+
+/// Most commits one history read asks for.
+pub const LOG_PAGE: u32 = 200;
+
+fn history_page(page: &[&str]) -> bool {
+    let number = |arg: &str, flag: &str| arg.strip_prefix(flag).and_then(|n| n.parse::<u32>().ok());
+    let count = |arg: &str| number(arg, "--max-count=").is_some_and(|n| (1..=LOG_PAGE).contains(&n));
+    match page {
+        [max, range] => count(max) && history_range(range),
+        [max, skip, range] => count(max) && number(skip, "--skip=").is_some() && history_range(range),
+        _ => false,
+    }
+}
+
+/// `<tip>` or `<watermark>..<tip>`.
+fn history_range(range: &str) -> bool {
+    match range.split_once("..") {
+        Some((from, tip)) => commit_id(from) && tip_commit(tip),
+        None => tip_commit(range),
+    }
+}
+
+fn tip_commit(value: &str) -> bool {
+    value == "HEAD" || commit_id(value)
 }
 
 fn one_line(value: &str) -> bool {
@@ -386,6 +420,7 @@ impl Git {
             entries.push(Entry {
                 path: row[3..].into(),
                 staged,
+                untracked: row.starts_with("??"),
             });
             if (row.as_bytes()[0..2])
                 .iter()
@@ -397,6 +432,7 @@ impl Git {
                 entries.push(Entry {
                     path: old.into(),
                     staged,
+                    untracked: false,
                 });
             }
         }
@@ -404,7 +440,15 @@ impl Git {
     }
 
     pub async fn dirty(&self) -> Result<Vec<String>, GitError> {
-        Ok(self.entries().await?.into_iter().map(|e| e.path).collect())
+        let entries = self.entries().await?.into_iter();
+        Ok(entries.filter(|e| !self.own_ignore(e)).map(|e| e.path).collect())
+    }
+
+    // The untracked `.teff/.gitignore` that opening a session writes is not the user's change.
+    fn own_ignore(&self, entry: &Entry) -> bool {
+        entry.untracked
+            && entry.path == ".teff/.gitignore"
+            && std::fs::read(self.root.join(&entry.path)).is_ok_and(|c| c == b"state/\n")
     }
 
     pub async fn changed(&self, paths: &[String]) -> Result<Vec<String>, GitError> {
@@ -545,6 +589,7 @@ impl Git {
 struct Entry {
     path: String,
     staged: bool,
+    untracked: bool,
 }
 
 struct MessageFile(PathBuf);

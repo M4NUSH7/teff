@@ -1,0 +1,19 @@
+{
+  "lint": [
+    "cargo check -p teff -p teff-core --all-targets",
+    "cargo clippy -p teff -p teff-core --all-targets -- -D warnings",
+    "cargo check -p teff-core --all-targets",
+    "cargo clippy -p teff-core --all-targets -- -D warnings",
+    "cargo check -p teff --all-targets",
+    "cargo clippy -p teff --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo accept -p teff-core --test 54_23_denials_and_pauses",
+    "cargo accept -p teff-core --test 42_15_headless_parity",
+    "cargo accept -p teff-core --test 42_23_pause_kept",
+    "cargo accept -p teff-core --test 52_01_permission_through_rtk"
+  ],
+  "shards": 4,
+  "windows": false
+}
