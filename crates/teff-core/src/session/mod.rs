@@ -222,6 +222,8 @@ pub struct SessionHandle {
     index: Option<tokio::task::JoinHandle<()>>,
     /// Told to stop when the session ends, so the build ends at its next file boundary.
     stopper: Option<Arc<CodeIndex>>,
+    /// The history reader thread; it holds the index and the code database until it returns.
+    history: Option<std::thread::JoinHandle<()>>,
     /// The session's database; `wait` drops it off the runtime so the file closes before `wait` returns.
     db: Arc<Db>,
     /// The code index's database, closed the same way.
@@ -229,7 +231,7 @@ pub struct SessionHandle {
 }
 
 impl SessionHandle {
-    /// Returns once the engine is done and the index build has stopped at its next file boundary.
+    /// Returns once the engine is done and the index build and the history reader have stopped.
     pub async fn wait(self) -> Result<(), EngineError> {
         if let Some(index) = &self.stopper {
             index.request_stop();
@@ -240,6 +242,9 @@ impl SessionHandle {
             .map_err(|e| EngineError::Internal(format!("the engine task failed: {e}")));
         if let Some(index) = self.index {
             let _ = index.await;
+        }
+        if let Some(reader) = self.history {
+            let _ = tokio::task::spawn_blocking(move || reader.join()).await;
         }
         let (db, code) = (self.db, self.code);
         let _ = tokio::task::spawn_blocking(move || drop((db, code))).await;
@@ -377,16 +382,23 @@ pub fn open(p: Prepared, o: SessionOptions) -> Result<(FrontEnd, SessionHandle),
         let _ = engine.events.try_send(protocol::Event::StatusNote { key: "store".into(), text });
     }
     let notes = engine.events.clone();
-    let join = tokio::spawn(crate::engine::run(launch, engine.ops, engine.events));
-    if let Some(start) = history {
-        let _ = crate::history::start(start);
-    }
+    let run = crate::engine::run(launch, engine.ops, engine.events);
+    let ends = index.clone();
+    let join = tokio::spawn(async move {
+        let ended = run.await;
+        // The history reader holds an events sender, so it has to stop for the channel to close.
+        if let Some(index) = &ends {
+            index.request_stop();
+        }
+        ended
+    });
+    let history = history.and_then(crate::history::start);
     let stopper = index.clone();
     let build = index.zip(code).map(|(i, code)| {
         let start = if on_touch { fill_index } else { build_index };
         start(i, build_db, code, max_files, is_git, notes)
     });
-    Ok((front, SessionHandle { join, index: build, stopper, db: held, code: held_code }))
+    Ok((front, SessionHandle { join, index: build, stopper, history, db: held, code: held_code }))
 }
 
 /// The history reader's inputs, with the project store attached to the index.

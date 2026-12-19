@@ -144,7 +144,7 @@ pub struct CodeStore {
 /// Opens the code store of `paths`.
 pub fn open_code(paths: &teff_store::StorePaths) -> teff_store::Result<CodeStore> {
     let path = paths.code_db();
-    let empty = std::fs::metadata(&path).is_ok_and(|m| m.len() == 0);
+    let empty = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == 0);
     if !empty {
         match teff_store::Db::open_as(&path, teff_store::StoreKind::Code) {
             Ok(db) => return Ok(CodeStore { db: Arc::new(db), rebuilt: false }),

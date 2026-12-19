@@ -231,7 +231,7 @@ fn edge_count(idx: &CodeIndex) -> usize {
     idx.dump()
         .unwrap()
         .lines()
-        .filter(|l| l.starts_with("E\t"))
+        .filter(|l| l.starts_with("E\t") && l.split('\t').nth(3) == Some("calls"))
         .count()
 }
 

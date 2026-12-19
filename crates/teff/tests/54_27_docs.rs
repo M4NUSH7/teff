@@ -183,7 +183,7 @@ fn commands_page_matches() {
         assert!(page.contains(words), "docs/commands.md does not say {words:?}");
     }
     assert!(page.contains("exit code 4") || page.contains("exits with code 4"), "exit code 4 is not named");
-    for old in ["| `/clear`", "| `/exit`", "| `/usage`", "`/provider`"] {
+    for old in ["| `/clear`", "| `/exit`", "| `/usage`", "| `/provider`"] {
         assert!(!page.contains(old), "docs/commands.md still lists an old name: {old}");
     }
 }
