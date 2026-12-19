@@ -686,6 +686,7 @@ impl Provider {
         pasted: Option<String>,
     ) {
         let id = id.to_string();
+        let reopen = id.clone();
         // The section, the key sentence, then one check sentence; the probe's own lines stay out.
         let runtime = tokio::runtime::Handle::current();
         let done = self
@@ -701,7 +702,10 @@ impl Provider {
             .await
             .and_then(|r| r);
         match done {
-            Ok(()) => applied(cx),
+            Ok(()) => {
+                applied(cx);
+                self.open(cx, Some(reopen)).await;
+            }
             Err(e) => complain(cx, &e),
         }
     }
