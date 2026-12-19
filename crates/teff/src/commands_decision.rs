@@ -1222,7 +1222,7 @@ mod tests {
         let unknown = s.command("nowhere").await;
         assert_eq!(
             errors(&unknown),
-            ["usage: /providers-decisions [auto | vercel | openrouter | typesafe | opencode-go | opencode]"]
+            ["/providers-decisions does not take \"nowhere\". It takes: auto, vercel, openrouter, typesafe, opencode-go, opencode."]
         );
         assert!(s.requests().is_empty());
         let no_key = s.command("vercel").await;

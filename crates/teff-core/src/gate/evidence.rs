@@ -393,8 +393,8 @@ mod tests {
             crate::session::prepare_in(teff_store::TeffHome::at(tmp.path().join("home")), &root)
                 .unwrap();
         let db = Arc::new(Db::open(&p.paths.memory_db()).unwrap());
-        let index =
-            Arc::new(crate::index::CodeIndex::open(db.clone(), p.project.root.clone()).unwrap());
+        let code = crate::index::open_code(&p.paths).unwrap().db;
+        let index = Arc::new(crate::index::CodeIndex::open(code, p.project.root.clone()).unwrap());
         index.rebuild().unwrap();
         let id = index.top_symbols("Source.rs", 1).unwrap()[0].id.0.clone();
         let sink = Arc::new(DecisionSink::new(db.clone()));

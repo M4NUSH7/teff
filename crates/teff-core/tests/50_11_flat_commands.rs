@@ -361,13 +361,15 @@ async fn old_names_point_at_their_command() {
         ("login", "providers"),
         ("sot", "memory"),
         ("compile-memory", "memory"),
-        ("harness", "settings"),
-        ("cache", "settings"),
-        ("hooks", "settings"),
-        ("output-style", "settings"),
     ] {
         if let Some(found) = belongs_to(name) {
             assert_eq!(first(found), target, "/{name}");
+        }
+    }
+    // The old settings page names are no longer pointers to another command.
+    for old in ["harness", "cache", "hooks", "output-style"] {
+        if let Some(row) = rows.iter().find(|r| r.hidden && r.name == old) {
+            assert_eq!(row.canonical, None, "/{old} is no old name of another command");
         }
     }
     finish(front, handle).await;
