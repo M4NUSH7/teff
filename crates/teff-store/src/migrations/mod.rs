@@ -39,10 +39,16 @@ const PROJECT: &[M<'static>] = &[
     M::up(include_str!("0032_links.sql")),
     M::up(include_str!("0033_links_all.sql")),
     M::up(include_str!("0034_changes.sql")),
+    M::up(include_str!("0035_reasons.sql")),
 ];
 
 /// A project's `code.teffdb`; deleting the file loses nothing.
-const CODE: &[M<'static>] = &[M::up(include_str!("code/0001_index.sql"))];
+const CODE: &[M<'static>] = &[
+    M::up(include_str!("code/0001_index.sql")),
+    M::up(include_str!("code/0002_graph.sql")),
+    M::up(include_str!("code/0003_tags.sql")),
+    M::up(include_str!("code/0004_history.sql")),
+];
 
 /// `library/index.db`.
 const LIBRARY: &[M<'static>] = &[M::up(include_str!("library/0001_index.sql"))];

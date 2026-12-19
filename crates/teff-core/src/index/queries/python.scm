@@ -28,3 +28,11 @@
 (import_statement) @import
 
 (import_from_statement) @import
+
+; --- graph edges -------------------------------------------------------------
+
+(function_definition) @test
+
+(class_definition) @test
+
+(class_definition) @impl

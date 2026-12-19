@@ -3,6 +3,8 @@
 
 mod batch;
 mod collapse;
+mod graph;
+mod history;
 mod ops;
 mod outline;
 mod pattern;
@@ -70,19 +72,32 @@ struct CodeTool {
 
 impl CodeTool {
     fn new(builtin: Option<Arc<BuiltinTools>>, nav_tools: bool) -> Self {
-        let mut description = "Query the code index with one operation: map, find, show, \
-                               callers, callees or pattern. Example: {\"op\": \"find\", \
-                               \"query\": \"main\"}."
+        let mut description = "Query the code index with one operation: map, find, show, callers, callees or pattern.\n\
+                               path: the shortest chain from id to `to`, at most 8 steps.\n\
+                               affected: what reaches id, then the tests to run.\n\
+                               explain: one card for a symbol.\n\
+                               file: one card for a file.\n\
+                               query: the best nodes for a topic within budget tokens.\n\
+                               hubs: the most connected nodes by in, out or total.\n\
+                               history: every change of a file or symbol.\n\
+                               diff: the hunks of a file in a commit, or the uncommitted change.\n\
+                               Rows start with an id that code and memory open accept; find also takes tag:<name>. \
+                               Example: {\"op\": \"find\", \"query\": \"main\"}."
             .to_string();
         let mut schema = json!({
                     "type": "object",
                     "properties": {
-                        "op": {"type": "string", "enum": ["map", "find", "show", "callers", "callees", "pattern"]},
-                        "path": {"type": "string", "description": "map: folder or file to map"},
+                        "op": {"type": "string", "enum": ["map", "find", "show", "callers", "callees", "pattern", "path", "affected", "explain", "file", "query", "hubs", "history", "diff"]},
+                        "path": {"type": "string", "description": "map: folder or file to map; file, diff: the file"},
                         "budget": {"type": "integer", "minimum": 100, "maximum": 8000,
-                                   "description": "map: token budget, default 1500"},
-                        "query": {"type": "string", "description": "find: name or signature text"},
-                        "id": {"type": "string", "description": "show, callers, callees: symbol id"},
+                                   "description": "map: token budget, default 1500; query: default 600, at most 2000"},
+                        "query": {"type": "string", "description": "find: name, signature text or tag:<name>; query: the topic"},
+                        "id": {"type": "string", "description": "show, callers, callees: symbol id; path, affected, explain, history: id, path or name"},
+                        "to": {"type": "string", "description": "path: where the chain ends"},
+                        "by": {"type": "string", "enum": ["in", "out", "total"], "description": "hubs: edges counted, default total"},
+                        "commit": {"type": "string", "description": "diff: the commit; none shows the uncommitted change"},
+                        "before": {"type": "string", "description": "history: only changes older than this commit"},
+                        "from_line": {"type": "integer", "minimum": 1, "description": "diff: first line of a long diff to show"},
                         "limit": {"type": "integer", "minimum": 1, "maximum": 100,
                                   "description": "find: most symbols, default 20"},
                         "pattern": {"type": "string", "description": "pattern: code with $X, $$$X and $_; exclusive with rule"},
@@ -151,6 +166,21 @@ enum Op {
     Callers,
     Callees,
     Pattern,
+    Path,
+    Affected,
+    Explain,
+    File,
+    Query,
+    Hubs,
+    History,
+    Diff,
+}
+
+impl Op {
+    /// The operations that read, or may print, the file named by `path`.
+    fn names_a_file(self) -> bool {
+        matches!(self, Op::Map | Op::File | Op::History | Op::Diff)
+    }
 }
 
 struct Args<'a> {
@@ -161,6 +191,11 @@ struct Args<'a> {
     id: Option<&'a str>,
     limit: Option<usize>,
     pattern: Option<pattern::PatternArgs>,
+    to: Option<&'a str>,
+    by: Option<&'a str>,
+    commit: Option<&'a str>,
+    before: Option<&'a str>,
+    from_line: Option<usize>,
 }
 
 fn args(input: &Value) -> Result<Args<'_>, String> {
@@ -171,9 +206,17 @@ fn args(input: &Value) -> Result<Args<'_>, String> {
         "callers" => Op::Callers,
         "callees" => Op::Callees,
         "pattern" => Op::Pattern,
+        "path" => Op::Path,
+        "affected" => Op::Affected,
+        "explain" => Op::Explain,
+        "file" => Op::File,
+        "query" => Op::Query,
+        "hubs" => Op::Hubs,
+        "history" => Op::History,
+        "diff" => Op::Diff,
         other => {
             return Err(format!(
-                "unknown op `{other}`; use map, find, show, callers, callees or pattern"
+                "unknown op `{other}`; use map, find, show, callers, callees, pattern, path, affected, explain, file, query, hubs, history or diff"
             ));
         }
     };
@@ -207,11 +250,46 @@ fn args(input: &Value) -> Result<Args<'_>, String> {
         } else {
             None
         },
+        to: opt_str(input, "to")?,
+        by: opt_str(input, "by")?,
+        commit: opt_str(input, "commit")?,
+        before: opt_str(input, "before")?,
+        from_line: opt_u64(input, "from_line")?.map(|n| n as usize),
     };
     match op {
         Op::Find if a.query.is_none() => Err("find needs `query`".into()),
-        Op::Show | Op::Callers | Op::Callees if a.id.is_none() => Err("missing `id`".into()),
+        Op::Show | Op::Callers | Op::Callees | Op::Affected | Op::Explain if a.id.is_none() => Err("missing `id`".into()),
+        Op::Path if a.id.is_none() || a.to.is_none() => Err("path needs `id` and `to`".into()),
+        Op::File | Op::Diff if a.path.is_none() => Err("missing `path`".into()),
+        Op::Query if a.query.is_none() => Err("query needs `query`".into()),
+        Op::History if a.id.is_none() && a.path.is_none() => Err("history needs `id` or `path`".into()),
+        Op::Hubs if a.by.is_some_and(|by| !matches!(by, "in" | "out" | "total")) => Err("`by` is in, out or total".into()),
         _ => Ok(a),
+    }
+}
+
+/// Answers one operation other than `pattern` from the index.
+fn answer(index: &CodeIndex, a: &Args<'_>, filters: &[Arc<dyn SearchFilter>]) -> Result<String, String> {
+    let id = a.id.unwrap_or("");
+    let path = a.path.unwrap_or("");
+    match a.op {
+        Op::Map => ops::map(index, a.path, a.budget, filters),
+        Op::Find => match a.query.unwrap_or("").strip_prefix("tag:") {
+            Some(tag) => crate::index::tags::find(index, tag),
+            None => ops::find(index, a.query.unwrap_or(""), a.limit, filters),
+        },
+        Op::Show => ops::show(index, id),
+        Op::Callers => ops::callers(index, id),
+        Op::Callees => ops::callees(index, id),
+        Op::Path => graph::path(index, id, a.to.unwrap_or("")),
+        Op::Affected => graph::affected(index, id),
+        Op::Explain => graph::explain(index, id),
+        Op::File => graph::file(index, path),
+        Op::Query => graph::query(index, a.query.unwrap_or(""), a.budget),
+        Op::Hubs => graph::hubs(index, a.by.unwrap_or("total")),
+        Op::History => history::history(index, a.id.or(a.path).unwrap_or(""), a.before),
+        Op::Diff => history::diff(index, path, a.commit, a.from_line),
+        Op::Pattern => unreachable!("pattern dispatched before the index"),
     }
 }
 
@@ -240,7 +318,7 @@ async fn touch(cx: &ToolCx, inputs: &[Value]) {
 
 /// The operations whose answer a partial index can make look empty.
 fn whole_index(op: Op) -> bool {
-    matches!(op, Op::Map | Op::Find | Op::Callers | Op::Callees)
+    matches!(op, Op::Map | Op::Find | Op::Callers | Op::Callees | Op::Path | Op::Affected | Op::Explain | Op::File | Op::Query | Op::Hubs)
 }
 
 /// The progress line while an index built on first touch is still filling.
@@ -282,10 +360,11 @@ impl Tool for CodeTool {
             action.paths.push(cx.root.clone());
             let filters = self.filters();
             for a in items.iter().filter_map(|item| args(item).ok()) {
-                if let (Op::Map, Some(p)) = (a.op, a.path)
+                if let Some(p) = a.path
+                    && a.op.names_a_file()
                     && !ops::filtered(&filters, p)
                 {
-                    let path = cx.resolve(p);
+                    let path = cx.resolve(p.strip_prefix("f:").unwrap_or(p));
                     if !action.paths.contains(&path) {
                         action.paths.push(path);
                     }
@@ -295,8 +374,8 @@ impl Tool for CodeTool {
         }
         let a = args(input)?;
         let filters = self.filters();
-        let root = match (a.op, a.path) {
-            (Op::Map, Some(p)) if !ops::filtered(&filters, p) => cx.resolve(p),
+        let root = match a.path {
+            Some(p) if a.op.names_a_file() && !ops::filtered(&filters, p) => cx.resolve(p.strip_prefix("f:").unwrap_or(p)),
             _ => cx.root.clone(),
         };
         let mut action = Action::new(ActionKind::Read, format!("code {}", self.target(input)));
@@ -375,24 +454,12 @@ impl Tool for CodeTool {
                 return ToolOutput::failed("code index unavailable");
             };
             let filters = self.filters();
-            let op = a.op;
-            let (path, query, id) = (
-                a.path.map(str::to_string),
-                a.query.map(str::to_string),
-                a.id.map(str::to_string),
-            );
-            let (budget, limit) = (a.budget, a.limit);
+            let owned = input.clone();
             let ran = tokio::task::spawn_blocking(move || {
-                let answer = match op {
-                    Op::Map => ops::map(&index, path.as_deref(), budget, &filters),
-                    Op::Find => ops::find(&index, query.as_deref().unwrap_or(""), limit, &filters),
-                    Op::Show => ops::show(&index, id.as_deref().unwrap_or("")),
-                    Op::Callers => ops::callers(&index, id.as_deref().unwrap_or("")),
-                    Op::Callees => ops::callees(&index, id.as_deref().unwrap_or("")),
-                    Op::Pattern => unreachable!("pattern dispatched before the index guard"),
-                };
-                let note = if whole_index(op) { filling_note(&index) } else { None };
-                add_note(answer, note.as_deref())
+                let a = args(&owned)?;
+                let answered = answer(&index, &a, &filters);
+                let note = if whole_index(a.op) { filling_note(&index) } else { None };
+                add_note(answered, note.as_deref())
             })
             .await;
             match ran {

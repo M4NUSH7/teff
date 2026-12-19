@@ -69,6 +69,11 @@ impl Lang {
     }
 }
 
+/// Capture names the extractor reads beside the definition contract.
+pub(crate) const CAPTURE_TYPE_USE: &str = "type.use";
+pub(crate) const CAPTURE_IMPL: &str = "impl";
+pub(crate) const CAPTURE_TEST: &str = "test";
+
 /// What a definition is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
