@@ -32,12 +32,21 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
     found
 }
 
+/// The project's files without what the store adds: `.teff/state/` and its ignore line.
+fn project_files(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut found = tree(root);
+    found.retain(|path, _| {
+        !path.starts_with(".teff/state") && path != Path::new(".teff/.gitignore") && path != Path::new(".teff")
+    });
+    found
+}
+
 #[tokio::test]
 async fn init_has_the_setup_hint_first_and_changes_no_project_files() {
     let env = Env::new();
     std::fs::create_dir_all(env.root.join("src")).unwrap();
     std::fs::write(env.root.join("src/lib.rs"), "pub fn library() {}\n").unwrap();
-    let before = tree(&env.root);
+    let before = project_files(&env.root);
     let script = ScriptedProvider::new(vec![text_reply(SUMMARY), text_reply(VOCABULARY)]);
     let (mut front, handle) = engine_with(&env.root, script.clone(), Approvals::Interactive, |_| {});
     let (session, startup) = start(&mut front).await;
@@ -54,7 +63,7 @@ async fn init_has_the_setup_hint_first_and_changes_no_project_files() {
     assert!(lines[1].starts_with("indexed 1 files, "));
     assert!(lines.contains(&"wrote 1 memories (replaced 0 earlier)".into()));
     assert!(menu_event(&events, INIT_MENU).is_some(), "{events:?}");
-    assert_eq!(tree(&env.root), before);
+    assert_eq!(project_files(&env.root), before);
     assert_eq!(script.requests().len(), 2);
     assert!(script.requests().iter().all(|r| r.session.as_deref() == Some(session.0.as_str())));
     finish(front, handle).await;
@@ -69,7 +78,7 @@ async fn existing_keywords_are_kept_without_another_model_call_or_menu() {
     let env = Env::new();
     std::fs::create_dir_all(env.root.join(".teff")).unwrap();
     std::fs::write(env.root.join(".teff/sot.toml"), "[[keyword]]\nname = \"CORE\"\ndescription = \"Library\"\n[[keyword]]\nname = \"OLD\"\ndescription = \"Earlier code\"\nstate = \"inactive\"\n").unwrap();
-    let before = tree(&env.root);
+    let before = project_files(&env.root);
     let script = ScriptedProvider::new(vec![text_reply(SUMMARY)]);
     let (mut front, handle) = engine_with(&env.root, script.clone(), Approvals::Interactive, |_| {});
     start(&mut front).await;
@@ -80,7 +89,7 @@ async fn existing_keywords_are_kept_without_another_model_call_or_menu() {
     assert!(lines.contains(&"vocabulary: 2 keywords kept".into()));
     assert!(!events.iter().any(|e| matches!(e, Event::Menu { .. })));
     assert_eq!(script.requests().len(), 1);
-    assert_eq!(tree(&env.root), before);
+    assert_eq!(project_files(&env.root), before);
     assert_eq!(MemoryStore::new(std::sync::Arc::new(env.db())).list(&Filter::default()).unwrap().len(), 1);
     finish(front, handle).await;
 }

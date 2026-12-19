@@ -2,7 +2,6 @@
 
 #[path = "suite/commands_common/mod.rs"]
 mod commands_common;
-#[allow(dead_code)]
 #[path = "suite/workflow_kit.rs"]
 mod workflow_kit;
 

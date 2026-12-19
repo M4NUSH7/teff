@@ -164,7 +164,7 @@ example = 'index.history.on = ["start", "commit"]'
 
 [[key]]
 path = "history.reasons.model"
-tier = "file"
+tier = "advanced"
 help = "Whether a model is asked why a commit was made"
 why = "Set it to off so that only recorded reasons and commit subjects are kept."
 example = 'history.reasons.model = "off"'
@@ -178,7 +178,7 @@ example = 'history.reasons.backfill = true'
 
 [[key]]
 path = "history.reasons.backfill_tokens"
-tier = "advanced"
+tier = "file"
 help = "Most tokens spent explaining older commits"
 why = "Raise it for a long history you want explained; 0 spends nothing on older commits."
 example = 'history.reasons.backfill_tokens = 100000'

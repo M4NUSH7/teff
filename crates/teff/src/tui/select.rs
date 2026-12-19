@@ -694,14 +694,16 @@ fn mark_of(row: &MenuRow) -> Option<Mark> {
 /// The whole text of a row, as the reading box and the reader show it.
 fn whole_text(menu: &MenuState, row: &MenuRow, query_active: bool) -> String {
     if is_model_row(menu, row) {
-        let facts: Vec<&str> = [row.cells[1].as_str(), row.cells[2].as_str(), row.hint.as_deref().unwrap_or_default()]
-            .into_iter()
-            .filter(|t| !t.is_empty())
-            .collect();
-        if facts.is_empty() {
+        let hint = row.hint.as_deref().filter(|h| !h.is_empty());
+        // under price heads the prices stay in the row, and the box is prose so that none of its rows has columns
+        if menu.columns == MODEL_COLUMNS {
+            return hint.map_or_else(|| row.cells[0].clone(), |h| format!("{}, {h}", row.cells[0]));
+        }
+        if row.cells[1].is_empty() && row.cells[2].is_empty() && hint.is_none() {
             return row.cells[0].clone();
         }
-        return format!("{}\n{}", row.cells[0], facts.join("   "));
+        let hint = hint.map(|h| format!("   {h}")).unwrap_or_default();
+        return format!("{}\n  {}   {:>2}{hint}", row.cells[0], row.cells[1], row.cells[2]);
     }
     let mut all = row.cells.clone();
     all.extend(row.hint.clone().or_else(|| row.group.clone().filter(|_| query_active)).filter(|h| !h.is_empty()));

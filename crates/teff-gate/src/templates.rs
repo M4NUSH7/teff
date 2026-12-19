@@ -487,7 +487,7 @@ static TABLE: [Template; 28] = [
             text("card", "{card}", 1, BUDGET).wrap("Card:\n", ""),
             text("question", "{question}", 1, BUDGET).wrap("\nQuestion:\n", ""),
             text("meaning", "\nFalse means: {false}\nTrue means: {true}", 1, BUDGET),
-            list("options", "options", "\n{i}. {item}", "", 1, BUDGET).wrap("\nOptions:", ""),
+            list("options", "options", "\n{i}. {item}", "", 1, BUDGET).wrap("\nOptions:", "").model(),
         ],
         budget: BUDGET,
         open_to_model: false,

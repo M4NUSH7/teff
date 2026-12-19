@@ -185,7 +185,7 @@ async fn remove_asks_first_and_then_removes_from_its_file() {
     let kept = act(&mut front, "mcp.remove", Some("fake"), "enter", Some("n")).await;
     assert!(findings(&kept).contains(&"Kept MCP server fake".to_string()), "{kept:?}");
     assert!(std::fs::read_to_string(env.global_config()).unwrap().contains("mcp.servers.fake"));
-    run(&mut front, "mcp", "rm fake").await;
+    run(&mut front, "mcp", "remove fake").await;
     let gone = act(&mut front, "mcp.remove", Some("fake"), "enter", Some("y")).await;
     assert!(findings(&gone).contains(&"Removed MCP server fake".to_string()), "{gone:?}");
     let listed: Vec<String> = rows(menu(&gone, "mcp")).into_iter().map(|r| r.key).collect();

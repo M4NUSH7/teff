@@ -269,7 +269,7 @@ impl GateBridge {
         }
         let (mut security, mut security_notes) = (Vec::new(), Vec::new());
         if checks.security.enabled {
-            let home = self.folder.parent().and_then(|p| p.parent()).map(PathBuf::from);
+            let home = crate::workflow::reload::session_home(t.shared()).map(|h| h.root().to_path_buf());
             let trusted = !matches!(self.settings.trust, crate::config::TrustState::NeedsApproval { .. });
             let cfg = SecurityConfig::from_checks(checks, home, trusted);
             let (root, files) = (work.clone(), changed.clone());

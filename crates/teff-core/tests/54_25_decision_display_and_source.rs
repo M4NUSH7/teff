@@ -13,7 +13,7 @@ use teff_core::gate::{DecisionSink, GateBridge};
 use teff_core::judge_avail::Lane;
 use teff_core::judge_dispatch::DispatchCfg;
 use teff_core::judge_router::{LaneInfo, RouterCfg, SourcePref, SourceRouter, primary_with};
-use teff_core::judge_source::{Deps, build_router, probe_sources};
+use teff_core::judge_source::{Deps, KeyFn, build_router, probe_sources};
 use teff_core::judge_transport::{DecisionTransport, Source, TransportError, TransportLimits, TransportReply};
 use teff_core::protocol::{Event, FrontEnd};
 use teff_core::session::{Approvals, SessionHandle};
@@ -21,7 +21,6 @@ use teff_core::testing::{ScriptedProvider, engine_with, text_reply, tool_reply};
 use teff_gate::ask::{Asker, Use};
 use teff_gate::judge::{JudgeRequest, JudgeUsage};
 use teff_gate::protocol::{Card, Kind, Question};
-use teff_provider::Secret;
 use teff_provider::probe::CAPABILITIES_FILE;
 
 /// The probability the fake decision model gives "this needs a plan".
@@ -79,7 +78,7 @@ impl DecisionTransport for Fake {
     ) -> BoxFuture<'a, Result<TransportReply, TransportError>> {
         *self.calls.lock().unwrap() += 1;
         let result = match self.reply {
-            Reply::Down => Err(TransportError::Unavailable("connection refused".into())),
+            Reply::Down => Err(TransportError::Unavailable("connection refused")),
             reply => Ok(TransportReply {
                 model: "fixture-model".into(),
                 answers: reqs
@@ -300,7 +299,7 @@ async fn an_unnamed_key_is_never_read() {
         let read: Arc<Mutex<Vec<String>>> = Arc::default();
         let record = read.clone();
         // No key is ever returned, so nothing is sent and no real key is touched.
-        let key: Arc<dyn Fn(&teff_provider::ProviderEntry) -> Option<Secret> + Send + Sync> =
+        let key: KeyFn =
             Arc::new(move |entry| {
                 record.lock().unwrap().push(entry.id.clone());
                 None
