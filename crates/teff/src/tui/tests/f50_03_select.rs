@@ -379,8 +379,8 @@ fn filter_ranks_the_first_cell_first() {
     let state = SelectState { query: "ap".into(), ..SelectState::default() };
     assert_eq!(
         select::shown(&menu, &state),
-        [4, 5, 3, 2, 1, 0],
-        "first cell starts, a word starts, first cell contains, another cell contains, letters in order; ties keep the menu's order"
+        [4, 5, 3, 2, 1],
+        "first cell starts, a word starts, first cell contains, another cell contains; letters in order drop out beside a better match; ties keep the menu's order"
     );
 }
 
