@@ -23,6 +23,8 @@ enabled = true                  # code index (symbols, call graph) for the proje
 max_files = 20000               # a folder without git above this is not indexed; 0 = no limit
 # exclude = ["docs/**"]         # extra globs to skip (added to .gitignore and .teffignore)
 # languages = ["rust", "python"] # rust, typescript, tsx, javascript, python, go; empty = all
+# [index.history]               # on = ["start", "commit", "merge", "checkout", "push", "idle"]; [] never reads history
+# [history.reasons]             # model = "decision" or "off"; backfill = false; backfill_tokens = 20000
 
 [subagents]
 max = 3

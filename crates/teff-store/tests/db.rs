@@ -165,6 +165,8 @@ fn exactly_the_core_tables_exist() {
         "kernel_lease",
         "failure_registry",
         "memory_ledger",
+        "reasons",
+        "reason_state",
     ]
     .into_iter()
     .map(String::from)

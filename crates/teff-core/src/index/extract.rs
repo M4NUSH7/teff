@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use tree_sitter::{Language, Node, Parser, Query, QueryCursor, StreamingIterator, Tree};
 
-use super::lang::{Lang, SymbolKind};
+use super::lang::{CAPTURE_IMPL, CAPTURE_TEST, CAPTURE_TYPE_USE, Lang, SymbolKind};
 
 const MAX_SIG: usize = 200;
 const BODY_SEARCH_DEPTH: i32 = 3;
@@ -78,6 +78,32 @@ pub(crate) struct RawSymbol {
     pub start_byte: usize,
     pub end_byte: usize,
     pub exported: bool,
+    /// SHA-256 of the symbol's lines, so a change of its body is seen.
+    #[serde(default)]
+    pub body_hash: String,
+}
+
+/// A type named by a symbol, or at the top level of the file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RawTypeUse {
+    pub user_idx: Option<usize>,
+    pub name: String,
+    pub line: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RawImpl {
+    pub type_name: String,
+    pub trait_name: String,
+    pub line: u32,
+}
+
+/// One test; `symbol_idx` is empty for a test that is a call and not a definition.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RawTest {
+    pub name: String,
+    pub symbol_idx: Option<usize>,
+    pub start_line: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -100,6 +126,15 @@ pub(crate) struct FileFacts {
     pub symbols: Vec<RawSymbol>,
     pub calls: Vec<RawCall>,
     pub imports: Vec<RawImport>,
+    #[serde(default)]
+    pub type_uses: Vec<RawTypeUse>,
+    #[serde(default)]
+    pub impls: Vec<RawImpl>,
+    #[serde(default)]
+    pub tests: Vec<RawTest>,
+    /// `(line, name)` of each SOT tag.
+    #[serde(default)]
+    pub tags: Vec<(u32, String)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -185,6 +220,10 @@ impl StoredRefs {
             symbols,
             calls,
             imports,
+            type_uses: Vec::new(),
+            impls: Vec::new(),
+            tests: Vec::new(),
+            tags: Vec::new(),
         }
     }
 }
@@ -207,10 +246,20 @@ pub(crate) fn extract(source: &str, lang: Lang) -> Extracted {
     if tree.root_node().has_error() {
         return failed("parse");
     }
-    Extracted {
-        facts: collect(query_for(lang), &tree, source, lang),
-        error: None,
+    let mut facts = collect(query_for(lang), &tree, source, lang);
+    facts.tags = super::tags::scan(source);
+    let lines: Vec<&str> = source.lines().collect();
+    for s in &mut facts.symbols {
+        let start = (s.start_line as usize).saturating_sub(1);
+        let end = (s.end_line as usize).min(lines.len());
+        s.body_hash = body_hash(&lines.get(start..end).unwrap_or_default().join("\n"));
     }
+    Extracted { facts, error: None }
+}
+
+/// The hash kept per symbol: its lines joined by newlines, as `CodeIndex::source` returns them.
+pub fn body_hash(text: &str) -> String {
+    crate::sha::sha256_hex(text.as_bytes())
 }
 
 fn failed(msg: &str) -> Extracted {
@@ -219,9 +268,25 @@ fn failed(msg: &str) -> Extracted {
             symbols: Vec::new(),
             calls: Vec::new(),
             imports: Vec::new(),
+            type_uses: Vec::new(),
+            impls: Vec::new(),
+            tests: Vec::new(),
+            tags: Vec::new(),
         },
         error: Some(msg.into()),
     }
+}
+
+struct PendingTypeUse {
+    byte: usize,
+    name: String,
+    line: u32,
+}
+
+struct PendingTest {
+    name: String,
+    def_start: Option<usize>,
+    start_line: u32,
 }
 
 fn collect(q: &Query, tree: &Tree, source: &str, lang: Lang) -> FileFacts {
@@ -233,6 +298,9 @@ fn collect(q: &Query, tree: &Tree, source: &str, lang: Lang) -> FileFacts {
     let mut symbols: Vec<RawSymbol> = Vec::new();
     let mut pending: Vec<RawCall> = Vec::new();
     let mut imports: Vec<RawImport> = Vec::new();
+    let mut pending_types: Vec<PendingTypeUse> = Vec::new();
+    let mut impls: Vec<RawImpl> = Vec::new();
+    let mut pending_tests: Vec<PendingTest> = Vec::new();
 
     while let Some(m) = matches.next() {
         let mut def_kind: Option<&str> = None;
@@ -241,6 +309,9 @@ fn collect(q: &Query, tree: &Tree, source: &str, lang: Lang) -> FileFacts {
         let mut recv_node: Option<Node> = None;
         let mut is_call = false;
         let mut import_node: Option<Node> = None;
+        let mut type_use_node: Option<Node> = None;
+        let mut impl_node: Option<Node> = None;
+        let mut test_node: Option<Node> = None;
 
         for cap in m.captures() {
             let cname = q.capture_names()[cap.index as usize];
@@ -252,6 +323,12 @@ fn collect(q: &Query, tree: &Tree, source: &str, lang: Lang) -> FileFacts {
                 is_call = true;
             } else if cname == "import" {
                 import_node = Some(cap.node);
+            } else if cname == CAPTURE_TYPE_USE {
+                type_use_node = Some(cap.node);
+            } else if cname == CAPTURE_IMPL {
+                impl_node = Some(cap.node);
+            } else if cname == CAPTURE_TEST {
+                test_node = Some(cap.node);
             } else if let Some(kind) = cname.strip_prefix("definition.") {
                 def_kind = Some(kind);
                 def_node = Some(cap.node);
@@ -273,31 +350,53 @@ fn collect(q: &Query, tree: &Tree, source: &str, lang: Lang) -> FileFacts {
             });
             continue;
         }
-        let Some(kind_s) = def_kind else { continue };
-        let Some(mut kind) = SymbolKind::from_capture(kind_s) else {
-            continue;
-        };
-        let Some(node) = def_node else { continue };
-        let Some(named) = name_node else { continue };
-        if is_local(node, lang) {
+        if let Some(kind_s) = def_kind {
+            let Some(mut kind) = SymbolKind::from_capture(kind_s) else {
+                continue;
+            };
+            let Some(node) = def_node else { continue };
+            let Some(named) = name_node else { continue };
+            if is_local(node, lang) {
+                continue;
+            }
+            let name = node_text(named, source);
+            if kind == SymbolKind::Function && inside_type(node) {
+                kind = SymbolKind::Method;
+            }
+            let exported = is_exported(node, &name, lang);
+            symbols.push(RawSymbol {
+                qualified: qualified_of(node, &name, lang, source),
+                name,
+                kind,
+                signature: signature_of(node, source, kind, lang),
+                start_line: node.start_position().row as u32 + 1,
+                end_line: node.end_position().row as u32 + 1,
+                start_byte: node.start_byte(),
+                end_byte: node.end_byte(),
+                exported,
+                body_hash: String::new(),
+            });
             continue;
         }
-        let name = node_text(named, source);
-        if kind == SymbolKind::Function && inside_type(node) {
-            kind = SymbolKind::Method;
+        if let Some(n) = type_use_node {
+            pending_types.push(PendingTypeUse {
+                byte: n.start_byte(),
+                name: node_text(n, source),
+                line: n.start_position().row as u32 + 1,
+            });
+            continue;
         }
-        let exported = is_exported(node, &name, lang);
-        symbols.push(RawSymbol {
-            qualified: qualified_of(node, &name, lang, source),
-            name,
-            kind,
-            signature: signature_of(node, source, kind, lang),
-            start_line: node.start_position().row as u32 + 1,
-            end_line: node.end_position().row as u32 + 1,
-            start_byte: node.start_byte(),
-            end_byte: node.end_byte(),
-            exported,
-        });
+        if let Some(n) = impl_node {
+            read_impl(n, source, lang, &mut impls);
+            continue;
+        }
+        if let Some(n) = test_node {
+            read_test(n, source, lang, &mut pending_tests);
+        }
+    }
+
+    if lang == Lang::Python {
+        collect_python_type_uses(root, source, &mut pending_types);
     }
 
     let mut symbols = dedupe(symbols);
@@ -308,10 +407,343 @@ fn collect(q: &Query, tree: &Tree, source: &str, lang: Lang) -> FileFacts {
     for c in &mut pending {
         c.caller_idx = enclosing_index(&symbols, c.byte);
     }
+
+    pending_types.sort_by_key(|t| (t.byte, t.name.clone()));
+    pending_types.dedup_by(|a, b| a.byte == b.byte && a.name == b.name);
+    let mut type_uses = Vec::new();
+    for tu in pending_types {
+        let user_idx = enclosing_index(&symbols, tu.byte);
+        if let Some(idx) = user_idx {
+            let sym = &symbols[idx];
+            if sym.name == tu.name && sym.start_line == tu.line {
+                continue;
+            }
+        }
+        type_uses.push(RawTypeUse { user_idx, name: tu.name, line: tu.line });
+    }
+
+    let mut tests: Vec<RawTest> = pending_tests
+        .into_iter()
+        .map(|pt| {
+            let symbol_idx = pt.def_start.and_then(|b| {
+                symbols.iter().position(|s| s.start_byte == b && s.name == pt.name)
+            });
+            RawTest { name: pt.name, symbol_idx, start_line: pt.start_line }
+        })
+        .collect();
+    tests.sort_by_key(|t| (t.start_line, t.name.clone()));
+    tests.dedup_by(|a, b| {
+        a.name == b.name && a.start_line == b.start_line && a.symbol_idx == b.symbol_idx
+    });
+    impls.sort_by_key(|i| (i.line, i.type_name.clone(), i.trait_name.clone()));
+    impls.dedup_by(|a, b| {
+        a.line == b.line && a.type_name == b.type_name && a.trait_name == b.trait_name
+    });
+
     FileFacts {
         symbols,
         calls: pending,
         imports,
+        type_uses,
+        impls,
+        tests,
+        tags: Vec::new(),
+    }
+}
+
+fn read_impl(n: Node, source: &str, lang: Lang, out: &mut Vec<RawImpl>) {
+    let line = n.start_position().row as u32 + 1;
+    match lang {
+        Lang::Rust => {
+            let Some(type_name) = impl_type_name(n, source) else {
+                return;
+            };
+            let Some(trait_node) = rust_trait_node(n) else {
+                return;
+            };
+            let trait_name = type_ident(trait_node, source);
+            if !trait_name.is_empty() && !type_name.is_empty() {
+                out.push(RawImpl { type_name, trait_name, line });
+            }
+        }
+        Lang::TypeScript | Lang::Tsx | Lang::JavaScript => {
+            if !matches!(n.kind(), "class_declaration" | "abstract_class_declaration") {
+                return;
+            }
+            let Some(type_name) = field_text(n, "name", source) else {
+                return;
+            };
+            for trait_name in class_bases(n, source) {
+                out.push(RawImpl { type_name: type_name.clone(), trait_name, line });
+            }
+        }
+        Lang::Python => {
+            let Some(type_name) = field_text(n, "name", source) else {
+                return;
+            };
+            for trait_name in python_bases(n, source) {
+                out.push(RawImpl { type_name: type_name.clone(), trait_name, line });
+            }
+        }
+        Lang::Go => {}
+    }
+}
+
+fn rust_trait_node(n: Node) -> Option<Node> {
+    if let Some(t) = n.child_by_field_name("trait") {
+        return Some(t);
+    }
+    let type_node = n.child_by_field_name("type")?;
+    for i in 0..n.named_child_count() {
+        if let Some(c) = n.named_child(i as u32) {
+            if c.id() == type_node.id() {
+                break;
+            }
+            if matches!(
+                c.kind(),
+                "type_identifier" | "scoped_type_identifier" | "generic_type" | "qualified_type"
+            ) {
+                return Some(c);
+            }
+        }
+    }
+    None
+}
+
+fn class_bases(n: Node, source: &str) -> Vec<String> {
+    let start = n.start_byte();
+    let mut end = n.end_byte();
+    if let Some(body) = n.child_by_field_name("body") {
+        end = body.start_byte();
+    } else if let Some(body) = find_direct_kind(n, "class_body") {
+        end = body.start_byte();
+    } else if let Some(rel) = source.get(start..end).and_then(|t| t.find('{')) {
+        end = start + rel;
+    }
+    let header = source.get(start..end).unwrap_or("");
+    let bytes = header.as_bytes();
+    let mut out = Vec::new();
+    let mut mode = 0u8;
+    let mut angle = 0usize;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'<' {
+            angle += 1;
+            i += 1;
+            continue;
+        }
+        if b == b'>' {
+            angle = angle.saturating_sub(1);
+            i += 1;
+            continue;
+        }
+        if b.is_ascii_alphabetic() || b == b'_' || b == b'$' {
+            let s = i;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'$')
+            {
+                i += 1;
+            }
+            if angle > 0 {
+                continue;
+            }
+            let word = &header[s..i];
+            match word {
+                "extends" => mode = 1,
+                "implements" => mode = 2,
+                _ if mode == 1 || mode == 2 => {
+                    out.push(word.to_string());
+                    if mode == 1 {
+                        mode = 3;
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+fn python_bases(n: Node, source: &str) -> Vec<String> {
+    let Some(args) = n
+        .child_by_field_name("superclasses")
+        .or_else(|| find_direct_kind(n, "argument_list"))
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for i in 0..args.named_child_count() {
+        if let Some(arg) = args.named_child(i as u32) {
+            let name = first_ident_text(arg, source);
+            if !name.is_empty() {
+                out.push(name);
+            }
+        }
+    }
+    out
+}
+
+fn find_direct_kind<'a>(n: Node<'a>, kind: &str) -> Option<Node<'a>> {
+    for i in 0..n.named_child_count() {
+        if let Some(c) = n.named_child(i as u32)
+            && c.kind() == kind
+        {
+            return Some(c);
+        }
+    }
+    None
+}
+
+fn first_ident_text(node: Node, source: &str) -> String {
+    if node.kind() == "identifier" {
+        return node_text(node, source);
+    }
+    if let Some(c) = node.named_child(0) {
+        return first_ident_text(c, source);
+    }
+    String::new()
+}
+
+fn read_test(n: Node, source: &str, lang: Lang, out: &mut Vec<PendingTest>) {
+    let start_line = n.start_position().row as u32 + 1;
+    match lang {
+        Lang::Rust => {
+            if n.kind() == "function_item"
+                && rust_has_test_attr(n, source)
+                && let Some(name) = field_text(n, "name", source)
+            {
+                out.push(PendingTest { name, def_start: Some(n.start_byte()), start_line });
+            }
+        }
+        Lang::Python => match n.kind() {
+            "function_definition" => {
+                if let Some(name) = field_text(n, "name", source)
+                    && (name.starts_with("test_") || inside_test_class(n, source))
+                {
+                    out.push(PendingTest { name, def_start: Some(n.start_byte()), start_line });
+                }
+            }
+            "class_definition" => {
+                if let Some(name) = field_text(n, "name", source)
+                    && name.starts_with("Test")
+                {
+                    out.push(PendingTest { name, def_start: Some(n.start_byte()), start_line });
+                }
+            }
+            _ => {}
+        },
+        Lang::Go => {
+            if n.kind() == "function_declaration"
+                && let Some(name) = field_text(n, "name", source)
+                && name.starts_with("Test")
+            {
+                out.push(PendingTest { name, def_start: Some(n.start_byte()), start_line });
+            }
+        }
+        Lang::TypeScript | Lang::Tsx | Lang::JavaScript => {
+            if n.kind() != "call_expression" {
+                return;
+            }
+            let Some(func) = n.child_by_field_name("function") else {
+                return;
+            };
+            if func.kind() != "identifier" {
+                return;
+            }
+            let fname = node_text(func, source);
+            if !matches!(fname.as_str(), "test" | "it" | "describe") {
+                return;
+            }
+            let name = js_call_title(n, source).unwrap_or(fname);
+            out.push(PendingTest { name, def_start: None, start_line });
+        }
+    }
+}
+
+fn js_call_title(n: Node, source: &str) -> Option<String> {
+    let args = n.child_by_field_name("arguments")?;
+    let first = args.named_child(0)?;
+    Some(unquote(&node_text(first, source)))
+}
+
+fn rust_has_test_attr(n: Node, source: &str) -> bool {
+    for i in 0..n.child_count() {
+        if let Some(c) = n.child(i)
+            && c.kind() == "attribute_item"
+            && is_test_attr(&node_text(c, source))
+        {
+            return true;
+        }
+    }
+    let mut prev = n.prev_named_sibling();
+    while let Some(p) = prev {
+        match p.kind() {
+            "attribute_item" => {
+                if is_test_attr(&node_text(p, source)) {
+                    return true;
+                }
+            }
+            "line_comment" | "block_comment" => {}
+            _ => break,
+        }
+        prev = p.prev_named_sibling();
+    }
+    false
+}
+
+fn is_test_attr(text: &str) -> bool {
+    let s = text.trim();
+    s == "#[test]" || (s.starts_with("#[") && s.contains("::test") && !s.contains("cfg"))
+}
+
+fn inside_test_class(n: Node, source: &str) -> bool {
+    let mut p = n.parent();
+    while let Some(pn) = p {
+        if pn.kind() == "class_definition" {
+            return field_text(pn, "name", source).is_some_and(|s| s.starts_with("Test"));
+        }
+        if pn.kind() == "module" {
+            break;
+        }
+        p = pn.parent();
+    }
+    false
+}
+
+fn collect_python_type_uses(node: Node, source: &str, out: &mut Vec<PendingTypeUse>) {
+    if node.kind() == "type" {
+        collect_type_idents(node, source, out);
+        return;
+    }
+    if let Some(t) = node.child_by_field_name("type") {
+        collect_type_idents(t, source, out);
+    }
+    if let Some(t) = node.child_by_field_name("return_type") {
+        collect_type_idents(t, source, out);
+    }
+    for i in 0..node.named_child_count() {
+        if let Some(c) = node.named_child(i as u32) {
+            collect_python_type_uses(c, source, out);
+        }
+    }
+}
+
+fn collect_type_idents(node: Node, source: &str, out: &mut Vec<PendingTypeUse>) {
+    if node.kind() == "identifier" {
+        out.push(PendingTypeUse {
+            byte: node.start_byte(),
+            name: node_text(node, source),
+            line: node.start_position().row as u32 + 1,
+        });
+        return;
+    }
+    for i in 0..node.named_child_count() {
+        if let Some(c) = node.named_child(i as u32) {
+            collect_type_idents(c, source, out);
+        }
     }
 }
 
@@ -743,7 +1175,11 @@ fn python_imports(node: Node, source: &str) -> Vec<RawImport> {
             if let Some(m) = node.child_by_field_name("module_name") {
                 module = node_text(m, source);
             }
-            let source_mod = format!("{}{module}", ".".repeat(dots as usize));
+            let source_mod = if module.starts_with('.') {
+                module
+            } else {
+                format!("{}{module}", ".".repeat(dots as usize))
+            };
             if names.is_empty() {
                 // `from x import y` where y is a bare dotted_name already pushed
             }

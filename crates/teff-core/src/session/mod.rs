@@ -222,6 +222,8 @@ pub struct SessionHandle {
     index: Option<tokio::task::JoinHandle<()>>,
     /// Told to stop when the session ends, so the build ends at its next file boundary.
     stopper: Option<Arc<CodeIndex>>,
+    /// The history reader thread; it holds the index and the code database until it returns.
+    history: Option<std::thread::JoinHandle<()>>,
     /// The session's database; `wait` drops it off the runtime so the file closes before `wait` returns.
     db: Arc<Db>,
     /// The code index's database, closed the same way.
@@ -229,7 +231,7 @@ pub struct SessionHandle {
 }
 
 impl SessionHandle {
-    /// Returns once the engine is done and the index build has stopped at its next file boundary.
+    /// Returns once the engine is done and the index build and the history reader have stopped.
     pub async fn wait(self) -> Result<(), EngineError> {
         if let Some(index) = &self.stopper {
             index.request_stop();
@@ -240,6 +242,9 @@ impl SessionHandle {
             .map_err(|e| EngineError::Internal(format!("the engine task failed: {e}")));
         if let Some(index) = self.index {
             let _ = index.await;
+        }
+        if let Some(reader) = self.history {
+            let _ = tokio::task::spawn_blocking(move || reader.join()).await;
         }
         let (db, code) = (self.db, self.code);
         let _ = tokio::task::spawn_blocking(move || drop((db, code))).await;
@@ -300,6 +305,7 @@ pub fn open(p: Prepared, o: SessionOptions) -> Result<(FrontEnd, SessionHandle),
     if let Some(f) = o.builder {
         f(&mut b);
     }
+    let history = history_start(&b, &p, index.as_ref(), &db);
 
     let Prepared {
         home,
@@ -376,13 +382,39 @@ pub fn open(p: Prepared, o: SessionOptions) -> Result<(FrontEnd, SessionHandle),
         let _ = engine.events.try_send(protocol::Event::StatusNote { key: "store".into(), text });
     }
     let notes = engine.events.clone();
-    let join = tokio::spawn(crate::engine::run(launch, engine.ops, engine.events));
+    let run = crate::engine::run(launch, engine.ops, engine.events);
+    let ends = index.clone();
+    let join = tokio::spawn(async move {
+        let ended = run.await;
+        // The history reader holds an events sender, so it has to stop for the channel to close.
+        if let Some(index) = &ends {
+            index.request_stop();
+        }
+        ended
+    });
+    let history = history.and_then(crate::history::start);
     let stopper = index.clone();
     let build = index.zip(code).map(|(i, code)| {
         let start = if on_touch { fill_index } else { build_index };
         start(i, build_db, code, max_files, is_git, notes)
     });
-    Ok((front, SessionHandle { join, index: build, stopper, db: held, code: held_code }))
+    Ok((front, SessionHandle { join, index: build, stopper, history, db: held, code: held_code }))
+}
+
+/// The history reader's inputs, with the project store attached to the index.
+fn history_start(b: &crate::engine::EngineBuilder, p: &Prepared, index: Option<&Arc<CodeIndex>>, memory: &Arc<Db>) -> Option<crate::history::Start> {
+    let index = index?.clone();
+    index.attach_memory(memory.clone());
+    let config = &p.settings.config;
+    let asker = b.get::<crate::gate::GateBridge>().map(|g| g.asker().clone());
+    let (cfg, yes_above) = (config.history.reasons.clone(), config.judge.unsure_high);
+    let (held, memory) = (index.clone(), memory.clone());
+    let after_scan: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        if let Err(e) = crate::history::reasons::pass(&memory, held.db(), asker.as_deref(), &cfg, yes_above) {
+            log_index_error(&memory, format!("commit reasons failed: {e}"));
+        }
+    });
+    Some(crate::history::Start { index, on: config.index.history.on.clone(), after_scan: Some(after_scan) })
 }
 
 pub(crate) struct Begun {

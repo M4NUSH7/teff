@@ -49,3 +49,11 @@
 ; --- imports -----------------------------------------------------------------
 
 (use_declaration) @import
+
+; --- graph edges -------------------------------------------------------------
+
+(type_identifier) @type.use
+
+(impl_item) @impl
+
+(function_item) @test
