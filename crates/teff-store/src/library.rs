@@ -286,7 +286,14 @@ fn set_aside_old(index: &Path) -> Result<()> {
 fn is_old(index: &Path) -> Result<bool> {
     let conn = Connection::open(index)?;
     let tables: i64 = conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;
-    Ok(tables > 0 && migrations::library().pending_migrations(&conn)? != 0)
+    if tables == 0 {
+        return Ok(false);
+    }
+    let mut fresh = Connection::open_in_memory()?;
+    migrations::library().to_latest(&mut fresh)?;
+    let old: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let current: i64 = fresh.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    Ok(old != current)
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {

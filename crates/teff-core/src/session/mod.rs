@@ -49,11 +49,41 @@ fn prepare_at(home: TeffHome, launch_dir: &Path, store: Option<StorePaths>) -> R
     home.ensure()?;
     let project = teff_store::project::discover(launch_dir)?;
     let library = Library::open(&home)?;
-    let touched = library.touch(&project)?;
-    let paths = store.unwrap_or_else(|| StorePaths::at(touched));
-    let folder = paths.state().to_path_buf();
     let launch = teff_store::project::canonical(launch_dir)?;
-    let (settings, _) = config::load_with_sources(&home, &project, &library, &launch)?;
+    let (project, settings, paths, no_store) = match store {
+        Some(paths) => {
+            library.touch(&project)?;
+            let (settings, _) = config::load_with_sources(&home, &project, &library, &launch)?;
+            (project, settings, paths, None)
+        }
+        None => {
+            let (pre, _) = config::load_with_sources(&home, &project, &library, &launch)?;
+            let max_files = pre.config.index.max_files as usize;
+            let located = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                teff_store::project::locate(launch_dir, &home, max_files)
+            }))
+            .unwrap_or_else(|_| {
+                Ok(teff_store::project::Location::Store(teff_store::project::Located {
+                    paths: StorePaths::at(project.root.join(".teff").join("state")),
+                    id: project.id.clone(),
+                    linked_worktree: false,
+                }))
+            });
+            let (project, paths, no_store) = match located? {
+                teff_store::project::Location::Store(found) => (
+                    ProjectRef { id: found.id, ..project },
+                    found.paths,
+                    None,
+                ),
+                teff_store::project::Location::NoStore { reason, paths } => (project, paths, Some(reason)),
+            };
+            library.touch(&project)?;
+            let (settings, _) = config::load_with_sources(&home, &project, &library, &launch)?;
+            (project, settings, paths, no_store)
+        }
+    };
+    let folder = paths.state().to_path_buf();
+    // [SOT:store:session-paths] The session opens the state folder and paths that locate returned.
     Ok(Prepared {
         home,
         project,
@@ -62,7 +92,7 @@ fn prepare_at(home: TeffHome, launch_dir: &Path, store: Option<StorePaths>) -> R
         library,
         settings,
         launch,
-        no_store: None,
+        no_store,
     })
 }
 
@@ -77,20 +107,70 @@ pub fn prepare_with(home: TeffHome, launch_dir: &Path, paths: StorePaths) -> Res
 
 /// Copies both databases, the blobs and the handoffs of a store into `into`, replacing an older export.
 pub fn export_store(from: &StorePaths, into: &Path) -> Result<(), EngineError> {
-    let _ = (from, into);
-    unimplemented!("54-02: export_store")
+    std::fs::create_dir_all(into)
+        .map_err(|e| EngineError::Build(format!("cannot create {}: {e}", into.display())))?;
+    let src_db = from.memory_db();
+    let dest_db = teff_store::memory_db(into);
+    if src_db.is_file() {
+        if dest_db.exists() {
+            std::fs::remove_file(&dest_db)
+                .map_err(|e| EngineError::Build(format!("cannot remove {}: {e}", dest_db.display())))?;
+        }
+        let conn = rusqlite::Connection::open(&src_db)
+            .map_err(|e| EngineError::Build(format!("failed opening {}: {e}", src_db.display())))?;
+        let dest_str = dest_db.to_string_lossy().into_owned();
+        conn.execute("VACUUM INTO ?1", [&dest_str])
+            .map_err(|e| EngineError::Build(format!("VACUUM INTO failed: {e}")))?;
+    }
+    let src_handoffs = from.handoffs();
+    let dest_handoffs = into.join("handoffs");
+    if src_handoffs.is_dir() {
+        std::fs::create_dir_all(&dest_handoffs)
+            .map_err(|e| EngineError::Build(format!("cannot create {}: {e}", dest_handoffs.display())))?;
+        let entries = std::fs::read_dir(&src_handoffs)
+            .map_err(|e| EngineError::Build(format!("cannot read {}: {e}", src_handoffs.display())))?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                let dest = dest_handoffs.join(entry.file_name());
+                std::fs::copy(&path, &dest)
+                    .map_err(|e| EngineError::Build(format!("cannot copy {}: {e}", path.display())))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Removes a project's registry row, and its store when `delete_data` is set.
 pub fn remove_project(library: &Library, name_or_id: &str, delete_data: bool) -> Result<(), EngineError> {
-    let _ = (library, name_or_id, delete_data);
-    unimplemented!("54-02: remove_project")
+    let row = library
+        .get(name_or_id)?
+        .ok_or_else(|| EngineError::Build(format!("project '{name_or_id}' not found")))?;
+    if delete_data {
+        let state = row.path.join(".teff").join("state");
+        if let Err(e) = std::fs::remove_dir_all(&state)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(EngineError::Build(format!("cannot remove {}: {e}", state.display())));
+        }
+    }
+    library.remove(&row.id)?;
+    Ok(())
 }
 
 /// The warning for a store that lies in a folder another program copies.
 pub fn synced_warning(store: &Path) -> Option<&'static str> {
-    let _ = store;
-    unimplemented!("54-02: synced_warning")
+    let parts: Vec<String> = store
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    let named = parts
+        .iter()
+        .any(|p| matches!(p.as_str(), "OneDrive" | "Dropbox" | "Google Drive" | "iCloudDrive"));
+    let mobile = parts
+        .windows(2)
+        .any(|w| w[0].as_str() == "Library" && w[1].as_str() == "Mobile Documents");
+    (named || mobile).then_some("the store is in a synced folder: a sync during a write can damage it")
 }
 
 impl Prepared {
@@ -218,6 +298,7 @@ pub fn open(p: Prepared, o: SessionOptions) -> Result<(FrontEnd, SessionHandle),
         folder,
         library,
         settings,
+        no_store,
         ..
     } = p;
     let settings = Arc::new(settings);
@@ -278,6 +359,12 @@ pub fn open(p: Prepared, o: SessionOptions) -> Result<(FrontEnd, SessionHandle),
     }
     if let Some(text) = lease_note {
         let _ = engine.events.try_send(protocol::Event::StatusNote { key: "lease".into(), text });
+    }
+    if let Some(reason) = no_store {
+        let text = format!(
+            "No project store here ({reason}); open teff in a project folder to keep memory with it"
+        );
+        let _ = engine.events.try_send(protocol::Event::StatusNote { key: "store".into(), text });
     }
     let notes = engine.events.clone();
     let join = tokio::spawn(crate::engine::run(launch, engine.ops, engine.events));
