@@ -273,10 +273,10 @@ async fn handoff_prints_the_path_the_slot_wrote() {
     finish(front, handle).await;
 }
 
-// ---- /clear, /resume, /quit ----
+// ---- /new, /resume, /quit ----
 
 #[tokio::test]
-async fn clear_starts_a_fresh_session_and_ends_the_old_one() {
+async fn new_starts_a_fresh_session_and_ends_the_old_one() {
     let env = Env::new();
     let (mut front, handle) = session(&env, one_turn());
     let (first, _) = start(&mut front).await;
@@ -284,7 +284,7 @@ async fn clear_starts_a_fresh_session_and_ends_the_old_one() {
 
     front
         .ops
-        .send(Op::SlashCommand { name: "clear".into(), args: String::new() })
+        .send(Op::SlashCommand { name: "new".into(), args: String::new() })
         .await
         .unwrap();
     let events = until(&mut front, |e| matches!(e, Event::CommandList { .. })).await;
@@ -319,7 +319,7 @@ async fn resume_lists_earlier_sessions_and_enter_continues_one() {
 
     front
         .ops
-        .send(Op::SlashCommand { name: "clear".into(), args: String::new() })
+        .send(Op::SlashCommand { name: "new".into(), args: String::new() })
         .await
         .unwrap();
     until(&mut front, |e| matches!(e, Event::CommandList { .. })).await;
@@ -368,7 +368,7 @@ async fn resume_with_an_id_goes_straight_there_and_an_unknown_id_is_an_error() {
     turn(&mut front, "hello").await;
     front
         .ops
-        .send(Op::SlashCommand { name: "clear".into(), args: String::new() })
+        .send(Op::SlashCommand { name: "new".into(), args: String::new() })
         .await
         .unwrap();
     until(&mut front, |e| matches!(e, Event::CommandList { .. })).await;

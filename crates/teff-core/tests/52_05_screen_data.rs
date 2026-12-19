@@ -16,7 +16,7 @@ use teff_core::commands::controls::for_key;
 use teff_core::commands::settings_first::value_text;
 use teff_core::commands::settings_groups::GROUPS;
 use teff_core::commands::settings_index::CATEGORIES;
-use teff_core::commands::{Command, CommandSpec, Registry as Commands, say, section};
+use teff_core::commands::{Command, CommandSpec, MODEL_COLUMNS, Registry as Commands, say, section};
 use teff_core::config::rules::ValueKind;
 use teff_core::config::schema::Registry;
 use teff_core::config::{self, Target};
@@ -552,7 +552,7 @@ async fn model_names_are_whole() {
     let (mut front, handle) = fake_session(&env, ScriptedProvider::new(vec![]), key_of("gateway", names[0]), choices);
     start(&mut front).await;
     let menu = menu_at(&command(&mut front, "model", "").await, "models");
-    assert!(menu.columns.iter().all(|c| c.trim().is_empty()), "no header: {:?}", menu.columns);
+    assert_eq!(menu.columns, MODEL_COLUMNS, "the price heads");
     for name in names {
         let row = menu
             .rows
@@ -560,10 +560,8 @@ async fn model_names_are_whole() {
             .find(|r| label_of(r) == name)
             .unwrap_or_else(|| panic!("a row named {name} and nothing more: {:?}", menu.rows));
         assert_eq!(row.group.as_deref(), Some("gateway"), "the provider stands in the heading: {row:?}");
-        assert_eq!(row.cells.len(), 3, "the name, the window and the price class: {row:?}");
-        assert_eq!(row.cells[1].trim(), "200k", "{row:?}");
-        let class = row.cells[2].trim();
-        assert!(!class.is_empty() && class.chars().all(|c| c == '$'), "a price class: {row:?}");
+        assert_eq!(row.cells.len(), 3, "the name, the input price and the output price: {row:?}");
+        assert_eq!(row.cells[1..], ["$3.00", "$15.00"], "{row:?}");
     }
     finish(front, handle).await;
 }
@@ -793,12 +791,12 @@ async fn each_menu_has_its_search_words() {
             assert!(hint.starts_with("Search ") && !hint.contains("type to"), "{id}: `{hint}`");
         }
     }
-    let want = [("settings", "Search all settings"), ("models", "Search models"), ("screen-help", "Search commands")];
-    for (id, hint) in want {
+    // the screen ranks these three itself: no engine search
+    for id in ["settings", "models", "screen-help"] {
         let found: Vec<&Menu> = menus.iter().filter(|m| m.menu == id).collect();
         assert!(!found.is_empty(), "no menu {id}");
         for menu in found {
-            assert_eq!(hint_of(menu).as_deref(), Some(hint), "{id}");
+            assert_eq!(hint_of(menu), None, "{id}");
         }
     }
     finish(front, handle).await;
