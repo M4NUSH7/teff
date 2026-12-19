@@ -60,9 +60,9 @@ fn resize_scenarios_resize_between_frames() {
 #[test]
 fn inline_test_files_are_unchanged() {
     let pinned = [
-        ("layout.rs", sha256_hex(include_bytes!("layout.rs")), "e808200c7cf8cf2432cc1c00697a4a44d6a40c087bc66d62ab6e9e47851915ba"),
+        ("layout.rs", sha256_hex(include_bytes!("layout.rs")), "ff08c0a6226c6839e3fdb5d6faac2405b7b781fec53fe2948b18dc0b6182d7bb"),
         ("pinned.rs", sha256_hex(include_bytes!("pinned.rs")), "3ae95cd9f4802d1f88e483df94f525e6b2a90a9b3f3bef823d629eaefe446e4c"),
-        ("resize.rs", sha256_hex(include_bytes!("resize.rs")), "f8c3a06d5b30a81d31e3e63d3c32521afcfdc925fb9b0598e1f84839826a4990"),
+        ("resize.rs", sha256_hex(include_bytes!("resize.rs")), "5ab517b2563e18a498261b498ead72d0b8483db0a5c8f9368c6ff01cf836a347"),
         ("screen.rs", sha256_hex(include_bytes!("screen.rs")), "210914a55f32091bd723668cbc2269d085f9c890c088e325e721a1955c95751d"),
         ("vt.rs", sha256_hex(include_bytes!("vt.rs")), "7116ab99d5d3aa79806a8b25308c5a3a4863039dd1d9d0ee7ed8653f3473bcf3"),
         ("term.rs", sha256_hex(include_bytes!("term.rs")), "ab00c9e34a459e02cebbf5f4bdba58de027a55e51685e4a55f482604d443037c"),

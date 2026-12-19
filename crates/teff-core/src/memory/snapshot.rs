@@ -93,7 +93,7 @@ impl ImportContext {
             is_active: Box::new(move |tag| sot.as_ref().is_some_and(|s| s.is_active(tag))),
             symbol_exists: Box::new(move |id| {
                 db.read(|c| {
-                    Ok(c.query_row("SELECT count(*) FROM symbols WHERE id = ?1", [id], |r| r.get::<_, i64>(0))? > 0)
+                    Ok(c.query_row("SELECT count(*) FROM cited_symbols WHERE symbol_id = ?1", [id], |r| r.get::<_, i64>(0))? > 0)
                 })
                 .unwrap_or(false)
             }),

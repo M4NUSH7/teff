@@ -4,12 +4,14 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use teff_core::trouble;
+use teff_core::commands;
 use teff_core::protocol::{
     ActivityPhase, AgentId, ApprovalDecision, CallId, CommandInfo, Event, ImageInput, JobId, JobInfo, MenuTab, Op,
     OrchestratorInfo, Decision, MessageKind, OutputStyle, PermissionMode, RequestId, Role, StatsView, TextKind,
     JobState,
 };
+use teff_core::trouble;
+use teff_core::when;
 
 use super::ShellInfo;
 use super::agents::{AgentList, Pending};
@@ -19,6 +21,7 @@ use super::complete;
 use super::focus::{self, Focus};
 use super::input::Input;
 use super::menu::{MenuState, Reaction};
+use super::prompt::{self, Room};
 use super::prompt_box::Question;
 use super::select::SelectState;
 use super::shell_mode::{self, ShellSubmit};
@@ -236,6 +239,8 @@ pub struct App {
     pub full: bool,
     /// Messages sent while an answer runs, in order, until their turn starts.
     pub queued: Vec<String>,
+    /// The end time of a short pause, whose seconds count down on each draw.
+    pause_until: Option<String>,
     /// A command was sent and its answer has not come yet.
     command_open: bool,
     /// The text of a command's answer, or of an error, that comes in pieces.
@@ -252,6 +257,8 @@ pub struct App {
     stopped: bool,
     /// The answer to the trust question of the first screen.
     trust: Option<bool>,
+    /// The room left in the model's window.
+    room: Room,
 }
 
 impl App {
@@ -313,6 +320,7 @@ impl App {
             menu_note: None,
             full: false,
             queued: Vec::new(),
+            pause_until: None,
             command_open: false,
             text_buf: String::new(),
             answered: None,
@@ -321,6 +329,7 @@ impl App {
             turn_content: false,
             stopped: false,
             trust: None,
+            room: Room::default(),
         }
     }
 
@@ -563,6 +572,7 @@ impl App {
 
     /// Takes in one engine event; returns the lines it finished.
     pub fn on_event(&mut self, ev: &Event) -> Vec<Line> {
+        self.room.observe(ev);
         let mut lines = self.apply(ev);
         let mut fresh = self.builder.take_diff();
         if let Some(focus) = self.focus.as_mut()
@@ -648,7 +658,11 @@ impl App {
         self.turn_running = false;
         self.plan = None;
         self.changed.clear();
+        if self.full {
+            self.turns = 0;
+        }
         self.queued.clear();
+        self.pause_until = None;
         self.held.clear();
         self.command_open = false;
         self.answered = None;
@@ -802,7 +816,9 @@ impl App {
                     info.model.clone_from(model);
                     info.effort.clone_from(effort);
                     self.welcome_info = Some(info.clone());
-                    head = if self.builder.has_sink() {
+                    // [SOT:tui:new-session-frame] the first screen is chosen by the screen kind
+                    head = if self.full {
+                        self.builder.enable_sink();
                         self.builder.welcome_slot(&info)
                     } else {
                         welcome::lines(&info, self.width)
@@ -848,6 +864,8 @@ impl App {
                 self.turn_running = false;
                 self.turn = None;
                 if self.full {
+                    self.queued.retain(|text| !text.starts_with('/'));
+                    self.pause_until = None;
                     tail = self.end_of_turn();
                 }
             }
@@ -871,12 +889,14 @@ impl App {
             }
             Event::Paused { reason, until } if self.full => {
                 head.extend(self.flush_held());
+                self.pause_until = until.as_deref().and_then(|ts| short_pause_left(ts).map(|_| ts.to_owned()));
                 head.push(self.note_line(&paused_said(reason, until.as_deref()), 1));
                 self.turn_content = true;
                 intercepted = true;
             }
             Event::Resumed if self.full => {
                 head.extend(self.flush_held());
+                self.pause_until = None;
                 head.push(self.note_line(&Said::new(NoteTone::Info, "Resumed", "", ""), 1));
                 self.turn_content = true;
                 intercepted = true;
@@ -967,6 +987,10 @@ impl App {
                         self.select.put_back(open);
                     }
                 }
+            }
+            Event::PromptDraft { text } => {
+                self.input.clear();
+                self.input.insert_str(text);
             }
             Event::MenuClosed { menu } => {
                 if self.menu.as_ref().is_some_and(|m| m.id == *menu) {
@@ -1114,7 +1138,16 @@ impl App {
         self.ticks = self.ticks.wrapping_add(1);
         changed
             || self.turn.is_some()
+            || self.pause_until.is_some()
             || ((!self.agents.is_empty() || self.orchestrators.len() > 1) && self.ticks.is_multiple_of(IDLE_TICKS))
+    }
+
+    /// Seconds left of the running short pause, while one is on.
+    pub fn pause_seconds(&self) -> Option<i64> {
+        self.pause_until
+            .as_deref()
+            .and_then(|until| when::seconds_until(until, when::now_ms()))
+            .map(|left| left.max(0))
     }
 
     /// The one-line notice for the live area.
@@ -1157,8 +1190,7 @@ impl App {
             if let Some(path) = attach::looks_like_image_path(text) {
                 self.attached(attach::from_path(&path), Instant::now());
             } else {
-                self.input
-                    .insert_str(&text.replace("\r\n", "\n").replace('\r', "\n"));
+                prompt::paste(&mut self.input, text);
             }
         }
     }
@@ -1206,17 +1238,27 @@ impl App {
             ));
             return out;
         }
+        if !text.starts_with(['/', '!']) && let Some(why) = self.room.refusal(&text) {
+            self.input.insert_str(&text);
+            out.lines.push(Line::new(LineKind::Status, vec![Span::new(why, Style::Dim)]));
+            return out;
+        }
         out.lines = self.commit_diff();
         let command = self.full && text.starts_with('/');
         if command {
             let rest = text.strip_prefix('/').unwrap_or_default();
             let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
             let target = complete::target(&self.commands, name, args);
-            let quits = matches!(name.to_lowercase().as_str(), "quit" | "exit") || target.as_deref() == Some("quit");
+            let quits = !commands::refuses_args(name, args)
+                && (name.eq_ignore_ascii_case("quit") || target.as_deref() == Some("quit"));
             if quits && let Some(question) = self.quit_question() {
                 self.asking = Some(question);
                 self.ask_since = Some(Instant::now());
                 return out;
+            }
+            // [SOT:tui:queued-command] a slash command typed while teff works waits for the answer to end
+            if self.turn_running && !quits {
+                self.queued.push(text.clone());
             }
             self.command_open = true;
             self.answered = None;
@@ -1256,8 +1298,11 @@ impl App {
             Some(rest) => {
                 let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
                 let target = complete::target(&self.commands, name, args);
-                if matches!(target.as_deref(), Some("new" | "clear")) {
+                if target.as_deref() == Some("new") && !commands::refuses_args(name, args) {
                     self.fresh_pending = true;
+                }
+                if name == "model" && args.split_whitespace().count() == 2 {
+                    self.room.picking();
                 }
                 if target.as_deref() == Some("reply") || name == "reply" {
                     self.builder.reply_submitted(args);
@@ -1299,9 +1344,14 @@ impl App {
     pub(super) fn menu_reaction(&mut self, reaction: Reaction) -> Vec<Op> {
         if let Some(Op::MenuAction { menu: id, row: Some(row), key, .. }) = &reaction.op
             && key == "enter"
-            && matches!(complete::target(&self.commands, id, row).as_deref(), Some("new" | "clear"))
+            && complete::target(&self.commands, id, row).as_deref() == Some("new")
         {
             self.fresh_pending = true;
+        }
+        if let Some(Op::MenuAction { menu: id, key, .. }) = &reaction.op
+            && matches!((id.as_str(), key.as_str()), ("models.scope", "enter") | ("models", "s" | "ctrl+s"))
+        {
+            self.room.picking();
         }
         if reaction.close {
             self.menu = None;
@@ -1335,6 +1385,10 @@ impl App {
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         // the short answer of a command goes with the next key
         self.answered = None;
+
+        if ctrl && !alt && key.code == KeyCode::Char('o') && prompt::open_chip(self) {
+            return out;
+        }
 
         if ctrl && key.code == KeyCode::Char('c') {
             if self.turn_running || self.working_apart() {
@@ -1649,10 +1703,25 @@ fn refusal_next(why: &str) -> &'static str {
     }
 }
 
+/// Pauses shorter than this many seconds are told in seconds.
+const SHORT_PAUSE_SECS: i64 = 120;
+
+/// How many seconds are left when `until` is a short pause.
+fn short_pause_left(until: &str) -> Option<i64> {
+    when::seconds_until(until, when::now_ms()).filter(|left| *left < SHORT_PAUSE_SECS).map(|left| left.max(0))
+}
+
 /// The note of a pause: by a limit it names the clock the user reads, by the budget it is the whole text.
 fn paused_said(reason: &str, until: Option<&str>) -> Said {
     let trouble::Trouble { what, why, next } = trouble::split(reason);
     let next = next.unwrap_or_default();
+    if let Some(left) = until.and_then(short_pause_left) {
+        let why = match why {
+            Some(why) => format!("{what}: {why}"),
+            None => what,
+        };
+        return Said { tone: NoteTone::Wait, what: format!("Paused for {left} s"), why, next };
+    }
     match until.and_then(until_clock) {
         Some(clock) => {
             let why = match why {

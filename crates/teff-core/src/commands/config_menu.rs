@@ -45,6 +45,10 @@ const MENUS: [(&str, &str); 4] = [("harness", "harness"), ("cache", "cache"), ("
 struct Screen {
     query: String,
     tab: usize,
+    /// The engine holds a search box for this screen, even when its query is empty.
+    engine: bool,
+    /// The bare `/settings` lists every setting for the screen to rank.
+    all: bool,
 }
 
 pub struct ConfigCommand {
@@ -154,10 +158,12 @@ impl ConfigCommand {
             }
         };
         let root = cx.project().root.clone();
-        let (query, tab) = self.screen(|s| (s.query.clone(), s.tab));
+        let (query, tab, engine, all) = self.screen(|s| (s.query.clone(), s.tab, s.engine, s.all));
         let searching = !query.trim().is_empty();
         let mut rows = if searching {
             search_rows(&leaves, &query)
+        } else if all {
+            search_rows(&leaves, "")
         } else if let Some(group) = GROUPS.get(tab) {
             settings_first::group_rows(group, &leaves)
         } else {
@@ -203,7 +209,7 @@ impl ConfigCommand {
                 keys: vec![menu_key("enter", "change"), menu_key("ctrl+g", place), menu_key("esc", "close")],
                 footer,
                 selected: shown,
-                search: Some(MenuSearch { query, hint: "Search all settings".into() }),
+                search: if engine { Some(MenuSearch { query, hint: "Search all settings".into() }) } else { None },
                 empty,
                 tabs: settings_first::tabs(),
                 tab,
@@ -259,7 +265,11 @@ impl ConfigCommand {
             *s = Screen::default();
             match settings_first::tab_of(args) {
                 Some(tab) if !args.is_empty() => s.tab = tab,
-                _ => s.query = args.to_string(),
+                _ => {
+                    s.query = args.to_string();
+                    s.engine = !args.is_empty();
+                    s.all = args.is_empty();
+                }
             }
         });
     }
@@ -469,7 +479,10 @@ impl Command for ConfigCommand {
             // typing changes the list: the selection starts again on its first row
             if act.key == "search" {
                 let query = act.input.clone().unwrap_or_default();
-                self.screen(|s| s.query = query);
+                self.screen(|s| {
+                    s.query = query;
+                    s.engine = true;
+                });
                 return self.open(cx);
             }
             let root = cx.project().root.clone();

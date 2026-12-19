@@ -16,7 +16,7 @@ use teff_gate::judge::{JudgeMode, Tier};
 const JUDGE_KEYS: [&str; 16] = [
     "judge.mode",
     "judge.source",
-    "judge.jev_gateway",
+    "judge.provider",
     "judge.redact",
     "judge.timeout_ms",
     "judge.batch_timeout_ms",
@@ -45,7 +45,7 @@ fn schema_has_the_judge_keys_and_no_local_keys() {
 fn judge_defaults() {
     let judge = Config::default().judge;
     assert_eq!(judge.mode, JudgeMode::Auto);
-    assert_eq!((judge.source.as_str(), judge.jev_gateway.as_str()), ("auto", "auto"));
+    assert_eq!((judge.source.as_str(), judge.provider.as_str()), ("auto", "auto"));
     assert_eq!((judge.concurrency, judge.timeout_ms, judge.batch_timeout_ms), (8, 2000, 10_000));
     assert_eq!((judge.cooldown_s, judge.context_tokens), (60, 1500));
     assert_eq!((judge.unsure_low, judge.unsure_high), (0.30, 0.90));

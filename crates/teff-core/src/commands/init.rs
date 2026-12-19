@@ -1,5 +1,6 @@
 //! `/init`: teach the model this codebase without writing project files.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use super::menu::{complain, say_lines};
@@ -29,6 +30,13 @@ impl Default for InitCommand {
 #[allow(unused_imports)]
 pub use crate::project_init::{teff_md, workflow_json};
 
+// Opening a session makes `state/` and `.gitignore` itself, so neither is the user's content.
+fn has_user_files(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|e| e.file_name() != "state" && e.file_name() != ".gitignore")
+    })
+}
+
 impl Command for InitCommand {
     fn spec(&self) -> &CommandSpec {
         &self.spec
@@ -37,7 +45,7 @@ impl Command for InitCommand {
     fn run<'a>(&'a self, _args: &'a str, cx: &'a mut CommandCx<'_>) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let root = cx.project().root.clone();
-            if !root.join(".teff").is_dir() && !root.join("TEFF.md").exists() {
+            if !has_user_files(&root.join(".teff")) && !root.join("TEFF.md").exists() {
                 say_lines(
                     cx,
                     &["this project has no .teff/ yet; run teff init-teff to create it".into()],
@@ -46,7 +54,13 @@ impl Command for InitCommand {
             }
             let index = match cx.shared().index.clone() {
                 Some(index) => Ok(index),
-                None => CodeIndex::open(cx.db().clone(), root.clone()).map(Arc::new),
+                None => crate::index::open_code(&teff_store::StorePaths::at(cx.shared().folder.clone()))
+                    .map_err(crate::index::IndexError::from)
+                    .and_then(|code| CodeIndex::open(code.db, root.clone()))
+                    .map(|index| {
+                        index.set_error_log(cx.db().clone());
+                        Arc::new(index)
+                    }),
             };
             match index {
                 Ok(index) => {

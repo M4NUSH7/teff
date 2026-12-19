@@ -67,7 +67,10 @@ fn repo() -> Option<Env> {
     git(&env.root, &["config", "user.email", "test@example.invalid"]);
     git(&env.root, &["config", "core.autocrlf", "false"]);
     std::fs::write(env.root.join("initial.rs"), "initial\n").unwrap();
-    git(&env.root, &["add", "initial.rs"]);
+    // The ignore line teff writes for its store is committed with the project, so the tree starts clean.
+    std::fs::create_dir_all(env.root.join(".teff")).unwrap();
+    std::fs::write(env.root.join(".teff/.gitignore"), "state/\n").unwrap();
+    git(&env.root, &["add", "initial.rs", ".teff/.gitignore"]);
     git(&env.root, &["commit", "-m", "chore: initial"]);
     Some(env)
 }

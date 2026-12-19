@@ -527,7 +527,7 @@ async fn startup_scrolls_the_old_screen_into_the_scrollback_and_pins_the_welcome
 
 #[test]
 fn new_and_clear_start_a_fresh_screen_with_a_fresh_welcome_box() {
-    let commands = ["clear", "new", "model"]
+    let commands = ["new", "model"]
         .iter()
         .map(|n| CommandInfo {
             name: (*n).into(),
@@ -536,21 +536,20 @@ fn new_and_clear_start_a_fresh_screen_with_a_fresh_welcome_box() {
             ..CommandInfo::default()
         })
         .collect();
-    for cmd in ["/new", "/clear", "/cle"] {
-        let mut app = App::new(&info());
-        app.set_welcome(Some(welcome()));
-        app.on_event(&Event::CommandList { commands: Vec::clone(&commands) });
-        let first = app.on_event(&started("p", None, PermissionMode::Manual));
-        assert!(texts(&first).iter().any(|t| t.contains("Teff")));
-        assert!(!app.take_fresh_screen());
-        app.on_event(&usage(10, 0, 0.5, 0.4, "x/m"));
-        app.submit(cmd.into());
-        let second = app.on_event(&started("p", None, PermissionMode::Manual));
-        assert!(app.take_fresh_screen(), "{cmd}");
-        assert!(!app.take_fresh_screen(), "once");
-        assert!(texts(&second).iter().any(|t| t.contains("Teff")), "{cmd}: a fresh welcome box");
-        assert_eq!(app.builder.totals().cost_usd, 0.0, "the new session's usage starts at zero");
-    }
+    let cmd = "/new";
+    let mut app = App::new(&info());
+    app.set_welcome(Some(welcome()));
+    app.on_event(&Event::CommandList { commands: Vec::clone(&commands) });
+    let first = app.on_event(&started("p", None, PermissionMode::Manual));
+    assert!(texts(&first).iter().any(|t| t.contains("Teff")));
+    assert!(!app.take_fresh_screen());
+    app.on_event(&usage(10, 0, 0.5, 0.4, "x/m"));
+    app.submit(cmd.into());
+    let second = app.on_event(&started("p", None, PermissionMode::Manual));
+    assert!(app.take_fresh_screen(), "{cmd}");
+    assert!(!app.take_fresh_screen(), "once");
+    assert!(texts(&second).iter().any(|t| t.contains("Teff")), "{cmd}: a fresh welcome box");
+    assert_eq!(app.builder.totals().cost_usd, 0.0, "the new session's usage starts at zero");
     // a session switch for another reason (`/resume`) keeps the screen
     let mut app = App::new(&info());
     app.set_welcome(Some(welcome()));

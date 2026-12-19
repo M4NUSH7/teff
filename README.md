@@ -145,7 +145,7 @@ The library uses a hash of the canonical project path to distinguish projects wi
 | `/mcp`, `/hooks`, `/git` | Tool servers, hooks and repository state |
 | `/stats`, `/context`, `/cache` | Usage, context and cache settings |
 | `/compact`, `/handoff` | Compact context or write a handoff |
-| `/clear`, `/new`, `/resume`, `/quit` | Session control |
+| `/new`, `/resume`, `/quit` | Session control |
 | `/doctor` | Installation and configuration checks |
 
 Skills that define a command can also be invoked as `/<skill-name>`. The full list, with groups and aliases, is in [docs/commands.md](docs/commands.md); all guides are in [docs](docs/README.md).

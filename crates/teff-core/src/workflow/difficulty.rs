@@ -5,9 +5,9 @@ use std::path::Path;
 use ignore::gitignore::GitignoreBuilder;
 use teff_gate::GateResult;
 use teff_gate::ask::{Asker, Use};
-use teff_gate::card::CardBuilder;
 use teff_gate::plan::TaskPlan;
-use teff_gate::protocol::{Decoded, Kind, Question};
+use teff_gate::protocol::Decoded;
+use teff_gate::templates::{self, TemplateId, Vars};
 
 use crate::config;
 
@@ -74,28 +74,16 @@ pub fn judge_difficulty(asker: &Asker, task: &TaskPlan) -> Option<f32> {
     if !asker.has_model_tier() {
         return None;
     }
-    let mut card = CardBuilder::new(asker.counter(), 800);
-    card.field("title", &task.title, 4)
-        .field("steps", &task.steps.join("; "), 1)
-        .field("paths", &task.write_set.join(", "), 2)
-        .field("est_lines", &task.est_lines.to_string(), 3);
-    if !task.commands.is_empty() {
-        card.field("commands", &task.commands.join("; "), 2);
-    }
-    let q = Question {
-        kind: Kind::Score,
-        text: "How hard is this task?".into(),
-        options: [
-            "trivial, one small change",
-            "easy, a few clear changes",
-            "moderate, several files or some care",
-            "hard, wide or delicate change",
-            "very hard, risky or far-reaching change",
-        ]
-        .map(String::from)
-        .to_vec(),
-    };
-    match asker.ask(Use::Difficulty, &card.build(), &[q])[0].decoded {
+    let rendered = templates::render(
+        TemplateId::Difficulty,
+        &Vars::new(asker.counter())
+            .set("title", task.title.as_str())
+            .list("steps", task.steps.iter().cloned())
+            .list("paths", task.write_set.iter().cloned())
+            .set("est_lines", task.est_lines.to_string())
+            .list("commands", task.commands.iter().cloned()),
+    );
+    match asker.ask(Use::Difficulty, &rendered.card, &rendered.questions)[0].decoded {
         Decoded::Score(level) => Some(level.min(4) as f32 / 4.0),
         _ => None,
     }
