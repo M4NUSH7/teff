@@ -15,8 +15,8 @@ use ratatui::widgets::Paragraph;
 use teff_core::protocol::{
     AgentId, Decision, JobId, JobInfo, JobOrigin, JobState, MessageKind, Op, OrchestratorInfo, OrchestratorState,
 };
-use teff_core::subagents::AgentState;
-use teff_core::subagents::display::display_id;
+use teff_core::subagents::display::{display_id, stable_id};
+use teff_core::subagents::{AgentState, label_of};
 
 use super::agents::AgentLine;
 use super::app::App;
@@ -401,7 +401,8 @@ fn agent_item(app: &App, l: &AgentLine, now: Instant) -> Item {
         },
     );
     let mut left = vec![RSpan::styled(format!("{name}{} ", " ".repeat(pad)), tone(Token::Text))];
-    if let Some(id) = app.agents.display_of(&l.agent) {
+    if let Some(session) = &l.session {
+        let id = stable_id(label_of(&l.agent), session, &app.agents.peers());
         left.push(dim_span(format!("{id}  ")));
     }
     left.push(dim_span(activity));

@@ -28,24 +28,7 @@ pub struct Violation {
 /// Every `[SOT:NAME]` in `text` with its 1-based line, in order. Case-sensitive: `[sot:x]`
 /// is not a tag; `[SOT:lower]` is one, with an invalid name.
 pub fn tags_in(text: &str) -> Vec<(u32, String)> {
-    const OPEN: &str = "[SOT:";
-    let mut out = Vec::new();
-    for (i, line) in text.lines().enumerate() {
-        let mut rest = line;
-        while let Some(at) = rest.find(OPEN) {
-            let after = &rest[at + OPEN.len()..];
-            let len = after
-                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                .unwrap_or(after.len());
-            if len > 0 && after[len..].starts_with(']') {
-                out.push((i as u32 + 1, after[..len].to_string()));
-                rest = &after[len + 1..];
-            } else {
-                rest = after;
-            }
-        }
-    }
-    out
+    crate::index::tags::scan(text)
 }
 
 /// The files the new-file rule covers: the index's languages plus documentation.

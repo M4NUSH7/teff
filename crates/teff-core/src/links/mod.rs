@@ -3,8 +3,12 @@
 use rusqlite::{Connection, params};
 use teff_store::Db;
 
+pub mod agent;
 pub mod blob;
+pub mod header;
 pub mod resolve;
+
+pub use header::{HeadLink, Rec, header};
 
 pub use resolve::resolve;
 
@@ -117,6 +121,9 @@ pub fn add(conn: &Connection, link: &Link) -> teff_store::Result<()> {
 
 // [SOT:links:of] Every link that starts or ends at `id`.
 pub fn of(db: &Db, id: &str) -> teff_store::Result<Vec<Link>> {
+    if id.starts_with("agent:") {
+        return agent::of(db, id);
+    }
     type Row = (String, String, String, String, Option<String>, i64);
     db.flush()?;
     let id = id.to_string();

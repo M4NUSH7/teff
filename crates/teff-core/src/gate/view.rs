@@ -62,20 +62,33 @@ impl Command for GateCommand {
             };
             let judge = &cx.settings().config.judge;
             let (band, _) = crate::judge_remote::unsure_band(judge.unsure_low, judge.unsure_high);
+            let session = cx.session().0.clone();
+            // printed beside the menu of gate decisions, which does not hold them
+            let mut verdicts = Vec::new();
             let shown = match word {
                 "" | "stats" => {
                     let menu_wanted = word.is_empty();
-                    blocking(move || {
+                    let found = blocking(move || {
                         let (mut lines, rows) = overview(&db, &gate)?;
+                        let verdicts = judge::verdict_lines(&db, &session)?;
                         let mut source_rows = judge::source_rows(&report, serving, &day_shares(&db));
                         judge::set_retry(&mut source_rows, &retry);
                         lines.insert(1, judge::overview_line(&status));
                         if let Some(line) = judge::decisions_line(&source_rows) {
                             lines.insert(2, line);
                         }
-                        Ok((lines, if menu_wanted { rows } else { Vec::new() }))
+                        if verdicts.is_empty() {
+                            lines.push(judge::NO_VERDICT.into());
+                        } else {
+                            lines.extend(verdicts.iter().cloned());
+                        }
+                        Ok((lines, if menu_wanted { rows } else { Vec::new() }, verdicts))
                     })
-                    .await
+                    .await;
+                    found.map(|(lines, rows, found)| {
+                        verdicts = found;
+                        (lines, rows)
+                    })
                 }
                 "judge" => blocking(move || {
                     let stored = judge::stored_tiers(&db, teff_store::now_ms() - 7 * 24 * 60 * 60 * 1000)?;
@@ -105,7 +118,12 @@ impl Command for GateCommand {
             match shown {
                 // the decisions are a menu and print nothing; with none, the text says so
                 Ok((lines, rows)) if rows.is_empty() => say_lines(cx, &lines).await,
-                Ok((_, rows)) => open_menu(cx, "gate", menu(&rows)),
+                Ok((_, rows)) => {
+                    if !verdicts.is_empty() {
+                        say_lines(cx, &verdicts).await;
+                    }
+                    open_menu(cx, "gate", menu(&rows));
+                }
                 Err(e) => complain(cx, &e),
             }
         })

@@ -412,14 +412,12 @@ async fn loop_refused_mode_unknown_command_and_missing_compactor_are_errors() {
         .unwrap();
     front.ops.send(Op::Compact).await.unwrap();
     let mut errors = Vec::new();
-    let mut compacted = false;
-    while !compacted {
+    loop {
         match next_event(&mut front).await {
             Event::Error { message } => errors.push(message),
-            Event::Status { verb, target, .. } if verb == "compacted" => {
-                assert!(target.starts_with("0% -> "), "{target}");
-                compacted = true;
-            }
+            // the session is empty, so there is nothing to compact
+            event if format!("{event:?}").contains("Nothing to compact yet.") => break,
+            Event::Status { verb, .. } if verb == "compacted" => panic!("an empty session was compacted"),
             _ => {}
         }
     }

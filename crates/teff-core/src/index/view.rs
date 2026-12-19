@@ -1,0 +1,272 @@
+//! A view: the files of one checkout, as paths and blob ids.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+use std::sync::PoisonError;
+use std::sync::atomic::Ordering;
+
+use rusqlite::{OptionalExtension, Transaction, params};
+use teff_store::now_ms;
+
+use super::facts;
+use super::full::{self, FileSnap};
+use super::gitblob;
+use super::incr;
+use super::parse_cache::{EXTRACTOR_VERSION, Extraction, extract_cached, key};
+use super::sql;
+use super::walk::{abs, path_included};
+use super::{CodeIndex, Lang, Result};
+
+/// What one reconcile did: blobs parsed, blobs served from `facts`, per-view rows replaced.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ViewCounts {
+    pub parsed: usize,
+    pub reused: usize,
+    pub replaced: usize,
+}
+
+// [SOT:index:view] Brings the session's view to the files of its checkout.
+pub fn reconcile(index: &CodeIndex) -> Result<ViewCounts> {
+    let counts = refresh(index)?;
+    if let Some(memory) = index.memory() {
+        crate::memory::stale::check(memory, index.db(), index.root());
+    }
+    Ok(counts)
+}
+
+/// Finds or makes the `views` row of the checkout at `index.root()` and sets the session's view.
+pub(crate) fn attach(index: &CodeIndex) -> Result<()> {
+    let root = index.root().to_string_lossy().to_string();
+    let found: Option<i64> = {
+        let root = root.clone();
+        index.read(move |c| {
+            Ok(c.query_row("SELECT id FROM views WHERE root = ?1", [root], |r| r.get(0))
+                .optional()?)
+        })?
+    };
+    let id = match found {
+        Some(id) => id,
+        None => {
+            let insert = root.clone();
+            let select = root.clone();
+            index.write(move |tx| {
+                tx.execute(
+                    "INSERT OR IGNORE INTO views (root, at) VALUES (?1, ?2)",
+                    params![insert, now_ms()],
+                )?;
+                Ok(tx.query_row("SELECT id FROM views WHERE root = ?1", [&select], |r| r.get(0))?)
+            })?
+        }
+    };
+    index.set_view(id);
+    Ok(())
+}
+
+fn drop_view(tx: &Transaction, view: i64) -> teff_store::Result<()> {
+    tx.execute("DELETE FROM tags WHERE view = ?1", [view])?;
+    tx.execute("DELETE FROM index_mentions WHERE view = ?1", [view])?;
+    tx.execute("DELETE FROM edges WHERE view = ?1", [view])?;
+    tx.execute("DELETE FROM symbols WHERE view = ?1", [view])?;
+    tx.execute("DELETE FROM index_files WHERE view = ?1", [view])?;
+    tx.execute("DELETE FROM view_files WHERE view = ?1", [view])?;
+    tx.execute("DELETE FROM views WHERE id = ?1", [view])?;
+    Ok(())
+}
+
+fn refresh(index: &CodeIndex) -> Result<ViewCounts> {
+    let _guard = index.updating.lock().unwrap_or_else(PoisonError::into_inner);
+    if index.view() <= 0 && index.root().join(".git").exists() {
+        attach(index)?;
+    }
+    let current = index.view();
+    let views: Vec<(i64, String)> = index.read(|c| {
+        let mut stmt = c.prepare("SELECT id, root FROM views")?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    })?;
+    for (id, root) in views {
+        if id != current && !Path::new(&root).is_dir() {
+            index.write(move |tx| drop_view(tx, id))?;
+        }
+    }
+    if current <= 0 {
+        return Ok(ViewCounts::default());
+    }
+    let is_git = index.is_git.load(Ordering::Relaxed);
+    let Some((branch, head, new_files)) = gitblob::view_snapshot(index.root(), is_git) else {
+        return Ok(ViewCounts::default());
+    };
+    let old_files: HashMap<String, String> = index.read(move |c| {
+        let mut stmt = c.prepare("SELECT path, blob FROM view_files WHERE view = ?1")?;
+        let rows = stmt
+            .query_map([current], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+        Ok(rows)
+    })?;
+    let mut added: Vec<(String, String)> = Vec::new();
+    for (path, blob) in &new_files {
+        if old_files.get(path) != Some(blob) {
+            added.push((path.clone(), blob.clone()));
+        }
+    }
+    let removed: Vec<String> = old_files
+        .keys()
+        .filter(|path| !new_files.contains_key(*path))
+        .cloned()
+        .collect();
+    let changed = added.len() + removed.len();
+    let mut parsed = 0usize;
+    let mut reused = 0usize;
+    let mut to_store: Vec<(String, Lang, Extraction)> = Vec::new();
+    let rebuild = if changed > 0 {
+        let mut admitted: Vec<String> = new_files
+            .keys()
+            .filter(|p| index.opts.lang_of(p).is_some() && path_included(index.root(), p, &index.opts))
+            .cloned()
+            .collect();
+        admitted.sort();
+        let mut first_path: HashMap<String, String> = HashMap::new();
+        for path in &admitted {
+            if let Some(blob) = new_files.get(path) {
+                first_path.entry(blob.clone()).or_insert_with(|| path.clone());
+            }
+        }
+        let mut extractions: HashMap<String, Extraction> = HashMap::new();
+        for (blob, path) in &first_path {
+            if let Some(stored) = facts::stored(index, blob)? {
+                extractions.insert(blob.clone(), stored);
+                reused += 1;
+                continue;
+            }
+            let Some(lang) = index.opts.lang_of(path) else {
+                continue;
+            };
+            let cache = index.parse_cache.get().map(|c| &**c);
+            if let Some(hash) = cache.and_then(|c| c.lookup(blob))
+                && let Some(ext) = cache.and_then(|c| c.get(&key(EXTRACTOR_VERSION, lang, &hash)))
+            {
+                extractions.insert(blob.clone(), ext.clone());
+                to_store.push((blob.clone(), lang, ext));
+                reused += 1;
+                continue;
+            }
+            let full_path = abs(index.root(), path);
+            let Ok(bytes) = std::fs::read(&full_path) else {
+                continue;
+            };
+            let text = String::from_utf8_lossy(&bytes);
+            let hash = crate::sha::sha256_hex(&bytes);
+            let had = cache.and_then(|c| c.get(&key(EXTRACTOR_VERSION, lang, &hash))).is_some();
+            let extracted = extract_cached(cache, &hash, lang, &text, &index.parses);
+            if let Some(c) = cache {
+                c.link(blob, &hash);
+            }
+            if had {
+                reused += 1;
+            } else {
+                parsed += 1;
+            }
+            let extraction = Extraction(extracted);
+            extractions.insert(blob.clone(), extraction.clone());
+            to_store.push((blob.clone(), lang, extraction));
+        }
+        let mut snap: Vec<FileSnap> = Vec::new();
+        for path in &admitted {
+            let Some(blob) = new_files.get(path) else {
+                continue;
+            };
+            let Some(ext) = extractions.get(blob) else {
+                continue;
+            };
+            let Some(lang) = index.opts.lang_of(path) else {
+                continue;
+            };
+            snap.push(FileSnap {
+                path: path.clone(),
+                lang,
+                hash: Some(blob.clone()),
+                lines: 0,
+                error: ext.0.error.clone(),
+                facts: ext.0.facts.clone(),
+                mtime: None,
+                size: None,
+                dirty: 0,
+            });
+        }
+        let mentioned: Vec<(String, BTreeSet<String>)> = snap
+            .iter()
+            .map(|f| (f.path.clone(), incr::mentions(&f.facts)))
+            .collect();
+        let tag_rows: Vec<(String, Vec<(u32, String)>)> =
+            snap.iter().map(|f| (f.path.clone(), f.facts.tags.clone())).collect();
+        let (files, edges, _) = full::materialize(snap, false);
+        Some((files, edges, mentioned, tag_rows))
+    } else {
+        None
+    };
+    let at = now_ms();
+    index.write(move |tx| {
+        tx.execute(
+            "UPDATE views SET branch = ?2, head = ?3, at = ?4 WHERE id = ?1",
+            params![current, branch, head, at],
+        )?;
+        for (path, blob) in &added {
+            tx.prepare_cached(
+                "INSERT INTO view_files (view, path, blob) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(view, path) DO UPDATE SET blob = excluded.blob",
+            )?
+            .execute(params![current, path, blob])?;
+        }
+        for path in &removed {
+            tx.execute("DELETE FROM view_files WHERE view = ?1 AND path = ?2", params![current, path])?;
+        }
+        for (blob, lang, ext) in &to_store {
+            facts::put(tx, blob, *lang, ext, at)?;
+        }
+        if let Some((files, edges, mentioned, tag_rows)) = rebuild {
+            sql::replace_view(tx, current, &files, &edges)?;
+            for (path, names) in &mentioned {
+                incr::save_mentions(tx, current, path, names)?;
+            }
+            for (path, tags) in &tag_rows {
+                super::tags::replace(tx, current, path, tags)?;
+            }
+        }
+        let cutoff = at - 30 * 86_400_000;
+        tx.execute(
+            "DELETE FROM facts WHERE (blob, version) IN (
+               SELECT f.blob, f.version FROM facts f
+               WHERE f.at < ?1
+                 AND NOT EXISTS (SELECT 1 FROM view_files vf WHERE vf.blob = f.blob)
+                 AND NOT EXISTS (SELECT 1 FROM h_files hf WHERE hf.new_blob = f.blob OR hf.old_blob = f.blob)
+               LIMIT 2000)",
+            [cutoff],
+        )?;
+        Ok(())
+    })?;
+    Ok(ViewCounts { parsed, reused, replaced: changed })
+}
+
+/// Told after a checkout or a merge; `true` when the view's head or branch had changed.
+pub fn head_moved(index: &CodeIndex) -> Result<bool> {
+    let view = index.view();
+    if view <= 0 {
+        return Ok(false);
+    }
+    let stored: Option<(String, String)> = index.read(move |c| {
+        Ok(c.query_row("SELECT branch, head FROM views WHERE id = ?1", [view], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?)
+    })?;
+    let Some((branch, head)) = stored else {
+        return Ok(false);
+    };
+    let is_git = index.is_git.load(Ordering::Relaxed);
+    let Some((now_branch, now_head, _)) = gitblob::view_snapshot(index.root(), is_git) else {
+        return Ok(false);
+    };
+    Ok(now_branch != branch || now_head != head)
+}

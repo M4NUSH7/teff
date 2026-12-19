@@ -141,6 +141,15 @@ async fn run(t: &mut Turn<'_>, prompt: String) -> Result<(), EngineError> {
     Ok(())
 }
 
+/// [`run`] for a prompt the harness wrote: the nudge and the gate's refusals.
+async fn run_harness(t: &mut Turn<'_>, prompt: String) -> Result<(), EngineError> {
+    let (agent, io) = t.split();
+    if agent.run_harness(prompt, io).await?.cancelled {
+        return Err(EngineError::Cancelled);
+    }
+    Ok(())
+}
+
 /// A new round in the turn: one more `plan` revision and a clean repeat-failure count.
 fn new_round(t: &mut Turn<'_>, plan_gate: &PlanGate) {
     plan_gate.allow_revision(t.session(), t.number(), None);
@@ -190,7 +199,7 @@ async fn get_plan(
     let mut plan = stated(t, plan_gate);
     if plan.is_none() {
         new_round(t, plan_gate);
-        run(t, NUDGE.into()).await?;
+        run_harness(t, NUDGE.into()).await?;
         plan = stated(t, plan_gate);
     }
     let Some(mut plan) = plan else {
@@ -242,11 +251,11 @@ async fn get_plan(
             }
         };
         new_round(t, plan_gate);
-        run(t, follow).await?;
+        run_harness(t, follow).await?;
         let mut next = stated(t, plan_gate);
         if next.is_none() {
             new_round(t, plan_gate);
-            run(t, NUDGE.into()).await?;
+            run_harness(t, NUDGE.into()).await?;
             next = stated(t, plan_gate);
         }
         plan = next.unwrap_or(plan);
