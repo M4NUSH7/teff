@@ -358,6 +358,11 @@ impl FullState {
                 _ => {}
             }
         }
+        if key.code == KeyCode::Enter && key.modifiers.is_empty() && app.input.text().trim() == "/" {
+            app.input.clear();
+            self.dialogs.push(cmdpalette::open(&app.commands));
+            return Routed::Taken;
+        }
         if app.input.is_empty() || (ctrl && matches!(key.code, KeyCode::Home | KeyCode::End)) {
             return self.scroll.on_key(key, &mut self.store, width, height).into();
         }
@@ -428,6 +433,9 @@ impl FullState {
 
     /// What one frame shows, laid out for `size`; empty below the floor, where only the notice is drawn.
     fn parts(&mut self, app: &App, size: Size, now: Instant) -> FrameParts {
+        if let Some(seconds) = app.pause_seconds() {
+            self.store.set_paused_seconds(seconds);
+        }
         let empty = FrameParts {
             tail: Vec::new(),
             following: true,

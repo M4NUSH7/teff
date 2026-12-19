@@ -9,6 +9,7 @@ use serde::Deserialize;
 use teff_gate::ask::Asker;
 use teff_gate::judge::{JudgeError, ReviewReply, ReviewRequest, Reviewer};
 use teff_gate::protocol::{Decoded, Kind, Question};
+use teff_gate::templates::{self, TemplateId, Vars};
 use teff_provider::ProviderError;
 use teff_store::Db;
 use tokio::runtime::Handle;
@@ -20,9 +21,7 @@ use crate::protocol::{Role, SessionId};
 use crate::session::Prepared;
 use crate::utility::{self, Recorder, UtilityError};
 
-const SYSTEM: &str = "Answer one question about a software task. Reply with JSON only: {\"answer\": <value>}.";
 const MAX_OUTPUT: u32 = 32;
-const MAX_PROMPT_TOKENS: usize = 800;
 const CONCURRENT: usize = 4;
 const TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -74,7 +73,8 @@ impl ReviewerJudge {
             .zip(session.as_ref())
             .map(|(db, session)| Recorder { db, session, turn: 0 });
         let validate = |r: &Reply| value(q, &r.answer).map(|_| ()).ok_or_else(|| expected(q));
-        let asked = utility::complete_json::<Reply>(models.as_ref(), Role::Reviewer, SYSTEM, &prompt, MAX_OUTPUT, validate, rec);
+        let system = templates::template(TemplateId::Reviewer).system;
+        let asked = utility::complete_json::<Reply>(models.as_ref(), Role::Reviewer, system, &prompt, MAX_OUTPUT, validate, rec);
         match tokio::time::timeout(TIMEOUT, asked).await {
             Err(_) => Err(JudgeError::Timeout),
             Ok(Ok(reply)) => Ok(ReviewReply { decoded: value(q, &reply.answer).unwrap_or(Decoded::Unknown), model }),
@@ -120,34 +120,25 @@ fn expected(q: &Question) -> String {
     }
 }
 
-// `Card:`, the card, `Question:`, the question and its options; the card is cut to keep the prompt within 800 tokens.
+// The reviewer's prompt: its card, question, meaning and options from the table, cut to 800 tokens.
 fn prompt(card: &str, q: &Question) -> Option<String> {
-    let mut question = q.text.clone();
-    if q.kind == Kind::Noul {
-        if q.options.len() == 2 {
-            question.push_str(&format!("\nFalse means: {}\nTrue means: {}", q.options[0], q.options[1]));
+    let mut vars = Vars::new(Arc::new(crate::tokens::count))
+        .set("card", card)
+        .set("question", q.text.as_str());
+    match q.kind {
+        Kind::Noul => {
+            if q.options.len() == 2 {
+                vars = vars
+                    .set("false", q.options[0].as_str())
+                    .set("true", q.options[1].as_str());
+            }
         }
-    } else {
-        question.push_str("\nOptions:");
-        for (i, option) in q.options.iter().enumerate() {
-            question.push_str(&format!("\n{i}. {option}"));
+        _ => {
+            vars = vars.list("options", q.options.iter().cloned());
         }
     }
-    let build = |card: &str| format!("Card:\n{card}\nQuestion:\n{question}");
-    let mut card = card.to_string();
-    loop {
-        let text = build(&card);
-        let tokens = crate::tokens::count(&text);
-        if tokens <= MAX_PROMPT_TOKENS {
-            return Some(text);
-        }
-        let chars = card.chars().count();
-        if chars == 0 {
-            return None;
-        }
-        let keep = (chars * MAX_PROMPT_TOKENS / tokens).min(chars - 1);
-        card = card.chars().take(keep).collect();
-    }
+    let text = templates::render(TemplateId::Reviewer, &vars).card.text;
+    (!text.is_empty()).then_some(text)
 }
 
 impl Reviewer for ReviewerJudge {

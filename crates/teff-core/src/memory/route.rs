@@ -1,8 +1,8 @@
 //! Routes a question to one of five kinds and resolves its scope (47-07).
 
 use teff_gate::ask::{Asker, Use};
-use teff_gate::card::CardBuilder;
-use teff_gate::protocol::{Decoded, Kind, Question};
+use teff_gate::protocol::Decoded;
+use teff_gate::templates::{self, TemplateId, Vars};
 
 use super::ask::AskRequest;
 use super::tagging::{globs_for, pick_tags, resolve_phrase};
@@ -42,18 +42,7 @@ pub struct Routed {
     pub in_scope: bool,
 }
 
-const KIND_Q: &str = "What kind of question about the project's past work is this?";
-const SCOPE_Q: &str = "in scope: does the question ask about this project's own past work, decisions, changes or history?";
-
 const KINDS: [AskKind; 5] = [AskKind::Timeline, AskKind::Latest, AskKind::Lookup, AskKind::Why, AskKind::Open];
-
-const OPTIONS: [&str; 5] = [
-    "timeline: how something changed over time",
-    "latest: the most recent change or decision on something",
-    "lookup: one fact, or where something is",
-    "why: the reason for a decision",
-    "open: anything else",
-];
 
 /// The kind the question's words alone give, in the order why, timeline, latest, lookup, open.
 fn rule_kind(question: &str) -> AskKind {
@@ -97,14 +86,11 @@ pub fn route(asker: Option<&Asker>, vocab: &Vocabulary, req: &AskRequest) -> Rou
     let mut kind = rule_kind(question);
     let mut in_scope = true;
     if let Some(asker) = asker.filter(|a| a.has_model_tier()) {
-        let mut card = CardBuilder::new(asker.counter(), 800);
-        card.field("question", question, 1);
-        let card = card.build();
-        let questions = vec![
-            Question { kind: Kind::Choice, text: KIND_Q.into(), options: OPTIONS.map(String::from).to_vec() },
-            Question { kind: Kind::Noul, text: SCOPE_Q.into(), options: Vec::new() },
-        ];
-        let answers = asker.ask_batch(Use::MemoryRelevant, &[(card, questions)]);
+        let rendered = templates::render(
+            TemplateId::MemoryRoute,
+            &Vars::new(asker.counter()).set("question", question),
+        );
+        let answers = asker.ask_batch(Use::MemoryRelevant, &[(rendered.card, rendered.questions)]);
         let given = answers.first();
         let choice = given.and_then(|a| a.first()).map(|a| a.decoded);
         if let Some(Decoded::Choice(i)) = choice

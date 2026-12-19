@@ -56,10 +56,10 @@ fn project(home: &Path, groups: &[(f64, usize, usize)]) -> (TeffHome, PathBuf) {
     let repo = home.root().join("user").join("repo");
     fs::create_dir_all(repo.join(".git")).expect("mkdir .git");
     let library = Library::open(&home).expect("library");
-    let folder = library
+    library
         .touch(&ProjectRef { id: "abcdef12".into(), name: "proj".into(), root: repo.clone(), is_git: true })
         .expect("touch");
-    seed(&Db::open(&folder.join("teff.db")).expect("db"), groups);
+    seed(&Db::open(&teff_store::StorePaths::at(repo.join(".teff").join("state")).memory_db()).expect("db"), groups);
     (home, repo)
 }
 

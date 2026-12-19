@@ -1,0 +1,17 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff-store -p teff-core -p teff --all-targets",
+    "cargo clippy -p teff-store -p teff-core -p teff --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-core --examples",
+    "cargo accept -p teff-store --test db",
+    "cargo accept -p teff-core --lib",
+    "cargo accept -p teff-core --test suite -- init_model_run:: init_model_command:: index_query:: learned_file:: judge_context_gather:: gate_view:: perm_rules_view:: perm_cmd:: git_policy::",
+    "cargo accept -p teff --test gate_calibrate --test gate_export --test 44_12c_judge_section_cli --test 45_16e_refusals_teff_binary"
+  ],
+  "shards": 4,
+  "windows": false
+}

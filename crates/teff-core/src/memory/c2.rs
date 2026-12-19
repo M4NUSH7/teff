@@ -141,7 +141,7 @@ pub fn generate_c2(dir: &Path, seed: u64, size: usize) -> Result<C2Store, String
         return Err("C2 needs at least 1000 rows".into());
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let db = Arc::new(Db::open(&dir.join("teff.db")).map_err(|e| e.to_string())?);
+    let db = Arc::new(Db::open(&teff_store::memory_db(dir)).map_err(|e| e.to_string())?);
     let (plan, specs) = build(seed, size);
     write_specs(&db, &specs)?;
     RecallIndex::new(db.clone(), RecallWeights::default())

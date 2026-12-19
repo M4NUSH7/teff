@@ -8,9 +8,9 @@ use std::sync::Arc;
 use teff_core::git::Git;
 use teff_core::index::gitblob::tracked_clean;
 use teff_core::index::parse_cache::{EXTRACTOR_VERSION, ParseCache, key};
-use teff_core::index::{CodeIndex, Lang};
+use teff_core::index::{CodeIndex, Lang, open_code};
 use teff_core::sha::sha256_hex;
-use teff_store::{Db, ProjectRef};
+use teff_store::{ProjectRef, StorePaths};
 
 const A: &str = "pub fn alpha() {\n    beta();\n}\n\npub fn beta() {}\n";
 const B: &str = "pub fn gamma() {\n    alpha();\n}\n";
@@ -75,7 +75,7 @@ fn map_of(entries: &[(&str, String)]) -> HashMap<String, String> {
 /// An index over `root` with its own database, as another project of the library would have.
 fn index_over(root: &Path, cache: &Arc<ParseCache>) -> (CodeIndex, tempfile::TempDir) {
     let store = tempfile::tempdir().unwrap();
-    let db = Arc::new(Db::open(&store.path().join("teff.db")).unwrap());
+    let db = open_code(&StorePaths::at(store.path())).unwrap().db;
     let index = CodeIndex::open(db, root.to_path_buf()).unwrap();
     index.set_parse_cache(cache.clone());
     (index, store)
@@ -235,7 +235,7 @@ fn results_equal_with_and_without_map() {
         write(plain.path(), rel, body);
     }
     let store = tempfile::tempdir().unwrap();
-    let db = Arc::new(Db::open(&store.path().join("teff.db")).unwrap());
+    let db = open_code(&StorePaths::at(store.path())).unwrap().db;
     let without_map = CodeIndex::open(db, plain.path().to_path_buf()).unwrap();
     without_map.rebuild().unwrap();
     assert_eq!(without_map.files_read(), 3);

@@ -42,6 +42,10 @@ pub fn on_key(menu: &mut MenuState, key: KeyEvent) -> Option<Reaction> {
     let query = menu.search.clone()?;
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let last = menu.rows.len().saturating_sub(1);
+    // [SOT:tui:menu-esc] the first esc closes the menu, with or without text in the query
+    if key.code == KeyCode::Esc {
+        return None;
+    }
     Some(match key.code {
         KeyCode::Char('u') if ctrl => {
             if query.is_empty() {
@@ -89,8 +93,6 @@ pub fn on_key(menu: &mut MenuState, key: KeyEvent) -> Option<Reaction> {
             menu.selected = last;
             Reaction::default()
         }
-        // clears the query and keeps the menu; an empty query falls through to close it
-        KeyCode::Esc if !query.is_empty() => search(menu, String::new()),
         _ => return None,
     })
 }
@@ -182,7 +184,6 @@ pub fn on_overlay_key(menu: &mut MenuState, key: KeyEvent) -> Option<Reaction> {
             }
             search(menu, query)
         }
-        KeyCode::Esc if !query.is_empty() => search(menu, String::new()),
         KeyCode::Tab | KeyCode::Left | KeyCode::Right => {
             let name = match key.code {
                 KeyCode::Tab => "tab",

@@ -9,6 +9,7 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 
 use crate::catalogue::{Catalogue, CatalogueModel, CatalogueProvider, Price};
+use crate::decision_family::ListEntry;
 use crate::error::ProviderError;
 use crate::model_list;
 use crate::probe::{self, CAPABILITIES_FILE, CapabilityFile};
@@ -23,6 +24,13 @@ pub trait Provider: Send + Sync {
         req: &'a ChatRequest,
     ) -> BoxFuture<'a, Result<EventStream, ProviderError>>;
     fn list_models(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>>;
+    /// The list with each entry's `type` and `family`; only the ids unless the adapter reads more.
+    fn list_entries(&self) -> BoxFuture<'_, Result<Vec<ListEntry>, ProviderError>> {
+        Box::pin(async move {
+            let ids = self.list_models().await?;
+            Ok(ids.into_iter().map(|id| ListEntry { id, ..Default::default() }).collect())
+        })
+    }
     /// What the user should know about the requests sent so far; each text is given once.
     fn take_notices(&self) -> Vec<String> {
         Vec::new()

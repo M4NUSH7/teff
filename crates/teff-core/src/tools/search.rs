@@ -323,6 +323,9 @@ impl Job {
                 .rel_search
                 .clone()
                 .unwrap_or_else(|| self.root.to_string_lossy().replace('\\', "/"));
+            if rel == ".teff/state" || rel.starts_with(".teff/state/") {
+                return Ok(Vec::new());
+            }
             return Ok(vec![(rel, self.root.clone())]);
         }
         if !self.root.is_dir() {
@@ -366,6 +369,9 @@ impl Job {
                 continue;
             }
             let rel = rel_to(&base, &abs);
+            if rel == ".teff/state" || rel.starts_with(".teff/state/") {
+                continue;
+            }
             if self.predicate.as_ref().is_some_and(|p| !p(&rel)) {
                 continue;
             }

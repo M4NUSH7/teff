@@ -28,7 +28,7 @@ fn fixture() -> Fixture {
     env.write("src/auth/login.rs", "pub fn open_login() {}\n");
     env.write("src/auth/logout.rs", "pub fn close_login() {}\n");
     env.write("src/touched.rs", "pub fn edited_before() {}\n");
-    let index = Arc::new(CodeIndex::open(env.db.clone(), env.root.clone()).unwrap());
+    let index = Arc::new(CodeIndex::open(env.code_db(), env.root.clone()).unwrap());
     index.rebuild().unwrap();
     Fixture { env, index }
 }

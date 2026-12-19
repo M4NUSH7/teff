@@ -69,6 +69,11 @@ impl Env {
         }
     }
 
+    /// The code index's store.
+    pub fn code_db(&self) -> Arc<Db> {
+        teff_core::index::open_code(&teff_store::StorePaths::at(&self.folder)).unwrap().db
+    }
+
     /// A tool context for call `call` in turn 1.
     pub fn cx(&self, call: &str) -> ToolCx {
         ToolCx {
