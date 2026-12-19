@@ -90,7 +90,7 @@ async fn loop_rate_limit_moves_to_the_second_model() {
     assert!(state.contains("\"fa\""), "{state}");
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn loop_exhausted_models_pause_then_resume() {
     let env = Env::new();
     let one = ScriptedProvider::steps(vec![
