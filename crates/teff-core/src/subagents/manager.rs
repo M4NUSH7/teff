@@ -652,14 +652,16 @@ impl Manager {
         let name = id.0.clone();
         let stable = stable.to_string();
         let parent_id = parent.0.clone();
+        let writer = matches!(kind, SubRole::Worker | SubRole::Implementor);
         // [SOT:agent:links-at-spawn] spawned-by and works-on links, with the brief hash in the run row.
         shared.db.submit(move |tx| {
             rows::insert_session(tx, &row)?;
             let mut previous = None;
-            if let Some(task) = &task_id {
+            if writer && let Some(task) = &task_id {
                 let mut stmt = tx.prepare(
                     "SELECT session_id, agent_id FROM subagent_runs
-                     WHERE parent_session = ?1 AND task_id = ?2 ORDER BY rowid DESC LIMIT 1",
+                     WHERE parent_session = ?1 AND task_id = ?2 AND role IN ('worker', 'implementor')
+                     ORDER BY rowid DESC LIMIT 1",
                 )?;
                 let mut found = stmt.query(rusqlite::params![parent_id, task])?;
                 if let Some(r) = found.next()? {
