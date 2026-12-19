@@ -72,10 +72,8 @@ fn fake_pick() -> PickFn {
 
 /// The cached model list of each provider the picks read.
 fn write_lists(cache_dir: &std::path::Path) {
-    for (id, model) in [("google", "gemini-decision-1")] {
-        let file = ListFile { fetched_at: 1, models: vec![model.to_string()] };
-        teff_provider::model_list::write(cache_dir, id, &file).unwrap();
-    }
+    let file = ListFile { fetched_at: 1, models: vec!["gemini-decision-1".to_string()] };
+    teff_provider::model_list::write(cache_dir, "google", &file).unwrap();
 }
 
 fn deps(tmp: &tempfile::TempDir, catalogue: Catalogue, keys: Keys) -> Deps {
