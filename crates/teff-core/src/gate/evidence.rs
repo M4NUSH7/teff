@@ -392,7 +392,7 @@ mod tests {
         let p =
             crate::session::prepare_in(teff_store::TeffHome::at(tmp.path().join("home")), &root)
                 .unwrap();
-        let db = Arc::new(Db::open(&p.folder.join("teff.db")).unwrap());
+        let db = Arc::new(Db::open(&p.paths.memory_db()).unwrap());
         let index =
             Arc::new(crate::index::CodeIndex::open(db.clone(), p.project.root.clone()).unwrap());
         index.rebuild().unwrap();

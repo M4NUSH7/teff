@@ -56,7 +56,7 @@ fn fixture(nav_tools: bool) -> Fixture {
     let env = Env::new();
     env.write("src/auth.rs", AUTH);
     env.write("src/web/page.rs", "pub fn render() -> String {\n    String::new()\n}\n");
-    let index = Arc::new(CodeIndex::open(env.db.clone(), env.root.clone()).unwrap());
+    let index = Arc::new(CodeIndex::open(env.code_db(), env.root.clone()).unwrap());
     index.rebuild().unwrap();
     let builtin = Arc::new(env.provider(env.no_rtk(), &[]));
     let code = CodeTools::with_nav_tools(Some(builtin.clone()), nav_tools)

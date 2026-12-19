@@ -565,7 +565,7 @@ impl JudgeCheck {
             let project = teff_store::project::discover(&ctx.launch).map_err(|e| e.to_string())?;
             let library = teff_store::Library::open(&ctx.home).map_err(|e| e.to_string())?;
             let Some(row) = library.get(&project.id).map_err(|e| e.to_string())? else { return Ok(None); };
-            let path = library.folder(&row).join("teff.db");
+            let path = teff_store::memory_db(&library.folder(&row));
             if !path.is_file() { return Ok(None); }
             teff_store::Db::open(&path).map(Some).map_err(|e| e.to_string())
         };
@@ -690,7 +690,7 @@ mod judge_tests {
         let project = teff_store::project::discover(&ctx.launch).unwrap();
         let library = teff_store::Library::open(&ctx.home).unwrap();
         let folder = library.touch(&project).unwrap();
-        let db = teff_store::Db::open(&folder.join("teff.db")).unwrap();
+        let db = teff_store::Db::open(&teff_store::memory_db(&folder)).unwrap();
         db.write(move |tx| {
             for i in 0..remote + fallback {
                 tx.execute("INSERT INTO judge_answers (id,use_no,card_sha,card,question,kind,options,probabilities,decoded,checkpoint,cached,created_at,judge)

@@ -51,7 +51,7 @@ fn fixture(nav_tools: bool) -> Fixture {
     }
     big.push_str("}\n");
     env.write("src/big.rs", &big);
-    let index = Arc::new(CodeIndex::open(env.db.clone(), env.root.clone()).unwrap());
+    let index = Arc::new(CodeIndex::open(env.code_db(), env.root.clone()).unwrap());
     index.rebuild().unwrap();
     let builtin: BuiltinTools = env.provider(env.no_rtk(), &[]);
     builtin.set_nav_tools(nav_tools);
