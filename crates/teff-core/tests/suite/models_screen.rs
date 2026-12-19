@@ -453,11 +453,16 @@ async fn the_decision_mode_is_a_settings_row_and_the_models_list_has_no_decision
     assert_eq!(stops, ["auto", "remote", "off"]);
     assert_eq!(control.current, Some(0));
 
-    let gateway = open_setting(&mut front, "judge.jev_gateway").await;
-    let row = setting_row(menu_event(&gateway, SETTINGS_MENU).expect("the search"), "judge.jev_gateway");
-    let control = row.control.as_ref().expect("the decision source is a slider found by search");
-    let stops: Vec<&str> = control.stops.iter().map(|s| s.value.as_str()).collect();
-    assert_eq!(stops, ["auto", "openrouter", "vercel", "typesafe"]);
+    let found = open_setting(&mut front, "judge.provider").await;
+    let row = setting_row(menu_event(&found, SETTINGS_MENU).expect("the search"), "judge.provider");
+    assert!(row.control.is_none(), "too many providers for a slider: {row:?}");
+    let picked = menu_action(&mut front, SETTINGS_MENU, Some(row.key.as_str()), "enter", None).await;
+    let menu = menu_event(&picked, "config.pick").expect("the picker of the provider row");
+    let choices: Vec<String> = menu_rows(menu).into_iter().map(|r| r.0).collect();
+    assert_eq!(
+        choices,
+        ["auto", "vercel", "cloudflare-ai-gateway", "tokenrouter", "openrouter", "google", "typesafe", "opencode-go", "opencode"]
+    );
     finish(front, handle).await;
 }
 

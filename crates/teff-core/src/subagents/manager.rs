@@ -9,8 +9,8 @@ use std::time::Instant;
 
 use serde_json::Value;
 use teff_gate::ask::Use;
-use teff_gate::card::CardBuilder;
-use teff_gate::protocol::{Decoded, Kind, Question};
+use teff_gate::protocol::Decoded;
+use teff_gate::templates::{self, TemplateId, Vars};
 use teff_provider::StopReason;
 use teff_provider::fallback::ModelKey;
 use teff_store::{Db, new_id, now_ms, rows};
@@ -1330,14 +1330,13 @@ async fn verify(shared: &Arc<Shared>, goal: &str, summary: &str) -> bool {
     let asker = gate.asker().clone();
     let (goal, summary) = (goal.to_string(), summary.to_string());
     tokio::task::spawn_blocking(move || {
-        let mut card = CardBuilder::new(asker.counter(), 800);
-        card.field("brief", &goal, 1).field("return", &summary, 2);
-        let question = Question {
-            kind: Kind::Noul,
-            text: "answers the brief: does the return answer the brief?".into(),
-            options: Vec::new(),
-        };
-        let answers = asker.ask(Use::ReturnValid, &card.build(), &[question]);
+        let rendered = templates::render(
+            TemplateId::ReturnValid,
+            &Vars::new(asker.counter())
+                .set("brief", goal.as_str())
+                .set("return", summary.as_str()),
+        );
+        let answers = asker.ask(Use::ReturnValid, &rendered.card, &rendered.questions);
         matches!(answers.first().map(|a| &a.decoded), Some(Decoded::Noul(true)))
     })
     .await

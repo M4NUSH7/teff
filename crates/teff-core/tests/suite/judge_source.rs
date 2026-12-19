@@ -9,6 +9,7 @@ use support::{Reply, Server};
 use teff_core::config::{Config, Instructions, Settings, TrustState, Workflow};
 use teff_core::engine::EngineBuilder;
 use teff_core::gate::DecisionSink;
+use teff_core::judge_discover::PickFn;
 use teff_core::judge_source::{
     self, CACHE_FILE, CacheFile, Deps, FAIL_TTL_S, Inputs, NO_SOURCE_WARNING, OK_TTL_S,
     PromptStart, Why, key_tag, pin_from, read_cache,
@@ -16,7 +17,9 @@ use teff_core::judge_source::{
 use teff_gate::ask::Asker;
 use teff_gate::judge::JudgeMode;
 use teff_provider::catalogue::Catalogue;
-use teff_provider::decisions::DecisionsData;
+use teff_provider::decision_family::ListEntry;
+use teff_provider::decisions::{DecisionsData, Family, Picked};
+use teff_provider::model_list::ListFile;
 use teff_provider::probe::CapabilityFile;
 use teff_provider::{ProviderEntry, Secret};
 use teff_store::{Db, TeffHome};
@@ -25,13 +28,39 @@ use tokio::net::TcpListener;
 
 const OK: &str = include_str!("../../../teff-provider/tests/fixtures/decisions/probe.json");
 const BAD_SUM: &str = r#"{"model":"m","answers":{"q0":{"type":"choice","probabilities":{"0_blue":0.9,"1_green":0.9}},"q1":{"type":"noul","noul":0.9}}}"#;
-const ORDER: [&str; 3] = ["openrouter", "vercel", "typesafe"];
+const ORDER: [&str; 3] = ["vercel", "openrouter", "typesafe"];
 
 fn ok() -> Reply {
     Reply::status(200, OK)
 }
 fn denied() -> Reply {
     Reply::status(401, "{}")
+}
+
+/// The highest `<family>[-<digits.dots>]` or `-latest` id of the list.
+fn fake_pick() -> PickFn {
+    Arc::new(|family: Family, entries: &[ListEntry]| -> Option<Picked> {
+        entries
+            .iter()
+            .filter_map(|e| {
+                let tail = e.id.rsplit('/').next()?.to_ascii_lowercase();
+                let tail = tail.strip_prefix(family.as_str())?;
+                let version = match tail {
+                    "" | "-latest" => "",
+                    t => t.strip_prefix('-').filter(|v| v.split('.').all(|p| p.parse::<u32>().is_ok()))?,
+                };
+                Some(Picked { id: e.id.clone(), family, version: version.to_string(), alias: tail == "-latest" })
+            })
+            .max_by_key(|p| p.version.split('.').map(|n| n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>())
+    })
+}
+
+/// The cached model list of each provider the picks read.
+fn write_lists(cache_dir: &std::path::Path) {
+    for (id, model) in [("openrouter", "typesafe/jev-1.14"), ("vercel", "typesafe-ai/jev"), ("typesafe", "jev-latest")] {
+        let file = ListFile { fetched_at: 1, models: vec![model.to_string()] };
+        teff_provider::model_list::write(cache_dir, id, &file).unwrap();
+    }
 }
 
 fn catalogue(bases: &[String]) -> Catalogue {
@@ -51,7 +80,7 @@ fn catalogue(bases: &[String]) -> Catalogue {
 fn settings(source: &str, judge: &[&str]) -> Settings {
     let mut config = Config::default();
     config.judge.timeout_ms = 2000;
-    config.judge.jev_gateway = source.into();
+    config.judge.provider = source.into();
     let workflow: Workflow =
         serde_json::from_value(json!({"roles": {"judge": judge}})).unwrap();
     Settings {
@@ -93,8 +122,11 @@ impl Rig {
             data: DecisionsData::default(),
             cache_dir: dir.path().join("cache"),
             key: keys_for(&["openrouter", "vercel", "typesafe"]),
+            row_key: Arc::new(|_| None),
+            pick: fake_pick(),
             now: Arc::new(|| 1_000_000),
         };
+        write_lists(&deps.cache_dir);
         Rig { servers, _dir: dir, deps }
     }
 
@@ -116,15 +148,16 @@ impl Rig {
         now: u64,
         force: bool,
     ) -> judge_source::Resolution {
-        let pin = pin_from(settings, &self.deps.data);
+        let pin = pin_from(settings);
         let mut inputs: Inputs<'_> = self.deps.inputs(settings, pin, force);
         inputs.now = now;
         judge_source::resolve(&inputs).await
     }
 }
 
+/// The outcomes of the providers the fixture catalogue serves, in the list's order.
 fn outcomes(r: &judge_source::Resolution) -> Vec<String> {
-    r.tried.iter().map(|t| t.outcome.to_string()).collect()
+    r.tried.iter().filter(|t| ORDER.contains(&t.provider.as_str())).map(|t| t.outcome.to_string()).collect()
 }
 
 fn chosen(r: &judge_source::Resolution) -> Option<String> {
@@ -135,30 +168,30 @@ fn chosen(r: &judge_source::Resolution) -> Option<String> {
 async fn the_first_valid_source_wins_and_the_others_get_no_request() {
     let rig = Rig::new([ok(), ok(), ok()]).await;
     let r = rig.resolve(&settings("auto", &[]), 1000).await;
-    assert_eq!(chosen(&r).as_deref(), Some("openrouter/typesafe/jev-1.14"));
+    assert_eq!(chosen(&r).as_deref(), Some("vercel/typesafe-ai/jev"));
     assert_eq!(r.why, Why::Auto);
     assert_eq!(rig.counts(), [1, 0, 0]);
     assert_eq!(outcomes(&r), ["ok", "skipped", "skipped"]);
     let seen = rig.servers[0].requests();
-    assert_eq!(seen[0].path, "/api/alpha/decisions");
-    assert_eq!(seen[0].header("authorization"), Some("Bearer secret-openrouter"));
+    assert_eq!(seen[0].path, "/typesafe/v1/systemone");
+    assert_eq!(seen[0].header("authorization"), Some("Bearer secret-vercel"));
 }
 
 #[tokio::test]
 async fn a_source_that_answers_401_hands_over_to_the_next() {
     let rig = Rig::new([denied(), ok(), ok()]).await;
     let r = rig.resolve(&settings("auto", &[]), 1000).await;
-    assert_eq!(chosen(&r).as_deref(), Some("vercel/typesafe-ai/jev"));
+    assert_eq!(chosen(&r).as_deref(), Some("openrouter/typesafe/jev-1.14"));
     assert_eq!(rig.counts(), [1, 1, 0]);
     assert_eq!(outcomes(&r), ["failed: auth", "ok", "skipped"]);
-    assert_eq!(rig.servers[1].requests()[0].path, "/typesafe/v1/systemone");
+    assert_eq!(rig.servers[1].requests()[0].path, "/api/alpha/decisions");
 }
 
 #[tokio::test]
 async fn labels_that_do_not_sum_to_one_hand_over_to_the_next() {
     let rig = Rig::new([Reply::status(200, BAD_SUM), ok(), ok()]).await;
     let r = rig.resolve(&settings("auto", &[]), 1000).await;
-    assert_eq!(chosen(&r).as_deref(), Some("vercel/typesafe-ai/jev"));
+    assert_eq!(chosen(&r).as_deref(), Some("openrouter/typesafe/jev-1.14"));
     assert!(outcomes(&r)[0].starts_with("failed: expected labelled probabilities"));
     assert_eq!(rig.counts(), [1, 1, 0]);
 }
@@ -179,9 +212,9 @@ async fn no_valid_source_gives_no_choice_and_a_failed_list() {
 #[tokio::test]
 async fn a_source_without_a_key_is_never_contacted() {
     let mut rig = Rig::new([ok(), ok(), ok()]).await;
-    rig.deps.key = keys_for(&["vercel", "typesafe"]);
+    rig.deps.key = keys_for(&["openrouter", "typesafe"]);
     let r = rig.resolve(&settings("auto", &[]), 1000).await;
-    assert_eq!(chosen(&r).as_deref(), Some("vercel/typesafe-ai/jev"));
+    assert_eq!(chosen(&r).as_deref(), Some("openrouter/typesafe/jev-1.14"));
     assert_eq!(rig.counts(), [0, 1, 0]);
     assert_eq!(outcomes(&r), ["no key", "ok", "skipped"]);
     rig.deps.key = keys_for(&[]);
@@ -189,21 +222,21 @@ async fn a_source_without_a_key_is_never_contacted() {
     assert!(none.chosen.is_none());
     assert_eq!(outcomes(&none), ["no key", "no key", "no key"]);
     assert_eq!(rig.counts(), [0, 1, 0]);
-    assert!(rig.cache_text().unwrap().contains("vercel"), "a run with no key to try keeps the cache");
+    assert!(rig.cache_text().unwrap().contains("openrouter"), "a run with no key to try keeps the cache");
 }
 
 #[tokio::test]
 async fn a_pinned_source_does_not_fall_through() {
     let rig = Rig::new([ok(), denied(), ok()]).await;
-    let r = rig.resolve(&settings("vercel", &[]), 1000).await;
+    let r = rig.resolve(&settings("openrouter", &[]), 1000).await;
     assert!(r.chosen.is_none());
     assert_eq!(r.why, Why::Pinned);
     assert_eq!(rig.counts(), [0, 1, 0]);
     assert_eq!(outcomes(&r), ["failed: auth"]);
 
     let good = Rig::new([denied(), ok(), denied()]).await;
-    let r = good.resolve(&settings("vercel", &[]), 1000).await;
-    assert_eq!(chosen(&r).as_deref(), Some("vercel/typesafe-ai/jev"));
+    let r = good.resolve(&settings("openrouter", &[]), 1000).await;
+    assert_eq!(chosen(&r).as_deref(), Some("openrouter/typesafe/jev-1.14"));
     assert_eq!(good.counts(), [0, 1, 0]);
 }
 
@@ -218,28 +251,18 @@ async fn an_explicit_judge_list_wins_and_makes_no_request() {
 }
 
 #[tokio::test]
-async fn a_source_with_no_model_probes_only_cached_jev_ids_three_at_most() {
-    let mut rig = Rig::new([denied(), ok(), ok()]).await;
-    rig.deps.data = serde_json::from_value(json!({
-        "default_path": "/v1/systemone", "providers": {},
-        "sources": [{"provider": "openrouter", "path": "/api/alpha/decisions"}]
-    }))
-    .unwrap();
-    let models = rig.deps.cache_dir.join("models");
-    std::fs::create_dir_all(&models).unwrap();
-    std::fs::write(
-        models.join("openrouter.json"),
-        r#"{"fetched_at":1,"models":["plain","jev-1","Jev-2","other","jev-3","jev-4"]}"#,
-    )
-    .unwrap();
-    let r = rig.resolve(&settings("auto", &[]), 1000).await;
+async fn only_the_picked_model_of_the_cached_list_is_probed() {
+    let rig = Rig::new([denied(), ok(), ok()]).await;
+    let models = ["plain", "jev-1", "Jev-2", "other", "jev-3", "jev-4"].map(String::from).to_vec();
+    teff_provider::model_list::write(&rig.deps.cache_dir, "vercel", &ListFile { fetched_at: 1, models }).unwrap();
+    let r = rig.resolve(&settings("vercel", &[]), 1000).await;
     assert!(r.chosen.is_none());
     let asked: Vec<String> = rig.servers[0]
         .requests()
         .iter()
         .map(|q| q.json()["model"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(asked, ["jev-1", "Jev-2", "jev-3"]);
+    assert_eq!(asked, ["jev-4"]);
     assert_eq!(&rig.counts()[1..], &[0, 0]);
 }
 
@@ -251,7 +274,7 @@ async fn a_fresh_success_makes_no_request_and_a_stale_one_probes() {
     assert_eq!(rig.counts(), [1, 0, 0]);
     let again = rig.resolve(&s, 1000 + OK_TTL_S - 1).await;
     assert!(again.cached);
-    assert_eq!(chosen(&again).as_deref(), Some("openrouter/typesafe/jev-1.14"));
+    assert_eq!(chosen(&again).as_deref(), Some("vercel/typesafe-ai/jev"));
     assert_eq!(rig.counts(), [1, 0, 0], "a success under 24 h old is not probed again");
     let stale = rig.resolve(&s, 1000 + OK_TTL_S).await;
     assert!(!stale.cached);
@@ -281,7 +304,7 @@ async fn a_changed_key_a_changed_pin_or_a_dropped_source_probes_again() {
     let current = Arc::new(Mutex::new("one".to_string()));
     let seen = current.clone();
     rig.deps.key = Arc::new(move |e| {
-        (e.id == "openrouter").then(|| Secret::new(seen.lock().unwrap().clone()))
+        (e.id == "vercel").then(|| Secret::new(seen.lock().unwrap().clone()))
     });
     rig.resolve(&s, 1001).await;
     assert_eq!(rig.counts(), [2, 0, 0], "the first key is new to this cache");
@@ -294,20 +317,16 @@ async fn a_changed_key_a_changed_pin_or_a_dropped_source_probes_again() {
     rig.deps.key = keys_for(&["openrouter", "vercel", "typesafe"]);
     rig.resolve(&s, 1004).await;
     assert_eq!(rig.counts(), [4, 0, 0]);
-    rig.resolve(&settings("vercel", &[]), 1005).await;
-    assert_eq!(rig.counts(), [4, 1, 0], "a different judge.jev_gateway probes");
-    rig.resolve(&settings("vercel", &[]), 1006).await;
+    rig.resolve(&settings("openrouter", &[]), 1005).await;
+    assert_eq!(rig.counts(), [4, 1, 0], "a different judge.provider probes");
+    rig.resolve(&settings("openrouter", &[]), 1006).await;
     assert_eq!(rig.counts(), [4, 1, 0]);
 
     rig.resolve(&s, 1007).await;
     assert_eq!(rig.counts(), [5, 1, 0]);
-    rig.deps.data = serde_json::from_value(json!({
-        "default_path": "/v1/systemone", "providers": {},
-        "sources": [{"provider": "vercel", "model": "typesafe-ai/jev", "path": "/typesafe/v1/systemone"}]
-    }))
-    .unwrap();
+    rig.deps.key = keys_for(&["openrouter", "typesafe"]);
     rig.resolve(&s, 1008).await;
-    assert_eq!(rig.counts(), [5, 2, 0], "a source no longer in the table probes");
+    assert_eq!(rig.counts(), [5, 2, 0], "a cached source that lost its key probes the next");
     rig.resolve_with(&s, 1009, true).await;
     assert_eq!(rig.counts(), [5, 3, 0], "forcing probes");
 }
@@ -324,12 +343,12 @@ async fn the_cache_file_holds_the_key_tag_and_never_the_key() {
     assert_eq!(
         file,
         CacheFile {
-            provider: "vercel".into(),
-            model: "typesafe-ai/jev".into(),
-            path: Some("/typesafe/v1/systemone".into()),
+            provider: "openrouter".into(),
+            model: "typesafe/jev-1.14".into(),
+            path: Some("/api/alpha/decisions".into()),
             ok: true,
             probed_at: 4242,
-            key_tag: key_tag(&[&secret_of("vercel")]),
+            key_tag: key_tag(&[&secret_of("openrouter")]),
             pinned: false,
         }
     );
@@ -394,6 +413,7 @@ impl Session {
 
     fn install(&mut self, deps: Deps) {
         let deps = Deps { cache_dir: self.home.cache(), ..deps };
+        write_lists(&deps.cache_dir);
         judge_source::install_with(
             &mut self.builder,
             &self.prepared,
@@ -463,7 +483,7 @@ async fn install_returns_at_once_and_makes_no_request_while_the_server_never_ans
     let rig = Rig::new([ok(), ok(), ok()]).await;
     let mut deps = rig.deps.clone();
     deps.catalogue = catalogue(&[base, rig.servers[1].base.clone(), rig.servers[2].base.clone()]);
-    deps.key = keys_for(&["openrouter"]);
+    deps.key = keys_for(&["vercel"]);
     let mut session = Session::new(JUDGE_TOML, None);
     let started = Instant::now();
     session.install(deps);
@@ -519,11 +539,11 @@ async fn judge_turned_on_mid_session_starts_exactly_one_resolution_and_sets_the_
     assert_eq!(rig.counts(), [1, 0, 0], "one resolution, one probe");
     assert_eq!(
         session.ask.judge_status().remote,
-        Some(("openrouter".to_string(), "typesafe/jev-1.14".to_string()))
+        Some(("vercel".to_string(), "typesafe-ai/jev".to_string()))
     );
     assert!(session.warnings().is_empty());
     let state = session.builder.get::<judge_source::SourceState>().unwrap();
-    assert_eq!(state.in_use().map(|c| c.label()).as_deref(), Some("openrouter/typesafe/jev-1.14"));
+    assert_eq!(state.in_use().map(|c| c.label()).as_deref(), Some("vercel/typesafe-ai/jev"));
 }
 
 #[tokio::test]

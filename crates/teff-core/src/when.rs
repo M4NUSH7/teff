@@ -48,6 +48,11 @@ pub fn local_now(ms: i64) -> String {
     local(ms, now_ms(), offset_at(ms))
 }
 
+/// Whole seconds from `now` (unix ms) until the RFC 3339 time `text`; `None` when it is not one.
+pub fn seconds_until(text: &str, now: i64) -> Option<i64> {
+    DateTime::parse_from_rfc3339(text).ok().map(|at| (at.timestamp_millis() - now).div_euclid(1000))
+}
+
 /// An RFC 3339 time with the offset of this machine; a text that is not one stays as it is.
 pub fn rfc3339_local(text: &str) -> String {
     match DateTime::parse_from_rfc3339(text) {

@@ -32,7 +32,7 @@ max = 3
 [judge]
 # mode = "auto"                 # decision layer: "auto" or "remote" (a configured source answers), "off"
 # source = "auto"               # "auto", "google" or "jev"
-# jev_gateway = "auto"          # "auto", "openrouter", "vercel" or "typesafe"
+# provider = "auto"             # "auto" or one decision provider, e.g. "openrouter"
 # redact = []                   # regular expressions removed from cards before they leave
 # timeout_ms = 2000             # 500-30000, one decision request
 # batch_timeout_ms = 10000      # 1000-120000, one batch request

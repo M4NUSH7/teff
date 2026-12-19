@@ -129,7 +129,7 @@ fn title_works_for_a_wildcard_key_and_for_a_concrete_key_under_it() {
 #[test]
 fn the_categories_follow_the_key() {
     let of = category_of;
-    for key in ["workflow.roles.worker", "workflow.effort.reviewer", "judge.mode", "judge.jev_gateway", "providers.*.key_env"] {
+    for key in ["workflow.roles.worker", "workflow.effort.reviewer", "judge.mode", "judge.provider", "providers.*.key_env"] {
         assert_eq!(of(key), "models", "{key}");
     }
     assert_eq!(of("harness.rtk"), "harness");

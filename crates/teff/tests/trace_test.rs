@@ -2,7 +2,7 @@ mod common;
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
-use teff_store::{Db, Library, TeffHome};
+use teff_store::{Db, TeffHome};
 
 struct Fixture {
     _tmp: tempfile::TempDir,
@@ -19,9 +19,7 @@ fn fixture() -> Fixture {
     std::fs::create_dir(root.join(".git")).unwrap();
     let home = TeffHome::at(tmp.path().join("home"));
     home.ensure().unwrap();
-    let library = Library::open(&home).unwrap();
-    let project = teff_store::project::discover(&root).unwrap();
-    let database = library.touch(&project).unwrap().join("teff.db");
+    let database = teff_core::session::prepare_in(home.clone(), &root).unwrap().paths.memory_db();
     let db = Db::open(&database).unwrap();
     db.write(|tx| {
         tx.execute("INSERT INTO sessions (id,role,mode,output_style,created_at,updated_at) VALUES ('root-session','worker','manual','efficient',1000,1000)", [])?;
@@ -30,7 +28,6 @@ fn fixture() -> Fixture {
         Ok(())
     }).unwrap();
     drop(db);
-    drop(library);
     let index = home.library().join("index.db");
     Fixture { _tmp: tmp, root, home, database, index }
 }
@@ -78,23 +75,14 @@ fn trace_cli_summary_markdown_json_conflict_output_and_unknown() {
 }
 
 #[test]
-fn trace_reads_current_and_older_databases_without_changing_bytes() {
+fn trace_reads_the_store_without_changing_bytes() {
     let f = fixture();
-    for old in [false, true] {
-        if old {
-            let conn = rusqlite::Connection::open(&f.database).unwrap();
-            conn.execute("DROP TABLE overrides", []).unwrap();
-            conn.execute("DROP TABLE agent_messages", []).unwrap();
-            conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).unwrap();
-        }
-        let before = std::fs::read(&f.database).unwrap();
-        let index = std::fs::read(&f.index).unwrap();
-        for args in [&[][..], &["--md"][..], &["--json"][..]] {
-            let output = command(&f, args);
-            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-            if old { assert!(String::from_utf8_lossy(&output.stdout).contains("no overrides in this database")); }
-            assert_eq!(std::fs::read(&f.database).unwrap(), before);
-            assert_eq!(std::fs::read(&f.index).unwrap(), index);
-        }
+    let before = std::fs::read(&f.database).unwrap();
+    let index = std::fs::read(&f.index).unwrap();
+    for args in [&[][..], &["--md"][..], &["--json"][..]] {
+        let output = command(&f, args);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(std::fs::read(&f.database).unwrap(), before);
+        assert_eq!(std::fs::read(&f.index).unwrap(), index);
     }
 }

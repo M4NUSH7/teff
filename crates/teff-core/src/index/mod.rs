@@ -121,7 +121,47 @@ pub struct CodeIndex {
     updating: Mutex<()>,
 }
 
+/// The database of the code index, and whether it had to be made again.
+pub struct CodeStore {
+    pub db: Arc<teff_store::Db>,
+    pub rebuilt: bool,
+}
+
+// [SOT:store:code-rebuild] A missing or damaged code file is made again; a damaged file is set aside first.
+/// Opens the code store of `paths`.
+pub fn open_code(paths: &teff_store::StorePaths) -> teff_store::Result<CodeStore> {
+    let path = paths.code_db();
+    let empty = std::fs::metadata(&path).is_ok_and(|m| m.len() == 0);
+    if !empty && let Ok(db) = teff_store::Db::open_as(&path, teff_store::StoreKind::Code) {
+        return Ok(CodeStore { db: Arc::new(db), rebuilt: false });
+    }
+    set_aside(&path)?;
+    let db = Arc::new(teff_store::Db::open_as(&path, teff_store::StoreKind::Code)?);
+    Ok(CodeStore { db, rebuilt: true })
+}
+
+/// Renames a code file that cannot be opened to `code.teffdb.bad-<unix seconds>`.
+fn set_aside(path: &Path) -> teff_store::Result<()> {
+    if !path.exists() {
+        return Ok(());
+    }
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".bad-{}", teff_store::now_ms() / 1000));
+    std::fs::rename(path, PathBuf::from(name)).map_err(|e| teff_store::StoreError::Io {
+        op: "set aside",
+        path: path.to_path_buf(),
+        source: e,
+    })?;
+    for suffix in ["-wal", "-shm"] {
+        let mut side = path.as_os_str().to_owned();
+        side.push(suffix);
+        let _ = std::fs::remove_file(side);
+    }
+    Ok(())
+}
+
 impl CodeIndex {
+    // [SOT:store:code-db] The index opens the code file and never the session's memory file.
     /// Opens against a migrated project database; an older index layout is brought up in place and rebuilt once.
     pub fn open(db: Arc<teff_store::Db>, root: PathBuf) -> Result<Self> {
         Self::open_with(db, root, IndexOptions::default())

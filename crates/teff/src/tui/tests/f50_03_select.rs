@@ -379,8 +379,8 @@ fn filter_ranks_the_first_cell_first() {
     let state = SelectState { query: "ap".into(), ..SelectState::default() };
     assert_eq!(
         select::shown(&menu, &state),
-        [4, 5, 3, 2, 1, 0],
-        "first cell starts, a word starts, first cell contains, another cell contains, letters in order; ties keep the menu's order"
+        [4, 5, 3, 2, 1],
+        "first cell starts, a word starts, first cell contains, another cell contains; letters in order drop out beside a better match; ties keep the menu's order"
     );
 }
 
@@ -563,7 +563,7 @@ fn question_menu_takes_y_and_n() {
 }
 
 #[test]
-fn esc_clears_then_closes() {
+fn esc_puts_a_stop_back_then_closes() {
     let rows = vec![
         MenuRow { control: Some(slider(Some(1), "enter", false)), ..item("effort", &["effort", "medium"]) },
         item("engine", &["engine", "x"]),
@@ -581,11 +581,8 @@ fn esc_clears_then_closes() {
     assert_eq!(state.moved, None);
     assert_eq!(state.query, "e", "and keeps the query");
     let second = select::on_key(&mut state, &mut menu, named(KeyCode::Esc));
-    assert!(second.op.is_none() && !second.close, "the second Esc clears the query");
-    assert!(state.query.is_empty());
-    let third = select::on_key(&mut state, &mut menu, named(KeyCode::Esc));
-    assert_eq!(third.op, Some(act("esc", "effort", "esc", None)), "the third Esc is sent");
-    assert!(third.close, "and the menu closes");
+    assert_eq!(second.op, Some(act("esc", "effort", "esc", None)), "the second Esc is sent, query or not");
+    assert!(second.close, "and the menu closes");
 }
 
 fn tab_run(name: &str, args: &str) -> Op {
@@ -791,7 +788,7 @@ fn secret_editor_is_masked() {
     let screen = rows_of(&buf);
     assert!(!screen.iter().any(|r| r.contains("sk-live") || r.contains("123")), "the key never appears: {screen:#?}");
     let label = at(&screen, "API key");
-    assert!(screen[label + 1].contains(&"*".repeat(11)), "a secret shows `*`: {screen:#?}");
+    assert!(screen[label + 1].contains(&"\u{2022}".repeat(11)), "a secret shows one dot a character: {screen:#?}");
     let x = col_of(&buf, label, "API key").expect("the label is drawn");
     assert_eq!(Some(cell(&buf, x, label).fg), dim(), "the label is dim");
     let done = select::on_key(&mut state, &mut menu, named(KeyCode::Enter));

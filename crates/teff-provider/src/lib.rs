@@ -4,6 +4,7 @@
 pub mod batch;
 pub mod cache;
 pub mod catalogue;
+pub mod decision_family;
 pub mod decisions;
 pub mod error;
 pub mod fallback;

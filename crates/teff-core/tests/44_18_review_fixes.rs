@@ -122,18 +122,18 @@ async fn a_probe_with_one_good_reply_closes_the_breaker() {
 }
 
 #[tokio::test]
-async fn the_gateway_setting_is_named_gateway_in_the_search() {
+async fn the_provider_setting_is_named_provider_in_the_search() {
     let env = Env::new();
     let (mut front, handle, _) = override_session(&env);
     start(&mut front).await;
-    let opened = open_setting(&mut front, "judge.jev_gateway").await;
-    let row = setting_row(menu_event(&opened, SETTINGS_MENU).expect("the search"), "judge.jev_gateway");
-    assert_eq!(row.cells[0], "Decision judge gateway");
+    let opened = open_setting(&mut front, "judge.provider").await;
+    let row = setting_row(menu_event(&opened, SETTINGS_MENU).expect("the search"), "judge.provider");
+    assert_eq!(row.cells[0], "Decision provider");
     assert!(row_shows(row, "auto"), "{row:?}");
     finish(front, handle).await;
 }
 
 #[test]
-fn the_settings_title_names_the_gateway() {
-    assert_eq!(settings_index::title("judge.jev_gateway"), "Decision judge gateway");
+fn the_settings_title_names_the_provider() {
+    assert_eq!(settings_index::title("judge.provider"), "Decision provider");
 }
