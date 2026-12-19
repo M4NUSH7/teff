@@ -94,7 +94,7 @@ fn open_project(
                 .ok_or_else(|| format!("{} has no recorded sessions", found.name))?
         }
     };
-    let db_path = teff_store::StorePaths::at(row.path.join(".teff").join("state")).memory_db();
+    let db_path = teff_store::StorePaths::at(home.store_dir(&row.path)).memory_db();
     if !db_path.is_file() {
         return Err(format!("{} has no recorded sessions", row.name));
     }

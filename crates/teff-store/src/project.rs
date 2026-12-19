@@ -1,13 +1,11 @@
 //! Project root discovery, the main checkout, the project id and the library folder name.
 
-use std::collections::HashMap;
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex, PoisonError};
 
 use crate::error::{Result, StoreError, io};
 use crate::gitignore;
-use crate::home::TeffHome;
+use crate::home::{TeffHome, path_hash};
 use crate::library::Library;
 use crate::new_id;
 use crate::paths::{ID_FILE, StorePaths};
@@ -17,10 +15,6 @@ const UNCOUNTED_DIRS: [&str; 17] = [
     ".git", "target", "node_modules", "dist", "build", "out", "vendor", ".venv", "venv",
     "__pycache__", ".next", "coverage", ".scratch", ".teff", "evidence", "generated", ".cache",
 ];
-
-/// The ids handed out for folders that have no id file yet, so one process sees one id per folder.
-type Fresh = Mutex<HashMap<PathBuf, String>>;
-static FRESH: LazyLock<Fresh> = LazyLock::new(Fresh::default);
 
 /// Where the store of a launch directory is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,23 +37,38 @@ pub enum Location {
 pub fn locate(launch_dir: &Path, home: &TeffHome, max_files: usize) -> Result<Location> {
     let (root, is_git) = root_of(launch_dir)?;
     let (main, linked_worktree) = main_checkout(&root);
+    let no_store = |reason| Location::NoStore { reason, paths: StorePaths::at(home.no_store_dir(&main)) };
     if let Some(reason) = refusal(&main, is_git, home.user_home(), max_files) {
-        let paths = StorePaths::at(home.no_store_dir(&main));
-        return Ok(Location::NoStore { reason, paths });
+        return Ok(no_store(reason));
     }
     let paths = StorePaths::at(state_dir(&main));
+    match make_store(&main, &paths, &Library::open(home)?) {
+        Ok(id) => Ok(Location::Store(Located { paths, id, linked_worktree })),
+        // A read-only checkout or one of another user still gets a session.
+        Err(StoreError::Io { .. }) => Ok(no_store(format!("cannot make {}", paths.state().display()))),
+        Err(e) => Err(e),
+    }
+}
+
+/// Makes the store folders and the id file of `main`; returns the id the registry accepts.
+fn make_store(main: &Path, paths: &StorePaths, library: &Library) -> Result<String> {
     for dir in [paths.blobs(), paths.handoffs()] {
         std::fs::create_dir_all(&dir).map_err(io("create", &dir))?;
     }
-    keep_id(&main, &id_of(&main)?)?;
-    let id = Library::open(home)?.claim(&id_of(&main)?, &main)?;
-    Ok(Location::Store(Located { paths, id, linked_worktree }))
+    keep_id(main, &fresh_id())?;
+    library.claim(&id_of(main)?, main)
+}
+
+/// `project` as a folder that gets no store: its id comes from its path, whatever the folder holds.
+pub fn without_store(project: ProjectRef) -> ProjectRef {
+    let id = path_id(&main_checkout(&project.root).0);
+    ProjectRef { id, ..project }
 }
 
 /// A project as found from a launch directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectRef {
-    /// Twelve lower-case hex characters: the id file of the main checkout, else a random id not yet written.
+    /// Twelve lower-case hex characters: the id file of the main checkout, else the id its path gives.
     pub id: String,
     pub name: String,
     pub root: PathBuf,
@@ -164,7 +173,12 @@ fn fresh_id() -> String {
     id[id.len() - 12..].to_string()
 }
 
-// [SOT:store:project-id] The id file of `main`; without one, a random id that holds for this process.
+/// The first twelve hex characters of the path hash of `main`, the same in every process.
+fn path_id(main: &Path) -> String {
+    hex(&path_hash(main)[..6])
+}
+
+// [SOT:store:project-id] The id file of `main`; without one, the id its path gives.
 pub(crate) fn id_of(main: &Path) -> Result<String> {
     let file = state_dir(main).join(ID_FILE);
     match std::fs::read_to_string(&file) {
@@ -176,10 +190,8 @@ pub(crate) fn id_of(main: &Path) -> Result<String> {
                 Err(StoreError::Invalid(format!("not a project id: {}", file.display())))
             }
         }
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            let mut fresh = FRESH.lock().unwrap_or_else(PoisonError::into_inner);
-            Ok(fresh.entry(main.to_path_buf()).or_insert_with(fresh_id).clone())
-        }
+        // `.teff` being a plain file means there is no id file either.
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(path_id(main)),
         Err(e) => Err(io("read", &file)(e)),
     }
 }

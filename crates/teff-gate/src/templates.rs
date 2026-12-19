@@ -628,6 +628,10 @@ fn line(field: &Field, label: String, value: Option<String>, count: &Counter) ->
         Some(mut value) => {
             if field.fence == Fence::Once {
                 value = value.replace("<<<", "<<").replace(">>>", ">>");
+                // One pass can leave a marker behind; only the two marker strings are broken further.
+                while value.contains("<<<CARD") || value.contains("CARD>>>") {
+                    value = value.replace("<<<CARD", "<<CARD").replace("CARD>>>", "CARD>>");
+                }
             }
             while field.fence == Fence::UntilNone && (value.contains("<<<") || value.contains(">>>")) {
                 value = value.replace("<<<", "<<").replace(">>>", ">>");

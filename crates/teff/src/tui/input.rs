@@ -1,6 +1,6 @@
 //! The prompt box: a `ratatui-textarea` with this session's prompt history.
 
-use crossterm::event::{Event as CtEvent, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{Event as CtEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::style::{Modifier, Style};
 use ratatui_textarea::{CursorMove, TextArea, WrapMode};
 use teff_core::protocol::ImageInput;
@@ -12,12 +12,17 @@ use super::parts;
 /// Queued keys from this many on are one paste that arrived as keys.
 const BURST_KEYS: usize = 16;
 
+/// A key release, which some terminals report after each press.
+pub(super) fn is_release(event: &CtEvent) -> bool {
+    matches!(event, CtEvent::Key(key) if key.kind == KeyEventKind::Release)
+}
+
 /// A pasted text one key at a time: a character, or a line break.
 fn pasted_char(event: &CtEvent) -> Option<String> {
     let CtEvent::Key(key) = event else {
         return None;
     };
-    if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+    if is_release(event) || key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
         return None;
     }
     match &key.code {
@@ -29,10 +34,13 @@ fn pasted_char(event: &CtEvent) -> Option<String> {
 
 // [SOT:tui:paste-burst] the next terminal event of a screen; a paste that arrives as keys is made whole here
 pub async fn next(keys: &mut mpsc::UnboundedReceiver<CtEvent>, held: &mut Option<CtEvent>) -> Option<CtEvent> {
-    let first = match held.take() {
+    let mut first = match held.take() {
         Some(event) => event,
         None => keys.recv().await?,
     };
+    while is_release(&first) {
+        first = keys.recv().await?;
+    }
     let Some(mut text) = pasted_char(&first) else {
         return Some(first);
     };
@@ -40,6 +48,9 @@ pub async fn next(keys: &mut mpsc::UnboundedReceiver<CtEvent>, held: &mut Option
         return Some(first);
     }
     while let Ok(event) = keys.try_recv() {
+        if is_release(&event) {
+            continue;
+        }
         match pasted_char(&event) {
             Some(piece) => text.push_str(&piece),
             None => {
@@ -72,6 +83,8 @@ pub struct Input {
     pasted: Vec<Pasted>,
     /// The attachments of the draft while the history is shown.
     draft_attachments: Vec<Attachment>,
+    /// The chips of the draft while the history is shown.
+    draft_pasted: Vec<Pasted>,
     draft_next_n: u32,
 }
 
@@ -97,6 +110,7 @@ impl Input {
             next_n: 1,
             pasted: Vec::new(),
             draft_attachments: Vec::new(),
+            draft_pasted: Vec::new(),
             draft_next_n: 1,
         }
     }
@@ -128,6 +142,7 @@ impl Input {
         self.attachments.clear();
         self.pasted.clear();
         self.draft_attachments.clear();
+        self.draft_pasted.clear();
         self.next_n = 1;
         self.draft_next_n = 1;
     }
@@ -247,6 +262,7 @@ impl Input {
             None => {
                 self.draft = self.text();
                 self.draft_attachments = std::mem::take(&mut self.attachments);
+                self.draft_pasted = std::mem::take(&mut self.pasted);
                 self.draft_next_n = std::mem::replace(&mut self.next_n, 1);
                 self.history.len() - 1
             }
@@ -281,6 +297,7 @@ impl Input {
             let draft = std::mem::take(&mut self.draft);
             self.area = blank(&draft);
             self.attachments = std::mem::take(&mut self.draft_attachments);
+            self.pasted = std::mem::take(&mut self.draft_pasted);
             self.next_n = self.draft_next_n;
         }
     }

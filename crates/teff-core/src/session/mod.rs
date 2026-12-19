@@ -75,9 +75,15 @@ fn prepare_at(home: TeffHome, launch_dir: &Path, store: Option<StorePaths>) -> R
                     found.paths,
                     None,
                 ),
-                teff_store::project::Location::NoStore { reason, paths } => (project, paths, Some(reason)),
+                teff_store::project::Location::NoStore { reason, paths } => {
+                    (teff_store::project::without_store(project), paths, Some(reason))
+                }
             };
-            library.touch(&project)?;
+            if no_store.is_some() {
+                library.touch_without_store(&project)?;
+            } else {
+                library.touch(&project)?;
+            }
             let (settings, _) = config::load_with_sources(&home, &project, &library, &launch)?;
             (project, settings, paths, no_store)
         }
@@ -105,23 +111,25 @@ pub fn prepare_with(home: TeffHome, launch_dir: &Path, paths: StorePaths) -> Res
     prepare_at(home, launch_dir, Some(paths))
 }
 
-/// Copies both databases, the blobs and the handoffs of a store into `into`, replacing an older export.
+/// Copies the memory database and the handoffs of a store into `into`, replacing an older export.
 pub fn export_store(from: &StorePaths, into: &Path) -> Result<(), EngineError> {
+    let src_db = from.memory_db();
+    if !src_db.is_file() {
+        let folder = from.state().display();
+        return Err(EngineError::Build(format!("nothing to export: no store in {folder}")));
+    }
     std::fs::create_dir_all(into)
         .map_err(|e| EngineError::Build(format!("cannot create {}: {e}", into.display())))?;
-    let src_db = from.memory_db();
     let dest_db = teff_store::memory_db(into);
-    if src_db.is_file() {
-        if dest_db.exists() {
-            std::fs::remove_file(&dest_db)
-                .map_err(|e| EngineError::Build(format!("cannot remove {}: {e}", dest_db.display())))?;
-        }
-        let conn = rusqlite::Connection::open(&src_db)
-            .map_err(|e| EngineError::Build(format!("failed opening {}: {e}", src_db.display())))?;
-        let dest_str = dest_db.to_string_lossy().into_owned();
-        conn.execute("VACUUM INTO ?1", [&dest_str])
-            .map_err(|e| EngineError::Build(format!("VACUUM INTO failed: {e}")))?;
+    if dest_db.exists() {
+        std::fs::remove_file(&dest_db)
+            .map_err(|e| EngineError::Build(format!("cannot remove {}: {e}", dest_db.display())))?;
     }
+    let conn = rusqlite::Connection::open(&src_db)
+        .map_err(|e| EngineError::Build(format!("failed opening {}: {e}", src_db.display())))?;
+    let dest_str = dest_db.to_string_lossy().into_owned();
+    conn.execute("VACUUM INTO ?1", [&dest_str])
+        .map_err(|e| EngineError::Build(format!("VACUUM INTO failed: {e}")))?;
     let src_handoffs = from.handoffs();
     let dest_handoffs = into.join("handoffs");
     if src_handoffs.is_dir() {
@@ -147,7 +155,7 @@ pub fn remove_project(library: &Library, name_or_id: &str, delete_data: bool) ->
         .get(name_or_id)?
         .ok_or_else(|| EngineError::Build(format!("project '{name_or_id}' not found")))?;
     if delete_data {
-        let state = row.path.join(".teff").join("state");
+        let state = library.store_dir(&row.path);
         if let Err(e) = std::fs::remove_dir_all(&state)
             && e.kind() != std::io::ErrorKind::NotFound
         {

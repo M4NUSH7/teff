@@ -51,6 +51,7 @@ mod f54_09_ranked_lists;
 mod f54_10_session_screen;
 mod f54_11_model_rows_scene;
 mod f54_13_popup_and_paste;
+mod f54_42_review_fixes;
 mod w50_notices;
 mod w50_tabs;
 mod w50_wheel;

@@ -559,6 +559,8 @@ fn spawn_reader() -> (mpsc::UnboundedReceiver<CtEvent>, StopReader) {
         while !flag.load(Ordering::Relaxed) {
             match event::poll(Duration::from_millis(50)) {
                 Ok(true) => match event::read() {
+                    // releases would count toward a paste burst in `input::next`
+                    Ok(ev) if input::is_release(&ev) => {}
                     Ok(ev) => {
                         if tx.send(ev).is_err() {
                             break;

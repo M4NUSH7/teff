@@ -1,7 +1,9 @@
 //! The hook that records each change after a tool call.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use futures_util::future::BoxFuture;
@@ -61,6 +63,26 @@ fn push_unique(out: &mut Vec<String>, id: String) {
     if !out.contains(&id) {
         out.push(id);
     }
+}
+
+/// The blob id of `path` at git `HEAD`; `None` when it is not a file tracked there.
+fn head_blob(root: &Path, path: &str) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["--literal-pathspecs", "ls-tree", "HEAD", "--"])
+        .arg(path)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())?;
+    // `<mode> <kind> <id>\t<path>`
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut parts = text.split_whitespace().skip(1);
+    parts.next().filter(|kind| *kind == "blob")?;
+    parts.next().map(str::to_string)
 }
 
 /// `PostTool`: records every changed file of an `edit`, a `write` or a `shell` call.
@@ -244,10 +266,8 @@ impl ChangeRecord {
                 if recorded.contains(&path.as_str()) {
                     continue;
                 }
-                let Ok(bytes) = std::fs::read(self.root.join(path)) else { continue };
-                let after = blob_of(&bytes, format);
                 let path_owned = path.clone();
-                let before = self
+                let earlier = self
                     .db
                     .read(move |c| {
                         Ok(c.query_row(
@@ -258,8 +278,14 @@ impl ChangeRecord {
                         .optional()?)
                     })
                     .ok()
-                    .flatten()
-                    .unwrap_or_default();
+                    .flatten();
+                let before = earlier.or_else(|| head_blob(&self.root, path)).unwrap_or_default();
+                let after = match std::fs::read(self.root.join(path)) {
+                    Ok(bytes) => blob_of(&bytes, format),
+                    // A deleted file gets a row only when it was there before the call.
+                    Err(e) if e.kind() == ErrorKind::NotFound && !before.is_empty() => String::new(),
+                    Err(_) => continue,
+                };
                 if let Err(e) = save(
                     &self.db,
                     ChangeRow {

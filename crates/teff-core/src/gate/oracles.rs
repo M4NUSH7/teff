@@ -57,6 +57,10 @@ impl RiskOracle for AskerRisk {
                     TemplateId::ShellRisk,
                     &Vars::new(ask.counter()).set("command", command),
                 );
+                // A cut command hides its tail from the model, so the risk is unknown.
+                if rendered.cut > 0 {
+                    return None;
+                }
                 match ask.ask(Use::ShellRisk, &rendered.card, &rendered.questions)[0].decoded {
                     Decoded::Choice(0) => Some(Risk::ReadOnly),
                     Decoded::Choice(1) => Some(Risk::Writes),

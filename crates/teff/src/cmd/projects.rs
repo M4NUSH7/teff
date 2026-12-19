@@ -116,7 +116,7 @@ fn run_rm(library: &Library, name_or_id: &str, data: bool) -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let state = row.path.join(".teff").join("state");
+    let state = library.store_dir(&row.path);
     match remove_project(library, &row.id, data) {
         Ok(()) => {
             if data {
@@ -160,17 +160,10 @@ fn run_export(library: &Library, name_or_id: &str, out: Option<&Path>) -> ExitCo
 
     let base_out = out.unwrap_or_else(|| Path::new("."));
     let target_dir = base_out.join(row.folder_name());
-    if let Err(e) = std::fs::create_dir_all(&target_dir) {
-        eprintln!(
-            "teff projects export: failed to create target directory {}: {e}",
-            target_dir.display()
-        );
-        return ExitCode::FAILURE;
-    }
 
-    let src = teff_store::StorePaths::at(row.path.join(".teff").join("state"));
+    let src = teff_store::StorePaths::at(library.store_dir(&row.path));
     // Exporting onto the source would delete its database; a path that cannot be resolved is refused.
-    if src.state().exists() {
+    if src.state().exists() && target_dir.exists() {
         match (std::fs::canonicalize(&target_dir), std::fs::canonicalize(src.state())) {
             (Ok(target), Ok(source)) if target != source => {}
             (Ok(_), Ok(_)) => {

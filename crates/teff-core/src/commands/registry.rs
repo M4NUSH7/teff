@@ -27,7 +27,6 @@ pub struct CommandSpec {
     pub dash_args: bool,
     /// What the `/` list shows the row as; `Command` unless a feature says otherwise.
     pub kind: CommandKind,
-    /// False refuses every argument.
     // [SOT:cmd:takes-args] False refuses every argument.
     pub takes_args: bool,
     /// True offers `args` without refusing other words (a free-text id).

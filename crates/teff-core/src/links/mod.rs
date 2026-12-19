@@ -138,7 +138,7 @@ pub fn of(db: &Db, id: &str) -> teff_store::Result<Vec<Link>> {
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })?;
-    let mut links = Vec::new();
+    let mut links: Vec<Link> = Vec::new();
     for (from, rel, to, origin, evidence, at) in rows {
         let Some(rel) = Relation::parse(&rel) else { continue };
         let Some(origin) = Origin::parse(&origin) else { continue };
@@ -146,7 +146,13 @@ pub fn of(db: &Db, id: &str) -> teff_store::Result<Vec<Link>> {
             .filter(|text| !text.is_empty())
             .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
             .unwrap_or_default();
-        links.push(Link { from, rel, to, origin, evidence, at });
+        let link = Link { from, rel, to, origin, evidence, at };
+        // An older column may hold the same link as a table; the recorded one is kept.
+        match links.iter_mut().find(|l| l.rel == rel && l.from == link.from && l.to == link.to) {
+            Some(kept) if kept.origin != Origin::Recorded && link.origin == Origin::Recorded => *kept = link,
+            Some(_) => {}
+            None => links.push(link),
+        }
     }
     Ok(links)
 }

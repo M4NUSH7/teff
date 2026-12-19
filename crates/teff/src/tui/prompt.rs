@@ -3,7 +3,7 @@
 use std::io::{self, BufRead, Write};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use teff_core::protocol::{ApprovalDecision, ContextCategory, Event};
+use teff_core::protocol::{ApprovalDecision, ContextCategory, Event, TextKind};
 use teff_core::tokens;
 
 use super::app::App;
@@ -46,7 +46,6 @@ pub fn paste(input: &mut Input, text: &str) {
     }
 }
 
-/// What the model's window has room for, from the events the screen sees.
 // [SOT:tui:chip-reader] opens the text of a pasted chip; true when it took the key
 pub fn open_chip(app: &mut App) -> bool {
     let Some(text) = app.input.chip_text() else {
@@ -63,25 +62,40 @@ pub fn open_chip(app: &mut App) -> bool {
     true
 }
 
+/// What the model's window has room for, from the events the screen sees.
 #[derive(Debug, Default)]
 pub struct Room {
     model: String,
     window: u64,
     system: u64,
+    /// A model pick was sent and its answer has not come.
+    picking: bool,
 }
 
 impl Room {
     pub fn observe(&mut self, event: &Event) {
-        if let Event::ContextReport { report } = event {
-            self.model.clone_from(&report.model);
-            self.window = report.window;
-            self.system = report
-                .rows
-                .iter()
-                .filter(|row| row.category == ContextCategory::System)
-                .map(|row| row.tokens)
-                .fold(0u64, u64::saturating_add);
+        match event {
+            Event::ContextReport { report } => {
+                self.model.clone_from(&report.model);
+                self.window = report.window;
+                self.system = report
+                    .rows
+                    .iter()
+                    .filter(|row| row.category == ContextCategory::System)
+                    .map(|row| row.tokens)
+                    .fold(0u64, u64::saturating_add);
+            }
+            // another model may answer from here on, so the old window says nothing
+            Event::SessionStarted { .. } | Event::OrchestratorSwitched { .. } => self.window = 0,
+            Event::Error { .. } | Event::Text { kind: TextKind::Error, .. } => self.picking = false,
+            Event::Text { kind: TextKind::Finding, .. } if std::mem::take(&mut self.picking) => self.window = 0,
+            _ => {}
         }
+    }
+
+    /// A model pick goes to the engine: an answer that is not an error forgets the window.
+    pub fn picking(&mut self) {
+        self.picking = true;
     }
 
     /// The sentence that refuses a message the window has no room for.

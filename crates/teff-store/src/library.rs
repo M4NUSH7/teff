@@ -33,7 +33,7 @@ impl ProjectRow {
 
 pub struct Library {
     dir: PathBuf,
-    user_home: Option<PathBuf>,
+    home: TeffHome,
     conn: Connection,
 }
 
@@ -45,8 +45,12 @@ impl Library {
         set_aside_old(&index)?;
         let mut conn = connect(&index)?;
         migrations::library().to_latest(&mut conn)?;
-        let user_home = home.user_home().map(Path::to_path_buf);
-        Ok(Self { dir, user_home, conn })
+        Ok(Self { dir, home: home.clone(), conn })
+    }
+
+    /// [`TeffHome::store_dir`] under this library's home.
+    pub fn store_dir(&self, root: &Path) -> PathBuf {
+        self.home.store_dir(root)
     }
 
     /// The folder of a project: `library/<name>-<id>/`.
@@ -58,15 +62,8 @@ impl Library {
     pub fn touch(&self, p: &ProjectRef) -> Result<PathBuf> {
         let (main, linked) = project::main_checkout(&p.root);
         let id = self.claim(&p.id, &main)?;
-        let name = if linked { project::project_name(&main) } else { p.name.clone() };
-        let now = now_ms();
-        self.conn.execute(
-            "INSERT INTO projects (id, name, path, created_at, last_opened) VALUES (?1, ?2, ?3, ?4, ?4)
-             ON CONFLICT(id) DO UPDATE SET name = excluded.name, path = excluded.path,
-               last_opened = excluded.last_opened",
-            params![id, name, path_str(&main), now],
-        )?;
-        let is_home = project::is_user_home(&main, self.user_home.as_deref());
+        let name = self.register(p, &id, &main, linked)?;
+        let is_home = project::is_user_home(&main, self.home.user_home());
         if main.is_dir() && main.parent().is_some() && !is_home {
             project::keep_id(&main, &id)?;
         }
@@ -77,6 +74,25 @@ impl Library {
         let folder = self.dir.join(project::folder_name(&name, &id));
         create_project_folder(&folder)?;
         Ok(folder)
+    }
+
+    /// Registers a folder that gets no store or updates `last_opened`; nothing is written in the folder.
+    pub fn touch_without_store(&self, p: &ProjectRef) -> Result<()> {
+        let (main, linked) = project::main_checkout(&p.root);
+        self.register(p, &p.id, &main, linked)?;
+        Ok(())
+    }
+
+    /// Writes the row of `id`; returns the name it was given.
+    fn register(&self, p: &ProjectRef, id: &str, main: &Path, linked: bool) -> Result<String> {
+        let name = if linked { project::project_name(main) } else { p.name.clone() };
+        self.conn.execute(
+            "INSERT INTO projects (id, name, path, created_at, last_opened) VALUES (?1, ?2, ?3, ?4, ?4)
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name, path = excluded.path,
+               last_opened = excluded.last_opened",
+            params![id, name, path_str(main), now_ms()],
+        )?;
+        Ok(name)
     }
 
     // [SOT:store:registry] An id at a new path is a move; while the old path still holds it, the new one is a copy and gets its own.

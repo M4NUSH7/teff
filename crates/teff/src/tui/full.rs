@@ -373,8 +373,8 @@ impl FullState {
     fn act(&mut self, app: &mut App, action: Action, width: u16, height: u16) -> Vec<Op> {
         match action {
             Action::Slash(name) => {
-                // `new` and `clear` go through the app, which then expects a fresh screen
-                if matches!(complete::target(&app.commands, &name, "").as_deref(), Some("new" | "clear")) {
+                // `new` goes through the app, which then expects a fresh screen
+                if complete::target(&app.commands, &name, "").as_deref() == Some("new") {
                     let out = app.submit(format!("/{name}"));
                     self.take_lines(app, out.lines);
                     return out.ops;

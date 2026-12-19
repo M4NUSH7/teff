@@ -1250,7 +1250,7 @@ impl App {
             let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
             let target = complete::target(&self.commands, name, args);
             let quits = !commands::refuses_args(name, args)
-                && (matches!(name.to_lowercase().as_str(), "quit" | "exit") || target.as_deref() == Some("quit"));
+                && (name.eq_ignore_ascii_case("quit") || target.as_deref() == Some("quit"));
             if quits && let Some(question) = self.quit_question() {
                 self.asking = Some(question);
                 self.ask_since = Some(Instant::now());
@@ -1298,8 +1298,11 @@ impl App {
             Some(rest) => {
                 let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
                 let target = complete::target(&self.commands, name, args);
-                if matches!(target.as_deref(), Some("new" | "clear")) && !commands::refuses_args(name, args) {
+                if target.as_deref() == Some("new") && !commands::refuses_args(name, args) {
                     self.fresh_pending = true;
+                }
+                if name == "model" && args.split_whitespace().count() == 2 {
+                    self.room.picking();
                 }
                 if target.as_deref() == Some("reply") || name == "reply" {
                     self.builder.reply_submitted(args);
@@ -1341,9 +1344,14 @@ impl App {
     pub(super) fn menu_reaction(&mut self, reaction: Reaction) -> Vec<Op> {
         if let Some(Op::MenuAction { menu: id, row: Some(row), key, .. }) = &reaction.op
             && key == "enter"
-            && matches!(complete::target(&self.commands, id, row).as_deref(), Some("new" | "clear"))
+            && complete::target(&self.commands, id, row).as_deref() == Some("new")
         {
             self.fresh_pending = true;
+        }
+        if let Some(Op::MenuAction { menu: id, key, .. }) = &reaction.op
+            && matches!((id.as_str(), key.as_str()), ("models.scope", "enter") | ("models", "s" | "ctrl+s"))
+        {
+            self.room.picking();
         }
         if reaction.close {
             self.menu = None;
