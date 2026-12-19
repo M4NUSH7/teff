@@ -41,6 +41,7 @@ pub mod pipeline;
 pub mod route;
 pub mod scribe;
 pub mod sieve;
+pub mod stale;
 pub mod support;
 pub mod tool;
 mod commands;

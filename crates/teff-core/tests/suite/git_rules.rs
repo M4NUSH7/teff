@@ -181,6 +181,54 @@ fn memory_read_shapes_accept_only_bounded_log_and_blame_arguments() {
 }
 
 #[test]
+fn history_shapes_read_a_page_of_commits_and_one_heads_reach() {
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    let range = format!("{sha}..HEAD");
+    let head = ["log", "--no-ext-diff", "--no-textconv", "--raw", "--numstat", "-M", "-z", "--no-abbrev", runner::LOG_FORMAT];
+    let log = |tail: &[&str]| {
+        let mut args = head.to_vec();
+        args.extend_from_slice(tail);
+        runner::allowed(&args)
+    };
+    assert!(log(&["--max-count=200", "HEAD"]));
+    assert!(log(&["--max-count=200", "--skip=400", sha]));
+    assert!(log(&["--max-count=1", &range]));
+    for tail in [
+        vec!["HEAD"],
+        vec!["--max-count=201", "HEAD"],
+        vec!["--max-count=0", "HEAD"],
+        vec!["--max-count=200", "--all"],
+        vec!["--max-count=200", "main"],
+        vec!["--max-count=200", "--skip=-1", "HEAD"],
+        vec!["--max-count=200", "HEAD", "--output=x"],
+    ] {
+        assert!(!log(&tail), "{tail:?}");
+    }
+    assert!(runner::allowed(&["rev-list", "HEAD"]));
+    assert!(runner::allowed(&["rev-list", sha]));
+    assert!(!runner::allowed(&["rev-list", "--all"]));
+    assert!(!runner::allowed(&["rev-list", "main"]));
+}
+
+#[test]
+fn history_content_shapes_take_ids_and_a_path_inside_the_tree() {
+    let old = "0123456789abcdef0123456789abcdef01234567";
+    let new = "89abcdef0123456789abcdef0123456789abcdef";
+    let diff = |a: &str, b: &str, path: &str| runner::allowed(&["diff", "--no-color", "--no-ext-diff", "--unified=3", a, b, "--", path]);
+    assert!(diff(old, new, "src/lib.rs"));
+    assert!(!diff("HEAD", new, "src/lib.rs"));
+    assert!(!diff(old, "main", "src/lib.rs"));
+    assert!(!diff(&old[..12], new, "src/lib.rs"));
+    assert!(!diff(old, new, "../secret"));
+    assert!(!diff(old, new, "--output=x:y"));
+    assert!(runner::allowed(&["cat-file", "blob", old]));
+    assert!(!runner::allowed(&["cat-file", "blob", "HEAD"]));
+    assert!(!runner::allowed(&["cat-file", "blob", &old[..39]]));
+    assert!(!runner::allowed(&["cat-file", "commit", old]));
+    assert!(!runner::allowed(&["cat-file", "-p", old]));
+}
+
+#[test]
 fn wave_shapes_are_exact_and_nothing_else_is_added() {
     let message = "chore(wave): merge W1 p1";
     for args in [
