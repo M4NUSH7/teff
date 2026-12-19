@@ -22,6 +22,7 @@ pub mod c2_questions;
 pub mod candidates;
 pub mod cards;
 pub mod check;
+pub mod cite;
 pub mod dedupe;
 pub mod dig;
 pub mod eval_calib;

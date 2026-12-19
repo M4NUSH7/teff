@@ -13,7 +13,7 @@ pub fn tune(set: Option<PathBuf>, json: bool, home: &TeffHome, launch: &Path) ->
     let prepared = session::prepare_in(home.clone(), launch).map_err(|e| e.to_string())?;
     let (text, label) = super::memory::load_set(set)?;
     let questions = EvalSet::parse(&text).map_err(|e| e.at(&label))?;
-    let db = Arc::new(Db::open(&prepared.folder.join("teff.db")).map_err(|e| e.to_string())?);
+    let db = Arc::new(Db::open(&prepared.paths.memory_db()).map_err(|e| e.to_string())?);
     let defaults = prepared.settings.config.memory.recall.weights;
     let index = RecallIndex::new(db, defaults);
     let report = tune_weights(&questions, &index, defaults).map_err(|e| e.to_string())?;

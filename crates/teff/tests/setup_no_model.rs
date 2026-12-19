@@ -36,7 +36,7 @@ fn setup_loads_an_old_config_with_a_local_table() {
     assert!(out.status.success(), "setup failed on an old config: {}", stderr(&out));
     assert!(!sb.models_dir().exists());
     assert!(!stdout(&out).to_lowercase().contains("laya"), "{}", stdout(&out));
-    // setup keeps the user's file as it was; the removed keys are only not effective (upgrade_010.rs)
+    // setup keeps the user's file as it was; the removed keys are only not effective
     let config = fs::read_to_string(sb.home.path().join("config.toml")).unwrap();
     assert_eq!(config, fs::read_to_string(&old).unwrap());
 }

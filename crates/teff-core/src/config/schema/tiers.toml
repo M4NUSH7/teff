@@ -282,11 +282,11 @@ why = "Pin one when you want consistent answers."
 example = 'judge.source = "google"'
 
 [[key]]
-path = "judge.jev_gateway"
+path = "judge.provider"
 tier = "advanced"
-help = "Which gateway carries requests to the second decision source"
-why = "Pin one when you only hold a key for that gateway."
-example = 'judge.jev_gateway = "openrouter"'
+help = "Which decision provider carries the requests"
+why = "Pin one when you only hold a key for that provider."
+example = 'judge.provider = "openrouter"'
 
 [[key]]
 path = "judge.redact"

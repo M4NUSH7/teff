@@ -1,1 +1,84 @@
-{"default_path":"/v1/systemone","providers":{"openrouter":"/api/alpha/decisions","vercel":"/typesafe/v1/systemone"},"sources":[{"provider":"openrouter","model":"typesafe/jev-1.14","path":"/api/alpha/decisions"},{"provider":"vercel","model":"typesafe-ai/jev","path":"/typesafe/v1/systemone"},{"provider":"typesafe","model":"jev-latest","path":"/v1/systemone"}]}
+{
+ "default_path": "/v1/systemone",
+ "paths": {
+  "openrouter": "/api/alpha/decisions",
+  "vercel": "/typesafe/v1/systemone"
+ },
+ "providers": [
+  {
+   "id": "vercel",
+   "paths": {
+    "gemini-decision": "/typesafe/v1/systemone",
+    "jev": "/typesafe/v1/systemone"
+   }
+  },
+  {
+   "id": "cloudflare-ai-gateway",
+   "paths": {}
+  },
+  {
+   "id": "tokenrouter",
+   "paths": {}
+  },
+  {
+   "id": "openrouter",
+   "paths": {
+    "gemini-decision": "/api/alpha/decisions",
+    "jev": "/api/alpha/decisions"
+   }
+  },
+  {
+   "id": "google",
+   "paths": {
+    "gemini-decision": "/v1beta/decisions"
+   }
+  },
+  {
+   "id": "typesafe",
+   "paths": {
+    "jev": "/v1/systemone"
+   }
+  },
+  {
+   "id": "opencode-go",
+   "paths": {
+    "gemini-decision": "/inference/go/systemone/v1/systemone",
+    "jev": "/inference/go/systemone/v1/systemone"
+   }
+  },
+  {
+   "id": "opencode",
+   "paths": {
+    "gemini-decision": "/inference/systemone/v1/systemone",
+    "jev": "/inference/systemone/v1/systemone"
+   }
+  }
+ ],
+ "families": {
+  "gemini-decision": {
+   "wire": "gemini",
+   "direct": "google"
+  },
+  "jev": {
+   "wire": "typed",
+   "direct": "typesafe"
+  }
+ },
+ "sources": [
+  {
+   "provider": "openrouter",
+   "model": "typesafe/jev-1.14",
+   "path": "/api/alpha/decisions"
+  },
+  {
+   "provider": "vercel",
+   "model": "typesafe-ai/jev",
+   "path": "/typesafe/v1/systemone"
+  },
+  {
+   "provider": "typesafe",
+   "model": "jev-latest",
+   "path": "/v1/systemone"
+  }
+ ]
+}

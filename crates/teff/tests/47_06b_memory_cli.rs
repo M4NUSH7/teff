@@ -47,7 +47,7 @@ impl Sandbox {
     /// The project's database, opened the way the command opens it; drop it before running teff.
     fn db(&self) -> Arc<Db> {
         let prepared = session::prepare_in(TeffHome::at(self.home.path()), self.project.path()).expect("prepare");
-        Arc::new(Db::open(&prepared.folder.join("teff.db")).expect("db"))
+        Arc::new(Db::open(&prepared.paths.memory_db()).expect("db"))
     }
 
     /// Three memories, one about the login lookup, and their recall rows; returns the id of the first.

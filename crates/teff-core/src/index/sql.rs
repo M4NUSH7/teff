@@ -49,7 +49,7 @@ pub(crate) fn meta_set(c: &Connection, key: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
-/// `Ok(true)` at the current layout, `Ok(false)` when `migrate` must run, an error when the base tables are missing.
+/// `Ok(true)` at the current layout, `Ok(false)` when `migrate` must run.
 pub(crate) fn schema_ok(c: &Connection) -> Result<bool> {
     let n: i64 = c.query_row(
         "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='index_files'",
@@ -57,9 +57,7 @@ pub(crate) fn schema_ok(c: &Connection) -> Result<bool> {
         |r| r.get(0),
     )?;
     if n == 0 {
-        return Err(teff_store::StoreError::Invalid(
-            "index_files table missing".into(),
-        ));
+        return Ok(false);
     }
     let meta: i64 = c.query_row(
         "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='index_meta'",
@@ -110,6 +108,25 @@ pub(crate) fn migrate(tx: &Transaction) -> Result<()> {
     if meta_get(tx, "schema")?.as_deref() == Some(SCHEMA) {
         return Ok(());
     }
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS index_files (
+           path TEXT PRIMARY KEY, lang TEXT, hash TEXT, lines INTEGER, dirty INTEGER NOT NULL DEFAULT 0,
+           refs TEXT, error TEXT, indexed_at INTEGER
+         );
+         CREATE TABLE IF NOT EXISTS symbols (
+           id TEXT PRIMARY KEY, file TEXT NOT NULL REFERENCES index_files(path) ON DELETE CASCADE,
+           name TEXT NOT NULL, qualified TEXT NOT NULL, kind TEXT NOT NULL, signature TEXT NOT NULL,
+           start_line INTEGER NOT NULL, end_line INTEGER NOT NULL, exported INTEGER NOT NULL, rank REAL NOT NULL DEFAULT 0
+         );
+         CREATE TABLE IF NOT EXISTS edges (
+           caller TEXT NOT NULL REFERENCES symbols(id) ON DELETE CASCADE,
+           callee TEXT NOT NULL REFERENCES symbols(id) ON DELETE CASCADE,
+           PRIMARY KEY (caller, callee)
+         );
+         CREATE INDEX IF NOT EXISTS symbols_file ON symbols(file, start_line);
+         CREATE INDEX IF NOT EXISTS symbols_name ON symbols(name);
+         CREATE INDEX IF NOT EXISTS edges_callee ON edges(callee);",
+    )?;
     tx.execute_batch(
         "DROP TRIGGER IF EXISTS symbols_tri_ai;
          DROP TRIGGER IF EXISTS symbols_tri_ad;
