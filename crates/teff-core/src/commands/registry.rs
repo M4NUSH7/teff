@@ -30,6 +30,8 @@ pub struct CommandSpec {
     /// False refuses every argument.
     // [SOT:cmd:takes-args] False refuses every argument.
     pub takes_args: bool,
+    /// True offers `args` without refusing other words (a free-text id).
+    pub free_args: bool,
 }
 
 impl CommandSpec {
@@ -44,6 +46,7 @@ impl CommandSpec {
             dash_args: false,
             kind: CommandKind::Command,
             takes_args: true,
+            free_args: false,
         }
     }
 
@@ -68,6 +71,12 @@ impl CommandSpec {
     /// The same spec with `args` as its first-argument options.
     pub fn with_args(mut self, args: &[&str]) -> Self {
         self.args = args.iter().map(|a| (*a).to_string()).collect();
+        self
+    }
+
+    /// The same spec offering its `args` without refusing other words.
+    pub fn with_free_args(mut self) -> Self {
+        self.free_args = true;
         self
     }
 
@@ -155,6 +164,9 @@ fn refusal(name: &str, command: &Arc<dyn Command>, args: &str) -> Option<String>
     let shown = primary.map_or(command.spec().name.as_str(), |p| p.name);
     if !command.spec().takes_args {
         return Some(format!("/{shown} takes no argument. Next: send /{shown} alone."));
+    }
+    if command.spec().free_args {
+        return None;
     }
     let (offered, allowed): (Vec<String>, Vec<String>) = match primary {
         Some(p) if open_primary(p) => (Vec::new(), Vec::new()),
