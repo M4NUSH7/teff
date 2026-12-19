@@ -8,6 +8,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::{Line as RLine, Span as RSpan};
 use ratatui::widgets::Paragraph;
+use teff_core::commands::MODEL_COLUMNS;
 use teff_core::protocol::{ControlKind, MenuKey, MenuPrompt, MenuRow, Op, RowMark, StatsView};
 
 use super::controls::{self, ControlKey};
@@ -202,6 +203,9 @@ pub fn shown(menu: &MenuState, state: &SelectState) -> Vec<usize> {
         .enumerate()
         .filter_map(|(i, row)| rank(row, &q).map(|r| (r, i)))
         .collect();
+    if found.iter().any(|(r, _)| *r < 4) {
+        found.retain(|(r, _)| *r < 4);
+    }
     found.sort_by_key(|(r, _)| *r);
     found.into_iter().map(|(_, i)| i).collect()
 }
@@ -475,13 +479,8 @@ fn handle(state: &mut SelectState, menu: &mut MenuState, key: KeyEvent) -> React
         if state.moved.take().is_some() || armed.is_some() {
             return Reaction::default();
         }
-        if engine {
-            if let Some(done) = menu_search::on_overlay_key(menu, key) {
-                return done;
-            }
-        } else if !state.query.is_empty() {
-            clear_query(state, menu);
-            return Reaction::default();
+        if engine && let Some(done) = menu_search::on_overlay_key(menu, key) {
+            return done;
         }
         return Reaction { op: reaction(menu, "esc", None).op, close: true };
     }
@@ -695,11 +694,14 @@ fn mark_of(row: &MenuRow) -> Option<Mark> {
 /// The whole text of a row, as the reading box and the reader show it.
 fn whole_text(menu: &MenuState, row: &MenuRow, query_active: bool) -> String {
     if is_model_row(menu, row) {
-        if row.cells[1].is_empty() && row.cells[2].is_empty() {
+        let facts: Vec<&str> = [row.cells[1].as_str(), row.cells[2].as_str(), row.hint.as_deref().unwrap_or_default()]
+            .into_iter()
+            .filter(|t| !t.is_empty())
+            .collect();
+        if facts.is_empty() {
             return row.cells[0].clone();
         }
-        let hint = row.hint.as_deref().filter(|h| !h.is_empty()).map(|h| format!("   {h}")).unwrap_or_default();
-        return format!("{}\n  {}   {:>2}{hint}", row.cells[0], row.cells[1], row.cells[2]);
+        return format!("{}\n{}", row.cells[0], facts.join("   "));
     }
     let mut all = row.cells.clone();
     all.extend(row.hint.clone().or_else(|| row.group.clone().filter(|_| query_active)).filter(|h| !h.is_empty()));
@@ -708,20 +710,37 @@ fn whole_text(menu: &MenuState, row: &MenuRow, query_active: bool) -> String {
 
 /// A row of the list of models: a name, a window and a price, and no control.
 fn is_model_row(menu: &MenuState, row: &MenuRow) -> bool {
-    menu.id == "models" && row.control.is_none() && row.cells.len() == 3
+    lists_models(menu) && row.control.is_none() && row.cells.len() == 3
+}
+
+/// The menu is the list of models or a picker with its columns.
+fn lists_models(menu: &MenuState) -> bool {
+    menu.id == "models" || menu.columns == MODEL_COLUMNS
+}
+
+/// The heads of the three columns, when the menu names its columns as a list of models does.
+fn price_heads(menu: &MenuState, table: Option<(usize, usize, usize)>, width: usize) -> Option<RLine<'static>> {
+    let (name, input, output) = table.filter(|_| menu.columns == MODEL_COLUMNS)?;
+    let cells = [
+        PCell::dim(parts::cut_end(MODEL_COLUMNS[0], name).text).padded(name),
+        PCell::dim(right_aligned(MODEL_COLUMNS[1], input)),
+        PCell::dim(right_aligned(MODEL_COLUMNS[2], output)),
+    ];
+    Some(parts::list_row(&cells, None, Value::Empty, None, false, Grid::new(width)).line)
 }
 
 /// The widths of the name, the window and the price of the list of models: the window and the price keep their room at the right edge, the name takes the rest.
 fn model_table(menu: &MenuState, shown: &[usize], tw: usize) -> Option<(usize, usize, usize)> {
-    if menu.id != "models" {
+    if !lists_models(menu) {
         return None;
     }
     let rows: Vec<&MenuRow> = shown.iter().map(|&i| &menu.rows[i]).filter(|r| is_model_row(menu, r)).collect();
     if rows.is_empty() {
         return None;
     }
-    let window = rows.iter().map(|r| width_of(&r.cells[1])).max().unwrap_or(0);
-    let price = rows.iter().map(|r| width_of(&r.cells[2])).max().unwrap_or(0).max(2);
+    let head = |at: usize| if menu.columns == MODEL_COLUMNS { width_of(MODEL_COLUMNS[at]) } else { 0 };
+    let window = rows.iter().map(|r| width_of(&r.cells[1])).max().unwrap_or(0).max(head(1));
+    let price = rows.iter().map(|r| width_of(&r.cells[2])).max().unwrap_or(0).max(2).max(head(2));
     let gap = usize::from(space::CELL);
     Some((tw.saturating_sub(2 * gap + window + price).max(1), window, price))
 }
@@ -1184,6 +1203,9 @@ fn foot_lines(menu: &MenuState, state: &SelectState, list: &Listing, note: &[Str
         let token = if state.refused { Token::Err } else { Token::Ok };
         return note.iter().map(|line| indented(vec![RSpan::styled(line.clone(), parts::style(token))])).collect();
     }
+    if let Some(pieces) = two_row_name(menu, list, size, tw) {
+        return pieces.iter().flat_map(|piece| parts::reading_box(piece, width, size)).collect();
+    }
     // [SOT:tui:reading-box] a shortened text of the chosen row stands whole under the list, on the raised ground
     if list.cut_chosen
         && let Some(text) = &list.text
@@ -1202,6 +1224,13 @@ fn foot_lines(menu: &MenuState, state: &SelectState, list: &Listing, note: &[Str
         }
     }
     wrapped.into_iter().map(|l| indented(vec![RSpan::styled(l, parts::style(Token::Dim))])).collect()
+}
+
+/// The two rows of a cut model name in a tiny screen, whose box has one row; the second is taken from the `+N more` row.
+fn two_row_name(menu: &MenuState, list: &Listing, size: Size, tw: usize) -> Option<Vec<String>> {
+    let row = menu.selected_row().filter(|row| size.tiny() && list.cut_chosen && is_model_row(menu, row))?;
+    let pieces = parts::wrap_at(&row.cells[0], tw);
+    (pieces.len() == 2).then_some(pieces)
 }
 
 /// The rows kept for the reading box: all of them when a row is shortened; in the list of models only the rows the chosen name needs.
@@ -1237,6 +1266,7 @@ fn help_height(menu: &MenuState, tw: usize) -> usize {
 // [SOT:tui:select] draws the menu as one panel in `area`: title, tabs, search, groups and rows, reading box or help, keys
 pub fn draw(frame: &mut Frame, area: Rect, menu: &MenuState, state: &SelectState) {
     if area.width < 24 || area.height < 8 {
+        overlay::too_small(frame, area, menu);
         return;
     }
     // a list that only scrolls has no chosen row: nothing stands selected
@@ -1284,20 +1314,27 @@ pub fn draw(frame: &mut Frame, area: Rect, menu: &MenuState, state: &SelectState
     // the list is as high as the open tab needs, and at least `MAX_LIST` rows with tabs
     let list_want = (if has_tabs { want.max(MAX_LIST) } else { want }).max(1);
     let help_rows = help_height(menu, tw);
-    let read_rows = read_rows(menu, &plan, size, tw);
-    let edit_rows = if editable(menu) && !has_tabs { EDIT_ROWS } else { 0 };
     let note = note_lines(state, tw);
+    let foot_free = menu.editor.is_none() && state.armed.is_none() && note.is_empty();
+    let name_rows = two_row_name(menu, main, size, tw).filter(|_| foot_free);
+    let read_rows = name_rows.as_ref().map_or_else(|| read_rows(menu, &plan, size, tw), Vec::len);
+    let edit_rows = if editable(menu) && !has_tabs { EDIT_ROWS } else { 0 };
     let foot_rows = help_rows.max(read_rows).max(edit_rows).max(note.len());
     // the editor of a tabbed menu takes its rows from the list, so that the panel keeps its height
     let foot_now = if menu.editor.is_some() { foot_rows.max(EDIT_ROWS) } else { foot_rows };
     let foot_gap = if foot_rows > 0 { gap } else { 0 };
     let tabs_rows = if has_tabs { 1 + gap } else { 0 };
     // a question and the keys of help, which only scroll, have no search row
-    let searchable = !question && !scrolls(menu);
+    let searchable = !question && !scrolls(menu) && !menu.asks_for_a_name();
     let search_rows = if searchable { 1 + gap } else { 0 };
-    let fixed = |after: usize| head(size) + tabs_rows + search_rows + after + foot_rows + foot_gap + 1 + foot_pad(size);
+    let heads = price_heads(menu, cols.table, width);
+    let head_rows = usize::from(heads.is_some());
+    let fixed = |after: usize| head(size) + tabs_rows + search_rows + head_rows + after + foot_rows + foot_gap + 1 + foot_pad(size);
     let cap = usize::from(size.panel_h(u16::MAX));
     let after = if fixed(gap) + list_want > cap { gap.max(1) } else { gap };
+    // the second row of a long name takes the row of `+N more`, so that five list rows stay
+    let borrowed = name_rows.is_some() && after > 0;
+    let after = after - usize::from(borrowed);
     let panel = overlay::panel(frame, area, &menu.title, panel_w, u16::try_from(fixed(after) + list_want).unwrap_or(u16::MAX));
     let h = usize::from(panel.height);
     let list_h = h.saturating_sub(fixed(after) + (foot_now - foot_rows)).max(1);
@@ -1314,8 +1351,13 @@ pub fn draw(frame: &mut Frame, area: Rect, menu: &MenuState, state: &SelectState
         put_row(frame, panel, y, indent(field));
         y += search_rows;
     }
+    if let Some(line) = heads {
+        put_row(frame, panel, y, line);
+        y += head_rows;
+    }
 
     // the list
+    let mut moved_more = 0;
     if let Some(lines) = empty {
         for (n, line) in lines.into_iter().skip(1).take(list_h).enumerate() {
             put_row(frame, panel, y + n, indent(line));
@@ -1332,7 +1374,9 @@ pub fn draw(frame: &mut Frame, area: Rect, menu: &MenuState, state: &SelectState
             put_row(frame, panel, y + n, line.clone());
         }
         let below = main.starts.iter().filter(|&&start| start >= top + list_h).count();
-        if below > 0 {
+        if borrowed {
+            moved_more = below;
+        } else if below > 0 {
             put_row(frame, panel, y + list_h, indent(parts::more(below)));
         }
         state.page.set(main.starts.iter().filter(|&&start| start >= top && start < top + list_h).count());
@@ -1343,6 +1387,16 @@ pub fn draw(frame: &mut Frame, area: Rect, menu: &MenuState, state: &SelectState
     let foot_at = keys_at.saturating_sub(foot_gap + foot_now);
     for (n, line) in foot_lines(menu, state, main, &note, size, width, foot_now).into_iter().take(foot_now).enumerate() {
         put_row(frame, panel, foot_at + n, line);
+    }
+    // `+N more` stands at the right of the second row of the name, when the name leaves it room
+    if moved_more > 0 && let Some(last) = name_rows.as_ref().and_then(|rows| rows.last()) {
+        let more = parts::more(moved_more);
+        let more_w = more.width();
+        if width_of(last) + usize::from(space::CELL) + more_w <= tw && foot_at + 1 < h {
+            let x = panel.x + space::IN + u16::try_from(tw - more_w).unwrap_or(0);
+            let row = panel.y + u16::try_from(foot_at + 1).unwrap_or(0);
+            frame.render_widget(Paragraph::new(more), Rect::new(x, row, u16::try_from(more_w).unwrap_or(0), 1));
+        }
     }
     let keys = key_list(menu, state, main.cut_chosen);
     put_row(frame, panel, keys_at, indent(parts::keys_row(&pairs(&keys), tw)));

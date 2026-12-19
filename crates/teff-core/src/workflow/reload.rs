@@ -26,6 +26,11 @@ impl ReloadState {
     }
 }
 
+/// The teff home of the session; `Shared::folder` is the project's state folder and does not lead to it.
+pub(crate) fn session_home(shared: &Shared) -> Option<TeffHome> {
+    shared.get::<ReloadState>().map(|state| state.home.clone())
+}
+
 /// What one boundary did: the settings were reloaded (`problem` is `None`) or the load failed and the old ones stay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reloaded {

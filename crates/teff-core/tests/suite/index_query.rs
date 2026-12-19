@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use teff_core::index::{CodeIndex, SymbolKind};
-use teff_store::Db;
+use teff_core::index::{CodeIndex, SymbolKind, open_code};
+use teff_store::{Db, StorePaths};
 
 fn index_files(files: &[(&str, &str)]) -> (tempfile::TempDir, CodeIndex) {
     let dir = tempfile::tempdir().unwrap();
@@ -12,8 +12,8 @@ fn index_files(files: &[(&str, &str)]) -> (tempfile::TempDir, CodeIndex) {
         }
         std::fs::write(&p, src).unwrap();
     }
-    let db = Db::open(&dir.path().join("teff.db")).unwrap();
-    let idx = CodeIndex::open(Arc::new(db), dir.path().to_path_buf()).unwrap();
+    let db = open_code(&StorePaths::at(dir.path())).unwrap().db;
+    let idx = CodeIndex::open(db, dir.path().to_path_buf()).unwrap();
     idx.rebuild().unwrap();
     (dir, idx)
 }
@@ -172,7 +172,7 @@ fn find_fixture() -> (tempfile::TempDir, Arc<Db>, CodeIndex) {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, src).unwrap();
     }
-    let db = Arc::new(Db::open(&dir.path().join("teff.db")).unwrap());
+    let db = open_code(&StorePaths::at(dir.path())).unwrap().db;
     let idx = CodeIndex::open(db.clone(), dir.path().to_path_buf()).unwrap();
     idx.rebuild().unwrap();
     (dir, db, idx)
@@ -232,8 +232,8 @@ fn index_find_returns_only_the_top_rows() {
         src.push_str(&format!("pub fn handler_{i}() {{}}\n"));
     }
     std::fs::write(dir.path().join("lib.rs"), src).unwrap();
-    let db = Db::open(&dir.path().join("teff.db")).unwrap();
-    let idx = CodeIndex::open(Arc::new(db), dir.path().to_path_buf()).unwrap();
+    let db = open_code(&StorePaths::at(dir.path())).unwrap().db;
+    let idx = CodeIndex::open(db, dir.path().to_path_buf()).unwrap();
     idx.rebuild().unwrap();
     let hits = idx.find("handler", 7).unwrap();
     assert_eq!(hits.len(), 7);

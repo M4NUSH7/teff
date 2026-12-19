@@ -101,16 +101,10 @@ fn is_result(event: &Event) -> bool {
     }
 }
 
-/// The handoff files under a teff home, in every project folder.
-fn handoffs(home: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let Ok(projects) = std::fs::read_dir(home.join("library")) else { return out };
-    for project in projects.flatten() {
-        if let Ok(files) = std::fs::read_dir(project.path().join("handoffs")) {
-            out.extend(files.flatten().map(|f| f.path()));
-        }
-    }
-    out
+/// The handoff files in a project state folder.
+fn handoffs(state: &Path) -> Vec<PathBuf> {
+    let Ok(files) = std::fs::read_dir(state.join("handoffs")) else { return Vec::new() };
+    files.flatten().map(|f| f.path()).collect()
 }
 
 fn hang() -> ScriptedProvider {
@@ -146,7 +140,7 @@ async fn handoff_can_be_stopped() {
     finish(front, handle).await;
     let stopped: Vec<String> = notes(&events).into_iter().filter(|n| n.contains("Handoff stopped")).collect();
     assert_eq!(stopped, ["Handoff stopped: nothing was written; next: /handoff to try again"]);
-    assert!(handoffs(&env.home()).is_empty(), "no file stays behind");
+    assert!(handoffs(env.paths().state()).is_empty(), "no file stays behind");
     assert_eq!(activities(&events).last().map(|(phase, _)| phase.as_str()), Some("Idle"));
 }
 
@@ -181,7 +175,7 @@ async fn slow_helper_still_writes_the_file() {
     assert_eq!(trouble::split(&result).what, "The notes for the next session are written", "{result}");
     let lower = result.to_ascii_lowercase();
     assert!(lower.contains("without") || lower.contains("paragraph"), "the result says the paragraph is missing: {result}");
-    assert_eq!(handoffs(&env.home()).len(), 1);
+    assert_eq!(handoffs(env.paths().state()).len(), 1);
 }
 
 #[tokio::test]
@@ -213,6 +207,7 @@ async fn handoff_result_names_the_path_once() {
     let env = Env::new();
     let inside = env.root.join("teff-home");
     let prepared = prepare_in(TeffHome::at(&inside), &env.root).unwrap();
+    let state = prepared.folder.clone();
     let script = ScriptedProvider::new(vec![text_reply("Run the tests next.")]);
     let options = SessionOptions {
         approvals: Approvals::Interactive,
@@ -228,7 +223,7 @@ async fn handoff_result_names_the_path_once() {
     let mut events = wait_for(&mut front, 20, is_result).await;
     events.extend(quiet(&mut front, 700).await);
     finish(front, handle).await;
-    let files = handoffs(&inside);
+    let files = handoffs(&state);
     assert_eq!(files.len(), 1, "{events:?}");
     let name = files[0].file_name().unwrap().to_string_lossy().to_string();
     let said = notes(&events);

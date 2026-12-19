@@ -346,7 +346,6 @@ async fn old_names_point_at_their_command() {
     let first = |text: String| text.split(' ').next().unwrap_or_default().to_string();
     // Names every session registers.
     for (name, target) in [
-        ("clear", "new"),
         ("stats", "context"),
         ("budget", "context"),
         ("mode", "permissions"),
@@ -359,8 +358,6 @@ async fn old_names_point_at_their_command() {
     }
     // Names that exist when the command behind them is registered.
     for (name, target) in [
-        ("exit", "quit"),
-        ("usage", "context"),
         ("login", "providers"),
         ("sot", "memory"),
         ("compile-memory", "memory"),

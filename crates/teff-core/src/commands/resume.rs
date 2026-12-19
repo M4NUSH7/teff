@@ -254,6 +254,7 @@ impl Command for ResumeCommand {
 }
 
 /// `/rename`: the name of this session; bare, a menu with one row.
+// [SOT:cmd:rename-editor] /rename opens a one-line editor on the current name; one enter saves
 pub struct RenameCommand {
     spec: CommandSpec,
 }
@@ -298,7 +299,7 @@ impl Command for RenameCommand {
             })
             .await;
             let current = read.unwrap_or_default();
-            let prompt = MenuPrompt { label: "Name".into(), initial: current.clone(), secret: false, choices: Vec::new() };
+            let prompt = MenuPrompt { label: "enter saves, esc leaves".into(), initial: current.clone(), secret: false, choices: Vec::new() };
             let row = MenuRow { key: "name".into(), cells: vec!["Name".into(), current], prompt: Some(prompt), ..MenuRow::default() };
             open_menu(
                 cx,

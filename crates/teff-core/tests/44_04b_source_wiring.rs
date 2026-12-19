@@ -11,6 +11,7 @@ use teff_core::config::{Config, Instructions, Settings, TrustState, Workflow};
 use teff_core::engine::EngineBuilder;
 use teff_core::gate::DecisionSink;
 use teff_core::gate::store::rate_limited_share;
+use teff_core::judge_discover::PickFn;
 use teff_core::judge_router::SourceRouter;
 use teff_core::judge_source::{
     self, Chosen, Deps, SourceState, build_router, eligible, pin_from,
@@ -21,7 +22,9 @@ use teff_gate::ask::{Asker, Use};
 use teff_gate::judge::{Judge, JudgeError, JudgeMode, JudgeReply, JudgeRequest};
 use teff_gate::protocol::{Card, Decoded, Kind, Question};
 use teff_provider::catalogue::Catalogue;
-use teff_provider::decisions::DecisionsData;
+use teff_provider::decision_family::ListEntry;
+use teff_provider::decisions::{DecisionsData, Family, Picked};
+use teff_provider::model_list::ListFile;
 use teff_provider::probe::CapabilityFile;
 use teff_provider::{ProviderEntry, Secret};
 use teff_store::{Db, TeffHome};
@@ -38,6 +41,32 @@ fn words(text: &str) -> usize {
 
 fn keys_for(ids: &'static [&'static str]) -> Keys {
     Arc::new(move |entry| ids.contains(&entry.id.as_str()).then(|| Secret::new(format!("secret-{}", entry.id))))
+}
+
+/// The highest `<family>[-<digits.dots>]` or `-latest` id of the list.
+fn fake_pick() -> PickFn {
+    Arc::new(|family: Family, entries: &[ListEntry]| -> Option<Picked> {
+        entries
+            .iter()
+            .filter_map(|e| {
+                let tail = e.id.rsplit('/').next()?.to_ascii_lowercase();
+                let tail = tail.strip_prefix(family.as_str())?;
+                let version = match tail {
+                    "" | "-latest" => "",
+                    t => t.strip_prefix('-').filter(|v| v.split('.').all(|p| p.parse::<u32>().is_ok()))?,
+                };
+                Some(Picked { id: e.id.clone(), family, version: version.to_string(), alias: tail == "-latest" })
+            })
+            .max_by_key(|p| p.version.split('.').map(|n| n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>())
+    })
+}
+
+/// The cached model list of each provider the picks read.
+fn write_lists(cache_dir: &std::path::Path) {
+    for (id, model) in [("google", "gemini-decision-1"), ("openrouter", "typesafe/jev-1.14"), ("vercel", "typesafe-ai/jev"), ("typesafe", "jev-latest"), ("custom", "jev-latest")] {
+        let file = ListFile { fetched_at: 1, models: vec![model.to_string()] };
+        teff_provider::model_list::write(cache_dir, id, &file).unwrap();
+    }
 }
 
 fn jev_choice() -> Chosen {
@@ -135,8 +164,11 @@ impl World {
             data: DecisionsData::default(),
             cache_dir: tmp.path().join("cache"),
             key: keys_for(keys),
+            row_key: Arc::new(|_| None),
+            pick: fake_pick(),
             now: Arc::new(|| 1_000_000),
         };
+        write_lists(&deps.cache_dir);
         World { _tmp: tmp, db, sink, ask, google, jev, deps, settings: settings(source) }
     }
 
@@ -220,9 +252,12 @@ async fn resolved(keys: &'static [&'static str]) -> (Option<String>, Vec<usize>,
         data: DecisionsData::default(),
         cache_dir: tmp.path().join("cache"),
         key: keys_for(keys),
+        row_key: Arc::new(|_| None),
+        pick: fake_pick(),
         now: Arc::new(|| 1_000_000),
     };
-    let pin = pin_from(&settings, &deps.data);
+    write_lists(&deps.cache_dir);
+    let pin = pin_from(&settings);
     let resolution = judge_source::resolve(&deps.inputs(&settings, pin, false)).await;
     let counts = servers.iter().map(|s| s.requests().len()).collect();
     let paths = servers[3].requests().iter().map(|r| r.path.clone()).collect();
@@ -284,6 +319,7 @@ impl Session {
 
     fn install(&mut self, deps: Deps) {
         let deps = Deps { cache_dir: self.home.cache(), ..deps };
+        write_lists(&deps.cache_dir);
         judge_source::install_with(
             &mut self.builder,
             &self.prepared,
