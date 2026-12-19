@@ -287,24 +287,21 @@ async fn provider_rows_are_grouped_and_marked() {
     let mut want: Vec<String> = catalogue.providers.iter().filter(|p| connected(&p.id)).map(|p| p.id.clone()).collect();
     let up_front = want.len();
     want.extend(catalogue.providers.iter().filter(|p| !connected(&p.id)).map(|p| p.id.clone()));
-    let got: Vec<String> = rows.iter().map(|r| r.cells[0].clone()).collect();
+    let got: Vec<String> = rows.iter().map(|r| r.key.clone()).collect();
     assert_eq!(got, want, "the connected providers first, each part in catalogue order");
     for (i, row) in rows.iter().enumerate() {
-        let name = &row.cells[0];
+        let name = &row.key;
         let (group, mark) = if i < up_front { ("Connected", RowMark::On) } else { ("Available", RowMark::None) };
         assert_eq!(row.group.as_deref(), Some(group), "the group of {name}");
         assert_eq!(row.mark, mark, "the mark of {name}");
     }
-    let hint_of = |id: &str| rows.iter().find(|r| r.cells[0] == id).and_then(|r| r.hint.clone());
-    assert_eq!(hint_of("openai").as_deref(), Some("key ends re-1"));
-    assert_eq!(hint_of("anthropic").as_deref(), Some("key ends re-2"));
-    if let Some(local) = catalogue.providers.iter().find(|p| p.local) {
-        assert_eq!(hint_of(&local.id).as_deref(), Some("no key needed"), "a local provider needs no key");
-    }
-    for row in &rows {
-        for shown in row.cells.iter().chain(row.hint.iter()) {
-            assert!(!shown.contains("fixture") && !shown.contains("sk-"), "only the last 4 characters of a key appear: {shown:?}");
-        }
+    for (i, row) in rows.iter().enumerate() {
+        let entry = catalogue.providers.iter().find(|p| p.id == row.key).expect("a catalogue provider");
+        assert_eq!(row.cells[0], entry.name, "a row shows the provider's name");
+        let state: Vec<&str> =
+            row.cells.iter().skip(1).chain(row.hint.iter()).map(String::as_str).filter(|t| !t.is_empty()).collect();
+        let want = if i >= up_front { "no key" } else if entry.local { "local" } else { "connected" };
+        assert_eq!(state, [want], "one state and nothing else: {}", row.key);
     }
 }
 

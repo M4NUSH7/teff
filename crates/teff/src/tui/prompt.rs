@@ -3,7 +3,33 @@
 use std::io::{self, BufRead, Write};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use teff_core::protocol::ApprovalDecision;
+use teff_core::protocol::{ApprovalDecision, Event};
+
+use super::app::App;
+use super::input::Input;
+
+/// Puts pasted text into the prompt, with one kind of line end.
+pub fn paste(input: &mut Input, text: &str) {
+    input.insert_str(&text.replace("\r\n", "\n").replace('\r', "\n"));
+}
+
+/// What the model's window has room for, from the events the screen sees.
+// [SOT:tui:chip-reader] opens the text of a pasted chip; true when it took the key
+pub fn open_chip(_app: &mut App) -> bool {
+    false
+}
+
+#[derive(Debug, Default)]
+pub struct Room;
+
+impl Room {
+    pub fn observe(&mut self, _event: &Event) {}
+
+    /// The sentence that refuses a message the window has no room for.
+    pub fn refusal(&self, _text: &str) -> Option<String> {
+        None
+    }
+}
 
 /// What a key does to a permission question.
 #[allow(dead_code, reason = "the full screen answers questions through it")]

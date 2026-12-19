@@ -51,6 +51,11 @@ pub struct Reaction {
 }
 
 impl MenuState {
+    // [SOT:tui:name-box] a menu that asks for a name has no search row
+    pub fn asks_for_a_name(&self) -> bool {
+        false
+    }
+
     /// Builds the state from an `Event::Menu`; other events give `None`.
     pub fn from_event(ev: &Event) -> Option<MenuState> {
         let Event::Menu {

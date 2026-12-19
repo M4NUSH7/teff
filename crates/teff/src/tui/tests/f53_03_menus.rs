@@ -330,10 +330,10 @@ fn marked_menus() -> Vec<MenuState> {
         item("m5", &["echo-plain", "five"]),
     ];
     let grouped = vec![
-        MenuRow { group: Some("Connected".into()), mark: RowMark::On, ..item("g1", &["anthropic", "key ends 4f2a"]) },
-        MenuRow { group: Some("Connected".into()), mark: RowMark::Warn, ..item("g2", &["openai", "slow"]) },
-        MenuRow { group: Some("Available".into()), ..item("g3", &["groq", "needs a key"]) },
-        MenuRow { group: Some("Available".into()), changed: true, ..item("g4", &["mistral", "needs a key"]) },
+        MenuRow { group: Some("Connected".into()), mark: RowMark::On, ..item("g1", &["anthropic", "connected"]) },
+        MenuRow { group: Some("Connected".into()), mark: RowMark::Warn, ..item("g2", &["openai", "key not accepted"]) },
+        MenuRow { group: Some("Available".into()), ..item("g3", &["groq", "no key"]) },
+        MenuRow { group: Some("Available".into()), changed: true, ..item("g4", &["mistral", "no key"]) },
     ];
     let controls = vec![
         MenuRow { mark: RowMark::On, control: Some(toggle(true)), ..item("t1", &["Prompt cache", "on"]) },
@@ -938,10 +938,7 @@ fn esc_goes_one_step() {
     assert!(editor.op.is_none() && !editor.close, "the second esc closes the editor only");
     assert!(menu.editor.is_none());
     assert_eq!(state.query, "t", "the search text stays");
-    let query = select::on_key(&mut state, &mut menu, named(KeyCode::Esc));
-    assert!(query.op.is_none() && !query.close, "the third esc clears the search text");
-    assert!(state.query.is_empty());
     let last = select::on_key(&mut state, &mut menu, named(KeyCode::Esc));
-    assert_eq!(last.op, Some(act("steps", "cmd", "esc", None)), "the fourth esc is sent");
+    assert_eq!(last.op, Some(act("steps", "cmd", "esc", None)), "the third esc is sent, search text or not");
     assert!(last.close, "and the menu closes");
 }

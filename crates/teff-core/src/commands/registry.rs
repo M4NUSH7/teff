@@ -27,6 +27,9 @@ pub struct CommandSpec {
     pub dash_args: bool,
     /// What the `/` list shows the row as; `Command` unless a feature says otherwise.
     pub kind: CommandKind,
+    /// False refuses every argument.
+    // [SOT:cmd:takes-args] False refuses every argument.
+    pub takes_args: bool,
 }
 
 impl CommandSpec {
@@ -40,7 +43,14 @@ impl CommandSpec {
             args: Vec::new(),
             dash_args: false,
             kind: CommandKind::Command,
+            takes_args: true,
         }
+    }
+
+    /// The same spec refusing every argument.
+    pub fn no_args(mut self) -> Self {
+        self.takes_args = false;
+        self
     }
 
     /// The same spec marked as a skill row.
@@ -66,6 +76,93 @@ impl CommandSpec {
         self.dash_args = true;
         self
     }
+}
+
+// [SOT:cmd:args-refusal] True when `/name args` is refused, so a front end acts on no side effect of it.
+pub fn refuses_args(name: &str, args: &str) -> bool {
+    let word = args.trim_start().split_whitespace().next().unwrap_or_default();
+    if word.is_empty() {
+        return false;
+    }
+    let (target, rest) = match primaries::find(name) {
+        Some(p) => Registry::enter(p, args),
+        None => match primaries::split(name) {
+            Some((p, c)) => {
+                let rest = args.trim_start();
+                let words = if rest.is_empty() { c.name.to_string() } else { format!("{} {rest}", c.name) };
+                Registry::enter(p, &words)
+            }
+            None => (name.to_string(), args.to_string()),
+        },
+    };
+    if no_argument(&target) {
+        return true;
+    }
+    primaries::find(&target).is_some_and(|p| refused_list(p, &rest))
+}
+
+/// True for the commands whose page row says `nothing`.
+fn no_argument(name: &str) -> bool {
+    matches!(name, "compact" | "handoff" | "new" | "quit")
+}
+
+/// True when a primary takes free text beyond the words of the table.
+fn open_primary(p: &Primary) -> bool {
+    matches!(p.name, "model" | "settings" | "agents" | "memory" | "skills" | "help" | "resume" | "rename")
+}
+
+/// The first-argument words a primary takes from the table, without user-only commands.
+fn primary_words(p: &Primary) -> Vec<String> {
+    let mut words: Vec<String> = p
+        .children
+        .iter()
+        .map(|c| c.name)
+        .filter(|name| !primaries::is_user_only(name))
+        .map(str::to_string)
+        .collect();
+    if p.name == "context" {
+        for tab in primaries::context_tabs() {
+            if let Some(word) = tab.run.strip_prefix("context ")
+                && !words.iter().any(|w| w.as_str() == word)
+            {
+                words.push(word.to_string());
+            }
+        }
+    }
+    words
+}
+
+/// True when `args` starts with a word the primary does not take.
+fn refused_list(p: &Primary, args: &str) -> bool {
+    let word = args.trim_start().split_whitespace().next().unwrap_or_default();
+    if word.is_empty() || open_primary(p) {
+        return false;
+    }
+    let list = primary_words(p);
+    !list.is_empty() && !list.iter().any(|a| a.as_str() == word)
+}
+
+/// The answer when `/name args` is refused, and none when it may run.
+fn refusal(name: &str, command: &Arc<dyn Command>, args: &str) -> Option<String> {
+    let trimmed = args.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let primary = primaries::find(name);
+    let shown = primary.map_or(command.spec().name.as_str(), |p| p.name);
+    if !command.spec().takes_args {
+        return Some(format!("/{shown} takes no argument. Next: send /{shown} alone."));
+    }
+    let list = match primary {
+        Some(p) if !open_primary(p) => primary_words(p),
+        Some(_) => Vec::new(),
+        None => command.spec().args.clone(),
+    };
+    let word = trimmed.split_whitespace().next().unwrap_or_default();
+    if list.is_empty() || list.iter().any(|a| a.as_str() == word) {
+        return None;
+    }
+    Some(format!("/{shown} does not take \"{word}\". It takes: {}.", list.join(", ")))
 }
 
 /// One value a command offers for its first argument, with a short note.
@@ -382,13 +479,11 @@ impl Registry {
         let mut rows: Vec<CommandInfo> = listed
             .iter()
             .map(|p| {
-                let kids: Vec<&Child> = p.children.iter().filter(|c| c.listed && table.lists(c)).collect();
                 let options = match p.name {
                     "model" => model_options(cx),
                     "resume" => resume_options(sessions),
                     "settings" => settings_options(),
-                    _ if !kids.is_empty() => kids.iter().map(|c| Opt { value: c.name.into(), note: String::new() }).collect(),
-                    _ => table.get(p.runs()).map(|c| c.options(cx)).unwrap_or_default(),
+                    _ => primary_words(p).into_iter().map(|value| Opt { value, note: String::new() }).collect(),
                 };
                 let (args, arg_notes) = split_options(options);
                 CommandInfo {
@@ -595,6 +690,10 @@ impl Commands for Registry {
                         message: format!("/{name} runs only in the orchestrator's session"),
                     })
                     .await;
+                return;
+            }
+            if let Some(message) = refusal(name, &command, &args) {
+                let _ = cx.events().send(Event::Error { message }).await;
                 return;
             }
             // A captured `/permissions` needs the mode in use; its printed list has the configured one.
