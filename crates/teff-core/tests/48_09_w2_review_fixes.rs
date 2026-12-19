@@ -8,11 +8,11 @@ use std::process::Command;
 use std::sync::Arc;
 
 use serde_json::json;
-use teff_core::index::CodeIndex;
+use teff_core::index::{CodeIndex, open_code};
 use teff_core::index::parse_cache::ParseCache;
 use teff_core::protocol::ToolStatus;
 use teff_core::tool::ToolProvider;
-use teff_store::Db;
+use teff_store::StorePaths;
 use tools_common::*;
 
 const A: &str = "pub fn alpha() {\n    beta();\n}\n\npub fn beta() {}\n";
@@ -59,7 +59,7 @@ fn root_of(dir: &tempfile::TempDir) -> PathBuf {
 /// An index over `root` with its own database and the given parse cache.
 fn index_over(root: &Path, cache: &Arc<ParseCache>) -> (CodeIndex, tempfile::TempDir) {
     let store = tempfile::tempdir().unwrap();
-    let db = Arc::new(Db::open(&store.path().join("teff.db")).unwrap());
+    let db = open_code(&StorePaths::at(store.path())).unwrap().db;
     let index = CodeIndex::open(db, root.to_path_buf()).unwrap();
     index.set_parse_cache(cache.clone());
     (index, store)
@@ -76,7 +76,7 @@ async fn ambiguous_list_shows_typed_ids() {
     for i in 0..3 {
         env.write(&format!("src/twin_{i}.rs"), "pub fn twin() {}\n");
     }
-    let index = Arc::new(CodeIndex::open(env.db.clone(), env.root.clone()).unwrap());
+    let index = Arc::new(CodeIndex::open(env.code_db(), env.root.clone()).unwrap());
     index.rebuild().unwrap();
     index.set_typed_ids(true);
     let builtin = env.provider(env.no_rtk(), &[]);

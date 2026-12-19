@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension};
-use teff_store::Db;
+use teff_store::{Db, StorePaths};
 
 use super::check::tags_in;
 
@@ -30,6 +30,47 @@ impl Usage {
 
 /// The distinct tags in a file; empty when it cannot be read or is too large.
 pub(crate) fn read_tags(abs: &Path) -> Vec<String> {
+    if let Some(root) = abs
+        .ancestors()
+        .skip(1)
+        .find(|root| StorePaths::at(root.join(".teff").join("state")).code_db().is_file())
+        && let Ok(rel) = abs.strip_prefix(root)
+        && let Some(tags) = table_file_tags(root, &rel.to_string_lossy().replace('\\', "/"))
+    {
+        return tags;
+    }
+    walk_tags(abs)
+}
+
+/// The distinct tags of one path from the code table, when its view is indexed.
+fn table_file_tags(root: &Path, rel: &str) -> Option<Vec<String>> {
+    let c = indexed_connection(root)?;
+    let mut stmt = c
+        .prepare("SELECT DISTINCT tag FROM tags WHERE view = 0 AND path = ?1 ORDER BY tag")
+        .ok()?;
+    let rows = stmt.query_map([rel], |r| r.get::<_, String>(0)).ok()?;
+    Some(rows.flatten().collect())
+}
+
+/// A read connection to the code file when the view has indexed files.
+fn indexed_connection(root: &Path) -> Option<Connection> {
+    let path = StorePaths::at(root.join(".teff").join("state")).code_db();
+    if !path.is_file() {
+        return None;
+    }
+    let c = Connection::open(&path).ok()?;
+    let indexed: i64 = c
+        .query_row(
+            "SELECT count(*) FROM index_files WHERE view = 0 AND lang IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .ok()?;
+    (indexed > 0).then_some(c)
+}
+
+/// The tags of one file read from its text; empty when it cannot be read or is too large.
+fn walk_tags(abs: &Path) -> Vec<String> {
     if std::fs::metadata(abs).map_or(true, |m| m.len() > MAX_SCAN_BYTES) {
         return Vec::new();
     }
@@ -45,8 +86,31 @@ pub(crate) fn read_tags(abs: &Path) -> Vec<String> {
     tags
 }
 
+/// The tag rows of the indexed view, by tag; `None` when the view is not indexed.
+fn table_tags(root: &Path) -> Option<BTreeMap<String, Vec<String>>> {
+    let c = indexed_connection(root)?;
+    let mut stmt = c
+        .prepare("SELECT tag, path FROM tags WHERE view = 0 ORDER BY tag, path")
+        .ok()?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .ok()?;
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for row in rows.flatten() {
+        let (tag, path) = row;
+        let files = out.entry(tag).or_default();
+        if files.last() != Some(&path) {
+            files.push(path);
+        }
+    }
+    Some(out)
+}
+
 /// Every tag found in the project, with the files (project-relative, sorted) carrying it.
 pub fn tagged_files(root: &Path) -> BTreeMap<String, Vec<String>> {
+    if let Some(found) = table_tags(root) {
+        return found;
+    }
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut walker = crate::index::walker(root);
     walker.filter_entry(|e| e.file_name() != ".git");
@@ -60,7 +124,7 @@ pub fn tagged_files(root: &Path) -> BTreeMap<String, Vec<String>> {
             .unwrap_or(entry.path())
             .to_string_lossy()
             .replace('\\', "/");
-        for tag in read_tags(entry.path()) {
+        for tag in walk_tags(entry.path()) {
             out.entry(tag).or_default().push(rel.clone());
         }
     }

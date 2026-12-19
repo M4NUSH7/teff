@@ -38,6 +38,45 @@ pub struct Config {
     pub harness: Harness,
     /// `[index]`: the project code index (symbols and call graph).
     pub index: IndexConfig,
+    /// `[history]`: what is derived from the repository's commits.
+    pub history: HistoryConfig,
+}
+
+// [SOT:history:reasons_config] Whether a model explains commits, and how much it may spend doing it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReasonsConfig {
+    /// `decision` asks the configured decision model; `off` sends nothing.
+    pub model: String,
+    /// Also ask about commits made before asking started.
+    pub backfill: bool,
+    /// Most tokens spent on those older commits.
+    pub backfill_tokens: u64,
+}
+
+impl Default for ReasonsConfig {
+    fn default() -> Self {
+        ReasonsConfig { model: "decision".into(), backfill: false, backfill_tokens: 20_000 }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HistoryConfig {
+    pub reasons: ReasonsConfig,
+}
+
+// [SOT:history:events] The repository events that start a history read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IndexHistory {
+    pub on: Vec<String>,
+}
+
+impl Default for IndexHistory {
+    fn default() -> Self {
+        IndexHistory { on: ["start", "commit", "merge", "checkout", "push", "idle"].map(String::from).to_vec() }
+    }
 }
 
 // [SOT:index:config] Whether the code index is built and the file cap for folders without git.
@@ -58,11 +97,13 @@ pub struct IndexConfig {
     pub when: String,
     /// Symbol ids print with a `sym:` prefix; off until measured.
     pub typed_ids: bool,
+    /// `[index.history]`: when the commit history is read.
+    pub history: IndexHistory,
 }
 
 impl Default for IndexConfig {
     fn default() -> Self {
-        IndexConfig { enabled: true, max_files: 20_000, exclude: Vec::new(), languages: Vec::new(), nav_tools: false, candidates: 0, when: "start".into(), typed_ids: false }
+        IndexConfig { enabled: true, max_files: 20_000, exclude: Vec::new(), languages: Vec::new(), nav_tools: false, candidates: 0, when: "start".into(), typed_ids: false, history: IndexHistory::default() }
     }
 }
 
@@ -277,7 +318,7 @@ pub struct JudgeConfig {
     /// `auto`, `google` or `jev`.
     pub source: String,
     /// Which gateway serves Jev: `auto`, `openrouter`, `vercel` or `typesafe`.
-    pub jev_gateway: String,
+    pub provider: String,
     /// Regular expressions removed from cards before they leave the machine.
     pub redact: Vec<String>,
     pub timeout_ms: u64,
@@ -299,7 +340,7 @@ impl Default for JudgeConfig {
         Self {
             mode: JudgeMode::Auto,
             source: "auto".to_string(),
-            jev_gateway: "auto".to_string(),
+            provider: "auto".to_string(),
             redact: Vec::new(),
             timeout_ms: 2000,
             batch_timeout_ms: 10_000,

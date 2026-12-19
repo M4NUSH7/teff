@@ -67,10 +67,10 @@ fn project(home: &Path) -> TeffHome {
     let repo = home.root().join("user").join("repo");
     fs::create_dir_all(repo.join(".git")).expect("mkdir .git");
     let library = Library::open(&home).expect("library");
-    let folder = library
-        .touch(&ProjectRef { id: "abcdef12".into(), name: "proj".into(), root: repo, is_git: true })
+    library
+        .touch(&ProjectRef { id: "abcdef12".into(), name: "proj".into(), root: repo.clone(), is_git: true })
         .expect("touch");
-    seed(&Db::open(&folder.join("teff.db")).expect("db"));
+    seed(&Db::open(&teff_store::StorePaths::at(repo.join(".teff").join("state")).memory_db()).expect("db"));
     home
 }
 
@@ -200,10 +200,10 @@ fn nothing_to_export_writes_no_files() {
     home.ensure().expect("ensure home");
     let library = Library::open(&home).expect("library");
     let repo = tempfile::tempdir().expect("repo");
-    let folder = library
+    library
         .touch(&ProjectRef { id: "11111111".into(), name: "empty".into(), root: repo.path().to_path_buf(), is_git: false })
         .expect("touch");
-    drop(Db::open(&folder.join("teff.db")).expect("db"));
+    drop(Db::open(&teff_store::StorePaths::at(repo.path().join(".teff").join("state")).memory_db()).expect("db"));
     let out = tmp.path().join("ge");
     let (ok, stdout, stderr) = run(&home, &["gate", "export", "--project", "empty", "--out", &out.to_string_lossy()]);
     assert!(ok, "{stderr}");

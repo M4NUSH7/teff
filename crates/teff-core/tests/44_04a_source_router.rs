@@ -182,6 +182,7 @@ async fn served(source: Source, cases: &[&str]) -> Side {
             entry("google-fixture", &server.base, "gemini"),
             Some(Secret::new("fixture-key")),
             GeminiClient::new().unwrap(),
+            "gemini-decision-1".into(),
         )),
         Source::Jev => Arc::new(
             JevTransport::new(

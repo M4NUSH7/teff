@@ -2,7 +2,7 @@
 //! and the operations on them. [SOT:orchestrators:host] one current slot, the rest stopped or expiring.
 
 use std::future::poll_fn;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,7 +15,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use super::{Clock, verify};
-use crate::config::{self, rules};
+use crate::config::rules;
 use crate::context::rfc3339;
 use crate::engine::{Runtime, SessionState, Shared, TurnTask};
 use crate::hooks::HookEvent;
@@ -254,12 +254,7 @@ fn candidate_lines(host: &Host) -> Vec<String> {
 }
 
 fn open_library(shared: &Shared) -> Result<Library, String> {
-    let home = shared
-        .folder
-        .parent()
-        .and_then(Path::parent)
-        .map(config::TeffHome::at)
-        .ok_or_else(|| format!("no teff home above {}", shared.folder.display()))?;
+    let home = crate::workflow::reload::session_home(shared).ok_or("this session has no teff home")?;
     Library::open(&home).map_err(|e| e.to_string())
 }
 

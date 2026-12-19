@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Deserialize;
-use teff_store::Db;
 
 use crate::code_tool::{collapse, shape_file};
 use crate::index::CodeIndex;
@@ -241,10 +240,9 @@ impl Projects {
             let dir = TempDir::new()?;
             let root = dir.0.join("project");
             copy_tree(&from, &root)?;
-            let db = Arc::new(
-                Db::open(&dir.0.join("teff.db"))
-                    .map_err(|e| format!("cannot open a store: {e}"))?,
-            );
+            let db = crate::index::open_code(&teff_store::StorePaths::at(dir.0.clone()))
+                .map_err(|e| format!("cannot open a store: {e}"))?
+                .db;
             let index = CodeIndex::open(db, root.clone()).map_err(|e| e.to_string())?;
             index.rebuild().map_err(|e| e.to_string())?;
             self.open.insert(

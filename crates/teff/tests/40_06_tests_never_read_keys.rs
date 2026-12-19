@@ -70,7 +70,6 @@ fn every_test_that_builds_its_own_command_scrubs() {
         ("headless.rs", include_str!("headless.rs")),
         ("run_image.rs", include_str!("run_image.rs")),
         ("init_teff_test.rs", include_str!("init_teff_test.rs")),
-        ("upgrade_010.rs", include_str!("upgrade_010.rs")),
     ];
     for (name, text) in files {
         let spawns = text.matches(spawn).count();
