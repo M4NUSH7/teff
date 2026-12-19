@@ -35,11 +35,11 @@ pub use agents::AgentsCfg;
 pub use checks::{Checks, propose_checks};
 pub use config::{
     ArchiveConfig, CacheSettings, CompileConfig, Config, Context, Difficulty, General, Harness, HarnessCell, Hook, HookEvent, JudgeConfig, McpServer, McpServers,
-    MemoryMode, ModelOverride, OutputStyle, PermissionMode, Permissions, PromptBlocks, Provider, RecallWeights, Routing, ScreenKind, SieveConfig, SourceBand, SourcesConfig, Subagents,
+    MemoryMode, ModelOverride, OutputStyle, PermissionMode, Permissions, PromptBlocks, Provider, ReasonsConfig, RecallWeights, Routing, ScreenKind, SieveConfig, SourceBand, SourcesConfig, Subagents,
     ToolDecision, WireFormat,
 };
 pub use defaults::{DEFAULT_CONFIG_TOML, DEFAULT_WORKFLOW_JSON, write_defaults};
-pub use edit::{Target, set, show, show_origin};
+pub use edit::{Target, check_value, set, show, show_origin};
 pub use instructions::{Instructions, Loaded, find_instructions};
 pub use kernel::KernelCfg;
 pub use output::{OutputCfg, MaxOutput};

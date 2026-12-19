@@ -14,11 +14,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 use teff_gate::ask::{Asker, Use};
-use teff_gate::card::CardBuilder;
 use teff_gate::evidence::{MemoryRef, ReviewEvidence};
 use teff_gate::plan::{Plan, TaskPlan};
 use teff_gate::{Attempt, GateConfig, GateResult};
-use teff_gate::protocol::{Decoded, Kind, Question};
+use teff_gate::protocol::Decoded;
+use teff_gate::templates::{self, TemplateId, Vars};
 use teff_store::Db;
 
 pub trait MemorySource: Send + Sync {
@@ -269,7 +269,7 @@ impl GateBridge {
         }
         let (mut security, mut security_notes) = (Vec::new(), Vec::new());
         if checks.security.enabled {
-            let home = self.folder.parent().and_then(|p| p.parent()).map(PathBuf::from);
+            let home = crate::workflow::reload::session_home(t.shared()).map(|h| h.root().to_path_buf());
             let trusted = !matches!(self.settings.trust, crate::config::TrustState::NeedsApproval { .. });
             let cfg = SecurityConfig::from_checks(checks, home, trusted);
             let (root, files) = (work.clone(), changed.clone());
@@ -459,14 +459,11 @@ impl GateBridge {
                 .filter(|s| !s.is_empty())
                 .take(3)
             {
-                let mut card = CardBuilder::new(ask.counter(), 800);
-                card.field("text", &text, 1);
-                let q = Question {
-                    kind: Kind::Choice,
-                    text: "Is this text narration or a finding?".into(),
-                    options: vec!["narration".into(), "finding".into()],
-                };
-                if ask.ask(Use::Narration, &card.build(), &[q])[0].decoded == Decoded::Choice(0) {
+                let rendered = templates::render(
+                    TemplateId::Narration,
+                    &Vars::new(ask.counter()).set("text", text.as_str()),
+                );
+                if ask.ask(Use::Narration, &rendered.card, &rendered.questions)[0].decoded == Decoded::Choice(0) {
                     chars += text.chars().count();
                 }
             }

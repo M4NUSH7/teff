@@ -39,6 +39,11 @@ async fn complaint(front: &mut FrontEnd, args: &str) -> String {
     errors(&events).into_iter().next().unwrap_or_else(|| panic!("no error in {events:?}"))
 }
 
+/// The memory rows of what `/memory` said, without the page line.
+fn only_rows(lines: Vec<String>) -> Vec<String> {
+    lines.into_iter().filter(|l| l.starts_with('[')).collect()
+}
+
 fn title(e: &Event) -> String {
     match e {
         Event::Menu { title, .. } => title.clone(),
@@ -47,7 +52,7 @@ fn title(e: &Event) -> String {
 }
 
 #[tokio::test]
-async fn list_shows_fresh_memories_newest_first_and_takes_type_tag_and_stale() {
+async fn list_shows_every_memory_newest_first_and_takes_type_tag_and_stale() {
     let env = Env::new();
     let (mut front, handle, _) = open(&env, ScriptedProvider::new(vec![])).await;
     assert_eq!(say(&mut front, "list").await, ["no memories"]);
@@ -57,15 +62,16 @@ async fn list_shows_fresh_memories_newest_first_and_takes_type_tag_and_stale() {
     let c = add(&s, "an old stale rule", MemoryType::Fact, &[]);
     s.set_staleness(&c.id, Staleness::Stale).unwrap();
     assert_eq!(
-        say(&mut front, "list").await,
+        only_rows(say(&mut front, "list").await),
         [
+            format!("[{}] fact - model/unchecked (stale)  an old stale rule", c.short_id()),
             format!("[{}] decision BILLING,UI model/unchecked  invoices are cursor paged", b.short_id()),
             format!("[{}] convention GO model/unchecked  Go files use tabs", a.short_id()),
         ]
     );
-    assert_eq!(say(&mut front, "list --type convention").await.len(), 1);
-    assert_eq!(say(&mut front, "list --tag UI").await.len(), 1);
-    assert_eq!(say(&mut front, "list --stale").await, [format!("[{}] fact - model/unchecked (stale)  an old stale rule", c.short_id())]);
+    assert_eq!(only_rows(say(&mut front, "list --type convention").await).len(), 1);
+    assert_eq!(only_rows(say(&mut front, "list --tag UI").await).len(), 1);
+    assert_eq!(only_rows(say(&mut front, "list --stale").await), [format!("[{}] fact - model/unchecked (stale)  an old stale rule", c.short_id())]);
     assert!(complaint(&mut front, "list --colour").await.contains("unknown option"));
     assert!(complaint(&mut front, "list --type mood").await.contains("unknown type"));
     finish(front, handle).await;
@@ -80,9 +86,9 @@ async fn search_covers_memories_and_decisions_and_the_sot_filter() {
     decision(s.db(), "d1", &sid.0, 1, "please add pagination to the invoice list", &[], 1);
     decision(s.db(), "d2", &sid.0, 2, "pagination for users", &["UI"], 2);
     let got = say(&mut front, "search invoice").await;
-    assert_eq!(got.len(), 2, "{got:?}");
-    assert!(got.contains(&format!("memory [{}]  invoice lists are cursor paged", m.short_id())));
-    assert!(got.contains(&"decision [d1]  please add pagination to the invoice list".to_string()));
+    assert_eq!(got.first(), Some(&format!("memory [{}]  invoice lists are cursor paged", m.short_id())), "{got:?}");
+    // the user's own prompt is never ranked above a memory
+    assert!(got.iter().skip(1).all(|l| l == "decision [d1]  please add pagination to the invoice list"), "{got:?}");
     assert_eq!(say(&mut front, "search sot:UI pagination").await, ["decision [d2]  pagination for users"]);
     assert_eq!(say(&mut front, "search zebra").await, ["nothing found"]);
     assert!(complaint(&mut front, "search").await.starts_with("usage:"));
@@ -169,7 +175,7 @@ async fn export_writes_jsonl_or_markdown_and_import_reads_it_back() {
     let md_text = std::fs::read_to_string(&md).unwrap();
     assert!(md_text.contains("## convention\n- Go files use tabs (convention; GO)"), "{md_text}");
 
-    let folder = env.home().join("library").join(env.project().folder_name());
+    let folder = env.paths().state().to_path_buf();
     say(&mut front, "export").await;
     assert!(folder.join("memory-export.jsonl").is_file());
     say(&mut front, "export --md").await;
@@ -221,12 +227,14 @@ async fn the_menu_lists_memories_and_its_keys_filter_show_and_delete() {
         Event::Menu { columns, keys, selected, .. } => {
             assert!(!columns.is_empty() && columns.iter().all(|c| !c.is_empty()), "headings in plain words: {columns:?}");
             assert_eq!(keys.iter().map(|k| k.key.as_str()).collect::<Vec<_>>(), ["t", "s", "enter", "a", "d", "esc"]);
-            assert_eq!(selected.as_deref(), Some(b.id.as_str()));
+            assert_eq!(selected.as_deref(), menu_rows(m).first().map(|r| r.0.as_str()));
         }
         _ => unreachable!(),
     }
     let all_title = title(m);
-    let shown = menu_rows(m);
+    // every memory is listed, the stale one too
+    assert!(menu_rows(m).iter().any(|r| r.0 == old.id), "{:?}", menu_rows(m));
+    let shown: Vec<_> = menu_rows(m).into_iter().filter(|r| r.0 != old.id).collect();
     assert_eq!(shown.iter().map(|r| r.0.clone()).collect::<Vec<_>>(), [b.id.clone(), a.id.clone()]);
     for ((_, cells), (kind, tag, content)) in shown.iter().zip([("fact", None, "the build needs protoc"), ("convention", Some("GO"), "Go files use tabs")]) {
         assert!(cells.iter().any(|c| c == kind) && cells.iter().any(|c| c == content), "{kind}: {cells:?}");
@@ -243,11 +251,24 @@ async fn the_menu_lists_memories_and_its_keys_filter_show_and_delete() {
         last = menu_action(&mut front, MEMORY_MENU, None, "t", None).await;
     }
     assert_eq!(title(menu_event(&last, MEMORY_MENU).unwrap()), all_title);
-    let events = menu_action(&mut front, MEMORY_MENU, None, "s", None).await;
+    // `s` walks the states: the stale ones are one of them, and it comes back to all
+    let mut events = menu_action(&mut front, MEMORY_MENU, None, "s", None).await;
+    for _ in 0..3 {
+        if title(menu_event(&events, MEMORY_MENU).unwrap()).contains("stale") {
+            break;
+        }
+        events = menu_action(&mut front, MEMORY_MENU, None, "s", None).await;
+    }
     let m = menu_event(&events, MEMORY_MENU).unwrap();
     assert!(title(m).contains("stale") && title(m) != all_title, "{}", title(m));
     assert_eq!(menu_rows(m).iter().map(|r| r.0.clone()).collect::<Vec<_>>(), std::slice::from_ref(&old.id));
-    menu_action(&mut front, MEMORY_MENU, None, "s", None).await;
+    for _ in 0..3 {
+        events = menu_action(&mut front, MEMORY_MENU, None, "s", None).await;
+        if title(menu_event(&events, MEMORY_MENU).unwrap()) == all_title {
+            break;
+        }
+    }
+    assert_eq!(title(menu_event(&events, MEMORY_MENU).unwrap()), all_title);
 
     let events = menu_action(&mut front, MEMORY_MENU, Some(&a.id), "enter", None).await;
     let shown = findings(&events);
@@ -256,7 +277,7 @@ async fn the_menu_lists_memories_and_its_keys_filter_show_and_delete() {
 
     let events = menu_action(&mut front, MEMORY_MENU, Some(&a.id), "d", None).await;
     assert_eq!(findings(&events), [format!("deleted {}", a.short_id())]);
-    assert_eq!(menu_rows(menu_event(&events, MEMORY_MENU).unwrap()).len(), 1);
+    assert!(menu_rows(menu_event(&events, MEMORY_MENU).unwrap()).iter().all(|r| r.0 != a.id));
     assert!(s.get(&a.id).unwrap().unwrap().deleted_at.is_some());
     finish(front, handle).await;
 }
@@ -272,7 +293,7 @@ async fn compile_memory_turns_decisions_into_memories_and_reports_one_line() {
     assert_eq!(findings(&events), ["compiled 1 decisions, 0 failed turns: 1 new, 0 merged, 0 superseded"]);
     let listed = say(&mut front, "list").await;
     assert!(listed[0].ends_with("convention - model/unchecked  Go files use tabs -> run gofmt"), "{listed:?}");
-    let snapshot = env.home().join("library").join(env.project().folder_name()).join(".compile-memory-proj");
+    let snapshot = env.paths().state().join(".compile-memory-proj");
     assert!(std::fs::read_to_string(snapshot).unwrap().contains("Go files use tabs -> run gofmt"));
     // Nothing new the second time, and the script has no reply left to give.
     let events = command(&mut front, "compile-memory", "").await;
@@ -299,7 +320,7 @@ async fn memories_survive_a_restart() {
     finish(front, handle).await;
 
     let (mut front, handle, _) = open(&env, ScriptedProvider::new(vec![])).await;
-    assert_eq!(say(&mut front, "list").await, [format!("[{}] convention GO model/unchecked  Go files use tabs", m.short_id())]);
+    assert_eq!(only_rows(say(&mut front, "list").await), [format!("[{}] convention GO model/unchecked  Go files use tabs", m.short_id())]);
     finish(front, handle).await;
 }
 

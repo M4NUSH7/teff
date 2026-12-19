@@ -18,7 +18,7 @@ use super::parts::{self, Ctx};
 use super::space::{self, Size};
 use super::theme::{self, Depth, Token};
 use super::view::{self, MAX_INPUT, width_of};
-use super::{activity, marks, palette, shell_mode};
+use super::{activity, marks, palette, prompt, shell_mode};
 
 /// One row of a box as spans, without its bar.
 type Row = Vec<RSpan<'static>>;
@@ -92,6 +92,16 @@ fn text_cols(width: u16) -> u16 {
     u16::try_from(parts::text_width(usize::from(width))).unwrap_or(u16::MAX)
 }
 
+/// The whole text of the pasted chip whose reader is open.
+fn reading(app: &App) -> Option<String> {
+    app.asking.as_ref().filter(|q| q.title == prompt::READER_TITLE).map(|q| q.subject.clone())
+}
+
+/// The rows of a chip reader: the whole text wrapped inside the panel's insets.
+fn reader_rows(text: &str, width: usize) -> Vec<Row> {
+    parts::reader(text, width).into_iter().map(|line| line.spans).collect()
+}
+
 /// The lines of the attachments, at most `MAX_INPUT`.
 fn attachments(app: &App) -> Vec<String> {
     app.input.attachments().iter().take(usize::from(MAX_INPUT)).map(|a| a.line()).collect()
@@ -101,12 +111,17 @@ fn attachments(app: &App) -> Vec<String> {
 pub fn height(app: &App, width: u16, rows: u16) -> u16 {
     let size = Size::of(width, rows);
     let tw = text_cols(width);
-    let text = match app.question() {
-        Some(question) => u16::try_from(question_flow(&question, usize::from(tw)).len()).unwrap_or(u16::MAX).saturating_add(2),
-        None => {
-            let text = app.input.rows(tw).clamp(1, size.prompt_max());
-            let attached = u16::try_from(attachments(app).len()).unwrap_or(u16::MAX);
-            text.saturating_add(attached).saturating_add(1)
+    let text = if let Some(text) = reading(app) {
+        let lines = parts::reader(&text, usize::from(width)).len();
+        u16::try_from(lines).unwrap_or(u16::MAX).clamp(1, size.prompt_max()).saturating_add(1)
+    } else {
+        match app.question() {
+            Some(question) => u16::try_from(question_flow(&question, usize::from(tw)).len()).unwrap_or(u16::MAX).saturating_add(2),
+            None => {
+                let text = app.input.rows(tw).clamp(1, size.prompt_max());
+                let attached = u16::try_from(attachments(app).len()).unwrap_or(u16::MAX);
+                text.saturating_add(attached).saturating_add(1)
+            }
         }
     };
     text.saturating_add(size.prompt_top()).saturating_add(size.prompt_mid()).saturating_add(size.prompt_bottom())
@@ -129,11 +144,15 @@ pub fn draw_at(frame: &mut Frame, area: Rect, app: &App, now: Instant, depth: De
     let tw = usize::from(text_cols(area.width));
     let h = usize::from(area.height);
     let question = app.question();
-    let (bar, rows, typed) = match &question {
-        Some(q) => (q.accent, question_rows(app, q, tw, size, h, now, ctx), None),
-        None => {
-            let (rows, at, text_h) = input_rows(app, tw, size, h, depth);
-            (accent(app), rows, Some((at, text_h)))
+    let (bar, rows, typed) = if let Some(text) = reading(app) {
+        (accent(app), reader_rows(&text, usize::from(area.width)), None)
+    } else {
+        match &question {
+            Some(q) => (q.accent, question_rows(app, q, tw, size, h, now, ctx), None),
+            None => {
+                let (rows, at, text_h) = input_rows(app, tw, size, h, depth);
+                (accent(app), rows, Some((at, text_h)))
+            }
         }
     };
     let lines = parts::bar_rows_at(rows, bar, Token::Raised, usize::from(area.width), ctx);

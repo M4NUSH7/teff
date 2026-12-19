@@ -250,7 +250,7 @@ async fn text_forms_list_add_on_off() {
     let bad = command(&mut front, "sot", "add billing x").await;
     assert!(errors(&bad)[0].contains("not a keyword name"));
     let usage = command(&mut front, "sot", "frobnicate").await;
-    assert!(errors(&usage)[0].starts_with("usage: /sot"));
+    assert_eq!(errors(&usage), ["/sot does not take \"frobnicate\". It takes: init, list, add, on, off."]);
     finish(front, handle).await;
     let v = vocab(&env);
     assert_eq!(v.get("BILLING").unwrap().description, "Invoices and payments");

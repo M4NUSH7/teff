@@ -1,0 +1,18 @@
+{
+  "lint": [
+    "cargo check -p teff -p teff-core --all-targets",
+    "cargo clippy -p teff -p teff-core --all-targets -- -D warnings",
+    "cargo check -p teff --all-targets",
+    "cargo clippy -p teff --all-targets -- -D warnings",
+    "cargo check -p teff-core --all-targets",
+    "cargo clippy -p teff-core --all-targets -- -D warnings"
+  ],
+  "tests": [
+    "cargo build -p teff-provider --examples",
+    "cargo accept -p teff --test 54_26_cli_agrees",
+    "cargo accept -p teff --test 49_01h_cli_renames_and_upgrade",
+    "cargo accept -p teff-provider --test 44_08_named_keys"
+  ],
+  "shards": 4,
+  "windows": false
+}

@@ -127,6 +127,104 @@ impl Target {
     }
 }
 
+/// Whether `key` takes `value`, by the rule `set` applies; the error is the sentence the user reads.
+// [SOT:config:set-check] `--set` pairs are checked by the same rule as `teff config`.
+pub fn check_value(key: &str, value: &str) -> std::result::Result<(), String> {
+    if is_agent_table_key(key) || !is_known_key(key) {
+        return Err(unknown_sentence(key));
+    }
+    let mut last = None;
+    for candidate in json_candidates(value) {
+        match rules::check(key, &candidate) {
+            Ok(()) => return Ok(()),
+            Err(message) => last = Some(message),
+        }
+    }
+    Err(refused_sentence(key, value, last.as_deref().unwrap_or(""), None))
+}
+
+fn is_known_key(key: &str) -> bool {
+    known_keys().iter().any(|k| k == key) || super::schema::Registry::shared().get(key).is_some()
+}
+
+fn json_candidates(value: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    if let Some(v) = toml::from_str::<toml::Table>(&format!("v = {value}"))
+        .ok()
+        .and_then(|mut t| t.remove("v"))
+        .and_then(|v| serde_json::to_value(v).ok())
+    {
+        out.push(v);
+    }
+    out.push(Value::String(value.to_string()));
+    out
+}
+
+fn unknown_sentence(key: &str) -> String {
+    let mut ranked: Vec<(usize, String)> =
+        known_keys().into_iter().map(|k| (distance(key, &k), k)).collect();
+    ranked.sort();
+    ranked.dedup_by(|a, b| a.1 == b.1);
+    let names: Vec<String> = ranked.into_iter().take(3).map(|(_, k)| k).collect();
+    if names.is_empty() {
+        format!("No setting named {key}.")
+    } else {
+        format!("No setting named {key}. Nearest: {}.", names.join(", "))
+    }
+}
+
+fn refused_sentence(key: &str, value: &str, old: &str, path: Option<&Path>) -> String {
+    let shown = match rules::display_value(key, Value::String(value.to_string())) {
+        Value::String(s) => s,
+        _ => value.to_string(),
+    };
+    let takes = super::schema::Registry::shared()
+        .get(key)
+        .and_then(|k| k.range_text())
+        .or_else(|| rules::rule(key).and_then(|r| r.kind.label()))
+        .unwrap_or_else(|| "a value it accepts".to_string());
+    let mut message = format!("{key} does not accept \"{shown}\". It takes: {takes}");
+    if !old.trim().is_empty() {
+        message.push_str(&format!(" ({old})"));
+    }
+    message.push('.');
+    if let Some(path) = path {
+        message.push_str(&format!(" Nothing was changed in {}.", merge::normalise_path(path).display()));
+    }
+    message
+}
+
+fn candidate_error(key: &str, value: &str, error: ConfigError) -> ConfigError {
+    match error {
+        ConfigError::Invalid { path, message } => {
+            if message.contains("literal key") || message.contains("does not name an environment variable") {
+                ConfigError::Invalid { path, message }
+            } else {
+                let message = refused_sentence(key, value, &message, Some(&path));
+                ConfigError::Invalid { path, message }
+            }
+        }
+        ConfigError::Parse { path, message, .. } => {
+            let old = message
+                .lines()
+                .rev()
+                .map(str::trim)
+                .find(|l| {
+                    !l.is_empty()
+                        && !l.contains("line ")
+                        && !l.contains("column")
+                        && !l.starts_with('|')
+                        && !l.starts_with('^')
+                        && !l.contains("-->")
+                })
+                .unwrap_or("");
+            let message = refused_sentence(key, value, old, Some(&path));
+            ConfigError::Invalid { path, message }
+        }
+        other => other,
+    }
+}
+
 /// `text` (the content of `path`) with `key` set, checked as a load would.
 fn set_toml(home: &TeffHome, root: &Path, path: &Path, text: &str, key: &str, value: &str) -> Result<String> {
     let doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| {
@@ -147,7 +245,7 @@ fn set_toml(home: &TeffHome, root: &Path, path: &Path, text: &str, key: &str, va
         }
         _ => None,
     };
-    try_candidates(path, key, candidates, |v| {
+    try_candidates(path, key, value, candidates, |v| {
         let mut d = doc.clone();
         insert_toml(d.as_table_mut(), &segs, v).map_err(|message| ConfigError::Invalid {
             path: merge::normalise_path(path),
@@ -190,7 +288,7 @@ fn set_workflow_toml(path: &Path, key: &str, rel: &str, value: &str) -> Result<S
         }
     }
     let registry = layers::builtin_registry();
-    try_candidates(path, key, candidates, |v| {
+    try_candidates(path, key, value, candidates, |v| {
         let mut d = doc.clone();
         insert_toml(d.as_table_mut(), &segs, v).map_err(|message| ConfigError::Invalid {
             path: merge::normalise_path(path),
@@ -230,7 +328,7 @@ fn set_json(path: &Path, key: &str, rel: &str, value: &str) -> Result<String> {
             }
         }
     }
-    try_candidates(path, key, candidates, |v| {
+    try_candidates(path, key, value, candidates, |v| {
         let mut r = root.clone();
         insert_json(&mut r, &segs, v).map_err(|message| ConfigError::Invalid {
             path: merge::normalise_path(path),
@@ -246,6 +344,7 @@ fn set_json(path: &Path, key: &str, rel: &str, value: &str) -> Result<String> {
 fn try_candidates<V>(
     path: &Path,
     key: &str,
+    value: &str,
     candidates: Vec<V>,
     attempt: impl Fn(V) -> Result<(Parsed, String)>,
 ) -> Result<String> {
@@ -278,7 +377,7 @@ fn try_candidates<V>(
         match outcome {
             Ok(out) => return Ok(out),
             Err(e) => {
-                first.get_or_insert(e);
+                first.get_or_insert(candidate_error(key, value, e));
             }
         }
     }

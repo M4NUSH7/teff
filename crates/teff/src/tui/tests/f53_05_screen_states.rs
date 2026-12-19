@@ -200,7 +200,7 @@ fn each_state_of_the_table() {
     // a pause: by a limit with the user's clock, and by the budget
     let mut h = screen();
     let reason = trouble::build("Acme allows no more requests before then. teff goes on by itself.", "", "wait, or /model to use another model");
-    h.event(&Event::Paused { reason, until: Some("2026-12-17T14:32:00+02:00".into()) });
+    h.event(&Event::Paused { reason, until: Some("2099-12-17T14:32:00+02:00".into()) });
     let reason = trouble::build("Paused: this run has used its budget", "$5.00 of $5.00 is spent.", "/settings budget to raise it, then send a message");
     h.event(&Event::Paused { reason, until: None });
     assert_eq!(
