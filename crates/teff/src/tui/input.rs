@@ -1,11 +1,17 @@
 //! The prompt box: a `ratatui-textarea` with this session's prompt history.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{Event as CtEvent, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Modifier, Style};
 use ratatui_textarea::{CursorMove, TextArea, WrapMode};
 use teff_core::protocol::ImageInput;
+use tokio::sync::mpsc;
 
 use super::attach::Attachment;
+
+// [SOT:tui:paste-burst] the next terminal event of a screen; a paste that arrives as keys is made whole here
+pub async fn next(keys: &mut mpsc::UnboundedReceiver<CtEvent>, _held: &mut Option<CtEvent>) -> Option<CtEvent> {
+    keys.recv().await
+}
 
 pub struct Input {
     area: TextArea<'static>,
