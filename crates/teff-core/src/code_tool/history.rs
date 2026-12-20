@@ -376,12 +376,37 @@ pub(super) fn history(index: &CodeIndex, thing: &str, before: Option<&str>) -> R
     Ok(with_note(lines.join("\n"), incomplete))
 }
 
-// [SOT:code:revision] A commit id, a hex prefix or any revision git resolves to a commit.
+// [SOT:code:revision] A commit id, a hex prefix, HEAD or either with `~<n>` or `^` parents.
 fn resolve_commit(db: &Db, root: &Path, text: &str) -> Result<String, String> {
+    let bad = || format!("not a commit id: {text}");
     let raw = text.trim();
     let id = raw.strip_prefix("commit:").or_else(|| raw.strip_prefix("c:")).unwrap_or(raw);
-    if !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit()) {
-        let lower = id.to_ascii_lowercase();
+    if id.is_empty() || id.starts_with('-') {
+        return Err(bad());
+    }
+    let split = id.find(|c| c == '~' || c == '^').unwrap_or(id.len());
+    let (base, rest) = id.split_at(split);
+    let steps = if rest.is_empty() {
+        0
+    } else if rest == "^" {
+        1
+    } else if let Some(n) = rest.strip_prefix('~') {
+        if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(bad());
+        }
+        n.parse::<usize>().map_err(|_| bad())?
+    } else {
+        return Err(bad());
+    };
+    let mut cur = if base == "HEAD" {
+        let out = git_output(root, &["rev-list", "HEAD"]).map_err(|_| bad())?;
+        let head = out.lines().next().unwrap_or("").trim().to_string();
+        if !is_full_sha(&head) {
+            return Err(bad());
+        }
+        head
+    } else if !base.is_empty() && base.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let lower = base.to_ascii_lowercase();
         let pattern = format!("{lower}%");
         let found: Option<String> = db
             .read(move |c| {
@@ -393,22 +418,18 @@ fn resolve_commit(db: &Db, root: &Path, text: &str) -> Result<String, String> {
                 .optional()?)
             })
             .map_err(err)?;
-        if let Some(found) = found {
-            return Ok(found);
-        }
-    }
-    if id.is_empty() || id.starts_with('-') {
-        return Err(format!("not a commit id: {text}"));
-    }
-    let spec = format!("{id}^{{commit}}");
-    let Ok(out) = git_output(root, &["rev-parse", "--verify", "--quiet", &spec]) else {
-        return Err(format!("not a commit id: {text}"));
+        found.ok_or_else(bad)?
+    } else {
+        return Err(bad());
     };
-    let sha = out.trim();
-    if sha.is_empty() {
-        return Err(format!("not a commit id: {text}"));
+    for _ in 0..steps {
+        let parents = commit_parents(db, &cur).map_err(|_| format!("no commit {text}"))?;
+        let Some(parent) = parents.split_whitespace().next() else {
+            return Err(bad());
+        };
+        cur = parent.to_string();
     }
-    let key = sha.to_string();
+    let key = cur.clone();
     let found: Option<String> = db
         .read(move |c| {
             Ok(c.query_row("SELECT sha FROM h_commits WHERE sha = ?1", [&key], |r| r.get(0)).optional()?)
