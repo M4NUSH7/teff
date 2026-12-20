@@ -50,7 +50,7 @@ The main model can ask the decision model only with the `decide` tool and only b
 
 `/providers-decisions` lists the seven rows of the decision-provider list, apart from the rows of `/providers`. Each row shows the source name and one state: `active`, `connected`, `key not accepted` or `no key`. The pane of a row shows the decision model that was found or why none was, and whether the key is the row's own or the one of `/providers`.
 
-`Enter` makes the row the active source. `ctrl+k` opens the hidden key field with the focus; `Esc` closes it. Saving a key on a row never makes another row active: the active source changes only when you choose another row, or the row just saved becomes active when no source was active before. In a window too small for the key field the screen says to make the window larger. A key is never shown on the screen.
+`Enter` makes the row the active source. `ctrl+k` opens the hidden key field with the focus; `Esc` closes it. Saving a key on a row never makes another row active: the active source changes only when you choose another row, or the row just saved becomes active when no source was active before. In a window too small for the key field the screen says to make the window larger. The pane shows a saved key masked, its first characters and its last four, as /providers does; the key itself is never shown.
 
 `/gate` lists the last 20 verdicts of the session with time, use, source, answer, score and the action it led to. A gate result answered by the decision model shows its verdict in the reason you read, for example `Jev: needs a plan (0.91)`, where decisions off gives the plain sentence; a fixed-rule answer is marked `rule:`. The `/providers` screen is described in [providers.md](providers.md).
 

@@ -1,0 +1,13 @@
+{
+  "lint": [
+    "cargo check --workspace --all-targets",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo check -p teff --all-targets"
+  ],
+  "tests": [
+    "cargo accept -p teff --test 55_06_docs",
+    "cargo accept -p teff --test 54_27_docs"
+  ],
+  "shards": 4,
+  "windows": false
+}
