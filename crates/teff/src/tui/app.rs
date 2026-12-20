@@ -241,12 +241,16 @@ pub struct App {
     pub queued: Vec<String>,
     /// The end time of a short pause, whose seconds count down on each draw.
     pause_until: Option<String>,
+    /// The position of the pause note of the current turn; `None` until a pause comes.
+    pause_note: Option<usize>,
     /// A command was sent and its answer has not come yet.
     command_open: bool,
     /// The text of a command's answer, or of an error, that comes in pieces.
     text_buf: String,
     /// The short answer of a command, its tone and when it came.
     answered: Option<(String, NoteTone, Instant)>,
+    /// The open command's one-line answers are rows now (a second line came).
+    say_rows: bool,
     /// When `esc` came during an answer.
     esc_at: Option<Instant>,
     /// The notes of the running turn, in the order they came.
@@ -321,9 +325,11 @@ impl App {
             full: false,
             queued: Vec::new(),
             pause_until: None,
+            pause_note: None,
             command_open: false,
             text_buf: String::new(),
             answered: None,
+            say_rows: false,
             esc_at: None,
             held: Vec::new(),
             turn_content: false,
@@ -452,6 +458,7 @@ impl App {
     }
 
     /// What a text does in the full screen: the answer of a command is a notice or a note, an error is a note; `None` when the builder takes it.
+    // [SOT:cmd:say-rows] a second one-line answer of an open command turns its lines into plain rows
     fn on_text(&mut self, kind: TextKind, whole: &str) -> Option<Vec<Line>> {
         let said = whole.trim();
         if said.is_empty() {
@@ -460,6 +467,29 @@ impl App {
         let tone = if kind == TextKind::Error { NoteTone::Err } else { NoteTone::Ok };
         let parts = trouble::split(said);
         if parts.next.is_none() && !said.contains('\n') && self.command_open && !self.turn_running {
+            let held_answer = self.answered.as_ref().is_some_and(|(_, held, _)| *held != NoteTone::Warn);
+            if kind == TextKind::Finding && (self.say_rows || held_answer) {
+                let mut out = Vec::new();
+                let mut rows = Vec::new();
+                match self.answered.take() {
+                    Some((held, NoteTone::Ok, _)) => rows.push(held),
+                    Some((held, NoteTone::Err, _)) => out.extend(self.note(said_of_error(NoteTone::Err, &held))),
+                    // a held notice of another tone stays held until the command ends
+                    other => self.answered = other,
+                }
+                rows.push(said.to_owned());
+                self.say_rows = true;
+                let lines: Vec<Line> = rows
+                    .into_iter()
+                    .map(|text| Line { slot: Some(0), ..Line::new(LineKind::Finding, vec![Span::plain(text)]) })
+                    .collect();
+                let block = Block::Lines(lines);
+                out.push(self.builder.enable_sink().borrow_mut().put(LineKind::Status, block));
+                return Some(out);
+            }
+            if kind == TextKind::Error && self.say_rows {
+                return Some(self.note(said_of_error(tone, said)));
+            }
             self.answered = Some((said.to_owned(), tone, Instant::now()));
             return Some(Vec::new());
         }
@@ -663,9 +693,11 @@ impl App {
         }
         self.queued.clear();
         self.pause_until = None;
+        self.pause_note = None;
         self.held.clear();
         self.command_open = false;
         self.answered = None;
+        self.say_rows = false;
     }
 
     /// The active model's short name (after its provider): the latest `Usage.model`, else
@@ -832,6 +864,8 @@ impl App {
                 self.held.clear();
                 self.turn_content = false;
                 self.stopped = false;
+                self.pause_note = None;
+                self.say_rows = false;
                 self.command_open = false;
                 if self.full {
                     head.extend(self.dequeue());
@@ -887,17 +921,34 @@ impl App {
                 head.extend(self.note(denied_said(action, reason)));
                 intercepted = true;
             }
+            // [SOT:tui:pause-block] one pause note per turn, rewritten in place
             Event::Paused { reason, until } if self.full => {
                 head.extend(self.flush_held());
                 self.pause_until = until.as_deref().and_then(|ts| short_pause_left(ts).map(|_| ts.to_owned()));
-                head.push(self.note_line(&paused_said(reason, until.as_deref()), 1));
+                let said = paused_said(reason, until.as_deref());
+                let mut line = self.note_line(&said, 1);
+                line.kind = LineKind::Pause;
+                if self.pause_note.is_some() {
+                    line.spans.push(Span::plain(""));
+                } else {
+                    self.pause_note = line.slot.map(|id| id as usize);
+                }
+                head.push(line);
                 self.turn_content = true;
                 intercepted = true;
             }
             Event::Resumed if self.full => {
                 head.extend(self.flush_held());
                 self.pause_until = None;
-                head.push(self.note_line(&Said::new(NoteTone::Info, "Resumed", "", ""), 1));
+                let said = Said::new(NoteTone::Info, "Resumed", "", "");
+                if self.pause_note.is_some() {
+                    let mut line = self.note_line(&said, 1);
+                    line.kind = LineKind::Pause;
+                    line.spans.push(Span::plain(""));
+                    head.push(line);
+                } else {
+                    head.push(self.note_line(&said, 1));
+                }
                 self.turn_content = true;
                 intercepted = true;
             }
@@ -1244,6 +1295,7 @@ impl App {
             return out;
         }
         out.lines = self.commit_diff();
+        self.say_rows = false;
         let command = self.full && text.starts_with('/');
         if command {
             let rest = text.strip_prefix('/').unwrap_or_default();

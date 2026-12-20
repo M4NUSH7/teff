@@ -17,7 +17,7 @@ use super::space;
 use super::theme::{self, Depth, Token};
 use super::view;
 use super::{context_grid, orb, palette, welcome};
-use crate::transcript::{Line, Span, Style, diff_blocks, intro_blocks, md_blocks, shell_blocks};
+use crate::transcript::{Line, LineKind, Span, Style, diff_blocks, intro_blocks, md_blocks, shell_blocks};
 
 /// The widths whose rows the store keeps before dropping the least recently used one.
 const MAX_WIDTHS: usize = 4;
@@ -827,6 +827,7 @@ pub struct Store {
     laid: usize,
     cache: Vec<Cached>,
     tick: u64,
+    pause_at: Option<usize>,
 }
 
 impl Store {
@@ -855,6 +856,24 @@ impl Store {
         }
     }
 
+    /// Rewrites the words of the note at `at` and clears the cache.
+    pub fn set_note(&mut self, at: usize, tone: NoteTone, what: &str, why: &str, next: &str) {
+        let Some(Block::Note { tone: t, what: w, why: y, next: n, .. }) = self.blocks.get_mut(at) else {
+            return;
+        };
+        if *t == tone && w.as_str() == what && y.as_str() == why && n.as_str() == next {
+            return;
+        }
+        *t = tone;
+        w.clear();
+        w.push_str(what);
+        y.clear();
+        y.push_str(why);
+        n.clear();
+        n.push_str(next);
+        self.cache.clear();
+    }
+
     pub fn len(&self) -> usize {
         self.blocks.len()
     }
@@ -866,6 +885,7 @@ impl Store {
     pub fn clear(&mut self) {
         self.blocks.clear();
         self.cache.clear();
+        self.pause_at = None;
     }
 
     /// True when every block is the welcome or blank lines.
@@ -966,6 +986,7 @@ enum Kind {
     Diff,
     CodeHead,
     Code,
+    Row,
     Other,
 }
 
@@ -975,6 +996,9 @@ fn kind_of(block: &Block) -> Kind {
             let Some(first) = lines.iter().find(|l| !line_is_blank(l)) else {
                 return Kind::Other;
             };
+            if first.slot.is_some() {
+                return Kind::Row;
+            }
             if let Some(head) = read_head(first) {
                 return if head.mark == Mark::DoneFailed { Kind::ToolFailed } else { Kind::Tool };
             }
@@ -996,7 +1020,7 @@ fn kind_of(block: &Block) -> Kind {
 fn joined(prev: Kind, kind: Kind) -> bool {
     matches!(
         (prev, kind),
-        (Kind::Tool, Kind::Tool) | (Kind::Tool, Kind::Diff) | (Kind::CodeHead, Kind::Code)
+        (Kind::Tool, Kind::Tool) | (Kind::Tool, Kind::Diff) | (Kind::CodeHead, Kind::Code) | (Kind::Row, Kind::Row)
     )
 }
 
@@ -1081,7 +1105,27 @@ pub fn layout(block: &Block, width: u16) -> Vec<RLine<'static>> {
 
 // [SOT:tui:ingest] swaps each marker line for its block and groups the plain lines
 pub fn ingest(store: &mut Store, sink: &SinkRef, lines: Vec<Line>) {
-    for block in resolve(sink, lines) {
+    let mut rest = Vec::new();
+    for line in lines {
+        if line.kind == LineKind::Pause && let Some(id) = line.slot {
+            for block in resolve(sink, std::mem::take(&mut rest)) {
+                store.push(block);
+            }
+            let Some(block) = sink.borrow_mut().take(id) else { continue };
+            if line.spans.is_empty() {
+                let at = store.len();
+                store.push(block);
+                store.pause_at = Some(at);
+            } else if let Block::Note { tone, what, why, next, .. } = block
+                && let Some(at) = store.pause_at
+            {
+                store.set_note(at, tone, &what, &why, &next);
+            }
+        } else {
+            rest.push(line);
+        }
+    }
+    for block in resolve(sink, rest) {
         store.push(block);
     }
 }

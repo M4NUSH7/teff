@@ -115,7 +115,7 @@ pub struct ReindexReport {
 }
 
 /// Hits returned when a query leaves `limit` at 0.
-const DEFAULT_LIMIT: usize = 10;
+pub(crate) const DEFAULT_LIMIT: usize = 10;
 /// Most words one query carries.
 const MAX_WORDS: usize = 32;
 
@@ -259,6 +259,29 @@ fn conditions(f: &Filters) -> (Vec<&'static str>, Vec<Value>) {
     (conds, args)
 }
 
+/// The find order rank of a hit: Memory 0, Summary 1, Commit 2, Decision 3, prompt rows 4.
+fn kind_rank(h: &Hit) -> u8 {
+    if h.id.starts_with("dec:") {
+        return 4;
+    }
+    match h.kind {
+        RecallKind::Memory => 0,
+        RecallKind::Summary => 1,
+        RecallKind::Commit => 2,
+        RecallKind::Decision => 3,
+    }
+}
+
+// [SOT:mem:prompt-leave-out] prompt rows leave when a record matched, unless a word names them.
+pub fn leave_prompt_rows_out(hits: &mut Vec<Hit>, words: &[String]) {
+    if !words.is_empty() && hits.iter().any(|h| !h.id.starts_with("dec:")) {
+        hits.retain(|h| match h.id.strip_prefix("dec:") {
+            Some(short) => words.iter().any(|w| w == &h.id || w == short),
+            None => true,
+        });
+    }
+}
+
 type HitRow = (String, String, i64, String, String, String, Option<i64>, f64);
 
 /// Hits from fetched rows; a row ended by the `as_of` day is tagged `superseded`.
@@ -347,6 +370,8 @@ impl RecallIndex {
             }
         }
         super::stale::order(&self.db, &mut hits);
+        // [SOT:mem:kind-rank] records rank above prompt rows
+        hits.sort_by_key(kind_rank);
         Ok(hits)
     }
 

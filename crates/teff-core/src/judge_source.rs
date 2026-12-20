@@ -539,6 +539,7 @@ pub async fn probe_sources(i: &Inputs<'_>) -> Resolution {
     let mut attempted = false;
     let held = read_book(i.cache_dir).choice.filter(|c| c.ok);
     let mut probes: Vec<Probe> = Vec::new();
+    let mut failures: Vec<bool> = Vec::new();
     for s in &scoped {
         let mut record = Tried {
             provider: s.source.provider.clone(),
@@ -553,8 +554,8 @@ pub async fn probe_sources(i: &Inputs<'_>) -> Resolution {
         };
         attempted = true;
         record.at = Some(i.now);
-        let candidates: Vec<String> = match &s.source.model {
-            Some(model) => vec![model.clone()],
+        let (candidates, checking): (Vec<String>, bool) = match &s.source.model {
+            Some(model) => (vec![model.clone()], false),
             None => {
                 let listed = judge_discover::listed(i.cache_dir, &entry.id);
                 let mut ids: Vec<String> =
@@ -566,7 +567,7 @@ pub async fn probe_sources(i: &Inputs<'_>) -> Resolution {
                 {
                     ids.push(old.model.clone());
                 }
-                ids
+                (ids, listed.is_empty())
             }
         };
         let mut reason = "no model to probe".to_string();
@@ -602,10 +603,13 @@ pub async fn probe_sources(i: &Inputs<'_>) -> Resolution {
         }
         if record.outcome != Outcome::Ok {
             record.outcome = Outcome::Failed(short(&reason, s.key.as_ref()));
+            failures.push(checking);
         }
         tried.push(record);
     }
     let pinned = i.pin.is_some();
+    // [SOT:judge:first-list] A failure where every tried source is only Checking is not written.
+    let failed_to_cache = attempted && !failures.iter().all(|c| *c);
     let choice = match &chosen {
         Some((choice, tag)) => Some(CacheFile {
             provider: choice.provider.clone(),
@@ -616,7 +620,7 @@ pub async fn probe_sources(i: &Inputs<'_>) -> Resolution {
             key_tag: tag.clone(),
             pinned,
         }),
-        None => attempted.then(|| CacheFile {
+        None => failed_to_cache.then(|| CacheFile {
             provider: i.pin.clone().unwrap_or_default(),
             model: String::new(),
             path: None,

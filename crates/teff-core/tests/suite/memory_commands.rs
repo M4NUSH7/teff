@@ -31,7 +31,7 @@ fn add(store: &MemoryStore, content: &str, kind: MemoryType, tags: &[&str]) -> t
 }
 
 async fn say(front: &mut FrontEnd, args: &str) -> Vec<String> {
-    findings(&command(front, "memory", args).await)
+    said_lines(&command(front, "memory", args).await)
 }
 
 async fn complaint(front: &mut FrontEnd, args: &str) -> String {
@@ -271,7 +271,7 @@ async fn the_menu_lists_memories_and_its_keys_filter_show_and_delete() {
     assert_eq!(title(menu_event(&events, MEMORY_MENU).unwrap()), all_title);
 
     let events = menu_action(&mut front, MEMORY_MENU, Some(&a.id), "enter", None).await;
-    let shown = findings(&events);
+    let shown = said_lines(&events);
     assert_eq!(shown[0], format!("[{}] Go files use tabs", a.id));
     assert!(menu_event(&events, MEMORY_MENU).is_some(), "the menu stays open");
 

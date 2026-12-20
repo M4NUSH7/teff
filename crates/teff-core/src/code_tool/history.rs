@@ -355,7 +355,7 @@ pub(super) fn history(index: &CodeIndex, thing: &str, before: Option<&str>) -> R
     );
     let mut shown: Vec<&ChangeRow> = rows.iter().collect();
     if let Some(before) = before {
-        let full = resolve_commit(db, before)?;
+        let full = resolve_commit(db, index.root(), before)?;
         let at = commit_at(db, &full)?;
         shown.retain(|r| r.at < at || (r.at == at && r.sha.as_str() < full.as_str()));
     }
@@ -376,25 +376,54 @@ pub(super) fn history(index: &CodeIndex, thing: &str, before: Option<&str>) -> R
     Ok(with_note(lines.join("\n"), incomplete))
 }
 
-fn resolve_commit(db: &Db, text: &str) -> Result<String, String> {
+// [SOT:code:revision] `HEAD` or a commit id, then any number of `~<n>`, `^` or `^1` first-parent suffixes.
+fn resolve_commit(db: &Db, root: &Path, text: &str) -> Result<String, String> {
+    let bad = || format!("not a commit id: {text}");
+    let missing = || format!("no commit {text}");
     let raw = text.trim();
     let id = raw.strip_prefix("commit:").or_else(|| raw.strip_prefix("c:")).unwrap_or(raw);
-    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(format!("not a commit id: {text}"));
+    let (base, mut rest) = id.split_at(id.find(['~', '^']).unwrap_or(id.len()));
+    if base != "HEAD" && (base.is_empty() || !base.bytes().all(|b| b.is_ascii_hexdigit())) {
+        return Err(bad());
     }
-    let id = id.to_ascii_lowercase();
-    let pattern = format!("{id}%");
+    let mut steps = 0usize;
+    while !rest.is_empty() {
+        let count = if let Some(after) = rest.strip_prefix('~') {
+            let (digits, tail) = after.split_at(after.find(|c: char| !c.is_ascii_digit()).unwrap_or(after.len()));
+            rest = tail;
+            if digits.is_empty() { 1 } else { digits.parse().unwrap_or(usize::MAX) }
+        } else if let Some(after) = rest.strip_prefix('^') {
+            rest = after.strip_prefix('1').unwrap_or(after);
+            1
+        } else {
+            return Err(bad());
+        };
+        steps = steps.saturating_add(count);
+    }
+    let lower = if base == "HEAD" {
+        let out = git_output(root, &["log", "-1", "--format=%H"]).map_err(|_| bad())?;
+        out.lines().next().map(str::trim).filter(|l| is_full_sha(l)).ok_or_else(bad)?.to_string()
+    } else {
+        base.to_ascii_lowercase()
+    };
+    let pattern = format!("{lower}%");
     let found: Option<String> = db
         .read(move |c| {
             Ok(c.query_row(
                 "SELECT sha FROM h_commits WHERE sha = ?1 OR sha LIKE ?2 ORDER BY sha LIMIT 1",
-                [&id, &pattern],
+                [&lower, &pattern],
                 |r| r.get(0),
             )
             .optional()?)
         })
         .map_err(err)?;
-    found.ok_or_else(|| format!("no commit {text}"))
+    let mut cur = found.ok_or_else(missing)?;
+    for _ in 0..steps {
+        let parents = commit_parents(db, &cur).map_err(|_| missing())?;
+        cur = parents.split_whitespace().next().ok_or_else(missing)?.to_string();
+    }
+    commit_at(db, &cur).map_err(|_| missing())?;
+    Ok(cur)
 }
 
 fn commit_at(db: &Db, sha: &str) -> Result<i64, String> {
@@ -564,7 +593,7 @@ pub(super) fn diff(index: &CodeIndex, path: &str, commit: Option<&str>, from_lin
     let text = match commit {
         Some(commit) => {
             let label = commit.trim();
-            let full = resolve_commit(db, label)?;
+            let full = resolve_commit(db, index.root(), label)?;
             if let Some(reachable) = head_reachable(index.root())
                 && !reachable.contains(&full)
             {

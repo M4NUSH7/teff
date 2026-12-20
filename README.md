@@ -8,7 +8,7 @@ See [benchmarks.md](benchmarks.md). The architecture has changed massively since
 
 ## Install
 
-The [release page](https://github.com/M4NUSH7/teff/releases) supplies binaries and installers of v0.3.3 for Windows x64, Linux x64 and arm64, and macOS arm64.
+The [release page](https://github.com/M4NUSH7/teff/releases) supplies binaries and installers of v0.3.4 for Windows x64, Linux x64 and arm64, and macOS arm64.
 
 | Path | Command | Needs |
 |---|---|---|
@@ -87,7 +87,7 @@ implementor = ["provider/model"]
 
 Replace `provider/model` with an available catalogue entry. The default preset is `classic`; `standard`, `solo`, `strict` and `docs` are also available. Each agent is its own file under `.teff/agents/` ([agents and presets](docs/agents.md)). See [workflows](docs/workflows.md), [workflow examples](docs/examples/workflows/) for team, offline, CI and documentation setups, and [the generated key tables](docs/settings.md) for the complete schema.
 
-`teff config show --origin` explains each effective value. `teff config <key> <value>` writes globally; add `--project` to write locally. `teff config schema --md` prints keys, types, defaults and ranges; the same tables are in [docs/settings.md](docs/settings.md). `/harness` shows controls and their origins, toggles them for the session and saves them on request. Templates use `${vars.name}`, built-ins such as `${project.root}`, and `${env.NAME}` in marked keys; shell values are quoted and environment values are never persisted.
+`teff config --origin` explains each effective value. `teff config <key> <value>` writes globally; add `--project` to write locally. `teff config schema --md` prints keys, types, defaults and ranges; the same tables are in [docs/settings.md](docs/settings.md). `/harness` shows controls and their origins, toggles them for the session and saves them on request. Templates use `${vars.name}`, built-ins such as `${project.root}`, and `${env.NAME}` in marked keys; shell values are quoted and environment values are never persisted.
 
 Legacy `workflow.json` v1 is read when no TOML exists at that layer, with a warning. There is no local model: decision sources are optional, answer only once you configure one, and every question has a fixed fallback ([decisions](docs/decisions.md)). What is remembered and how to delete it is in [memory](docs/memory.md). Memory: stage S1 (S3 evaluation comes with v0.3.1).
 
