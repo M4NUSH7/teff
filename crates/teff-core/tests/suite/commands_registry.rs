@@ -163,7 +163,7 @@ async fn help_lists_the_primaries_and_prints_usage_for_one() {
     let (mut front, handle, _) = session_with_probe(&env);
     start(&mut front).await;
 
-    let lines = findings(&command(&mut front, "help", "").await);
+    let lines = said_lines(&command(&mut front, "help", "").await);
     assert!(lines.iter().any(|l| l == "/model  Choose the models"), "{lines:?}");
     assert!(lines.iter().any(|l| l == "/help  Keys, commands and a health check"), "{lines:?}");
     assert!(lines.iter().any(|l| l == "/new  Start a fresh session"), "{lines:?}");

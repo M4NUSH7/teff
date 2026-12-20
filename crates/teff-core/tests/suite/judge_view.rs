@@ -87,7 +87,7 @@ async fn gate_judge_and_overview_use_migrated_database_and_offer_judge_hint() {
     for text in ["judge  mode", "this session", "last 7 days", "50%"] { assert!(lines.contains(text), "{lines}"); }
     let events = command(&mut front, "gate", "").await;
     assert!(errors(&events).is_empty());
-    assert!(findings(&events).iter().any(|line| line.contains("judge   ") && line.contains("nothing leaves this machine")));
+    assert!(said_lines(&events).iter().any(|line| line.contains("judge   ") && line.contains("nothing leaves this machine")));
     let command = teff_core::gate::view::GateCommand::default();
     assert!(command.spec().args.iter().any(|arg| arg == "judge"));
     assert!(command.spec().usage.contains("judge"));
@@ -117,7 +117,7 @@ async fn gate_judge_shows_the_cascade_line_after_the_tiers() {
     start(&mut front).await;
     let events = command(&mut front, "gate", "judge").await;
     assert!(errors(&events).is_empty());
-    let lines = findings(&events);
+    let lines = said_lines(&events);
     let at = lines.iter().position(|line| line.starts_with("cascade  ")).expect("a cascade line");
     assert!(lines[at - 1].starts_with("tiers  "), "{lines:?}");
     assert!(lines[at].ends_with("left unknown"), "{lines:?}");
