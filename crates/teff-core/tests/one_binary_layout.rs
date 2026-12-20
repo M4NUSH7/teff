@@ -8,7 +8,7 @@ use std::path::PathBuf;
 const STAY_BEHIND: [&str; 9] = ["bench_arms", "bench_live", "bench_repeat", "bench_run", "ci_provider", "commands_primaries", "harness_controls", "message_tool_orch", "policy_credentials"];
 const HELPERS: [&str; 6] = ["commands_common", "config_common", "loop_common", "mcp_common", "policy_common", "tools_common"];
 /// The `.rs` files that move into the suite: 251 at the base minus the stay-behind nine.
-const MOVED_COUNT: usize = 242;
+const MOVED_COUNT: usize = 240;
 /// This file is a frozen test, not a moved one.
 const THIS_FILE: &str = "one_binary_layout.rs";
 

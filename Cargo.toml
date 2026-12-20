@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 rust-version = "1.98"
 license-file = "LICENSE"
@@ -90,7 +90,6 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", 
 rusqlite = { version = "0.40", features = ["bundled"] }
 ignore = "=0.4.33"
 globset = "0.4.20"
-rusqlite_migration = "2.6"
 uuid = { version = "1.28", features = ["v7"] }
 tempfile = "3.27"
 vt100 = "0.18"

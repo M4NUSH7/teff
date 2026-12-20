@@ -313,7 +313,7 @@ fn render(v: &StatsView, cols: u16) -> (Vec<RLine<'static>>, usize, Option<usize
 }
 
 /// Every row of the screen at `cols` columns; the live area draws [`window`] of it.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub fn lines(v: &StatsView, cols: u16) -> Vec<RLine<'static>> {
     render(v, cols).0
 }

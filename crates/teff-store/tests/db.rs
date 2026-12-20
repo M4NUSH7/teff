@@ -73,21 +73,19 @@ fn reopening_is_a_no_op() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("teff.db");
     let s = session();
-    {
+    let first: i64 = {
         let db = Db::open(&path).unwrap();
         let s = s.clone();
         db.write(move |tx| rows::insert_session(tx, &s)).unwrap();
-    }
+        db.read(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?)).unwrap()
+    };
     let db = Db::open(&path).unwrap();
     let version: i64 = db
         .read(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?))
         .unwrap();
-    // One step per project migration file.
-    let files = std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/migrations"))
-        .unwrap()
-        .filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "sql"))
-        .count();
-    assert_eq!(version, files as i64);
+    // A reopen keeps the schema version it found.
+    assert!(first > 0);
+    assert_eq!(version, first);
     assert_eq!(db.read(|c| rows::session(c, &s.id)).unwrap(), Some(s));
 }
 

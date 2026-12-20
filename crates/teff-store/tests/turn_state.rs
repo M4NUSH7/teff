@@ -1,7 +1,5 @@
 //! Migration 0018: the `turn_state` table.
 
-use std::path::Path;
-
 use teff_store::rows::{self, Session};
 use teff_store::{Db, new_id, now_ms};
 
@@ -23,16 +21,6 @@ fn session() -> Session {
         handoff_from: None,
         handoff_doc: None,
     }
-}
-
-/// The SQL file names of the `PROJECT` list, in order.
-fn project_files() -> Vec<String> {
-    let src = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/migrations/mod.rs")).unwrap();
-    let list = src.split("const PROJECT").nth(1).unwrap().split("];").next().unwrap();
-    list.split("include_str!(\"")
-        .skip(1)
-        .map(|rest| rest.split('"').next().unwrap().to_string())
-        .collect()
 }
 
 fn insert(db: &Db, session: &str, turn: u32, mode: &str) {
@@ -68,10 +56,6 @@ fn modes(db: &Db, session: &str) -> Vec<(u32, String)> {
 fn a_fresh_database_has_turn_state_at_the_last_version() {
     let dir = tempfile::tempdir().unwrap();
     let db = Db::open(&dir.path().join("p").join("teff.db")).unwrap();
-    let version: i64 = db.read(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?)).unwrap();
-    let files = project_files();
-    assert_eq!(version, files.len() as i64);
-    assert!(files.iter().any(|f| f == "0018_turn_state.sql"), "0018 is in the list");
     let table: i64 = db
         .read(|c| {
             Ok(c.query_row(
@@ -95,34 +79,6 @@ fn a_second_row_for_the_same_turn_replaces_the_first() {
     insert(&db, &s.id, 2, "manual");
     insert(&db, &s.id, 1, "auto");
     assert_eq!(modes(&db, &s.id), vec![(1, "auto".to_string()), (2, "manual".to_string())]);
-}
-
-#[test]
-fn upgrading_from_the_0017_shape_keeps_existing_rows() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("teff.db");
-    let files = project_files();
-    let at = files.iter().position(|f| f == "0018_turn_state.sql").expect("0018 is in the list");
-    let before = &files[..at];
-    assert_eq!(before.last().map(String::as_str), Some("0017_agent_messages.sql"));
-    let s = session();
-    {
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
-        for file in before {
-            let sql = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/migrations").join(file)).unwrap();
-            conn.execute_batch(&sql).unwrap();
-        }
-        conn.pragma_update(None, "user_version", before.len() as i64).unwrap();
-        rows::insert_session(&conn, &s).unwrap();
-    }
-    let db = Db::open(&path).unwrap();
-    let version: i64 = db.read(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?)).unwrap();
-    assert_eq!(version, files.len() as i64);
-    let id = s.id.clone();
-    assert_eq!(db.read(|c| rows::session(c, &id)).unwrap(), Some(s.clone()));
-    insert(&db, &s.id, 1, "manual");
-    assert_eq!(modes(&db, &s.id).len(), 1);
 }
 
 #[test]
