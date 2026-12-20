@@ -17,8 +17,30 @@ permissions:
   contents: read
 
 jobs:
-  e2e:
+  keys:
+    # The end-to-end jobs need a provider and a key: without both secrets they are skipped, not failed.
     if: ${{ (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')) && !startsWith(github.event.release.tag_name, 'models-') && !startsWith(github.event.workflow_run.head_branch, 'models-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      present: ${{ steps.keys.outputs.present }}
+    steps:
+      - name: Provider secrets
+        id: keys
+        shell: bash
+        env:
+          E2E_PROVIDER: ${{ secrets.E2E_PROVIDER }}
+          E2E_KEY: ${{ secrets.E2E_KEY }}
+        run: |
+          if [ -n "$E2E_PROVIDER" ] && [ -n "$E2E_KEY" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "E2E_PROVIDER or E2E_KEY is not set: the end-to-end jobs are skipped"
+          fi
+  e2e:
+    needs: keys
+    if: ${{ needs.keys.outputs.present == 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
