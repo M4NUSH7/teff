@@ -225,7 +225,7 @@ pub(crate) fn resolve(
             Format::Json => {
                 let mut parsed = workflow::parse(&path, &text)?;
                 warnings.extend(parsed.warnings(&path));
-                notes.push(legacy_note(&path, kind == LayerKind::Global));
+                notes.push(legacy_note(&path));
                 if kind == LayerKind::Project && filter_project {
                     merge::remove_keys(&mut parsed.value, &trust::WORKFLOW_SURFACE);
                     trust::filter_registry(&mut parsed.value, registry, "workflow.");
@@ -348,10 +348,9 @@ pub(crate) fn resolve(
     Ok(Resolved { config: mc.value, workflow: mw.value, sources, layered })
 }
 
-fn legacy_note(path: &Path, global: bool) -> String {
-    let flag = if global { " --global" } else { "" };
+fn legacy_note(path: &Path) -> String {
     format!(
-        "{} is a version 1 workflow file; `teff config migrate{flag}` converts it to workflow.toml",
+        "{} is a version 1 workflow file; workflow.toml (version 2) replaces it: write its settings into workflow.toml in the same folder (docs/workflows.md)",
         path.display()
     )
 }

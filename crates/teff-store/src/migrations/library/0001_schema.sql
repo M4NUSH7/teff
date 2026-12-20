@@ -1,5 +1,4 @@
--- library/0001_index: the registry of library/index.db, keyed by the id in each project's state folder.
--- Times are Unix milliseconds. A moved folder keeps its id, so a path is not unique.
+-- The project registry: every table and index of a new `library/index.db`.
 
 CREATE TABLE projects (
   id TEXT PRIMARY KEY,

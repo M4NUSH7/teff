@@ -20,16 +20,7 @@ pub(crate) struct Output {
     pub raw_bytes: usize,
 }
 
-#[allow(dead_code)]
 // [SOT:code:pattern] Structural search is read-only, bounded and independent of the code index.
-pub(crate) fn run(
-    args: &PatternArgs,
-    root: &Path,
-    index: Option<&CodeIndex>,
-) -> Result<Output, String> {
-    run_with_cancel(args, root, index, || false)
-}
-
 pub(crate) fn run_with_cancel(
     args: &PatternArgs,
     root: &Path,

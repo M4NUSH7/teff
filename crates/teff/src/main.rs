@@ -102,7 +102,7 @@ enum Command {
     /// Trust the project's skills
     #[command(subcommand)]
     Skills(cmd::skills::SkillsCommand),
-    /// Approve and migrate the project's agent files
+    /// Approve the project's agent files
     #[command(subcommand)]
     Agents(cmd::agents::AgentsCommand),
     /// Create, check and show workflow files, and print the key reference

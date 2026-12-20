@@ -531,10 +531,6 @@ struct AgentView {
 /// Rendered lines kept per wrapped agent; the oldest go first.
 const AGENT_LINES: usize = 2000;
 
-/// The name the agent-switching units use for [`Builder`].
-#[allow(dead_code)]
-pub type Transcript = Builder;
-
 /// Turns events into finished lines.
 pub struct Builder {
     style: OutputStyle,

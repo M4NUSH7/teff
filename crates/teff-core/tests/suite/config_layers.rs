@@ -427,7 +427,7 @@ fn reading_a_workflow_json_gives_one_note_per_session_not_a_warning() {
     let (s, sources) = env.load();
     assert!(s.warnings.iter().all(|w| !w.contains("version 1")), "{:?}", s.warnings);
     assert_eq!(sources.notes().len(), 1, "{:?}", sources.notes());
-    assert!(sources.notes()[0].contains("teff config migrate --global"), "{:?}", sources.notes());
+    assert!(sources.notes()[0].contains("is a version 1 workflow file"), "{:?}", sources.notes());
     let (_, again) = env.load();
     assert!(again.notes().is_empty(), "the second load of the same file adds no note");
 }

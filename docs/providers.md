@@ -90,7 +90,3 @@ teff doctor
 | `providers.<id>.key_failover` | Switch keys when the active one is rate limited |
 
 The full list is in [settings.md](settings.md).
-
-## The local model commands are gone
-
-Earlier versions ran decision models on your machine. There is no local model now: the model management commands and the old `local` section were removed. A file that still holds the old `local` section is refused. See [ADR 0049](adr/0049-removed-keys-and-the-upgrade-command.md) for the other removed keys.

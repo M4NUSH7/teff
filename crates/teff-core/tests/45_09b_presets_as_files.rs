@@ -6,7 +6,7 @@ use std::path::Path;
 use teff_core::config::schema::Registry;
 use teff_core::config::schema::presets::{self, DEFAULT_PRESET, Preset};
 use teff_core::config::workflow_file::{self, FileOrigin};
-use teff_core::config::{self, Library, TeffHome, migrate};
+use teff_core::config::{self, Library, TeffHome};
 
 const NAMES: [&str; 5] = ["classic", "standard", "solo", "strict", "docs"];
 const NONE_NOTE: &str = "preset `none` is now `classic`; change workflow.preset";
@@ -150,12 +150,6 @@ fn none_loads_classic_with_a_note() {
     let library = Library::open(&home).unwrap();
     let (_, sources) = config::load_with_sources(&home, &project, &library, &project.root).expect("a config that says none loads");
     assert!(sources.notes().iter().any(|n| n.as_str() == NONE_NOTE), "{:?}", sources.notes());
-}
-
-#[test]
-fn config_migrate_writes_the_default_preset_name() {
-    let converted = migrate::convert(Path::new("workflow.json"), "{}").unwrap();
-    assert!(converted.toml.contains("preset = \"classic\""), "{}", converted.toml);
 }
 
 #[test]

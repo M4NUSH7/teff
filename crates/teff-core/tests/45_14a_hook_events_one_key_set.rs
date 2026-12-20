@@ -151,16 +151,6 @@ fn workflow_hooks_rows_are_gone() {
 
 #[test]
 fn workflow_has_no_hooks_field() {
-    let env = Env::new();
-    env.global_toml("[[hooks]]\nevent = \"turn_end\"\nrun = \"echo hi\"\n");
-    match env.try_load() {
-        Err(config::ConfigError::Removed { key, to, .. }) => {
-            assert_eq!(key, "workflow.hooks.event");
-            assert_eq!(to.as_deref(), Some("hooks.event"));
-        }
-        Err(other) => panic!("not a Removed error: {other:?}"),
-        Ok(_) => panic!("hooks in workflow.toml must fail to load"),
-    }
     let (settings, _) = Env::new().load();
     let workflow = serde_json::to_value(&settings.workflow).unwrap();
     assert!(workflow.get("hooks").is_none(), "Workflow still has a hooks field");

@@ -294,12 +294,6 @@ impl<B: Backend> Screen<B> {
         self.read_size().width
     }
 
-    /// The terminal's rows.
-    #[allow(dead_code)] // read by tests; the screen reads the whole size
-    pub fn rows(&self) -> u16 {
-        self.read_size().height
-    }
-
     /// Runs `f` as one write: the backend keeps its bytes until `f` is done, then flushes once.
     fn emit<R>(&mut self, wrap: bool, f: impl FnOnce(&mut Self) -> io::Result<R>) -> io::Result<R> {
         let mut held = term::hold(wrap);
@@ -328,7 +322,7 @@ impl<B: Backend> Screen<B> {
     }
 
     /// Redraws from a clean screen at the current size: the tail is re-wrapped, nothing above it is touched.
-    #[allow(dead_code)] // read by tests; the loop rebuilds for the size of its pass
+    #[cfg(test)]
     pub fn refresh(&mut self) -> io::Result<()> {
         let size = self.read_size();
         self.rebuild(size)

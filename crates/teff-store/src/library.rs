@@ -44,7 +44,7 @@ impl Library {
         let index = dir.join("index.db");
         set_aside_old(&index)?;
         let mut conn = connect(&index)?;
-        migrations::library().to_latest(&mut conn)?;
+        migrations::LIBRARY.apply(&mut conn, &index)?;
         Ok(Self { dir, home: home.clone(), conn })
     }
 
@@ -302,14 +302,8 @@ fn set_aside_old(index: &Path) -> Result<()> {
 fn is_old(index: &Path) -> Result<bool> {
     let conn = Connection::open(index)?;
     let tables: i64 = conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;
-    if tables == 0 {
-        return Ok(false);
-    }
-    let mut fresh = Connection::open_in_memory()?;
-    migrations::library().to_latest(&mut fresh)?;
-    let old: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    let current: i64 = fresh.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    Ok(old != current)
+    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    Ok(tables != 0 && version != migrations::LIBRARY.version)
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {

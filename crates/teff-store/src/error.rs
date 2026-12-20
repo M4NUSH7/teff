@@ -13,8 +13,6 @@ pub enum StoreError {
     },
     #[error("sqlite: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    #[error("migration: {0}")]
-    Migration(#[from] rusqlite_migration::Error),
     #[error("no home directory found; set TEFF_HOME")]
     NoHome,
     #[error("no project matches `{0}`")]
