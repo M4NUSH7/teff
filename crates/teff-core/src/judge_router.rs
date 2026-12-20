@@ -169,6 +169,11 @@ fn error_of_failure(fail: &LaneFailure) -> JudgeError {
     }
 }
 
+/// The notice of a named source that is down.
+pub(crate) fn unreachable_notice(source: Source, reason: &str) -> String {
+    format!("decisions: {} is not reachable ({reason}); fixed rules answer", source.as_str())
+}
+
 fn reborrow<'a>(req: &JudgeRequest<'a>) -> JudgeRequest<'a> {
     JudgeRequest { use_: req.use_, card: req.card, questions: req.questions, context: req.context }
 }
@@ -499,12 +504,7 @@ impl SourceRouter {
                         state.unavailable.push(source);
                     }
                     state.last = None;
-                    fresh.then(|| {
-                        format!(
-                            "decisions: {} is not reachable ({reason}); fixed rules answer",
-                            source.as_str()
-                        )
-                    })
+                    fresh.then(|| unreachable_notice(source, &reason))
                 };
                 if let Some(text) = text {
                     (self.notice)(&text);
