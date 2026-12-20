@@ -201,25 +201,25 @@ fn each_state_of_the_table() {
     let mut h = screen();
     let reason = trouble::build("Acme allows no more requests before then. teff goes on by itself.", "", "wait, or /model to use another model");
     h.event(&Event::Paused { reason, until: Some("2099-12-17T14:32:00+02:00".into()) });
+    assert_eq!(
+        notes(&h),
+        vec![said(
+            NoteTone::Wait,
+            "Paused until 14:32",
+            "Acme allows no more requests before then. teff goes on by itself.",
+            "wait, or /model to use another model",
+            1
+        )]
+    );
     let reason = trouble::build("Paused: this run has used its budget", "$5.00 of $5.00 is spent.", "/settings budget to raise it, then send a message");
     h.event(&Event::Paused { reason, until: None });
     assert_eq!(
         notes(&h),
-        vec![
-            said(
-                NoteTone::Wait,
-                "Paused until 14:32",
-                "Acme allows no more requests before then. teff goes on by itself.",
-                "wait, or /model to use another model",
-                1
-            ),
-            said(NoteTone::Wait, "Paused: this run has used its budget", "$5.00 of $5.00 is spent.", "/settings budget to raise it, then send a message", 1),
-        ]
+        vec![said(NoteTone::Wait, "Paused: this run has used its budget", "$5.00 of $5.00 is spent.", "/settings budget to raise it, then send a message", 1)],
+        "one pause note, rewritten in place"
     );
     h.event(&Event::Resumed);
-    let all = notes(&h);
-    assert_eq!(all.len(), 3, "resumed is a note too: {all:?}");
-    assert!(all[2].1.to_lowercase().contains("resumed") && all[2].0 != NoteTone::Err, "{:?}", all[2]);
+    assert_eq!(notes(&h), vec![said(NoteTone::Info, "Resumed", "", "", 1)], "the pause note says it resumed");
 
     // the closing status of a compaction, with a percent and with tokens
     let mut h = screen();
