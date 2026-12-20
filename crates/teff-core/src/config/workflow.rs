@@ -821,7 +821,9 @@ pub(crate) struct LayerFile {
 impl LayerFile {
     pub fn warnings(&self, path: &Path) -> Vec<String> {
         let mut out = self.unknown_lines.clone();
-        out.extend(self.parsed.warnings(path));
+        // `unknown_lines` already names every unknown key with its position.
+        let positioned = !self.unknown_lines.is_empty();
+        out.extend(self.parsed.warnings(path).into_iter().filter(|w| !(positioned && w.starts_with("unknown key "))));
         out
     }
 
