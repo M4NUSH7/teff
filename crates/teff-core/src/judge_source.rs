@@ -886,6 +886,7 @@ fn google_unprobed(i: &Inputs<'_>) -> bool {
 pub struct SourceState {
     started: AtomicBool,
     finished: AtomicBool,
+    waited: AtomicBool,
     done: Notify,
     inner: Mutex<Inner>,
 }
@@ -961,13 +962,25 @@ impl SourceState {
         self.done.notify_waiters();
     }
 
-    /// Returns at once unless a started resolution has not finished.
+    /// Waits once per session, and only for a started resolution that has not finished.
     async fn wait_first(&self) {
         // made before the check, so a finish in between is not missed
         let wait = self.done.notified();
-        if self.started() && !self.finished.load(Ordering::SeqCst) {
+        if self.started()
+            && !self.finished.load(Ordering::SeqCst)
+            && !self.waited.swap(true, Ordering::SeqCst)
+        {
             let _ = tokio::time::timeout(FIRST_WAIT, wait).await;
         }
+    }
+}
+
+/// Held by the resolution task: a task lost before `finish` leaves no prompt waiting.
+struct FinishGuard(Arc<SourceState>);
+
+impl Drop for FinishGuard {
+    fn drop(&mut self) {
+        self.0.mark_finished();
     }
 }
 
@@ -1010,14 +1023,16 @@ impl Starter {
             self.handle.spawn(async move { this.discover(&settings, &deps).await });
             return;
         }
+        let guard = FinishGuard(self.state.clone());
         self.handle.spawn(async move {
+            let _guard = guard;
             this.fetch_lists(&settings, &deps, pin.clone()).await;
             let resolution = match hit {
                 Some(hit) => hit,
                 None => resolve(&deps.inputs(&settings, pin, false)).await,
             };
-            this.discover(&settings, &deps).await;
             this.finish(&settings, &deps, resolution);
+            this.discover(&settings, &deps).await;
         });
     }
 
@@ -1034,6 +1049,7 @@ impl Starter {
             if let Some(key) = google_key(&inputs)
                 && let Ok(registry) = Registry::from_catalogue(&deps.catalogue, &providers)
                 && let Some(entry) = registry.provider("google")
+                && !wanted.iter().any(|(e, _)| e.id == entry.id)
             {
                 wanted.push((entry.clone(), Some(key)));
             }
