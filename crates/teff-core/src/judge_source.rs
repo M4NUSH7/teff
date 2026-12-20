@@ -15,10 +15,12 @@ use teff_provider::decisions::{
     DecisionProviders, DecisionSource, DecisionsClient, DecisionsData, Family, probe, resolve_url,
 };
 use teff_provider::gemini_decision::GeminiClient;
+use teff_provider::model_list;
 use teff_provider::probe::{CAPABILITIES_FILE, CapabilityFile};
 use teff_provider::provider::is_decisions;
 use teff_provider::{ProviderEntry, Registry, Secret};
 use tokio::runtime::Handle;
+use tokio::sync::Notify;
 
 use crate::config::{self, ProjectRef, Settings, TeffHome};
 use crate::engine::EngineBuilder;
@@ -39,6 +41,9 @@ pub const CACHE_FILE: &str = "decision-source.json";
 pub const OK_TTL_S: u64 = 24 * 60 * 60;
 /// A cached failure is used without a probe for this long.
 pub const FAIL_TTL_S: u64 = 10 * 60;
+/// The longest a prompt waits for the session's first resolution.
+const FIRST_WAIT: Duration = Duration::from_secs(20);
+const LIST_TIMEOUT: Duration = Duration::from_secs(10);
 pub const NO_SOURCE_WARNING: &str = "no decision source works: run /providers-decisions";
 
 /// How one source fared.
@@ -880,6 +885,8 @@ fn google_unprobed(i: &Inputs<'_>) -> bool {
 #[derive(Default)]
 pub struct SourceState {
     started: AtomicBool,
+    finished: AtomicBool,
+    done: Notify,
     inner: Mutex<Inner>,
 }
 
@@ -948,6 +955,20 @@ impl SourceState {
     fn claim(&self) -> bool {
         !self.started.swap(true, Ordering::SeqCst)
     }
+
+    fn mark_finished(&self) {
+        self.finished.store(true, Ordering::SeqCst);
+        self.done.notify_waiters();
+    }
+
+    /// Returns at once unless a started resolution has not finished.
+    async fn wait_first(&self) {
+        // made before the check, so a finish in between is not missed
+        let wait = self.done.notified();
+        if self.started() && !self.finished.load(Ordering::SeqCst) {
+            let _ = tokio::time::timeout(FIRST_WAIT, wait).await;
+        }
+    }
 }
 
 pub type DepsFn = Arc<dyn Fn() -> Deps + Send + Sync>;
@@ -990,6 +1011,7 @@ impl Starter {
             return;
         }
         self.handle.spawn(async move {
+            this.fetch_lists(&settings, &deps, pin.clone()).await;
             let resolution = match hit {
                 Some(hit) => hit,
                 None => resolve(&deps.inputs(&settings, pin, false)).await,
@@ -997,6 +1019,35 @@ impl Starter {
             this.discover(&settings, &deps).await;
             this.finish(&settings, &deps, resolution);
         });
+    }
+
+    /// Fetches the missing model list of each keyed source: the resolution picks its model from it.
+    async fn fetch_lists(&self, settings: &Settings, deps: &Deps, pin: Option<String>) {
+        let wanted: Vec<(ProviderEntry, Option<Secret>)> = {
+            let inputs = deps.inputs(settings, pin, false);
+            let mut wanted: Vec<_> = scope(&inputs)
+                .into_iter()
+                .filter(|s| s.source.model.is_none() && s.usable())
+                .filter_map(|s| Some((s.entry?, s.key)))
+                .collect();
+            let providers = crate::providers::provider_settings(&settings.config);
+            if let Some(key) = google_key(&inputs)
+                && let Ok(registry) = Registry::from_catalogue(&deps.catalogue, &providers)
+                && let Some(entry) = registry.provider("google")
+            {
+                wanted.push((entry.clone(), Some(key)));
+            }
+            wanted
+        };
+        let now = (deps.now)();
+        let mut fetches = Vec::new();
+        for (entry, key) in &wanted {
+            if model_list::cached(&deps.cache_dir, &entry.id).is_none() {
+                fetches.push(model_list::refresh(&deps.cache_dir, entry, key.as_ref(), LIST_TIMEOUT, now));
+            }
+        }
+        // a list that cannot be fetched stays missing, and the resolution says so
+        futures_util::future::join_all(fetches).await;
     }
 
     /// The other providers of the list; Jev was probed by the resolution.
@@ -1028,6 +1079,7 @@ impl Starter {
         } else if let Some(chosen) = chosen {
             self.state.set_in_use(Some(chosen.clone()));
         }
+        self.state.mark_finished();
     }
 }
 
@@ -1052,11 +1104,13 @@ impl Hook for PromptStart {
     }
     fn run<'a>(&'a self, _: &'a HookEvent) -> BoxFuture<'a, HookReply> {
         Box::pin(async move {
-            if let Some(router) = self.0.state.router() {
-                router.new_turn();
-            }
             if !self.0.state.started() {
                 self.refresh();
+            }
+            // [SOT:judge:first-start-wait] A prompt waits, 20 s at most, for a started first resolution.
+            self.0.state.wait_first().await;
+            if let Some(router) = self.0.state.router() {
+                router.new_turn();
             }
             HookReply::default()
         })
