@@ -39,7 +39,13 @@ impl DepthOracle for AskerDepth {
             cached: a.cached,
         }
     }
+    fn ready(&self) -> bool {
+        self.asker.has_model_tier()
+    }
     fn warm(&self) {
+        if !self.ready() {
+            return;
+        }
         let asker = self.asker.clone();
         std::thread::spawn(move || {
             AskerDepth::new(asker).classify("prompt: hello");

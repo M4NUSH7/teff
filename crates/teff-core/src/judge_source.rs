@@ -32,7 +32,7 @@ use crate::judge_cache::{AnswerCache, DbAnswerCache};
 use crate::judge_dispatch::DispatchCfg;
 use crate::judge_discover::{self, Discovery, Found, PickFn};
 use crate::judge_gemini::GeminiTransport;
-use crate::judge_router::{LaneInfo, LaneReport, RouterCfg, SourcePref, SourceRouter};
+use crate::judge_router::{LaneInfo, LaneReport, RouterCfg, SourcePref, SourceRouter, unreachable_notice};
 use crate::judge_transport::{JevTransport, Source};
 use crate::session::Prepared;
 
@@ -1091,7 +1091,20 @@ impl Starter {
         self.state.record(&resolution);
         let chosen = resolution.chosen.as_ref();
         if !activate(&self.ask, settings, chosen, deps, &self.sink, Some(&self.state)) {
-            self.sink.warning(NO_SOURCE_WARNING);
+            // [SOT:judge:named-source-down] A named source that was tried and failed is named, in place of the warning.
+            let named = match pref_of(&settings.config.judge.source) {
+                SourcePref::Auto => None,
+                SourcePref::Google => Some(Source::Google),
+                SourcePref::Jev => Some(Source::Jev),
+            };
+            let reason = resolution.tried.iter().find_map(|t| match &t.outcome {
+                Outcome::Failed(reason) => Some(reason),
+                _ => None,
+            });
+            match named.zip(reason) {
+                Some((source, reason)) => self.sink.notice(&unreachable_notice(source, reason)),
+                None => self.sink.warning(NO_SOURCE_WARNING),
+            }
         } else if let Some(chosen) = chosen {
             self.state.set_in_use(Some(chosen.clone()));
         }

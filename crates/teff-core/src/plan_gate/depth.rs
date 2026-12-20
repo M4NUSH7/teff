@@ -93,7 +93,7 @@ impl PlanGate {
         let started = Instant::now();
         // [SOT:plan:depth-judge] Installed model-tier advice has its own bounded wait; otherwise rules decide.
         let judge = if cfg.plan.judge_wait_ms > 0 {
-            if let Some(oracle) = oracle {
+            if let Some(oracle) = oracle.filter(|o| o.ready()) {
                 let card = needs_plan_card(prompt, &named);
                 tokio::time::timeout(
                     Duration::from_millis(cfg.plan.judge_wait_ms),
