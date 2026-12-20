@@ -4,7 +4,7 @@ mod commands_common;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use commands_common::{Env, command, errors, findings, start};
+use commands_common::{Env, command, errors, said_lines, start};
 use futures_util::future::BoxFuture;
 use teff_core::gate::store::RequestStatus;
 use teff_core::gate::view::judge::{
@@ -279,13 +279,13 @@ async fn gate_command_inserts_the_line() {
 
     let events = command(&mut front, "gate", "").await;
     assert!(errors(&events).is_empty(), "{events:?}");
-    let lines = findings(&events);
+    let lines = said_lines(&events);
     let judge = lines.iter().position(|l| l.starts_with("judge   ")).expect("the judge line");
     assert_eq!(lines[judge + 1], "decisions   active: jev   jev: ok", "{lines:?}");
 
     let events = command(&mut front, "gate", "judge").await;
     assert!(errors(&events).is_empty(), "{events:?}");
-    let lines = findings(&events);
+    let lines = said_lines(&events);
     let tiers = lines.iter().position(|l| l.starts_with("tiers  ")).expect("the tiers line");
     let sources = lines.iter().position(|l| l.starts_with("sources  ")).expect("the sources line");
     let session = lines.iter().position(|l| l == "this session").expect("the table");
@@ -301,7 +301,7 @@ async fn gate_command_without_router_prints_no_decisions_line() {
     for args in ["", "judge"] {
         let events = command(&mut front, "gate", args).await;
         assert!(errors(&events).is_empty(), "{events:?}");
-        let lines = findings(&events);
+        let lines = said_lines(&events);
         assert!(!lines.is_empty());
         assert!(
             !lines.iter().any(|l| l.starts_with("decisions") || l.starts_with("sources")),

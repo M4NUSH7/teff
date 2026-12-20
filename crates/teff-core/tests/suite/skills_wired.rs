@@ -89,7 +89,7 @@ async fn skills_list_enable_disable_and_the_next_session_honours_it() {
     install_valid(&env.teff_home());
     let script = ScriptedProvider::new(vec![text_reply("ok")]);
     let (mut front, handle) = open(&env, &script).await;
-    let list = findings(&command(&mut front, "skills", "list").await);
+    let list = said_lines(&command(&mut front, "skills", "list").await);
     assert_eq!(list.iter().filter(|l| !l.starts_with("workflow-reference")).count(), 28, "{list:?}");
     assert!(list[0].starts_with("name") && list[0].contains("enabled"));
     let docker = list.iter().find(|l| l.starts_with("docker-compose")).unwrap();
@@ -104,7 +104,7 @@ async fn skills_list_enable_disable_and_the_next_session_honours_it() {
     );
     let again = findings(&command(&mut front, "skills", "disable git-rebase").await);
     assert_eq!(again, ["Skill git-rebase is already hidden"]);
-    let list = findings(&command(&mut front, "skills", "list").await);
+    let list = said_lines(&command(&mut front, "skills", "list").await);
     assert!(list.iter().find(|l| l.starts_with("git-rebase")).unwrap().contains(" no "));
     assert_eq!(errors(&command(&mut front, "skills", "enable nope").await), ["No skill named nope"]);
     assert_eq!(errors(&command(&mut front, "skills", "hide nope").await), ["No skill named nope"]);
@@ -167,7 +167,7 @@ async fn browse_hide_and_show_are_the_list_and_the_two_toggles() {
     );
     let again = findings(&command(&mut front, "skills", "hide docker-compose").await);
     assert_eq!(again, ["Skill docker-compose is already hidden"]);
-    let list = findings(&command(&mut front, "skills", "list").await);
+    let list = said_lines(&command(&mut front, "skills", "list").await);
     assert!(list.iter().find(|l| l.starts_with("docker-compose")).unwrap().contains(" no "));
     let showed = findings(&command(&mut front, "skills", "show docker-compose").await);
     assert_eq!(showed, ["Showed skill docker-compose (takes effect in the next session)"]);
