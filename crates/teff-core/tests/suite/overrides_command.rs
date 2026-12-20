@@ -166,7 +166,7 @@ async fn alone_it_lists_what_is_pending_and_active() {
     run(&mut k, "push it").await;
     let events = run(&mut k, "").await;
     assert!(errors(&events).is_empty(), "{events:?}");
-    let lines = texts(&events);
+    let lines = texts(&events).iter().flat_map(|t| t.split('\n')).map(str::to_string).collect::<Vec<_>>();
     assert!(lines.iter().any(|l| l.contains("git push origin x") && l.contains("git.push.kind")), "{lines:?}");
     assert!(lines.iter().any(|l| l.starts_with("1  ")), "{lines:?}");
     assert!(lines.iter().filter(|l| l.contains("git push origin x")).count() >= 2, "{lines:?}");

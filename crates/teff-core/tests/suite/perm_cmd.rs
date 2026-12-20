@@ -97,7 +97,7 @@ async fn run(front: &mut FrontEnd, args: &str) -> Vec<teff_core::protocol::Event
 }
 
 async fn say(front: &mut FrontEnd, args: &str) -> Vec<String> {
-    findings(&run(front, args).await)
+    said_lines(&run(front, args).await)
 }
 
 fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
