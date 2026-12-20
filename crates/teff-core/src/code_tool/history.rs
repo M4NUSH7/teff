@@ -401,7 +401,7 @@ fn resolve_commit(db: &Db, root: &Path, text: &str) -> Result<String, String> {
         steps = steps.saturating_add(count);
     }
     let lower = if base == "HEAD" {
-        let out = git_output(root, &["rev-list", "HEAD"]).map_err(|_| bad())?;
+        let out = git_output(root, &["log", "-1", "--format=%H"]).map_err(|_| bad())?;
         out.lines().next().map(str::trim).filter(|l| is_full_sha(l)).ok_or_else(bad)?.to_string()
     } else {
         base.to_ascii_lowercase()

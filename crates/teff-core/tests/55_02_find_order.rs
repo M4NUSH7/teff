@@ -1,4 +1,4 @@
-//! Frozen tests of the find order: records rank above prompt rows, which are left out when a record matched.
+//! Frozen tests of the find order: records rank above prompt rows; the find tool leaves prompt rows out when a record matched.
 
 #[path = "suite/memory_support.rs"]
 mod support;
@@ -55,18 +55,45 @@ fn ids(r: &Rig, q: &Query) -> Vec<String> {
     index.query(q).unwrap().into_iter().map(|h| h.id).collect()
 }
 
+fn tools(r: &Rig) -> MemoryTools {
+    let settings = Arc::new(Settings {
+        config: Config::default(),
+        workflow: Workflow::default(),
+        instructions: Instructions::default(),
+        trust: TrustState::NotNeeded,
+        warnings: Vec::new(),
+    });
+    MemoryTools::new(r.db.clone(), r.tmp.path().to_path_buf(), settings)
+}
+
+/// The ids the find tool lists, one per line, in order.
+fn found(r: &Rig, words: &[&str]) -> Vec<String> {
+    let out = tools(r).find(&query(words)).unwrap();
+    out.lines().filter_map(|l| l.split(' ').next()).map(str::to_string).collect()
+}
+
 #[test]
 fn a_record_that_matched_leaves_the_prompt_rows_out() {
     let r = rig();
-    assert_eq!(ids(&r, &query(&["invoice"])), ["mem:mem-001"]);
+    assert_eq!(found(&r, &["invoice"]), ["mem:mem-001"]);
+}
+
+#[test]
+fn the_index_keeps_prompt_rows_after_the_records() {
+    let r = rig();
+    let got = ids(&r, &query(&["invoice"]));
+    assert_eq!(got.first().map(String::as_str), Some("mem:mem-001"), "{got:?}");
+    let mut rest = got[1..].to_vec();
+    rest.sort();
+    assert_eq!(rest, ["dec:p0", "dec:p1", "dec:p2"], "{got:?}");
 }
 
 #[test]
 fn a_prompt_row_stays_when_it_is_all_that_matched_or_is_named() {
     let r = rig();
-    assert_eq!(ids(&r, &query(&["bravo"])), ["dec:p1"], "only a prompt row's words");
-    assert_eq!(ids(&r, &query(&["invoice", "dec:p1"])), ["mem:mem-001", "dec:p1"], "named with `dec:`");
-    assert_eq!(ids(&r, &query(&["invoice", "p1"])), ["mem:mem-001", "dec:p1"], "named without `dec:`");
+    assert_eq!(found(&r, &["bravo"]), ["dec:p1"], "only a prompt row's words");
+    assert_eq!(found(&r, &["invoice", "dec:p1"]), ["mem:mem-001", "dec:p1"], "named with `dec:`");
+    assert_eq!(found(&r, &["invoice", "p1"]), ["mem:mem-001", "dec:p1"], "named without `dec:`");
 }
 
 #[test]
@@ -79,15 +106,7 @@ fn with_no_word_prompt_rows_are_last() {
 #[test]
 fn the_find_tool_lists_the_memory_and_no_prompt_row() {
     let r = rig();
-    let settings = Arc::new(Settings {
-        config: Config::default(),
-        workflow: Workflow::default(),
-        instructions: Instructions::default(),
-        trust: TrustState::NotNeeded,
-        warnings: Vec::new(),
-    });
-    let tools = MemoryTools::new(r.db.clone(), r.tmp.path().to_path_buf(), settings);
-    let out = tools.find(&query(&["invoice"])).unwrap();
+    let out = tools(&r).find(&query(&["invoice"])).unwrap();
     assert!(out.starts_with("mem:mem-001 "), "{out}");
     assert!(!out.contains("dec:"), "{out}");
 }

@@ -467,11 +467,16 @@ impl App {
         let tone = if kind == TextKind::Error { NoteTone::Err } else { NoteTone::Ok };
         let parts = trouble::split(said);
         if parts.next.is_none() && !said.contains('\n') && self.command_open && !self.turn_running {
-            if self.say_rows || (kind == TextKind::Finding && self.answered.is_some()) {
-                let mut rows = match self.answered.take() {
-                    Some((held, _, _)) => vec![held],
-                    None => Vec::new(),
-                };
+            let held_answer = self.answered.as_ref().is_some_and(|(_, held, _)| *held != NoteTone::Warn);
+            if kind == TextKind::Finding && (self.say_rows || held_answer) {
+                let mut out = Vec::new();
+                let mut rows = Vec::new();
+                match self.answered.take() {
+                    Some((held, NoteTone::Ok, _)) => rows.push(held),
+                    Some((held, NoteTone::Err, _)) => out.extend(self.note(said_of_error(NoteTone::Err, &held))),
+                    // a held notice of another tone stays held until the command ends
+                    other => self.answered = other,
+                }
                 rows.push(said.to_owned());
                 self.say_rows = true;
                 let lines: Vec<Line> = rows
@@ -479,8 +484,11 @@ impl App {
                     .map(|text| Line { slot: Some(0), ..Line::new(LineKind::Finding, vec![Span::plain(text)]) })
                     .collect();
                 let block = Block::Lines(lines);
-                let marker = self.builder.enable_sink().borrow_mut().put(LineKind::Status, block);
-                return Some(vec![marker]);
+                out.push(self.builder.enable_sink().borrow_mut().put(LineKind::Status, block));
+                return Some(out);
+            }
+            if kind == TextKind::Error && self.say_rows {
+                return Some(self.note(said_of_error(tone, said)));
             }
             self.answered = Some((said.to_owned(), tone, Instant::now()));
             return Some(Vec::new());

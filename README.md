@@ -8,7 +8,7 @@ See [benchmarks.md](benchmarks.md). The architecture has changed massively since
 
 ## Install
 
-The [release page](https://github.com/M4NUSH7/teff/releases) supplies binaries and installers of v0.3.3 for Windows x64, Linux x64 and arm64, and macOS arm64.
+The [release page](https://github.com/M4NUSH7/teff/releases) supplies binaries and installers of v0.3.4 for Windows x64, Linux x64 and arm64, and macOS arm64.
 
 | Path | Command | Needs |
 |---|---|---|

@@ -12,7 +12,7 @@ use serde_json::Value;
 use teff_store::Db;
 
 use super::ask::AskPipeline;
-use super::recall::{Filters, Hit, MessageHit, Query, RecallIndex};
+use super::recall::{DEFAULT_LIMIT, Filters, Hit, MessageHit, Query, RecallIndex, leave_prompt_rows_out};
 use super::support::PacketLog;
 use super::tool::MemoryTool;
 use super::{LinkKind, MemoryError, MemoryStore, Result, archive, store::VerifyState, verify::Verifier};
@@ -56,7 +56,10 @@ impl MemoryTools {
 
     pub fn find(&self, query: &Query) -> Result<String> {
         let index = RecallIndex::new(self.db.clone(), self.settings.config.memory.recall.weights);
-        let hits = index.query(query)?;
+        let limit = if query.limit == 0 { DEFAULT_LIMIT } else { query.limit };
+        let mut hits = index.query(&Query { limit: limit.saturating_mul(4), ..query.clone() })?;
+        leave_prompt_rows_out(&mut hits, &query.words);
+        hits.truncate(limit);
         let mut out = render_hits(&hits);
         if query.deep {
             out.push_str(&render_messages(&index.deep(query, hits.len())?));

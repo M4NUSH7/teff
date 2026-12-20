@@ -56,6 +56,7 @@ mod f54_28_worker_rows;
 mod f54_42_review_fixes;
 mod f55_01_list_rows;
 mod f55_03_pause_block;
+mod f55_12_w1_fixes;
 mod w50_notices;
 mod w50_tabs;
 mod w50_wheel;
