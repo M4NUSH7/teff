@@ -16,8 +16,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  # A pull request cancels its own older run; each push keeps its own run, so two pushes close together both finish.
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  # A pull request cancels its own older run; each push keeps its own run; a dispatched run has its own group, so it does not queue behind the push run of the same commit.
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   CARGO_INCREMENTAL: 0
