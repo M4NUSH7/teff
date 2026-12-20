@@ -821,7 +821,9 @@ pub(crate) struct LayerFile {
 impl LayerFile {
     pub fn warnings(&self, path: &Path) -> Vec<String> {
         let mut out = self.unknown_lines.clone();
-        out.extend(self.parsed.warnings(path));
+        // `unknown_lines` already names every unknown key with its position.
+        let positioned = !self.unknown_lines.is_empty();
+        out.extend(self.parsed.warnings(path).into_iter().filter(|w| !(positioned && w.starts_with("unknown key "))));
         out
     }
 
@@ -940,12 +942,14 @@ pub(crate) fn parse_toml(path: &Path, text: &str, registry: &Registry) -> Result
         drop_key(&mut value, key.strip_prefix("workflow.").unwrap_or(key));
     }
     // A table that defines an agent is no key of this file: agents are files.
+    let mut agent_tables: Vec<String> = Vec::new();
     if let Some(Value::Object(agents)) = value.get("agents") {
         for (name, item) in agents {
             let Some(fields) = item.as_object() else { continue };
             let defs: Vec<&String> = fields.keys().filter(|field| is_def_field(name, field)).collect();
             if !defs.is_empty() && defs.len() == fields.len() {
                 parsed.unknown.push(format!("agents.{name}"));
+                agent_tables.push(name.clone());
             } else {
                 parsed.unknown.extend(defs.iter().map(|field| format!("agents.{name}.{field}")));
             }
@@ -954,12 +958,18 @@ pub(crate) fn parse_toml(path: &Path, text: &str, registry: &Registry) -> Result
     let mut unknown_lines = Vec::new();
     let mut unknown = Vec::new();
     for key in std::mem::take(&mut parsed.unknown) {
-        if super::layers::registry_knows(registry, &format!("workflow.{key}")) {
+        if unknown.contains(&key) || super::layers::registry_knows(registry, &format!("workflow.{key}")) {
             continue;
         }
         drop_key(&mut value, &key);
         let at = spans.get(&key).copied().unwrap_or_default();
-        unknown_lines.push(format!("unknown key {key} in {}:{}:{}", path.display(), at.line, at.col));
+        let mut line = format!("unknown key {key} in {}:{}:{}", path.display(), at.line, at.col);
+        if let Some(name) = key.strip_prefix("agents.")
+            && agent_tables.iter().any(|table| table == name)
+        {
+            line.push_str(&format!("; agents are files: .teff/agents/<base>.{name}.toml (docs/agents.md)"));
+        }
+        unknown_lines.push(line);
         unknown.push(key);
     }
     parsed.unknown = unknown;

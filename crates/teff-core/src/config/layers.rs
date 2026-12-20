@@ -349,7 +349,10 @@ pub(crate) fn resolve(
 }
 
 fn legacy_note(path: &Path) -> String {
-    format!("{} is a version 1 workflow file; workflow.toml (version 2) replaces it", path.display())
+    format!(
+        "{} is a version 1 workflow file; workflow.toml (version 2) replaces it: write its settings into workflow.toml in the same folder (docs/workflows.md)",
+        path.display()
+    )
 }
 
 fn spans_of(text: &str) -> BTreeMap<String, Span> {

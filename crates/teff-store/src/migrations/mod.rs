@@ -42,7 +42,7 @@ impl Schema {
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if version != 0 && version != self.version {
             return Err(StoreError::Invalid(format!(
-                "{} holds schema {version} and this teff reads schema {}; a store of another teff is not upgraded",
+                "{} holds schema {version} and this teff reads schema {}; a store of another teff is not upgraded: move the file aside and teff makes a new one",
                 path.display(),
                 self.version
             )));

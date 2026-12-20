@@ -8,7 +8,7 @@ See [benchmarks.md](benchmarks.md). The architecture has changed massively since
 
 ## Install
 
-The [release page](https://github.com/M4NUSH7/teff/releases) supplies binaries and installers of v0.3.2 for Windows x64, Linux x64 and arm64, and macOS arm64.
+The [release page](https://github.com/M4NUSH7/teff/releases) supplies binaries and installers of v0.3.3 for Windows x64, Linux x64 and arm64, and macOS arm64.
 
 | Path | Command | Needs |
 |---|---|---|
@@ -89,7 +89,7 @@ Replace `provider/model` with an available catalogue entry. The default preset i
 
 `teff config show --origin` explains each effective value. `teff config <key> <value>` writes globally; add `--project` to write locally. `teff config schema --md` prints keys, types, defaults and ranges; the same tables are in [docs/settings.md](docs/settings.md). `/harness` shows controls and their origins, toggles them for the session and saves them on request. Templates use `${vars.name}`, built-ins such as `${project.root}`, and `${env.NAME}` in marked keys; shell values are quoted and environment values are never persisted.
 
-Legacy `workflow.json` v1 is read when no TOML exists at that layer, with a warning. `teff config migrate [--global] [--dry-run]` writes TOML, keeps `workflow.json.bak`, and selects the default preset. `teff config upgrade [--global] [--dry-run]` moves removed and renamed keys of an older file to their replacements and keeps `.bak` copies. There is no local model: decision sources are optional, answer only once you configure one, and every question has a fixed fallback ([decisions](docs/decisions.md)). What is remembered and how to delete it is in [memory](docs/memory.md). Memory: stage S1 (S3 evaluation comes with v0.3.1).
+Legacy `workflow.json` v1 is read when no TOML exists at that layer, with a warning. There is no local model: decision sources are optional, answer only once you configure one, and every question has a fixed fallback ([decisions](docs/decisions.md)). What is remembered and how to delete it is in [memory](docs/memory.md). Memory: stage S1 (S3 evaluation comes with v0.3.1).
 
 | Location | Contents |
 |---|---|
@@ -111,7 +111,7 @@ The library uses a hash of the canonical project path to distinguish projects wi
 |---|---|
 | `teff [prompt]`, `teff run <prompt>` | Interactive or headless task |
 | `teff run --resume` | Continue the latest unfinished kernel run |
-| `teff agents trust`, `teff agents migrate` | Approve project agent files; move old agent tables into files |
+| `teff agents trust` | Approve project agent files |
 | `teff workflow new`, `check`, `show`, `keys` | Create, check and inspect workflow files |
 | `teff resume [id]` | Resume the last or a named session |
 | `teff setup [--offline <dir>]`, `teff doctor` | Install assets and check readiness |

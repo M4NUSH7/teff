@@ -416,7 +416,6 @@ pub fn default_checks() -> Vec<Box<dyn DoctorCheck>> {
         Box::new(GitCheck),
         Box::new(crate::provider_cmd::ProviderCheck),
         Box::new(JudgeCheck),
-        // After the judge check, which opens the database and so may be what makes the copy.
         Box::new(SecurityToolsCheck),
     ]
 }
