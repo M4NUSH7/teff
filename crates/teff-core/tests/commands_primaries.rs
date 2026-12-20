@@ -530,7 +530,7 @@ async fn help_prints_the_commands_with_their_listed_children_and_a_closing_line(
     start(&mut front).await;
     let events = command(&mut front, "help", "").await;
     assert!(sections(&events).is_empty(), "no groups any more: {events:?}");
-    let lines = findings(&events);
+    let lines = said_lines(&events);
     let tops: Vec<&str> =
         lines.iter().filter(|l| l.starts_with('/')).map(|l| l.split("  ").next().unwrap()).collect();
     let want: Vec<String> = PRIMARIES.iter().map(|p| format!("/{p}")).collect();
@@ -550,7 +550,7 @@ async fn help_prints_the_commands_with_their_listed_children_and_a_closing_line(
     assert!(lines.iter().all(|l| !l.contains("wipe-credentials")), "ADR 0037: {lines:?}");
     assert!(lines.iter().all(|l| !l.starts_with("  /providers decisions")), "{lines:?}");
     // `/help commands` is the same list.
-    let again = findings(&command(&mut front, "help", "commands").await);
+    let again = said_lines(&command(&mut front, "help", "commands").await);
     assert_eq!(again, lines);
     finish(front, handle).await;
 }
@@ -591,7 +591,7 @@ async fn help_keys_prints_the_keys_one_per_line() {
     let env = Env::new();
     let (mut front, handle) = session_with(&env, &BIN, ScriptedProvider::new(vec![]));
     start(&mut front).await;
-    let lines = findings(&command(&mut front, "help", "keys").await);
+    let lines = said_lines(&command(&mut front, "help", "keys").await);
     for heading in ["Writing", "Screen", "Control", "In every menu"] {
         assert!(lines.iter().any(|l| l == heading), "no heading {heading}: {lines:?}");
     }
