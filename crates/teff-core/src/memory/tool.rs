@@ -518,6 +518,7 @@ fn record(
     Ok((rec, None))
 }
 
+// [SOT:mem:bare-symbol] An id with no `:` that names a symbol resolves to `sym:<id>`.
 fn resolve_index(index: Option<&CodeIndex>, id: &str) -> Option<String> {
     let index = index?;
     if let Some(raw) = id.strip_prefix("sym:")
@@ -538,6 +539,11 @@ fn resolve_index(index: Option<&CodeIndex>, id: &str) -> Option<String> {
         if found {
             return Some(format!("tag:{tag}"));
         }
+    }
+    if !id.contains(':')
+        && index.symbol(&SymbolId(id.to_string())).ok().flatten().is_some()
+    {
+        return Some(format!("sym:{id}"));
     }
     None
 }
