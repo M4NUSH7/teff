@@ -65,6 +65,9 @@ pub struct DepthAnswer {
 }
 pub trait DepthOracle: Send + Sync {
     fn classify(&self, card: &str) -> DepthAnswer;
+    fn ready(&self) -> bool {
+        true
+    }
     fn warm(&self) {}
 }
 pub trait McpReadOnly: Send + Sync {

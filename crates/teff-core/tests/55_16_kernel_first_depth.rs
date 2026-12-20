@@ -142,3 +142,47 @@ async fn the_first_prompt_starts_a_feature_request_as_large() {
     let state = KernelState::load(&db, &session.0).unwrap().expect("a kernel run");
     assert_eq!(state.size, Size::Large);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_no_source_the_depth_decision_has_no_judge_answer() {
+    let (base, log) = server().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("project");
+    let home = TeffHome::at(tmp.path().join("home"));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(home.root()).unwrap();
+    // the named source has no decision model and no key, so nothing resolves
+    std::fs::write(
+        home.config_toml(),
+        format!("[judge]\nmode = \"auto\"\nprovider = \"f7fake\"\n\n[providers.f7fake]\nbase_url = \"{base}\"\nformat = \"chat_completions\"\nkey_env = \"TEFF_55_17_UNSET\"\n"),
+    )
+    .unwrap();
+    let mut prepared = prepare_in(home, &root).unwrap();
+    prepared.settings.workflow.kernel.enabled = true;
+    prepared.settings.workflow.kernel.escalate = "off".into();
+    prepared.settings.config.plan.judge_wait_ms = 10_000;
+
+    let gate: Arc<Mutex<Option<Arc<PlanGate>>>> = Arc::default();
+    let held = gate.clone();
+    let options = SessionOptions {
+        approvals: Approvals::DenyAll,
+        builder: Some(Box::new(move |b| {
+            *held.lock().unwrap() = b.get::<PlanGate>();
+            let replies = (0..8).map(|_| text_reply("ok")).collect();
+            b.models(Arc::new(StaticModels::new(Arc::new(ScriptedProvider::new(replies)))));
+            b.tools(Arc::new(EchoTools));
+        })),
+        ..Default::default()
+    };
+    let (mut front, handle) = open(prepared, options).unwrap();
+    let (session, _) = started(&mut front).await;
+    run_turn(&mut front, PROMPT).await;
+
+    let gate = gate.lock().unwrap().take().expect("the plan gate");
+    let decision = gate.decision(&session, 1).expect("the depth of turn 1");
+    drop(gate);
+    finish(front, handle).await;
+
+    assert!(decision.judge.is_none(), "no judge answer: {:?}", decision.judge);
+    assert!(log.lock().unwrap().is_empty(), "no request: {:?}", log.lock().unwrap());
+}
