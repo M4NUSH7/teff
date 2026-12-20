@@ -581,7 +581,7 @@ async fn inline_output_is_unchanged() {
     assert!(menu_ids(&branches).is_empty(), "{branches:?}");
     let permissions = command(&mut front, "permissions", "").await;
     assert_eq!(sections(&permissions), ["rules", "learned approvals"], "{permissions:?}");
-    let lines = findings(&permissions);
+    let lines = said_lines(&permissions);
     assert!(lines.contains(&"no learned approvals".to_string()), "{lines:?}");
     assert!(lines.contains(&"change with: teff config permissions.<key> <value>".to_string()), "{lines:?}");
     assert!(menu_ids(&permissions).is_empty(), "{permissions:?}");
@@ -827,7 +827,7 @@ async fn help_lists_listed_commands_and_explains_all() {
     let (mut front, handle) = session_with(&env, &BIN, ScriptedProvider::new(vec![]));
     start(&mut front).await;
     let events = command(&mut front, "help", "").await;
-    let lines = findings(&events);
+    let lines = said_lines(&events);
     let tops: Vec<&str> = lines.iter().filter(|l| l.starts_with('/')).map(|l| l.split("  ").next().unwrap_or_default()).collect();
     let want: Vec<String> = PRIMARIES.iter().map(|p| format!("/{p}")).collect();
     assert_eq!(tops, want, "{lines:?}");
