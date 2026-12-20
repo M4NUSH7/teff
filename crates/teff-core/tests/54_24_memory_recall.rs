@@ -302,7 +302,7 @@ async fn search_and_menu_agree() {
     put(&store, "mem-002", "The test runner is the built-in one.", BASE + 1);
     put(&store, "mem-003", "Releases are signed off by the maintainer.", BASE + 2);
     let mut o = open(&env, "auto", 0, Arc::default()).await;
-    let lines: Vec<String> = findings(&command(&mut o.front, "memory", "search rupees").await);
+    let lines: Vec<String> = said_lines(&command(&mut o.front, "memory", "search rupees").await);
     assert_eq!(lines.iter().filter(|l| l.contains("rupees")).count(), 1, "{lines:?}");
     command(&mut o.front, "memory", "").await;
     let events = menu_action(&mut o.front, MEMORY_MENU, None, "search", Some("rupees")).await;

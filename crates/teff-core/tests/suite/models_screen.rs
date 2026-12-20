@@ -399,7 +399,7 @@ fn decision_session(env: &Env) -> (FrontEnd, SessionHandle, Arc<SourceState>) {
 
 /// The Decision line `/model list` prints.
 async fn decision(front: &mut FrontEnd) -> String {
-    let groups = grouped(&command(front, "model", "list").await);
+    let groups = grouped_by(&command(front, "model", "list").await, |l| ["this session", "configured"].contains(&l));
     let line = groups.iter().flat_map(|(_, lines)| lines.iter()).find(|l| l.starts_with("Decision"));
     line.cloned().unwrap_or_else(|| panic!("no Decision line: {groups:?}"))
 }
@@ -554,7 +554,7 @@ async fn the_text_forms_still_work() {
     assert!(errors(&command(&mut front, "model", "worker nonsense").await)[0].contains("is not provider/model"));
 
     // list prints the roles, the files and the Decision line
-    let groups = grouped(&command(&mut front, "model", "list").await);
+    let groups = grouped_by(&command(&mut front, "model", "list").await, |l| ["this session", "configured"].contains(&l));
     let titles: Vec<&str> = groups.iter().map(|(t, _)| t.as_str()).collect();
     assert_eq!(titles, ["this session", "configured"]);
     let last = groups[0].1.last().unwrap();

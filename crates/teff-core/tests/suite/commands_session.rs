@@ -436,7 +436,7 @@ async fn resume_list_prints_earlier_sessions_under_the_day_they_started() {
 
     let events = command(&mut front, "resume", "list").await;
     assert!(menu_event(&events, "resume").is_none(), "a text list, not a menu");
-    let groups = grouped(&events);
+    let groups = grouped_by(&events, |l| ["today", "yesterday", "earlier"].contains(&l));
     assert_eq!(groups.len(), 1, "{groups:?}");
     assert!(groups[0].0.starts_with("today"), "the day of a session is said the way the user's clock says it");
     let lines = &groups[0].1;

@@ -233,7 +233,7 @@ async fn untagged_items_show_below_the_keywords_and_u_lists_them() {
         &("untagged".to_string(), vec!["untagged:".into(), "1 files, 1 decisions, 0 memories".into(), String::new()])
     );
     let events = menu_action(&mut front, SOT_MENU, Some("untagged"), "u", None).await;
-    assert_eq!(findings(&events), ["untagged decision: d1", "untagged file: src/b.rs"]);
+    assert_eq!(said_lines(&events), ["untagged decision: d1", "untagged file: src/b.rs"]);
     finish(front, handle).await;
 }
 
@@ -241,7 +241,7 @@ async fn untagged_items_show_below_the_keywords_and_u_lists_them() {
 async fn text_forms_list_add_on_off() {
     let env = setup();
     let (mut front, handle, _) = open(&env, ScriptedProvider::new(vec![])).await;
-    let listed = findings(&command(&mut front, "sot", "list").await);
+    let listed = said_lines(&command(&mut front, "sot", "list").await);
     assert_eq!(listed, ["AUTH    active    Login and sessions", "LEGACY  inactive  Old code"]);
     let added = findings(&command(&mut front, "sot", "add BILLING Invoices and payments").await);
     assert_eq!(added[0], "added BILLING");

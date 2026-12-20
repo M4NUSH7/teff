@@ -58,7 +58,7 @@ async fn init_has_the_setup_hint_first_and_changes_no_project_files() {
     assert!(listed.summary.chars().count() <= 60);
     let events = command(&mut front, "init", "").await;
     assert!(errors(&events).is_empty(), "{events:?}");
-    let lines = findings(&events);
+    let lines = said_lines(&events);
     assert_eq!(lines[0], "this project has no .teff/ yet; run teff init-teff to create it");
     assert!(lines[1].starts_with("indexed 1 files, "));
     assert!(lines.contains(&"wrote 1 memories (replaced 0 earlier)".into()));
@@ -84,7 +84,7 @@ async fn existing_keywords_are_kept_without_another_model_call_or_menu() {
     start(&mut front).await;
     let events = command(&mut front, "init", "").await;
     assert!(errors(&events).is_empty(), "{events:?}");
-    let lines = findings(&events);
+    let lines = said_lines(&events);
     assert!(lines[0].starts_with("indexed "), "{lines:?}");
     assert!(lines.contains(&"vocabulary: 2 keywords kept".into()));
     assert!(!events.iter().any(|e| matches!(e, Event::Menu { .. })));

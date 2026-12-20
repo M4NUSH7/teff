@@ -259,17 +259,31 @@ pub fn sections(events: &[Event]) -> Vec<String> {
         .collect()
 }
 
-/// Findings under the section title before them; findings before any title go under "".
+/// The lines of the findings among `events`: one command answer may hold several.
+pub fn said_lines(events: &[Event]) -> Vec<String> {
+    findings(events).iter().flat_map(|t| t.split('\n')).map(str::to_string).collect()
+}
+
+/// Finding lines under the section title before them; lines before any title go under "".
 pub fn grouped(events: &[Event]) -> Vec<(String, Vec<String>)> {
+    grouped_by(events, |_| false)
+}
+
+/// [`grouped`], where a finding line that `is_title` also starts a group: a grouped answer is one finding.
+pub fn grouped_by(events: &[Event], is_title: impl Fn(&str) -> bool) -> Vec<(String, Vec<String>)> {
     let mut out: Vec<(String, Vec<String>)> = Vec::new();
     for e in events {
-        match e {
-            Event::Text { kind: TextKind::Section, text, done: true } => out.push((text.clone(), Vec::new())),
-            Event::Text { kind: TextKind::Finding, text, done: true } => match out.last_mut() {
-                Some((_, lines)) => lines.push(text.clone()),
-                None => out.push((String::new(), vec![text.clone()])),
-            },
-            _ => {}
+        let Event::Text { kind: kind @ (TextKind::Section | TextKind::Finding), text, done: true } = e else {
+            continue;
+        };
+        for line in text.split('\n') {
+            if *kind == TextKind::Section || is_title(line) {
+                out.push((line.to_string(), Vec::new()));
+            } else if let Some((_, lines)) = out.last_mut() {
+                lines.push(line.to_string());
+            } else {
+                out.push((String::new(), vec![line.to_string()]));
+            }
         }
     }
     out
