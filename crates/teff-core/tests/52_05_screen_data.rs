@@ -438,14 +438,14 @@ async fn workflow_screens_are_rows() {
         })
         .unwrap();
     let events = command(&mut front, "workflow", "gate").await;
-    assert!(!findings(&events).iter().any(|l| l.starts_with("last ")), "the decisions are rows, not printed text: {events:?}");
+    assert!(!said_lines(&events).iter().any(|l| l.starts_with("last ")), "the decisions are rows, not printed text: {events:?}");
     let gate = menu_at(&events, "gate");
     let (bad, good) = (row_for(&gate, "g2"), row_for(&gate, "g1"));
     assert_eq!((bad.mark, good.mark), (RowMark::Fail, RowMark::On), "{bad:?} {good:?}");
     assert!(words_of(bad).contains("T2") && words_of(bad).contains("review"), "mark, name, time, result: {bad:?}");
     assert!(bad.cells.len() <= 4, "no raw columns: {bad:?}");
     let details = menu_action(&mut front, "gate", Some("g1"), "enter", None).await;
-    assert!(findings(&details).iter().any(|l| l == "decision  g1"), "enter opens the details: {details:?}");
+    assert!(said_lines(&details).iter().any(|l| l == "decision  g1"), "enter opens the details: {details:?}");
     finish(front, handle).await;
 }
 

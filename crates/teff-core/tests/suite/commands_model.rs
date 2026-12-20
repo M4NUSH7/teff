@@ -187,7 +187,7 @@ async fn model_list_prints_what_each_role_uses_and_what_the_files_set() {
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
     command(&mut front, "model", "worker scripted/scripted-1").await;
-    let groups = grouped(&command(&mut front, "model", "list").await);
+    let groups = grouped_by(&command(&mut front, "model", "list").await, |l| ["this session", "configured"].contains(&l));
     let titles: Vec<&str> = groups.iter().map(|(t, _)| t.as_str()).collect();
     assert_eq!(titles, ["this session", "configured"]);
     let roles = |lines: &[String]| -> Vec<String> {

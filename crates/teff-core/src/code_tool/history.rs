@@ -355,7 +355,7 @@ pub(super) fn history(index: &CodeIndex, thing: &str, before: Option<&str>) -> R
     );
     let mut shown: Vec<&ChangeRow> = rows.iter().collect();
     if let Some(before) = before {
-        let full = resolve_commit(db, before)?;
+        let full = resolve_commit(db, index.root(), before)?;
         let at = commit_at(db, &full)?;
         shown.retain(|r| r.at < at || (r.at == at && r.sha.as_str() < full.as_str()));
     }
@@ -376,22 +376,42 @@ pub(super) fn history(index: &CodeIndex, thing: &str, before: Option<&str>) -> R
     Ok(with_note(lines.join("\n"), incomplete))
 }
 
-fn resolve_commit(db: &Db, text: &str) -> Result<String, String> {
+// [SOT:code:revision] A commit id, a hex prefix or any revision git resolves to a commit.
+fn resolve_commit(db: &Db, root: &Path, text: &str) -> Result<String, String> {
     let raw = text.trim();
     let id = raw.strip_prefix("commit:").or_else(|| raw.strip_prefix("c:")).unwrap_or(raw);
-    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let lower = id.to_ascii_lowercase();
+        let pattern = format!("{lower}%");
+        let found: Option<String> = db
+            .read(move |c| {
+                Ok(c.query_row(
+                    "SELECT sha FROM h_commits WHERE sha = ?1 OR sha LIKE ?2 ORDER BY sha LIMIT 1",
+                    [&lower, &pattern],
+                    |r| r.get(0),
+                )
+                .optional()?)
+            })
+            .map_err(err)?;
+        if let Some(found) = found {
+            return Ok(found);
+        }
+    }
+    if id.is_empty() || id.starts_with('-') {
         return Err(format!("not a commit id: {text}"));
     }
-    let id = id.to_ascii_lowercase();
-    let pattern = format!("{id}%");
+    let spec = format!("{id}^{{commit}}");
+    let Ok(out) = git_output(root, &["rev-parse", "--verify", "--quiet", &spec]) else {
+        return Err(format!("not a commit id: {text}"));
+    };
+    let sha = out.trim();
+    if sha.is_empty() {
+        return Err(format!("not a commit id: {text}"));
+    }
+    let key = sha.to_string();
     let found: Option<String> = db
         .read(move |c| {
-            Ok(c.query_row(
-                "SELECT sha FROM h_commits WHERE sha = ?1 OR sha LIKE ?2 ORDER BY sha LIMIT 1",
-                [&id, &pattern],
-                |r| r.get(0),
-            )
-            .optional()?)
+            Ok(c.query_row("SELECT sha FROM h_commits WHERE sha = ?1", [&key], |r| r.get(0)).optional()?)
         })
         .map_err(err)?;
     found.ok_or_else(|| format!("no commit {text}"))
@@ -564,7 +584,7 @@ pub(super) fn diff(index: &CodeIndex, path: &str, commit: Option<&str>, from_lin
     let text = match commit {
         Some(commit) => {
             let label = commit.trim();
-            let full = resolve_commit(db, label)?;
+            let full = resolve_commit(db, index.root(), label)?;
             if let Some(reachable) = head_reachable(index.root())
                 && !reachable.contains(&full)
             {

@@ -159,7 +159,7 @@ async fn gate_prints_bands_last_decisions_calibration_and_the_menu() {
     let (_env, mut front, handle) = open().await;
     let events = command(&mut front, "gate", "").await;
     assert!(errors(&events).is_empty(), "{events:?}");
-    let lines = findings(&events);
+    let lines = said_lines(&events);
     assert!(!lines.iter().any(|l| l.starts_with("last ")), "the decisions are menu rows, not text: {lines:?}");
 
     let menu = menu_event(&events, "gate").expect("a menu");
@@ -178,7 +178,7 @@ async fn gate_prints_bands_last_decisions_calibration_and_the_menu() {
     assert!(d2.cells.len() <= 4 && !d2.cells.iter().any(|c| c == "0.60"), "no raw weight column: {d2:?}");
     assert_eq!((d2.mark, d1.mark), (RowMark::Fail, RowMark::On), "{d2:?} {d1:?}");
     // the printed blocks stay behind `/gate stats`
-    let lines = findings(&command(&mut front, "gate", "stats").await);
+    let lines = said_lines(&command(&mut front, "gate", "stats").await);
     assert_eq!(
         lines[0],
         "bands     proceed >= 0.85   fill 0.75-0.85 (max 2 rounds)   replan below or no (max 2)   missing plan: direct"
@@ -235,7 +235,7 @@ async fn gate_per_use_table_counts_all_answers_without_inventing_outcomes() {
     {
         let events = command(&mut front, "gate", "stats").await;
         assert!(errors(&events).is_empty(), "{events:?}");
-        let lines = findings(&events);
+        let lines = said_lines(&events);
         let start = lines
             .iter()
             .position(|l| l.starts_with("per-use answers"))
@@ -281,7 +281,7 @@ async fn enter_opens_one_decision_with_every_stored_field() {
         events.iter().any(|e| matches!(e, Event::MenuClosed { .. })),
         "{events:?}"
     );
-    let lines = findings(&events);
+    let lines = said_lines(&events);
     for want in [
         "decision  d1",
         "task      T1   plan   attempt 1   turn 1   session seed",
@@ -317,15 +317,15 @@ async fn subcommands_stats_calibration_and_id() {
     let stats = command(&mut front, "gate", "stats").await;
     assert!(menu_event(&stats, "gate").is_none(), "stats opens no menu");
     assert!(
-        findings(&stats)
+        said_lines(&stats)
             .iter()
             .any(|l| l.starts_with("calibration"))
     );
 
-    let scope = findings(&command(&mut front, "gate", "calibration scope").await);
+    let scope = said_lines(&command(&mut front, "gate", "calibration scope").await);
     assert!(scope.contains(&row("0.8-0.9", 1, "100%")), "{scope:?}");
     assert!(scope.contains(&row("0.9-1.0", 0, "-")), "{scope:?}");
-    let req = findings(&command(&mut front, "gate", "calibration 9").await);
+    let req = said_lines(&command(&mut front, "gate", "calibration 9").await);
     assert!(req.contains(&row("0.7-0.8", 1, "0%")), "{req:?}");
     assert!(
         req.iter().any(|l| l.starts_with("unknown   1 answers")),
@@ -336,7 +336,7 @@ async fn subcommands_stats_calibration_and_id() {
 
     let one = command(&mut front, "gate", "d2").await;
     assert!(menu_event(&one, "gate").is_none());
-    assert!(findings(&one).iter().any(|l| l == "decision  d2"));
+    assert!(said_lines(&one).iter().any(|l| l == "decision  d2"));
     let none = errors(&command(&mut front, "gate", "zzz").await);
     assert!(none[0].contains("no gate decision `zzz`"), "{none:?}");
     let prefix = errors(&command(&mut front, "gate", "d").await);
@@ -347,7 +347,7 @@ async fn subcommands_stats_calibration_and_id() {
 #[tokio::test]
 async fn routing_block_reads_routing_outcomes_when_the_table_exists() {
     let (env, mut front, handle) = open().await;
-    let absent = findings(&command(&mut front, "gate", "stats").await);
+    let absent = said_lines(&command(&mut front, "gate", "stats").await);
     assert!(
         absent.contains(&"routing   no data yet".to_string()),
         "{absent:?}"
@@ -368,7 +368,7 @@ async fn routing_block_reads_routing_outcomes_when_the_table_exists() {
             Ok(())
         })
         .unwrap();
-    let lines = findings(&command(&mut front, "gate", "stats").await);
+    let lines = said_lines(&command(&mut front, "gate", "stats").await);
     assert!(
         lines.contains(
             &"routing   impl    difficulty 0.5-0.75: 1 tasks 100% ok   >=0.75: 2 tasks 50% ok"
@@ -397,7 +397,7 @@ async fn an_empty_project_prints_zeros() {
     );
     start(&mut front).await;
     let events = command(&mut front, "gate", "").await;
-    let lines = findings(&events);
+    let lines = said_lines(&events);
     assert!(
         lines.contains(&"last      no decisions yet".to_string()),
         "{lines:?}"
@@ -424,7 +424,7 @@ async fn a_per_use_failure_shows_one_line_and_keeps_the_other_blocks() {
     assert!(menu_rows(menu_event(&events, "gate").expect("a menu")).iter().any(|r| r.0 == "d5"), "{events:?}");
     let events = command(&mut front, "gate", "stats").await;
     assert!(errors(&events).is_empty(), "{events:?}");
-    let lines = findings(&events);
+    let lines = said_lines(&events);
     assert!(lines[0].starts_with("bands     proceed"), "{lines:?}");
     assert!(lines.contains(&row("0.9-1.0", 4, "75%")), "{lines:?}");
     let unavailable: Vec<_> = lines.iter().filter(|l| l.starts_with("per-use   unavailable")).collect();
@@ -439,12 +439,12 @@ async fn a_per_use_failure_shows_one_line_and_keeps_the_other_blocks() {
 #[tokio::test]
 async fn calibration_header_names_the_band_in_force_and_gate_keeps_its_header() {
     let (_env, mut front, handle) = open().await;
-    let lines = findings(&command(&mut front, "gate", "calibration").await);
+    let lines = said_lines(&command(&mut front, "gate", "calibration").await);
     assert!(
         lines.contains(&"calibration (answers with a known outcome; unsure band 0.30-0.90)".to_string()),
         "{lines:?}"
     );
-    let overview = findings(&command(&mut front, "gate", "stats").await);
+    let overview = said_lines(&command(&mut front, "gate", "stats").await);
     assert!(overview.contains(&"calibration (answers with a known outcome)".to_string()), "{overview:?}");
     finish(front, handle).await;
 }
