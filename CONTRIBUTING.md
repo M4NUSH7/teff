@@ -50,4 +50,4 @@ Work is planned in small units, each with a test written before the code, and me
 
 ## Licence
 
-teff is licensed under the Apache License 2.0 with the Commons Clause: see `LICENSE`. You may use, change and share it; you may not sell it. Once contributions open, a contribution is submitted under the Apache License 2.0 (its section 5) and is distributed by the project under the terms in `LICENSE`. There is no contributor licence agreement.
+teff is licensed under the Apache License 2.0, with no added condition: see `LICENSE` and `NOTICE`. Once contributions open, a contribution is submitted under the Apache License 2.0 (its section 5) and is distributed by the project under the terms in `LICENSE`. There is no contributor licence agreement.
