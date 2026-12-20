@@ -376,66 +376,54 @@ pub(super) fn history(index: &CodeIndex, thing: &str, before: Option<&str>) -> R
     Ok(with_note(lines.join("\n"), incomplete))
 }
 
-// [SOT:code:revision] A commit id, a hex prefix, HEAD or either with `~<n>` or `^` parents.
+// [SOT:code:revision] `HEAD` or a commit id, then any number of `~<n>`, `^` or `^1` first-parent suffixes.
 fn resolve_commit(db: &Db, root: &Path, text: &str) -> Result<String, String> {
     let bad = || format!("not a commit id: {text}");
+    let missing = || format!("no commit {text}");
     let raw = text.trim();
     let id = raw.strip_prefix("commit:").or_else(|| raw.strip_prefix("c:")).unwrap_or(raw);
-    if id.is_empty() || id.starts_with('-') {
+    let (base, mut rest) = id.split_at(id.find(['~', '^']).unwrap_or(id.len()));
+    if base != "HEAD" && (base.is_empty() || !base.bytes().all(|b| b.is_ascii_hexdigit())) {
         return Err(bad());
     }
-    let split = id.find(|c| c == '~' || c == '^').unwrap_or(id.len());
-    let (base, rest) = id.split_at(split);
-    let steps = if rest.is_empty() {
-        0
-    } else if rest == "^" {
-        1
-    } else if let Some(n) = rest.strip_prefix('~') {
-        if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(bad());
-        }
-        n.parse::<usize>().map_err(|_| bad())?
-    } else {
-        return Err(bad());
-    };
-    let mut cur = if base == "HEAD" {
-        let out = git_output(root, &["rev-list", "HEAD"]).map_err(|_| bad())?;
-        let head = out.lines().next().unwrap_or("").trim().to_string();
-        if !is_full_sha(&head) {
-            return Err(bad());
-        }
-        head
-    } else if !base.is_empty() && base.bytes().all(|b| b.is_ascii_hexdigit()) {
-        let lower = base.to_ascii_lowercase();
-        let pattern = format!("{lower}%");
-        let found: Option<String> = db
-            .read(move |c| {
-                Ok(c.query_row(
-                    "SELECT sha FROM h_commits WHERE sha = ?1 OR sha LIKE ?2 ORDER BY sha LIMIT 1",
-                    [&lower, &pattern],
-                    |r| r.get(0),
-                )
-                .optional()?)
-            })
-            .map_err(err)?;
-        found.ok_or_else(bad)?
-    } else {
-        return Err(bad());
-    };
-    for _ in 0..steps {
-        let parents = commit_parents(db, &cur).map_err(|_| format!("no commit {text}"))?;
-        let Some(parent) = parents.split_whitespace().next() else {
+    let mut steps = 0usize;
+    while !rest.is_empty() {
+        let count = if let Some(after) = rest.strip_prefix('~') {
+            let (digits, tail) = after.split_at(after.find(|c: char| !c.is_ascii_digit()).unwrap_or(after.len()));
+            rest = tail;
+            if digits.is_empty() { 1 } else { digits.parse().unwrap_or(usize::MAX) }
+        } else if let Some(after) = rest.strip_prefix('^') {
+            rest = after.strip_prefix('1').unwrap_or(after);
+            1
+        } else {
             return Err(bad());
         };
-        cur = parent.to_string();
+        steps = steps.saturating_add(count);
     }
-    let key = cur.clone();
+    let lower = if base == "HEAD" {
+        let out = git_output(root, &["rev-list", "HEAD"]).map_err(|_| bad())?;
+        out.lines().next().map(str::trim).filter(|l| is_full_sha(l)).ok_or_else(bad)?.to_string()
+    } else {
+        base.to_ascii_lowercase()
+    };
+    let pattern = format!("{lower}%");
     let found: Option<String> = db
         .read(move |c| {
-            Ok(c.query_row("SELECT sha FROM h_commits WHERE sha = ?1", [&key], |r| r.get(0)).optional()?)
+            Ok(c.query_row(
+                "SELECT sha FROM h_commits WHERE sha = ?1 OR sha LIKE ?2 ORDER BY sha LIMIT 1",
+                [&lower, &pattern],
+                |r| r.get(0),
+            )
+            .optional()?)
         })
         .map_err(err)?;
-    found.ok_or_else(|| format!("no commit {text}"))
+    let mut cur = found.ok_or_else(missing)?;
+    for _ in 0..steps {
+        let parents = commit_parents(db, &cur).map_err(|_| missing())?;
+        cur = parents.split_whitespace().next().ok_or_else(missing)?.to_string();
+    }
+    commit_at(db, &cur).map_err(|_| missing())?;
+    Ok(cur)
 }
 
 fn commit_at(db: &Db, sha: &str) -> Result<i64, String> {
