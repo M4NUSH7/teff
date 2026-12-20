@@ -15,7 +15,7 @@ use super::layers::Span;
 use super::merge::{Directives, Parsed, normalise_path, parse_error, strip_unknown};
 use super::profile::Profile;
 use super::schema::Registry;
-use super::{ConfigError, Result, removed, renamed, to_json};
+use super::{ConfigError, Result, to_json};
 
 /// Arrays that concatenate global then project instead of replacing.
 pub(crate) const CONCAT: [&str; 1] = ["stage"];
@@ -879,10 +879,6 @@ pub(crate) fn parse_toml(path: &Path, text: &str, registry: &Registry) -> Result
         parse_error(&path, text, offset.map_or(0, |r| r.start), message)
     };
     let doc = toml_edit::Document::parse(text).map_err(|e| toml_error(e.span(), e.message()))?;
-    if removed::ENFORCED {
-        removed::check(&path, text, removed::ENFORCED)?;
-    }
-    renamed::check(&path, text)?;
     let spans = collect_spans(&doc, text);
     let table: toml::Table = toml::from_str(text).map_err(|e| toml_error(e.span(), e.message()))?;
     let mut value = serde_json::to_value(&table).map_err(|e| ConfigError::Invalid {
@@ -943,17 +939,33 @@ pub(crate) fn parse_toml(path: &Path, text: &str, registry: &Registry) -> Result
     for (key, _) in &parsed.refused {
         drop_key(&mut value, key.strip_prefix("workflow.").unwrap_or(key));
     }
+    // A table that defines an agent is no key of this file: agents are files.
+    let mut agent_tables: Vec<String> = Vec::new();
+    if let Some(Value::Object(agents)) = value.get("agents") {
+        for (name, item) in agents {
+            let Some(fields) = item.as_object() else { continue };
+            let defs: Vec<&String> = fields.keys().filter(|field| is_def_field(name, field)).collect();
+            if !defs.is_empty() && defs.len() == fields.len() {
+                parsed.unknown.push(format!("agents.{name}"));
+                agent_tables.push(name.clone());
+            } else {
+                parsed.unknown.extend(defs.iter().map(|field| format!("agents.{name}.{field}")));
+            }
+        }
+    }
     let mut unknown_lines = Vec::new();
     let mut unknown = Vec::new();
     for key in std::mem::take(&mut parsed.unknown) {
-        if super::layers::registry_knows(registry, &format!("workflow.{key}")) {
+        if unknown.contains(&key) || super::layers::registry_knows(registry, &format!("workflow.{key}")) {
             continue;
         }
         drop_key(&mut value, &key);
         let at = spans.get(&key).copied().unwrap_or_default();
         let mut line = format!("unknown key {key} in {}:{}:{}", path.display(), at.line, at.col);
-        if key == "hooks" {
-            line.push_str("; hooks in workflow.toml is now hooks in config.toml; move the entries");
+        if let Some(name) = key.strip_prefix("agents.")
+            && agent_tables.iter().any(|table| table == name)
+        {
+            line.push_str(&format!("; agents are files: .teff/agents/<base>.{name}.toml (docs/agents.md)"));
         }
         unknown_lines.push(line);
         unknown.push(key);

@@ -1,6 +1,5 @@
 //! Migration 0016 and the override rows (phase 13 unit 03).
 
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
@@ -8,32 +7,6 @@ use futures_util::future::BoxFuture;
 use teff_core::overrides::{IntentOracle, IntentRequest, OverrideGate, Refused, Resolution, RuleId, UserInputLog};
 use teff_core::protocol::Role;
 use teff_store::Db;
-
-// The first fifteen entries of the project list, in list order.
-const V15: [&str; 14] = [
-    include_str!("../../../teff-store/src/migrations/0001_core.sql"),
-    include_str!("../../../teff-store/src/migrations/0003_turns.sql"),
-    include_str!("../../../teff-store/src/migrations/0004_sot.sql"),
-    include_str!("../../../teff-store/src/migrations/0010_mcp.sql"),
-    include_str!("../../../teff-store/src/migrations/0012_cache_miss.sql"),
-    include_str!("../../../teff-store/src/migrations/0005_gate.sql"),
-    include_str!("../../../teff-store/src/migrations/0008_memory.sql"),
-    include_str!("../../../teff-store/src/migrations/0011_context.sql"),
-    include_str!("../../../teff-store/src/migrations/0006_routing.sql"),
-    include_str!("../../../teff-store/src/migrations/0013_usage_detail.sql"),
-    include_str!("../../../teff-store/src/migrations/0007_subagents.sql"),
-    include_str!("../../../teff-store/src/migrations/0014_orchestrators.sql"),
-    include_str!("../../../teff-store/src/migrations/0009_skills.sql"),
-    include_str!("../../../teff-store/src/migrations/0015_judge.sql"),
-];
-
-fn version_15(path: &Path) {
-    let c = rusqlite::Connection::open(path).unwrap();
-    for sql in V15 {
-        c.execute_batch(sql).unwrap();
-    }
-    c.pragma_update(None, "user_version", 14).unwrap();
-}
 
 fn insert(db: &Db, id: &str, path: &str, outcome: &str, judge: Option<&str>, expires: Option<i64>) -> teff_store::Result<()> {
     let (id, path, outcome, judge) = (id.to_string(), path.to_string(), outcome.to_string(), judge.map(str::to_string));
@@ -45,35 +18,6 @@ fn insert(db: &Db, id: &str, path: &str, outcome: &str, judge: Option<&str>, exp
         )?;
         Ok(())
     })
-}
-
-#[test]
-fn version_15_upgrades_and_the_table_checks_its_values() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("teff.db");
-    version_15(&path);
-    let db = Db::open(&path).unwrap();
-
-    insert(&db, "a", "A", "used", Some("yes"), None).unwrap();
-    insert(&db, "b", "B", "asked", Some("skipped"), None).unwrap();
-    insert(&db, "c", "command", "granted", None, Some(5)).unwrap();
-    assert!(insert(&db, "d", "Z", "used", None, None).is_err());
-    assert!(insert(&db, "e", "A", "x", None, None).is_err());
-    assert!(insert(&db, "f", "A", "used", Some("maybe"), None).is_err());
-    assert!(insert(&db, "a", "A", "used", None, None).is_err(), "ids are unique");
-
-    let version: i64 = db.read(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?)).unwrap();
-    let files = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../teff-store/src/migrations"))
-        .unwrap()
-        .filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "sql"))
-        .count();
-    assert_eq!(version, files as i64);
-    let index: i64 = db
-        .read(|c| {
-            Ok(c.query_row("SELECT count(*) FROM sqlite_master WHERE type='index' AND name='overrides_session'", [], |r| r.get(0))?)
-        })
-        .unwrap();
-    assert_eq!(index, 1);
 }
 
 struct Yes;

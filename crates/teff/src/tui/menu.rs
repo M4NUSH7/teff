@@ -33,12 +33,9 @@ pub struct MenuState {
     pub search_hint: String,
     /// The queries sent as `search` actions that the command has not echoed yet, oldest first.
     pub pending: Vec<String>,
-    #[allow(dead_code)]
     pub empty: Option<MenuEmpty>,
     /// The tabs of the menu and the open one; empty for a menu without tabs.
-    #[allow(dead_code, reason = "the select overlay reads the tabs")]
     pub tabs: Vec<MenuTab>,
-    #[allow(dead_code, reason = "the select overlay reads the tabs")]
     pub tab: usize,
 }
 

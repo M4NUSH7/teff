@@ -33,7 +33,7 @@ fn no_local_section_left_in_the_crate() {
     for file in files {
         if file
             .file_name()
-            .is_some_and(|n| n == "44_12c_judge_section_cli.rs" || n == "44_13c_no_laya.rs" || n == "49_01h_cli_renames_and_upgrade.rs")
+            .is_some_and(|n| n == "44_12c_judge_section_cli.rs" || n == "44_13c_no_laya.rs" || n == "49_01h_cli_renames_and_upgrade.rs" || n == "54_34_reduction.rs")
         {
             continue;
         }
@@ -117,14 +117,4 @@ fn doctor_redact_error_names_judge_redact() {
     let out = common::run_teff(&["doctor"], tmp.path(), &[]);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("invalid judge.redact pattern 1"), "{text}");
-}
-
-#[test]
-fn teff_config_refuses_local_judge() {
-    let tmp = tempfile::tempdir().expect("tmp");
-    let out = common::run_teff(&["config", "local.judge", "auto"], tmp.path(), &[]);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success(), "the old key was accepted: {}", String::from_utf8_lossy(&out.stdout));
-    assert!(stderr.contains("use judge.mode"), "{stderr}");
-    assert!(stderr.contains("run teff config upgrade"), "{stderr}");
 }

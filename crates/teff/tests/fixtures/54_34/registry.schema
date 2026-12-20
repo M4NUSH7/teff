@@ -1,0 +1,7 @@
+table	permission_rules	permission_rules	CREATE TABLE permission_rules ( project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, rule TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (project_id, rule) )
+table	project_modes	project_modes	CREATE TABLE project_modes ( project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, mode TEXT NOT NULL CHECK (mode IN ('manual', 'auto', 'yolo')), yolo_confirmed_at INTEGER, updated_at INTEGER NOT NULL )
+table	project_settings	project_settings	CREATE TABLE project_settings ( project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (project_id, key) )
+table	projects	projects	CREATE TABLE projects ( id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL, created_at INTEGER NOT NULL, last_opened INTEGER NOT NULL )
+table	trust_pins	trust_pins	CREATE TABLE trust_pins ( project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, file TEXT NOT NULL, sha256 TEXT NOT NULL, approved_at INTEGER NOT NULL, PRIMARY KEY (project_id, file) )
+user_version 1
+application_id 0

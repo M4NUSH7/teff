@@ -1,10 +1,9 @@
-//! `teff agents trust [--status]` and `teff agents migrate [--dry-run]`: glue over the `teff-core` functions.
+//! `teff agents trust [--status]`: glue over the `teff-core` functions.
 
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::process::ExitCode;
 
 use clap::Subcommand;
-use teff_core::agents::migrate;
 use teff_core::agents::trust_cmd::{self, TrustIo};
 use teff_core::config;
 
@@ -15,12 +14,6 @@ pub enum AgentsCommand {
         /// Print the state and exit; never ask and never write
         #[arg(long)]
         status: bool,
-    },
-    /// Move the `[agents.name]` tables into agent files
-    Migrate {
-        /// Print what would move without writing
-        #[arg(long)]
-        dry_run: bool,
     },
 }
 
@@ -55,7 +48,7 @@ pub fn run(cmd: AgentsCommand) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let (home, project, library) = match config::locate(&launch) {
+    let (_home, project, library) = match config::locate(&launch) {
         Ok(found) => found,
         Err(e) => {
             eprintln!("teff agents: {e}");
@@ -64,13 +57,6 @@ pub fn run(cmd: AgentsCommand) -> ExitCode {
     };
     let code = match cmd {
         AgentsCommand::Trust { status } => trust_cmd::run(&mut StdIo, &library, &project, status),
-        AgentsCommand::Migrate { dry_run } => {
-            let report = migrate::run(home.root(), &project.root, dry_run);
-            for line in &report.lines {
-                println!("{line}");
-            }
-            report.code
-        }
     };
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
