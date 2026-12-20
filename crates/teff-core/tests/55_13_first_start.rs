@@ -164,7 +164,8 @@ async fn a_second_prompt_does_not_wait_again() {
     let (release, held) = mpsc::channel::<()>();
     let held = Mutex::new(held);
     let pick: PickFn = Arc::new(move |_: Family, _: &[ListEntry]| -> Option<Picked> {
-        let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(60));
+        // a blocked worker stalls the runtime's timers, so the wait hands the worker off
+        let _ = tokio::task::block_in_place(|| held.lock().unwrap().recv_timeout(Duration::from_secs(60)));
         None
     });
     let session = Session::with_pick(true, pick).await;
