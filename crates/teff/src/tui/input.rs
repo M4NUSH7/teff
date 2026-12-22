@@ -17,8 +17,10 @@ use super::parts;
 const BURST_KEYS: usize = 16;
 /// The longest wait for the next key while a burst is too short to be a paste.
 const BURST_WINDOW: Duration = Duration::from_millis(10);
-/// The longest wait once it is a paste: over two timer ticks of 16 ms, which the console leaves between the parts of a long one, and under the 60 ms of a program that presses Enter after its text.
-const PASTE_WINDOW: Duration = Duration::from_millis(45);
+/// The longest wait once it is a paste: the console was measured to pause for up to 98 ms inside a long one.
+const PASTE_WINDOW: Duration = Duration::from_millis(250);
+/// Enter or Tab after a longer pause than this ends the paste, unless more of it follows within the same time.
+const PRESS_WINDOW: Duration = Duration::from_millis(45);
 
 /// A terminal event and when it arrived.
 pub struct Arrived {
@@ -74,6 +76,10 @@ pub struct Ahead {
     count: usize,
     /// When the burst ends if no further key arrives; `None` while nothing is collected.
     until: Option<Instant>,
+    /// When the last collected key arrived.
+    last: Option<Instant>,
+    /// The last key of the paste is an Enter or Tab that came after a pause: a key press if nothing follows it.
+    pressed: bool,
     /// The event that arrived too late for the burst before it; it comes after `queue`.
     held: Option<Arrived>,
 }
@@ -89,16 +95,28 @@ impl Ahead {
         };
         self.text.push_str(&piece);
         self.count += 1;
-        let window = if self.count >= BURST_KEYS { PASTE_WINDOW } else { BURST_WINDOW };
-        self.until = Some(at.unwrap_or_else(Instant::now) + window);
+        let at = at.unwrap_or_else(Instant::now);
+        let paused = self.count > BURST_KEYS && self.last.is_some_and(|last| at > last + PRESS_WINDOW);
+        self.last = Some(at);
+        self.pressed = paused && matches!(piece.as_str(), "\n" | "\t");
+        let window = match self.count {
+            _ if self.pressed => PRESS_WINDOW,
+            BURST_KEYS.. => PASTE_WINDOW,
+            _ => BURST_WINDOW,
+        };
+        self.until = Some(at + window);
         true
     }
 
     /// Ends the burst: enough keys become one paste, fewer stay in the queue as keys.
     fn finish(&mut self) {
         self.until = None;
-        let text = std::mem::take(&mut self.text);
-        let count = std::mem::take(&mut self.count);
+        let mut text = std::mem::take(&mut self.text);
+        let mut count = std::mem::take(&mut self.count);
+        if std::mem::take(&mut self.pressed) {
+            text.pop();
+            count -= 1;
+        }
         if count >= BURST_KEYS {
             self.queue.drain(..count);
             self.queue.push_front(CtEvent::Paste(text));
