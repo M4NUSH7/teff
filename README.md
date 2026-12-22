@@ -2,6 +2,8 @@
 
 teff is a terminal coding assistant with an interactive interface and a headless runner. It keeps sessions, project memory and usage in a global library, with optional settings in each project. Concise tool output and configurable roles help keep context small, optional typed decisions guide routing and checks, and permission modes control changes.
 
+Built by [Manush Ghimire](https://www.manush.dev/). Read more on the [teff page](https://www.manush.dev/teff) and in [research notes](https://www.manush.dev/research-application).
+
 ## Benchmarks
 
 See [benchmarks.md](benchmarks.md). The architecture has changed massively since those runs, so they serve as reference only until newer results are published.
