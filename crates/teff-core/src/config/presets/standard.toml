@@ -6,9 +6,6 @@ markdown = ["TEFF.md", "docs/**/*.md", "docs/decisions/**/*.md"]
 [config.memory.archive]
 roots = [".memory/runs/**", ".memory/handoff/**"]
 
-[policy]
-default_enforce = "warn"
-
 [review]
 when = "per_wave"
 independent_model = true

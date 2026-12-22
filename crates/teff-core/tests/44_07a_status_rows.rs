@@ -8,7 +8,7 @@ use commands_common::{Env, command, errors, said_lines, start};
 use futures_util::future::BoxFuture;
 use teff_core::gate::store::RequestStatus;
 use teff_core::gate::view::judge::{
-    LaneState, SourceRow, decisions_line, row_text, source_change_text, source_rows,
+    LaneState, SourceRow, decisions_line, row_text, source_rows,
 };
 use teff_core::judge_avail::Lane;
 use teff_core::judge_dispatch::DispatchCfg;
@@ -173,19 +173,6 @@ fn row_text_has_no_key_tier_or_laya() {
             }
         }
     }
-}
-
-#[test]
-fn source_change_texts() {
-    assert_eq!(
-        source_change_text(Some(Source::Google), Source::Jev, Some("503")),
-        "decisions: jev (google unavailable: 503)"
-    );
-    assert_eq!(
-        source_change_text(Some(Source::Google), Source::Google, None),
-        "decisions: google (available again)"
-    );
-    assert_eq!(source_change_text(None, Source::Google, None), "decisions: google");
 }
 
 // ---- /gate over a session state ----

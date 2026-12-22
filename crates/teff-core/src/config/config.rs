@@ -359,21 +359,6 @@ impl Default for JudgeConfig {
     }
 }
 
-impl JudgeConfig {
-    /// `(unsure_low, unsure_high)` of one source, else the starting band.
-    pub fn band_for(&self, source: crate::judge_transport::Source) -> (f64, f64) {
-        use crate::judge_transport::Source;
-        let own = match source {
-            Source::Google => self.google,
-            Source::Jev => self.jev,
-        };
-        match own {
-            Some(SourceBand { unsure_low: Some(low), unsure_high: Some(high) }) => (low, high),
-            _ => (self.unsure_low, self.unsure_high),
-        }
-    }
-}
-
 /// The unsure band of one source; an unset bound falls back to the shared one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -415,8 +400,6 @@ impl Default for Context {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MemoryConfig {
-    /// BM25 hits injected unfiltered when no model tier answers.
-    pub unfiltered_max: u32,
     /// `[memory.recall]`: the recall index (24/02).
     pub recall: RecallConfig,
     /// `[memory.sources]`: markdown roots indexed as recall sources (24/06).
@@ -476,7 +459,6 @@ impl MemoryMode {
 impl Default for MemoryConfig {
     fn default() -> Self {
         Self {
-            unfiltered_max: 5,
             recall: RecallConfig::default(),
             sources: SourcesConfig::default(),
             compile: CompileConfig::default(),

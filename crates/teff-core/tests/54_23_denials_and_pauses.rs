@@ -8,10 +8,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use commands_common::*;
+use futures_util::future::BoxFuture;
 use serde_json::json;
 use teff_core::kernel::resume::{Blocked, exit_code};
 use teff_core::models::{ModelChoice, Models, PickError, Picked};
-use teff_core::protocol::{ApprovalDecision, Event, FrontEnd, Op, Role};
+use teff_core::permission::{PermissionRequest, Permissions, Verdict};
+use teff_core::protocol::{ApprovalDecision, Event, FrontEnd, Op, PermissionMode, Role};
 use teff_core::session::Approvals;
 use teff_core::testing::{ScriptedProvider, StaticModels, Step, engine_with, text_reply, tool_reply};
 use teff_provider::fallback::ModelKey;
@@ -85,6 +87,42 @@ async fn the_same_command_through_a_wrapper_is_the_same() {
     finish(front, handle).await;
     assert_eq!(asked, 1);
     assert!(results(&env, &id.0).contains(AGAIN));
+}
+
+/// Every call asks, reads too.
+struct AskAll;
+
+impl Permissions for AskAll {
+    fn check<'a>(&'a self, _req: &'a PermissionRequest<'a>) -> BoxFuture<'a, Verdict> {
+        Box::pin(async { Verdict::Ask { reason: "every call asks".into() } })
+    }
+
+    fn remember(&self, _req: &PermissionRequest<'_>) {}
+
+    fn initial_mode(&self) -> PermissionMode {
+        PermissionMode::Manual
+    }
+
+    fn set_mode(&self, _mode: PermissionMode) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_refused_read_of_other_lines_is_the_same() {
+    let env = Env::new();
+    unplanned(&env);
+    let read = |id: &'static str, line: u32| tool_reply("", &[(id, "read", json!({"path": "notes.txt", "start_line": line}))]);
+    let script = ScriptedProvider::new(vec![read("a", 1), read("b", 2), text_reply("I stopped.")]);
+    let (mut front, handle) = engine_with(&env.root, script, Approvals::Interactive, |b| {
+        b.permissions(Arc::new(AskAll));
+    });
+    let (id, _) = start(&mut front).await;
+    let (_, asked) = refused_turn(&mut front, "read the notes").await;
+    finish(front, handle).await;
+    let text = results(&env, &id.0);
+    assert_eq!(asked, 1, "one prompt for one file: {text}");
+    assert!(text.contains(AGAIN), "{text}");
 }
 
 #[tokio::test]

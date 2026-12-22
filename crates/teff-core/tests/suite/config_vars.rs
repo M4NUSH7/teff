@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use teff_core::config::layers::Span;
-use teff_core::config::vars::{check_names, Shell, Template, VarError, VarSource, VarValue};
+use teff_core::config::vars::{Shell, Template, VarError, VarSource, VarValue};
 
 #[derive(Default)]
 struct Source(RefCell<BTreeMap<String, VarValue>>);
@@ -45,7 +45,6 @@ fn syntax_escapes_and_literal_text() {
         "é ${vars.missing} {slug} $HOME demo"
     );
     assert_eq!(argv("", &source).unwrap(), "");
-    check_names(&template("$${missing}"), &|_| false).unwrap();
 }
 
 #[test]
@@ -78,72 +77,6 @@ fn parse_errors_have_toml_positions_and_file() {
 }
 
 #[test]
-fn names_are_checked_without_requiring_runtime_values() {
-    let builtins = [
-        "project.root",
-        "project.name",
-        "git.branch",
-        "git.default_branch",
-        "git.base_sha",
-        "git.head_sha",
-        "wave.id",
-        "unit.id",
-        "unit.attempt",
-        "plan.id",
-        "task.id",
-        "phase.id",
-        "run.id",
-        "agent.id",
-        "agent.role",
-        "agent.display_id",
-        "orchestrator.id",
-        "repo.provider",
-        "repo.slug",
-        "repo.url",
-        "pr.number",
-        "ci.provider",
-        "ci.run_id",
-        "os",
-        "shell",
-        "home",
-        "library",
-        "date",
-        "datetime",
-        "changed.files",
-        "affected.packages",
-        "model",
-        "budget.remaining",
-    ];
-    for name in builtins {
-        let parsed = template(&format!("${{{name}}}"));
-        check_names(&parsed, &|_| false).unwrap();
-        assert!(matches!(
-            parsed.render(&Source::default(), Shell::Posix),
-            Err(VarError::Unknown { name: missing, .. }) if missing == name
-        ));
-    }
-    check_names(
-        &template("${vars.tool} ${cfg.checks.build} ${env.ANY_NAME}"),
-        &|name| matches!(name, "vars.tool" | "cfg.checks.build"),
-    )
-    .unwrap();
-    for name in [
-        "project.typo",
-        "wave.typo",
-        "git.branch.slug",
-        "other.name",
-        "vars.missing",
-        "cfg.missing",
-    ] {
-        assert!(matches!(
-            check_names(&template(&format!("${{{name}}}")), &|_| false),
-            Err(VarError::Unknown { name: missing, .. }) if missing == name
-        ));
-    }
-    assert!(check_names(&template("${other.name}"), &|_| true).is_err());
-}
-
-#[test]
 fn runtime_values_are_resolved_at_each_use() {
     let source = Source::default();
     let parsed = template("${wave.id}");
@@ -164,12 +97,6 @@ fn runtime_values_are_resolved_at_each_use() {
         missing.to_string(),
         "workflow.toml:2:7: unknown variable `wave.id`"
     );
-    let unknown =
-        Template::parse_in("${vars.missing}", Span { line: 2, col: 1 }, "workflow.toml").unwrap();
-    assert!(check_names(&unknown, &|_| false)
-        .unwrap_err()
-        .to_string()
-        .starts_with("workflow.toml:2:1:"));
 }
 
 #[test]

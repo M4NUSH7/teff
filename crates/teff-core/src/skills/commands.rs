@@ -206,7 +206,7 @@ impl SkillsCommand {
                 title: "Skills".into(),
                 columns: ["skill", "where", "how it runs", "on", "uses", "last used"].map(String::from).to_vec(),
                 rows: table,
-                keys: vec![menu_key("enter", "use"), menu_key("x", "hide"), menu_key("esc", "close")],
+                keys: vec![menu_key("enter", "use"), menu_key("x", "show/hide"), menu_key("esc", "close")],
                 footer,
                 selected,
                 empty,
@@ -248,10 +248,13 @@ impl SkillsCommand {
             return say(cx, &format!("skill {waiting} {AWAITING}: run `teff skills trust {waiting}`"));
         }
         match act.key.as_str() {
-            "x" => match Self::set(cx, &self.skills.get(), &name, false) {
-                Ok(line) => say(cx, &line),
-                Err(e) => complain(cx, &e),
-            },
+            "x" => {
+                let enable = Self::stored_off(cx).contains(&name);
+                match Self::set(cx, &self.skills.get(), &name, enable) {
+                    Ok(line) => say(cx, &line),
+                    Err(e) => complain(cx, &e),
+                }
+            }
             "enter" => {
                 let _ = cx.events().try_send(Event::PromptDraft { text: format!("/{name} ") });
                 close_menu(cx, SKILLS_MENU);
