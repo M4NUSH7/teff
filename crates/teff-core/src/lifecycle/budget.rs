@@ -125,6 +125,97 @@ fn snapshot(db: &Db, session: &SessionId, initial: f64) -> Result<BudgetState, L
     })
 }
 
+/// The top-level sessions that spent since `since_ms`, ordered by session id, with `state`'s fields.
+pub fn roots_since(
+    db: &Db,
+    since_ms: i64,
+    settings: &Settings,
+) -> Result<Vec<(SessionId, BudgetState)>, LifecycleError> {
+    db.flush()?;
+    let initial = settings.workflow.budget.session_usd;
+    let rows = db.read(|c| {
+        let roots: Vec<String> = {
+            let mut stmt = c.prepare(
+                "WITH RECURSIVE up(root, parent, handoff) AS (
+                   SELECT s.id, s.parent_id, s.handoff_from FROM sessions s
+                     WHERE s.id IN (SELECT DISTINCT session_id FROM usage_log WHERE created_at >= ?1)
+                   UNION SELECT p.id, p.parent_id, p.handoff_from FROM up JOIN sessions p
+                     ON p.id=up.parent OR p.id=up.handoff)
+                 SELECT DISTINCT root FROM up WHERE parent IS NULL AND handoff IS NULL ORDER BY root",
+            )?;
+            stmt.query_map([since_ms], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?
+        };
+        if roots.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut spend: std::collections::HashMap<String, (f64, i64)> = std::collections::HashMap::new();
+        {
+            let mut stmt = c.prepare(
+                "WITH RECURSIVE
+                   up(root, parent, handoff) AS (
+                     SELECT s.id, s.parent_id, s.handoff_from FROM sessions s
+                       WHERE s.id IN (SELECT DISTINCT session_id FROM usage_log WHERE created_at >= ?1)
+                     UNION SELECT p.id, p.parent_id, p.handoff_from FROM up JOIN sessions p
+                       ON p.id=up.parent OR p.id=up.handoff),
+                   roots(id) AS (SELECT DISTINCT root FROM up WHERE parent IS NULL AND handoff IS NULL),
+                   family(root, id, parent_id, handoff_from) AS (
+                     SELECT r.id, s.id, s.parent_id, s.handoff_from FROM roots r JOIN sessions s ON s.id=r.id
+                     UNION SELECT f.root, s.id, s.parent_id, s.handoff_from FROM sessions s JOIN family f
+                       ON s.parent_id=f.id OR s.handoff_from=f.id OR s.id=f.parent_id OR s.id=f.handoff_from)
+                 SELECT f.root, COALESCE(SUM(u.cost_usd),0),
+                   COALESCE(SUM(u.outcome='ok' AND u.cost_usd IS NULL AND u.input+u.output+u.cache_read+u.cache_write+u.reasoning>0),0)
+                 FROM family f LEFT JOIN usage_log u ON u.session_id=f.id
+                 GROUP BY f.root",
+            )?;
+            for row in stmt.query_map([since_ms], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?, r.get::<_, i64>(2)?)))? {
+                let (root, usd, unpriced) = row?;
+                spend.insert(root, (usd, unpriced));
+            }
+        }
+        let mut limits: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
+        let mut latest: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        {
+            let mut stmt = c.prepare(
+                "WITH RECURSIVE
+                   up(root, parent, handoff) AS (
+                     SELECT s.id, s.parent_id, s.handoff_from FROM sessions s
+                       WHERE s.id IN (SELECT DISTINCT session_id FROM usage_log WHERE created_at >= ?1)
+                     UNION SELECT p.id, p.parent_id, p.handoff_from FROM up JOIN sessions p
+                       ON p.id=up.parent OR p.id=up.handoff),
+                   roots(id) AS (SELECT DISTINCT root FROM up WHERE parent IS NULL AND handoff IS NULL)
+                 SELECT session_id, kind, amount_usd FROM budget_ledger
+                 WHERE session_id IN (SELECT id FROM roots)
+                 ORDER BY session_id, created_at, rowid",
+            )?;
+            for row in stmt.query_map([since_ms], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, f64>(2)?)))? {
+                let (session, kind, amount) = row?;
+                if kind == "limit" || kind == "extend" {
+                    limits.insert(session.clone(), amount);
+                }
+                latest.insert(session, kind);
+            }
+        }
+        Ok(roots
+            .into_iter()
+            .map(|root| {
+                let (spent_usd, unpriced_calls) = spend.get(&root).copied().unwrap_or((0.0, 0));
+                let limit = limits.get(&root).copied();
+                let paused = latest.get(&root).map(String::as_str) == Some("pause");
+                (
+                    SessionId(root),
+                    BudgetState {
+                        limit_usd: (initial > 0.0).then_some(limit.unwrap_or(initial)),
+                        spent_usd,
+                        unpriced_calls,
+                        paused,
+                    },
+                )
+            })
+            .collect())
+    })?;
+    Ok(rows)
+}
+
 fn record(db: &Db, session: &SessionId, kind: &str, limit: f64, spent: f64) -> Result<(), LifecycleError> {
     let (session, kind, id) = (session.0.clone(), kind.to_string(), new_id());
     db.write(move |tx| {

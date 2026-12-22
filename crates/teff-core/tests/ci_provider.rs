@@ -1,5 +1,4 @@
-//! 22/05: CI providers against a local mock server, `poll` bounds, `auto` detection, the command
-//! provider's exit codes, and the enforce results. Every wait is bounded by a short timeout.
+//! 22/05: CI providers against a local mock server, auto detection, and the command provider's exit codes.
 #![allow(unsafe_code)]
 
 use std::io::{Read, Write};
@@ -9,7 +8,6 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
-use futures_util::future::BoxFuture;
 use serde_json::json;
 use teff_core::ci::actions::GithubActions;
 use teff_core::ci::bitbucket::BitbucketPipelines;
@@ -17,13 +15,10 @@ use teff_core::ci::command::CommandCi;
 use teff_core::ci::detect::{self, Kind, Origin};
 use teff_core::ci::gitlab::GitlabCi;
 use teff_core::ci::jenkins::Jenkins;
-use teff_core::ci::{
-    CiError, CiOutcome, CiProvider, CiReport, CiRequest, CiState, Pacing, RunRef, Verdict, note_text, run_ci, status_action, trigger_action,
-};
+use teff_core::ci::{CiError, CiProvider, CiState, RunRef};
 use teff_core::config::CiCfg;
 use teff_core::config::rules;
 use teff_core::config::schema::Registry;
-use teff_core::tool::ActionKind;
 
 const TOKEN: &str = "tok-ci-7f3a9";
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -145,20 +140,6 @@ fn cfg_with(token_env: &str) -> CiCfg {
     CiCfg { token_env: token_env.into(), ..Default::default() }
 }
 
-fn fast() -> Pacing {
-    Pacing { poll: Duration::from_millis(20), timeout: Duration::from_millis(400), find_wait: Duration::from_millis(300) }
-}
-
-fn allow() -> impl Fn(teff_core::tool::Action) -> BoxFuture<'static, bool> + Send + Sync {
-    |_| Box::pin(async { true })
-}
-
-async fn drive(provider: &dyn CiProvider, cfg: &CiCfg, pacing: &Pacing) -> CiReport {
-    let req = CiRequest { sha: SHA, git_ref: "main", wave: "W2" };
-    let permit = allow();
-    run_ci(provider, cfg, pacing, &req, &permit, &|_| {}).await
-}
-
 fn github(mock: &Mock, workflow: &str) -> GithubActions {
     let mut cfg = cfg_with("CI_TEST_TOKEN");
     cfg.workflow = workflow.into();
@@ -251,20 +232,6 @@ async fn github_failed_run_carries_the_url_and_the_first_failing_job() {
     ]);
     let state = github(&mock, "").status(&RunRef { id: "9".into(), url: String::new() }).await.unwrap();
     assert_eq!(state, CiState::Failed { url: "https://gh/run/9".into(), summary: "unit-tests".into() });
-}
-
-#[tokio::test]
-async fn github_a_run_that_never_ends_times_out_within_the_bound() {
-    init();
-    let mock = serve(vec![
-        route("GET", "/actions/runs?head_sha=", 200, json!({"workflow_runs":[{"id":5,"html_url":"u"}]})),
-        route("GET", "/actions/runs/5", 200, json!({"status":"in_progress"})),
-    ]);
-    let gh = github(&mock, "");
-    let report = tokio::time::timeout(Duration::from_secs(10), drive(&gh, &CiCfg::default(), &fast())).await.expect("bounded");
-    assert_eq!(report.outcome, CiOutcome::TimedOut);
-    let polls = mock.count("GET /repos/acme/app/actions/runs/5");
-    assert!((2..=40).contains(&polls), "polled at the interval, not in a hot loop: {polls}");
 }
 
 #[tokio::test]
@@ -384,20 +351,7 @@ async fn jenkins_find_matches_the_built_revision() {
     assert_eq!(jenkins(&mock).find("bbbb").await.unwrap(), None);
 }
 
-// ---- poll minimum, auto detection ----
-
-#[test]
-fn poll_is_never_below_ten_seconds_and_timeout_stays_in_range() {
-    let mut cfg = CiCfg { poll: "1s".into(), timeout: "10s".into(), ..Default::default() };
-    let p = Pacing::from_cfg(&cfg);
-    assert_eq!(p.poll, Duration::from_secs(10));
-    assert_eq!(p.timeout, Duration::from_secs(60));
-    cfg.poll = "45s".into();
-    cfg.timeout = "90h".into();
-    let p = Pacing::from_cfg(&cfg);
-    assert_eq!((p.poll, p.timeout), (Duration::from_secs(45), Duration::from_secs(86_400)));
-    assert_eq!(Pacing::from_cfg(&CiCfg::default()).find_wait, Duration::from_secs(300));
-}
+// ---- auto detection ----
 
 #[test]
 fn the_registry_validates_poll_and_timeout_bounds() {
@@ -521,12 +475,14 @@ fn command(run: &str, trigger: &str, status: &str) -> CommandCi {
 
 #[tokio::test]
 async fn command_run_exit_zero_passes_and_nonzero_fails() {
-    let ok = drive(&command("exit 0", "", ""), &CiCfg::default(), &fast()).await;
-    assert_eq!(ok.outcome, CiOutcome::Passed, "{ok:?}");
-    let bad = drive(&command("echo boom; exit 3", "", ""), &CiCfg::default(), &fast()).await;
-    match bad.outcome {
-        CiOutcome::Failed { ref summary, .. } => assert!(summary.contains("exited 3") && summary.contains("boom"), "{summary}"),
-        ref other => panic!("{other:?}"),
+    let ok = command("exit 0", "", "");
+    let run = ok.trigger("main").await.unwrap();
+    assert_eq!(ok.status(&run).await.unwrap(), CiState::Passed);
+    let bad = command("echo boom; exit 3", "", "");
+    let run = bad.trigger("main").await.unwrap();
+    match bad.status(&run).await.unwrap() {
+        CiState::Failed { summary, .. } => assert!(summary.contains("exited 3") && summary.contains("boom"), "{summary}"),
+        other => panic!("{other:?}"),
     }
 }
 
@@ -555,177 +511,9 @@ async fn command_status_template_gets_the_run_id() {
 }
 
 #[tokio::test]
-async fn command_pending_forever_times_out_and_failed_trigger_is_an_error() {
-    let p = command("", "echo r1", "exit 2");
-    let report = tokio::time::timeout(Duration::from_secs(20), drive(&p, &CiCfg::default(), &fast())).await.expect("bounded");
-    assert_eq!(report.outcome, CiOutcome::TimedOut);
+async fn command_failed_trigger_and_missing_command_are_errors() {
     let p = command("", "exit 4", "exit 0");
-    assert!(matches!(drive(&p, &CiCfg::default(), &fast()).await.outcome, CiOutcome::Error(_)));
+    assert!(matches!(p.trigger("main").await.unwrap_err(), CiError::Command(_)));
     let p = command("", "", "");
     assert!(matches!(p.trigger("main").await.unwrap_err(), CiError::NoProvider(_)));
-}
-
-// ---- the step: permissions, notes, bounds, enforce ----
-
-/// A scripted provider that counts its calls.
-struct Fake {
-    finds: Mutex<Vec<Result<Option<RunRef>, u16>>>,
-    states: Mutex<Vec<Result<CiState, u16>>>,
-    calls: Mutex<Vec<&'static str>>,
-}
-
-fn http_err(status: u16) -> CiError {
-    CiError::Http { host: "fake".into(), status, message: "x".into() }
-}
-
-impl Fake {
-    fn new(finds: Vec<Result<Option<RunRef>, u16>>, states: Vec<Result<CiState, u16>>) -> Fake {
-        Fake { finds: Mutex::new(finds), states: Mutex::new(states), calls: Mutex::new(Vec::new()) }
-    }
-    fn calls(&self, name: &str) -> usize {
-        self.calls.lock().unwrap().iter().filter(|c| **c == name).count()
-    }
-}
-
-fn next<T: Clone>(list: &Mutex<Vec<T>>) -> T {
-    let mut l = list.lock().unwrap();
-    if l.len() > 1 { l.remove(0) } else { l[0].clone() }
-}
-
-impl CiProvider for Fake {
-    fn provider(&self) -> &str {
-        "fake"
-    }
-    fn trigger<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<RunRef, CiError>> {
-        Box::pin(async move {
-            self.calls.lock().unwrap().push("trigger");
-            Ok(RunRef { id: "1".into(), url: "u".into() })
-        })
-    }
-    fn find<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Option<RunRef>, CiError>> {
-        Box::pin(async move {
-            self.calls.lock().unwrap().push("find");
-            next(&self.finds).map_err(http_err)
-        })
-    }
-    fn status<'a>(&'a self, _: &'a RunRef) -> BoxFuture<'a, Result<CiState, CiError>> {
-        Box::pin(async move {
-            self.calls.lock().unwrap().push("status");
-            next(&self.states).map_err(http_err)
-        })
-    }
-}
-
-fn run1() -> Option<RunRef> {
-    Some(RunRef { id: "1".into(), url: "u".into() })
-}
-
-#[tokio::test]
-async fn push_polls_find_until_the_run_appears() {
-    let fake = Fake::new(vec![Ok(None), Ok(None), Ok(run1())], vec![Ok(CiState::Passed)]);
-    let report = drive(&fake, &CiCfg::default(), &fast()).await;
-    assert_eq!(report.outcome, CiOutcome::Passed);
-    assert_eq!((fake.calls("find"), fake.calls("trigger")), (3, 0));
-}
-
-#[tokio::test]
-async fn push_with_no_run_reports_no_ci_run_found() {
-    let fake = Fake::new(vec![Ok(None)], vec![Ok(CiState::Passed)]);
-    let report = tokio::time::timeout(Duration::from_secs(10), drive(&fake, &CiCfg::default(), &fast())).await.expect("bounded");
-    assert_eq!(report.outcome, CiOutcome::NotFound);
-    assert!(report.message().contains(&format!("no CI run found for {SHA}")), "{}", report.message());
-    assert_eq!(fake.calls("status"), 0);
-    assert!(fake.calls("find") >= 2 && fake.calls("find") <= 30, "{}", fake.calls("find"));
-}
-
-#[tokio::test]
-async fn dispatch_triggers_exactly_once_even_when_status_errors() {
-    let cfg = CiCfg { trigger: "dispatch".into(), ..Default::default() };
-    let fake = Fake::new(vec![Ok(None)], vec![Err(503)]);
-    let report = drive(&fake, &cfg, &fast()).await;
-    assert!(matches!(report.outcome, CiOutcome::Error(_)), "{report:?}");
-    assert_eq!(fake.calls("trigger"), 1, "a trigger is never retried");
-    assert_eq!(fake.calls("find"), 0);
-    assert_eq!(fake.calls("status"), 3, "three transient errors, then it stops");
-}
-
-#[tokio::test]
-async fn a_client_error_stops_the_wait_at_once() {
-    let fake = Fake::new(vec![Ok(run1())], vec![Err(403)]);
-    let report = drive(&fake, &CiCfg::default(), &fast()).await;
-    assert!(matches!(report.outcome, CiOutcome::Error(ref m) if m.contains("403")), "{report:?}");
-    assert_eq!(fake.calls("status"), 1);
-}
-
-#[tokio::test]
-async fn permissions_are_ci_trigger_and_ci_status_and_a_refusal_runs_nothing() {
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let log = seen.clone();
-    let permit = move |a: teff_core::tool::Action| -> BoxFuture<'static, bool> {
-        log.lock().unwrap().push((a.kind, a.tool.clone()));
-        Box::pin(async { true })
-    };
-    let mut cfg = CiCfg { trigger: "dispatch".into(), ..Default::default() };
-    let fake = Fake::new(vec![Ok(None)], vec![Ok(CiState::Pending), Ok(CiState::Passed)]);
-    let req = CiRequest { sha: SHA, git_ref: "main", wave: "W2" };
-    let report = run_ci(&fake, &cfg, &fast(), &req, &permit, &|_| {}).await;
-    assert_eq!(report.outcome, CiOutcome::Passed);
-    let seen = seen.lock().unwrap().clone();
-    assert_eq!(seen[0], (ActionKind::Ci, Some("trigger".to_string())));
-    assert!(seen[1..].iter().all(|(k, t)| *k == ActionKind::Ci && t.as_deref() == Some("status")), "{seen:?}");
-    assert_eq!(trigger_action("fake").tool.as_deref(), Some("trigger"));
-    assert_eq!(status_action("fake").tool.as_deref(), Some("status"));
-
-    let deny = |_: teff_core::tool::Action| -> BoxFuture<'static, bool> { Box::pin(async { false }) };
-    let fake = Fake::new(vec![Ok(None)], vec![Ok(CiState::Passed)]);
-    let report = run_ci(&fake, &cfg, &fast(), &req, &deny, &|_| {}).await;
-    assert_eq!(report.outcome, CiOutcome::Denied);
-    assert_eq!((fake.calls("trigger"), fake.calls("status")), (0, 0));
-    cfg.trigger = "push".into();
-    let report = run_ci(&fake, &cfg, &fast(), &req, &deny, &|_| {}).await;
-    assert_eq!(report.outcome, CiOutcome::Denied);
-    assert_eq!(fake.calls("find"), 0, "find is a ci(status) action too");
-}
-
-#[tokio::test]
-async fn the_status_note_reads_ci_provider_wave_state() {
-    let notes = Arc::new(Mutex::new(Vec::new()));
-    let sink = notes.clone();
-    let note = move |t: String| sink.lock().unwrap().push(t);
-    let fake = Fake::new(vec![Ok(run1())], vec![Ok(CiState::Pending), Ok(CiState::Passed)]);
-    let req = CiRequest { sha: SHA, git_ref: "main", wave: "W2" };
-    run_ci(&fake, &CiCfg::default(), &fast(), &req, &allow(), &note).await;
-    let notes = notes.lock().unwrap().clone();
-    assert!(notes.contains(&"ci: fake W2 running".to_string()), "{notes:?}");
-    assert_eq!(notes.last().unwrap(), "ci: fake W2 passed");
-    assert_eq!(note_text("github-actions", "W2", "running"), "ci: github-actions W2 running");
-}
-
-#[tokio::test]
-async fn the_none_provider_skips_without_a_call() {
-    let dir = tempfile::tempdir().unwrap();
-    let none = teff_core::ci::open(&CiCfg::default(), dir.path());
-    let report = drive(none.as_ref(), &CiCfg::default(), &fast()).await;
-    assert_eq!(report.outcome, CiOutcome::Skipped);
-    assert_eq!(report.verdict("block"), Verdict::Pass);
-}
-
-#[test]
-fn enforce_warn_continues_and_block_stops_on_anything_but_a_pass() {
-    let report = |outcome| CiReport { provider: "github-actions".into(), sha: SHA.into(), run: None, outcome };
-    let failed = report(CiOutcome::Failed { url: "https://gh/run/9".into(), summary: "unit-tests".into() });
-    match failed.verdict("warn") {
-        Verdict::Warn(m) => assert!(m.contains("unit-tests") && m.contains("https://gh/run/9"), "{m}"),
-        other => panic!("{other:?}"),
-    }
-    assert!(matches!(failed.verdict("block"), Verdict::Block(_)));
-    for outcome in [CiOutcome::TimedOut, CiOutcome::NotFound, CiOutcome::Denied, CiOutcome::Error("x".into())] {
-        let r = report(outcome);
-        assert!(matches!(r.verdict("warn"), Verdict::Warn(_)), "{r:?}");
-        assert!(matches!(r.verdict("block"), Verdict::Block(_)), "{r:?}");
-    }
-    for outcome in [CiOutcome::Passed, CiOutcome::Skipped] {
-        let r = report(outcome);
-        assert_eq!((r.verdict("warn"), r.verdict("block")), (Verdict::Pass, Verdict::Pass));
-    }
 }

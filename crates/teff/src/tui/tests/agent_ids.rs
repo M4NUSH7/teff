@@ -23,11 +23,9 @@ fn sid(tail: &str) -> SessionId {
 
 fn app() -> App {
     let mut app = App::new(&ShellInfo {
-        subagents_max: 8,
         style: OutputStyle::Efficient,
         initial_prompt: None,
         clear_on_start: false,
-        resize_settle_ms: 0,
     });
     app.on_event(&started("p", None, PermissionMode::Manual));
     app

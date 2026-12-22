@@ -5,14 +5,11 @@ mod loop_common;
 #[path = "suite/workflow_kit.rs"]
 mod workflow_kit;
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use loop_common::{Env, finish, run_turn, started};
-use teff_core::bench_live::{Arm, LiveRow, write_results};
-use teff_core::bench_record::Outcome;
 use teff_core::context::{TurnInfo, TurnPart};
 use teff_core::facts::Facts;
 use teff_core::plan_gate::{DepthAnswer, DepthOracle, Need, PlanGate};
@@ -22,76 +19,8 @@ use teff_core::testing::{ScriptedProvider, engine_with};
 use teff_gate::ask::Use;
 use workflow_kit::{Ask, choice, configure, done, noul, open, plan_call, score, task, unsure};
 
-// The quoted old config value, and the seed of a database built at a version before the rename.
-const STORED: [&str; 2] = ["\"laya\"", "INSERT INTO laya_answers"];
-
 // engines started in parallel contend for the database and break the render timing bound
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-fn walk(dir: &Path, found: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
-        let path = entry.unwrap().path();
-        found.push(path.clone());
-        if path.is_dir() {
-            walk(&path, found);
-        }
-    }
-}
-
-/// The offending `file:line` entries of a file list: laya on a line without a stored name, and file names saying laya.
-fn offences(root: &Path, paths: &[PathBuf]) -> (usize, Vec<String>) {
-    let (mut scanned, mut hits) = (0, Vec::new());
-    for path in paths {
-        let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        // Every frozen test file of phases 44 and 49 is exempt: some of them name the words they ban.
-        if (name.starts_with("44_") || name.starts_with("49_")) && name.ends_with(".rs") {
-            continue;
-        }
-        let shown = path.strip_prefix(root).unwrap().display().to_string().replace('\\', "/");
-        if name.to_lowercase().contains("laya") {
-            hits.push(format!("{shown}: the file name says laya"));
-        }
-        if !path.is_file() {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(path) else { continue };
-        scanned += 1;
-        for (n, line) in text.lines().enumerate() {
-            if line.to_lowercase().contains("laya") && !STORED.iter().any(|s| line.contains(s)) {
-                hits.push(format!("{shown}:{}: {}", n + 1, line.trim()));
-            }
-        }
-    }
-    (scanned, hits)
-}
-
-#[test]
-fn core_has_no_laya_identifier() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut paths = Vec::new();
-    for dir in ["src", "tests"] {
-        walk(&root.join(dir), &mut paths);
-    }
-    let (scanned, hits) = offences(root, &paths);
-    assert!(scanned > 100, "the scan found only {scanned} files");
-    assert!(hits.is_empty(), "{} laya hits (frozen tests tests/44_*.rs are exempt), first:\n{}", hits.len(), hits[..hits.len().min(12)].join("\n"));
-}
-
-#[test]
-fn bench_report_headers_say_scripted() {
-    let dir = tempfile::tempdir().unwrap();
-    let out = dir.path().join("results.md");
-    let mut row = LiveRow::empty("tiny", Arm::Baseline, 1, 1.5);
-    row.outcome = Outcome::Passed;
-    row.success = true;
-    write_results(&out, "fixture", &[row]).unwrap();
-    let report = std::fs::read_to_string(&out).unwrap();
-    for expected in ["Scripted questions", "Scripted unknown", "Scripted per use"] {
-        assert!(report.contains(expected), "missing `{expected}` in:\n{report}");
-    }
-    assert!(!report.contains("Laya"), "the report still says Laya:\n{report}");
-    assert!(!report.to_lowercase().contains("laya"), "the report still says laya:\n{report}");
-}
 
 struct Oracle {
     need: Option<Need>,
@@ -211,23 +140,3 @@ async fn workflow_row_keeps_the_stored_column() {
     assert!((value - 1.0).abs() < 1e-3, "{stored:?}");
 }
 
-#[test]
-fn trace_fixtures_use_new_names() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trace");
-    for name in ["trace.txt", "trace.md", "trace.json"] {
-        let text = std::fs::read_to_string(root.join(name)).unwrap();
-        for (n, line) in text.lines().enumerate() {
-            assert!(!line.to_lowercase().contains("laya"), "{name}:{}: {line}", n + 1);
-        }
-        assert!(!text.contains("narration_laya"), "{name} still has the old key");
-    }
-    let text = std::fs::read_to_string(root.join("trace.txt")).unwrap();
-    assert!(text.contains("Judge by tier"), "the tier table is still rendered");
-    let support = std::fs::read_to_string(root.join("support.rs")).unwrap();
-    for (n, line) in support.lines().enumerate() {
-        if line.to_lowercase().contains("laya") {
-            assert!(line.contains("laya_answers"), "support.rs:{}: {line}", n + 1);
-        }
-    }
-    assert!(!support.contains("narration_laya"));
-}

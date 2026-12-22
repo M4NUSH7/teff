@@ -36,22 +36,6 @@ pub fn rows() -> Vec<Key> {
         .d_text(&cfg.token_env)
         .trusted(),
         Key::workflow(
-            "workflow.repo.pr_title",
-            ValueKind::Text,
-            "Pull or merge request title template",
-        )
-        .d_text(&cfg.pr_title)
-        .as_template()
-        .trusted(),
-        Key::workflow(
-            "workflow.repo.pr_body",
-            ValueKind::Text,
-            "Request body template; empty lists the wave units",
-        )
-        .d_text(&cfg.pr_body)
-        .as_template()
-        .trusted(),
-        Key::workflow(
             "workflow.repo.pr_draft",
             ValueKind::Bool,
             "Open requests as drafts",

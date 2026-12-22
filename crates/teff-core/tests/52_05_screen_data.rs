@@ -656,17 +656,17 @@ async fn cache_lifetime_says_what_is_used() {
 #[tokio::test]
 async fn search_shows_the_value() {
     let env = Env::new();
-    set(&env, "general.resize_settle_ms", "150", Target::Global);
+    set(&env, "plan.judge_wait_ms", "1500", Target::Global);
     let (mut front, handle) = session(&env, ScriptedProvider::new(vec![]));
     start(&mut front).await;
-    let key = "general.resize_settle_ms";
+    let key = "plan.judge_wait_ms";
     let menu = menu_at(&command(&mut front, "settings", key).await, "settings");
     let row = row_for(&menu, key);
     assert!(!label_of(row).is_empty() && !label_of(row).contains('.'), "a plain label: {row:?}");
-    assert_eq!(value_of(row), "150 ms");
+    assert_eq!(value_of(row), "1.5 s");
     let control = row.control.as_ref().expect("a number with stops has a control");
     assert_eq!(control.kind, ControlKind::Slider);
-    assert!(control.current.is_some(), "150 is a stop: {control:?}");
+    assert!(control.current.is_some(), "1500 is a stop: {control:?}");
     let hint = row.hint.clone().unwrap_or_default().to_lowercase();
     let places: Vec<String> = GROUPS.iter().map(|g| g.name.to_lowercase()).chain(CATEGORIES.iter().map(|c| (*c).to_string())).collect();
     assert!(places.contains(&hint), "the group is the hint, not the key: `{hint}`");

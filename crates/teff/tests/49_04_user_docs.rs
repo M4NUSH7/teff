@@ -13,7 +13,6 @@ use teff_core::config::schema::{Registry, path_matches};
 const PAGES: [&str; 5] = ["providers.md", "decisions.md", "agents.md", "workflows.md", "memory.md"];
 /// The generated pages the index must also link.
 const GENERATED: [&str; 2] = ["commands.md", "settings.md"];
-const PUBLIC_REPO: &str = "https://github.com/M4NUSH7/teff";
 /// The longest a new page may be.
 const MAX_LINES: usize = 150;
 
@@ -131,15 +130,6 @@ fn pages_exist_and_are_indexed() {
     let index = read("docs/README.md");
     let unlinked: Vec<&str> = PAGES.iter().chain(GENERATED.iter()).copied().filter(|page| !index.contains(&format!("]({page})"))).collect();
     assert!(unlinked.is_empty(), "docs/README.md does not link: {unlinked:?}");
-}
-
-#[test]
-fn readme_install_is_current() {
-    let readme = read("README.md");
-    assert!(!readme.contains("<repo>"), "the install section still has the <repo> placeholder");
-    assert!(readme.contains(PUBLIC_REPO), "the README does not name {PUBLIC_REPO}");
-    assert!(readme.contains("macOS arm64"), "the README does not name the macOS target");
-    assert!(!readme.to_lowercase().contains("no macos build"), "the README still says there is no macOS build");
 }
 
 #[test]

@@ -277,6 +277,7 @@ pub fn body(v: &StatsView, cols: u16, in_overlay: bool) -> (Vec<RLine<'static>>,
 }
 
 /// The screen as rows, with how many rows the header takes and which row is selected.
+#[cfg(test)]
 fn render(v: &StatsView, cols: u16) -> (Vec<RLine<'static>>, usize, Option<usize>) {
     let cols = usize::from(cols).max(1);
     let bold = palette::style(Style::Bold);
@@ -320,6 +321,7 @@ pub fn lines(v: &StatsView, cols: u16) -> Vec<RLine<'static>> {
 
 /// At most `cap` rows: the header and footer stay, the numbers scroll to keep the selected
 /// line in view.
+#[cfg(test)]
 pub fn window(v: &StatsView, cols: u16, cap: usize) -> Vec<RLine<'static>> {
     let (all, header, selected) = render(v, cols);
     let body_end = all.len() - 1;

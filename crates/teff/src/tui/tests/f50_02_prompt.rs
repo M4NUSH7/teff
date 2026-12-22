@@ -18,7 +18,7 @@ use teff_core::protocol::{AgentId, ApprovalDecision, Event, PermissionMode, Requ
 use tokio::sync::mpsc;
 use unicode_width::UnicodeWidthStr;
 
-use super::vt::{Rig, has, input_box};
+use super::vt::has;
 use super::{app, started, started_with, turn_ended, turn_started, type_text, usage};
 use crate::tui::activity;
 use crate::tui::alt;
@@ -436,13 +436,4 @@ fn no_colour_box_is_readable() {
             assert_eq!(buf[(x, y)].bg, Color::Reset, "({x}, {y}) has a background without colour");
         }
     }
-}
-
-#[test]
-fn inline_box_is_unchanged() {
-    let mut rig = Rig::new(60, 15);
-    rig.draw();
-    let rows = rig.rows();
-    assert_eq!(rows[11..14], input_box(60));
-    assert!(rows[14].starts_with(" \u{25cf} manual"), "{:?}", rows[14]);
 }

@@ -7,7 +7,6 @@ use crate::config::rules::{self, ValueKind};
 const HAND: &[(&str, &[&str])] = &[
     ("subagents.max", &["1", "2", "3", "5", "8"]),
     ("workflow.budget.session_usd", &["1", "5", "10", "25", "50"]),
-    ("general.resize_settle_ms", &["0", "150", "400", "1000"]),
     ("cache.ttl", &["5m", "1h"]),
 ];
 

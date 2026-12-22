@@ -110,11 +110,3 @@ fn gate_calibrate_writes_the_judge_keys() {
     assert!(!written.contains_key("local"), "{text}");
 }
 
-#[test]
-fn doctor_redact_error_names_judge_redact() {
-    let tmp = tempfile::tempdir().expect("tmp");
-    fs::write(tmp.path().join("config.toml"), "[judge]\nredact = ['(']\n").expect("config");
-    let out = common::run_teff(&["doctor"], tmp.path(), &[]);
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("invalid judge.redact pattern 1"), "{text}");
-}

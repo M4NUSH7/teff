@@ -43,6 +43,10 @@ use rules::Rule;
 
 pub trait RiskOracle: Send + Sync {
     fn shell_risk<'a>(&'a self, command: &'a str) -> BoxFuture<'a, Option<Risk>>;
+    /// False while nothing can answer; the reader then acts as if no oracle is set.
+    fn ready(&self) -> bool {
+        true
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -337,7 +341,7 @@ impl Permissions for Policy {
 }
 
 impl Policy {
-    // [SOT:perm:order] protected, hard gate, hook deny, class table with learned approvals, then overridable refusals.
+    // [SOT:perm:order] protected, hard gate, hook deny, class table with learned approvals, deny rules, then overridable refusals.
     async fn check_inner(&self, req: &PermissionRequest<'_>, session: Option<&str>) -> Verdict {
         let mode = req.mode;
         let shell = ShellKind::native();
@@ -399,7 +403,7 @@ impl Policy {
                 && !self.learned_allows(a, req.tool, mode, shell, &cx)
             {
                     let risk = self.risk.lock().unwrap_or_else(|p| p.into_inner()).clone();
-                    if let Some(oracle) = risk {
+                    if let Some(oracle) = risk.filter(|o| o.ready()) {
                         match oracle.shell_risk(cmd).await {
                             Some(Risk::Destructive) => {
                                 if let Ok(segs) = seen::judged_segments(cmd, shell) {
@@ -437,6 +441,11 @@ impl Policy {
             return Verdict::Deny {
                 reason: never_why.unwrap_or_else(|| "yolo limit; next: switch to manual or auto mode with /mode, or ask the user to run it".into()),
             };
+        }
+
+        // a deny rule is final: refused before the gate, so nobody is asked and no token or grant applies
+        if let Some(r) = refusals.iter().find(|r| matches!(r.rule, RuleId::DenyRule(_))) {
+            return Verdict::Deny { reason: r.detail.clone() };
         }
 
         // 5. overridable refusals go through the override gate; a grant makes those actions Allow
@@ -576,13 +585,13 @@ impl Policy {
         self.learned().is_some_and(|store| learn::learned_hit(&store, a, tool, shell, cx))
     }
 
-    /// True when any action of the request meets an overridable refusal (a deny rule, push kind, default branch, `git.push = never`).
+    /// True when any action of the request meets a deny rule or an overridable refusal (push kind, default branch, `git.push = never`).
     pub(crate) fn refuses(&self, req: &PermissionRequest<'_>) -> bool {
         let (shell, cx) = (ShellKind::native(), self.cx());
         req.actions.iter().any(|a| !self.refusals_for(a, req, shell, &cx).is_empty())
     }
 
-    /// The overridable refusals of one action: a deny rule, a push kind, the default branch, `git.push = never`.
+    /// The refusals of one action: a deny rule, which is final, then the overridable push kind, default branch and `git.push = never`.
     fn refusals_for(&self, a: &Action, req: &PermissionRequest<'_>, shell: ShellKind, cx: &PathCx<'_>) -> Vec<Refused> {
         let mut out = Vec::new();
         let mut add = |rule: RuleId, detail: String| out.push(refusal::refused(a, &self.root, rule, detail));

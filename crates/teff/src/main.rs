@@ -233,12 +233,18 @@ fn open_tui(dir: &std::path::Path, prompt: Option<String>, yolo: bool) -> ExitCo
     open_tui_resuming(dir, prompt, yolo, None)
 }
 
+/// Loads the tokenizer table on its own thread, so a session does not wait for it before the first frame.
+fn warm_tokenizer() {
+    std::thread::spawn(|| teff_core::tokens::count("a"));
+}
+
 fn open_tui_resuming(
     dir: &std::path::Path,
     prompt: Option<String>,
     yolo: bool,
     resume: Option<cmd::resume::Which>,
 ) -> ExitCode {
+    warm_tokenizer();
     cmd::skills::prompt_untrusted(dir);
     match block_on(launch::interactive(dir, prompt, yolo, resume)) {
         Ok(()) => ExitCode::SUCCESS,
@@ -337,6 +343,7 @@ fn main() -> ExitCode {
             // Only `--resume` gets here without a prompt.
             Ok(dir) => match headless::prepare(&images, prompt.as_deref().unwrap_or(teff_core::kernel::resume::RESUME_PROMPT)) {
                 Ok((prompt, images)) => ExitCode::from({
+                    warm_tokenizer();
                     cmd::skills::warn_untrusted(&dir);
                     u8::try_from(block_on(launch::headless(&dir, prompt, images, yolo, resume))).unwrap_or(1)
                 }),

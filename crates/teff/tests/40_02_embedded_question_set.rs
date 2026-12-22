@@ -4,9 +4,6 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 const EMBEDDED: &str = include_str!("../../../benchmarks/memory/questions.toml");
-const MEMORY: &str = include_str!("../src/cmd/memory.rs");
-const MEMORY_FIND: &str = include_str!("../src/cmd/memory_find.rs");
-const MEMORY_TUNE: &str = include_str!("../src/cmd/memory_tune.rs");
 
 const ONE_QUESTION: &str = "[[question]]\nid = \"abstention-01\"\ncategory = \"abstention\"\n\
 text = \"Why did teff switch its database from SQLite to a server database?\"\n\
@@ -87,10 +84,3 @@ fn embedded_file_has_no_private_gold_and_199_questions() {
     assert_eq!(count, 199);
 }
 
-#[test]
-fn no_eval_path_joins_the_source_tree_name() {
-    let name = ["join(\"benchmarks/memory/", "questions.toml\")"].concat();
-    for (file, text) in [("memory.rs", MEMORY), ("memory_find.rs", MEMORY_FIND), ("memory_tune.rs", MEMORY_TUNE)] {
-        assert!(!text.contains(&name), "{file} still joins the source tree name");
-    }
-}

@@ -100,7 +100,6 @@ pub static GROUPS: &[Group] = &[
         name: "Screen",
         rows: &[
             row!("Output style", "general.output_style"),
-            row!("Screen", "general.screen"),
             row!("Clear on start", "general.clear_on_start"),
         ],
     },

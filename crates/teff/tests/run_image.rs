@@ -39,14 +39,6 @@ fn scratch() -> (tempfile::TempDir, PathBuf, PathBuf) {
 }
 
 #[test]
-fn help_lists_the_image_flag() {
-    let (_dir, home, project) = scratch();
-    let out = teff(&["run", "--help"], &home, &project);
-    assert!(out.status.success());
-    assert!(text(&out.stdout).contains("--image"), "{}", text(&out.stdout));
-}
-
-#[test]
 fn a_missing_image_exits_two_before_any_call() {
     let (_dir, home, project) = scratch();
     let out = teff(

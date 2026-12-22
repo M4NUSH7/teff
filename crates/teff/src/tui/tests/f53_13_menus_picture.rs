@@ -38,12 +38,6 @@ fn draw_menu(menu: &MenuState, w: u16, h: u16) -> Vec<String> {
     rows_of(terminal.backend().buffer())
 }
 
-fn draw_stats(view: &StatsView, w: u16, h: u16) -> Vec<String> {
-    let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
-    terminal.draw(|f| select::draw_stats(f, Rect::new(0, 0, w, h), view)).unwrap();
-    rows_of(terminal.backend().buffer())
-}
-
 fn rows_of(buf: &Buffer) -> Vec<String> {
     (0..buf.area.height)
         .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().to_owned())
@@ -186,34 +180,3 @@ fn the_context_lines_stay_selectable_on_the_inline_screen() {
     assert!(!text_of(&overlay[picked]).contains("Messages"), "the overlay leaves the context lines out: {:?}", overlay.iter().map(text_of).collect::<Vec<_>>());
 }
 
-#[test]
-fn the_context_panel_has_its_title_and_only_the_spend_of_the_picture() {
-    let rows = draw_stats(&context_view(), 120, 36);
-    assert!(rows.iter().any(|r| r.contains("Context and cost")), "the title: {rows:#?}");
-    assert!(rows.iter().all(|r| !r.contains("since 03:41")), "the title of the report is not drawn: {rows:#?}");
-    for label in ["This session", "Budget of a run", "Read from the cache"] {
-        assert!(rows.iter().any(|r| r.trim_start().starts_with(label)), "{label}: {rows:#?}");
-    }
-    for other in ["Total", "Budget today", "Per call", "Cache", "Hit rate", "Calls", "Model calls"] {
-        assert!(rows.iter().all(|r| !r.trim_start().starts_with(other)), "no `{other}` row: {rows:#?}");
-    }
-    assert!(rows.iter().all(|r| !r.contains(" more")), "no `+N more`: {rows:#?}");
-    let title = at(&rows, "Context and cost");
-    let keys = at(&rows, "scope tab");
-    assert_eq!(title, 7, "the panel top is the picture's: {rows:#?}");
-    assert_eq!(keys - title, 21, "the panel height is the picture's (24 rows): {rows:#?}");
-}
-
-// ---- behaviour 4: the model key row ----
-
-#[test]
-fn the_model_key_row_starts_with_use_enter_and_role_tab() {
-    let rows: Vec<MenuRow> = (0..4).map(|i| menu_row(&format!("m{i}"), &[format!("model-{i}").as_str(), "128k"])).collect();
-    let keys = vec![plain_key("enter", "use"), plain_key("ctrl+s", "this session"), plain_key("ctrl+e", "effort"), plain_key("esc", "close")];
-    let menu = menu_of("model", "Models", rows, keys, &["Lead", "Worker", "Planner"]);
-    let shown = draw_menu(&menu, 120, 36);
-    let row = &shown[at(&shown, "role tab")];
-    assert!(row.trim_start().starts_with("use enter   role tab"), "{row:?}");
-    assert!(row.contains("this session ctrl+s"), "the other keys follow: {row:?}");
-    assert!(shown.iter().all(|r| !r.contains("saves to the file")), "no sentence row under the list: {shown:#?}");
-}

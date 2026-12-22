@@ -4,22 +4,20 @@
 use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::backend::TestBackend;
 use teff_core::protocol::{AgentId, Event, ImageInput, Op, OutputStyle, PermissionMode, Role, TextKind, ToolStatus};
 
+use super::h43::frame_rows;
 use super::*;
 use crate::tui::app::{App, Out};
-use crate::tui::{Screen, ShellInfo, view};
+use crate::tui::{ShellInfo, prompt_box, view};
 
 const RULE: &str = "── implementor-1 · implementor · esc to return ──";
 
 fn app() -> App {
     let mut app = App::new(&ShellInfo {
-        subagents_max: 8,
         style: OutputStyle::Efficient,
         initial_prompt: None,
         clear_on_start: false,
-        resize_settle_ms: 0,
     });
     app.on_event(&started("p", None, PermissionMode::Manual));
     app
@@ -85,8 +83,9 @@ fn focus_first(app: &mut App) -> Out {
     press(app, KeyCode::Enter)
 }
 
-fn mode_text(app: &App) -> String {
-    view::mode_line(app, 120).iter().map(|s| s.text.as_str()).collect()
+/// The row under the prompt's text: who is spoken to, the model, the context and the cost.
+fn meta_text(app: &App) -> String {
+    prompt_box::meta_row(app, 120).spans.iter().map(|s| s.content.as_ref()).collect()
 }
 
 #[test]
@@ -295,19 +294,19 @@ fn images_stay_attached_when_the_focused_agent_gets_the_text() {
 #[test]
 fn the_input_marker_names_the_focused_agent() {
     let mut app = busy();
-    let mut screen = Screen::new(TestBackend::new(60, 15)).unwrap();
-    screen.draw(&app, Instant::now()).unwrap();
-    assert!(screen_rows(&screen.backend()).iter().any(|r| r.contains("│ › ")));
-    let out = focus_first(&mut app);
-    screen.insert(&out.lines).unwrap();
-    screen.draw(&app, Instant::now()).unwrap();
-    let rows = screen_rows(&screen.backend());
-    assert!(rows.iter().any(|r| r.contains("│ › implementor-1 ")), "{rows:?}");
-    // typing stays inside the frame
+    app.full = true;
+    let has = |rows: &[String], start: &str| rows.iter().any(|r| r.starts_with(start));
+    let rows = frame_rows(&app, 60, 24);
+    assert!(has(&rows, " ┃  Ask anything…") && has(&rows, " ┃  Manual "), "{rows:#?}");
+    focus_first(&mut app);
+    let rows = frame_rows(&app, 60, 24);
+    assert!(has(&rows, " ┃  Message implementor-1…"), "{rows:#?}");
+    assert!(has(&rows, " ┃  implementor-1 "), "{rows:#?}");
+    // typing stays inside the prompt
     type_text(&mut app, "hi");
-    screen.draw(&app, Instant::now()).unwrap();
-    let rows = screen_rows(&screen.backend());
-    assert!(rows.iter().any(|r| r.contains("│ › implementor-1 hi")), "{rows:?}");
+    let rows = frame_rows(&app, 60, 24);
+    assert!(rows.iter().any(|r| r == " ┃  hi"), "{rows:#?}");
+    assert!(has(&rows, " ┃  implementor-1 "), "{rows:#?}");
 }
 
 #[test]
@@ -356,32 +355,33 @@ fn a_finished_agent_can_be_talked_to_and_runs_again() {
 #[test]
 fn the_mode_line_follows_the_focused_agent_and_the_session_after_return() {
     let mut app = busy();
+    app.full = true;
     app.on_event(&usage(100, 0, 0.42, 0.31, "p/sonnet-5-5"));
-    assert!(mode_text(&app).contains("sonnet-5-5 · ctx 31%"), "{}", mode_text(&app));
+    let line = meta_text(&app);
+    assert!(line.contains("sonnet-5-5") && line.contains("31% context"), "{line}");
     focus_first(&mut app);
     app.on_event(&wrapped("implementor-1", usage(10, 0, 0.05, 0.6, "p/haiku-5-5")));
-    let line = mode_text(&app);
-    assert!(
-        line.contains("implementor-1 haiku-5-5 · ctx 60% · cache 0% · $0.05"),
-        "{line}"
-    );
+    let line = meta_text(&app);
+    assert!(line.starts_with("implementor-1  haiku-5-5 ") && line.ends_with(" 60% context · $0.05"), "{line}");
     assert!(!line.contains("sonnet"), "{line}");
     app.on_event(&sub_stopped("implementor-1", true, "done"));
     press(&mut app, KeyCode::Esc);
-    let line = mode_text(&app);
-    assert!(line.contains("sonnet-5-5 · ctx 31%") && !line.contains("implementor-1"), "{line}");
+    let line = meta_text(&app);
+    assert!(line.contains("sonnet-5-5") && line.contains("31% context") && !line.contains("implementor-1"), "{line}");
 }
 
 #[test]
 fn the_live_area_shows_the_focused_agents_open_text_not_the_orchestrators() {
     let mut app = busy();
+    app.full = true;
     app.on_event(&text(TextKind::Finding, "orchestrator partial", false));
     app.on_event(&wrapped(
         "implementor-1",
         text(TextKind::Finding, "agent partial", false),
     ));
     let live = |app: &App| -> String {
-        view::live_rows(app, 60, 24, Instant::now())
+        view::Plan::new_full(app, 60, 24, 8, false, Instant::now())
+            .live
             .iter()
             .map(|r| r.spans.iter().map(|s| s.content.as_ref()).collect::<String>())
             .collect::<Vec<_>>()

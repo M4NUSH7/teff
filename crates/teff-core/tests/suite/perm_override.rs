@@ -160,11 +160,14 @@ async fn path_b_an_unsure_oracle_asks_with_the_override_reason() {
 #[tokio::test]
 async fn path_b_allow_always_on_an_override_ask_learns_nothing() {
     let mut k = kit(&[]);
-    k.policy.set_lists(&["shell(cargo build*)"], &[], &[]);
+    std::fs::write(k.h.root.join(".teff/workflow.json"), json!({"git": {"protect_default": true}}).to_string()).unwrap();
+    std::fs::write(k.h.root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    k.policy = Policy::from_prepared(&prepare_in(TeffHome::at(k.h.home()), &k.h.root).unwrap());
+    k.policy.set_override_gate(k.gate.clone());
     let project = teff_store::project::discover(&k.h.root).unwrap();
     let store = Arc::new(LearnedStore::open(&k.h.root, &TeffHome::at(k.h.home()), &project.id));
     k.policy.set_learned(store.clone());
-    let actions = [shell("cargo build")];
+    let actions = [shell("git commit -m x")];
     let v = k.check_with("s1", Auto, Role::Orchestrator, &input(), &actions).await;
     assert!(is_override_ask(&v), "{v:?}");
     let inp = input();

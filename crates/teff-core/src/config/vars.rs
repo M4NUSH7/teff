@@ -124,26 +124,6 @@ impl Template {
     }
 }
 
-/// Checks every variable name in `t` against `known`.
-pub fn check_names(t: &Template, known: &dyn Fn(&str) -> bool) -> Result<(), VarError> {
-    let check = || {
-        for part in parts(&t.source, t.at)? {
-            if let Part::Variable(reference) = part
-                && !builtin(&reference.name)
-                && !reference.name.starts_with("env.")
-                && !(custom(&reference.name) && known(&reference.name))
-            {
-                return Err(VarError::Unknown {
-                    at: reference.at,
-                    name: reference.name,
-                });
-            }
-        }
-        Ok(())
-    };
-    check().map_err(|error| t.locate(error))
-}
-
 enum Part {
     Literal(String),
     Variable(Reference),

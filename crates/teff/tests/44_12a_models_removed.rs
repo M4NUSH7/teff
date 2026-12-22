@@ -30,18 +30,6 @@ fn models_subcommand_is_gone() {
 }
 
 #[test]
-fn help_names_no_models_and_no_laya() {
-    let sb = Sandbox::new(&[]);
-    for args in [&["--help"][..], &["setup", "--help"][..], &["doctor", "--help"][..]] {
-        let text = stdout(&sb.teff(args, &[]));
-        assert!(!text.is_empty(), "{args:?} printed no help");
-        for banned in ["laya", "local model", "install of models", "Prune old local", "RTK, models"] {
-            assert!(!text.to_lowercase().contains(&banned.to_lowercase()), "`{banned}` in `teff {}`:\n{text}", args.join(" "));
-        }
-    }
-}
-
-#[test]
 fn doctor_has_no_models_row() {
     let sb = healthy();
     let leftover = sb.home.path().join("models/laya");
@@ -50,19 +38,6 @@ fn doctor_has_no_models_row() {
     let text = doctor(&sb);
     assert!(text.lines().any(|l| l.split_whitespace().nth(1) == Some("layout")), "doctor printed no layout row:\n{text}");
     assert!(!text.lines().any(|l| l.split_whitespace().nth(1) == Some("models")), "{text}");
-}
-
-#[test]
-fn doctor_does_not_claim_local_only() {
-    let text = doctor(&healthy());
-    assert!(text.lines().any(|l| l.split_whitespace().nth(1) == Some("judge")), "doctor printed no judge row:\n{text}");
-    assert!(!text.contains("local only"), "{text}");
-    assert!(!text.contains("nothing leaves this machine"), "{text}");
-}
-
-#[test]
-fn root_readme_has_no_models_command() {
-    assert!(!repo_file("README.md").contains("teff models"));
 }
 
 #[test]

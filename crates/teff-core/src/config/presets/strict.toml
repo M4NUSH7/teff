@@ -1,8 +1,5 @@
 # strict: review per wave, full tests at the end, blocking checks, no card leaves the machine.
 
-[policy]
-default_enforce = "block"
-
 [review]
 when = "per_wave"
 independent_model = true

@@ -109,22 +109,6 @@ fn no_scrollback_growth_and_no_erase_all() {
 }
 
 #[test]
-fn settle_time_is_ignored() {
-    let mut shell = info();
-    shell.resize_settle_ms = 400;
-    let mut h = H43::with_info(80, 24, &shell);
-    play(&mut h);
-    h.draw();
-    h.resize(120, 40);
-    h.draw();
-    let mut fresh = H43::new(120, 40);
-    play(&mut fresh);
-    fresh.draw();
-    assert_eq!(h.rows().len(), 40, "the emulator is at the new size");
-    assert_eq!(h.rows(), fresh.rows(), "the pass that saw the new size redrew it");
-}
-
-#[test]
 fn events_become_blocks_in_order() {
     let mut h = H43::new(80, 24);
     play(&mut h);

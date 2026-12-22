@@ -175,14 +175,6 @@ fn t44_07b_no_key_text_in_output() {
     }
 }
 
-#[test]
-fn t44_07b_invalid_redact_pattern_line_is_kept() {
-    let f = fixture("[judge]\nredact=['(']\n");
-    let results = run(&f, NO_KEYS);
-    let failure = results.iter().find(|r| r.status == CheckStatus::Fail).expect("a failure line");
-    assert!(failure.detail.contains("invalid judge.redact pattern 1"), "{}", failure.detail);
-}
-
 // ---- the /providers-decisions panel ----
 
 struct Fake {

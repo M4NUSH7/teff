@@ -79,15 +79,14 @@ fn a_file_in_the_project_folder_is_found_before_global_and_shipped() {
 #[test]
 fn extends_merges_base_first_and_a_child_replaces_arrays() {
     let roots = Roots::new();
-    roots.global("base-one", "[policy]\ndefault_enforce = \"warn\"\n[review]\nwhen = \"per_task\"\ndiff_ignore = [\"a/**\", \"b/**\"]\n");
-    roots.local("child-one", "extends = \"base-one\"\n[policy]\ndefault_enforce = \"block\"\n[review]\ndiff_ignore = [\"c/**\"]\n");
+    roots.global("base-one", "[review]\nwhen = \"per_task\"\ndiff_ignore = [\"a/**\", \"b/**\"]\n");
+    roots.local("child-one", "extends = \"base-one\"\n[review]\ndiff_ignore = [\"c/**\"]\n");
     let files = chain("child-one", &roots.home, &roots.project).unwrap();
     let order: Vec<&str> = files.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(order, ["base-one", "child-one"]);
     assert_eq!(files[1].extends.as_deref(), Some("base-one"));
     let preset = merged(&files);
     assert_eq!(preset.name, "child-one");
-    assert_eq!(preset.workflow["policy"]["default_enforce"].as_str(), Some("block"));
     assert_eq!(preset.workflow["review"]["when"].as_str(), Some("per_task"));
     let ignore: Vec<&str> = preset.workflow["review"]["diff_ignore"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
     assert_eq!(ignore, ["c/**"]);

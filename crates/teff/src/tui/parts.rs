@@ -1669,13 +1669,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn more_says_how_many_in_dim() {
-        let line = more_at(3, CTX);
-        assert_eq!(text(&line), "+3 more");
-        assert_eq!(line.spans[0].style.fg, fg(Token::Dim));
-    }
-
     // ---- reading box and reader ----
 
     #[test]

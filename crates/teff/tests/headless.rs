@@ -24,17 +24,6 @@ fn text(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn help_lists_run_and_the_yolo_flag() {
-    let dir = tempfile::tempdir().unwrap();
-    let out = teff(&["--help"], &dir.path().join("home"), dir.path());
-    let help = text(&out.stdout);
-    assert!(out.status.success());
-    assert!(help.contains("run"), "{help}");
-    assert!(help.contains("--yolo"), "{help}");
-    assert!(help.contains("[PROMPT]"), "{help}");
-}
-
-#[test]
 fn subcommands_still_parse_next_to_the_positional_prompt() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");

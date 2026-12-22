@@ -4,24 +4,22 @@
 
 use std::time::{Duration, Instant};
 
-use ratatui::backend::TestBackend;
 use teff_core::protocol::{AgentId, Event, OutputStyle, PermissionMode, Role};
 
+use super::h43::frame_rows;
 use super::*;
 use crate::transcript::Style;
 use crate::tui::agents::AgentList;
 use crate::tui::app::App;
-use crate::tui::{Screen, ShellInfo, view};
+use crate::tui::{ShellInfo, view};
 
 const HINT: &str = "↓ select · enter to talk to an agent";
 
 fn app() -> App {
     let mut app = App::new(&ShellInfo {
-        subagents_max: 8,
         style: OutputStyle::Efficient,
         initial_prompt: None,
         clear_on_start: false,
-        resize_settle_ms: 0,
     });
     app.on_event(&started("p", None, PermissionMode::Manual));
     app
@@ -64,13 +62,10 @@ fn wrapped(id: &str, event: Event) -> Event {
 
 #[test]
 fn nothing_is_shown_when_idle() {
-    let app = app();
-    assert!(shown(&app, 80).is_empty());
-    assert_eq!(
-        view::height(&app, 80, 24, Instant::now()),
-        4,
-        "input box and mode line"
-    );
+    let mut app = app();
+    app.full = true;
+    let rows = frame_rows(&app, 80, 24);
+    assert!(!rows.iter().any(|r| r.contains("select") || r.contains("talk to an agent")), "{rows:#?}");
 }
 
 #[test]
@@ -205,31 +200,24 @@ fn a_long_activity_is_cut_and_the_time_stays() {
 #[test]
 fn the_list_is_drawn_under_the_mode_line() {
     let mut app = app();
+    app.full = true;
     app.on_event(&sub_started("implementor-1", Role::Implementor));
     app.on_event(&wrapped(
         "implementor-1",
         tool("c1", Role::Implementor, None, "read", "src/main.rs"),
     ));
-    let mut screen = Screen::new(TestBackend::new(60, 15)).unwrap();
-    screen.draw(&app, Instant::now()).unwrap();
-    let rows = screen_rows(&screen.backend());
-    let mode = rows
-        .iter()
-        .position(|r| r.starts_with(" ● manual"))
-        .unwrap();
-    assert!(
-        rows[mode + 1].starts_with(" ◐  implementor-1  reading src/main.rs"),
-        "{rows:?}"
-    );
-    assert!(rows[mode + 2].contains("enter to talk to an agent"), "{rows:?}");
+    let rows = frame_rows(&app, 60, 15);
+    let prompt = rows.iter().position(|r| r.trim_start().starts_with('\u{2503}')).expect("the bar of the prompt");
+    let agent = rows.iter().position(|r| r.contains("\u{25d0}  implementor-1  reading src/main.rs")).expect("the agent row");
+    assert!(rows[agent + 1].contains("enter to talk to an agent"), "{rows:#?}");
+    assert!(agent + 1 < prompt, "{rows:#?}");
     app.on_event(&sub_stopped("implementor-1", true, "done it"));
     app.submit("go".into());
     app.on_event(&sub_started("worker-1", Role::Worker));
     app.on_event(&sub_stopped("worker-1", true, "ok"));
     app.submit("again".into());
-    screen.draw(&app, Instant::now()).unwrap();
-    let rows = screen_rows(&screen.backend());
-    assert!(!rows.iter().any(|r| r.contains("reading")), "{rows:?}");
+    let rows = frame_rows(&app, 60, 15);
+    assert!(!rows.iter().any(|r| r.contains("reading")), "{rows:#?}");
 }
 
 #[test]

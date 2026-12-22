@@ -183,7 +183,7 @@ async fn a_deny_rule_and_the_hard_gate_refuse_and_nothing_runs() {
 
     let text = last_text(&shell(&mut front, "echo hi > marker.txt").await);
     assert!(text.starts_with("refused:"), "{text}");
-    assert!(text.contains("denied by permissions.deny: shell(echo*)"), "{text}");
+    assert!(text.contains("deny rule shell(echo*)"), "{text}");
     assert!(!env.root.join("marker.txt").exists(), "the side effect did not happen");
 
     let text = last_text(&shell(&mut front, "cp a /usr/bin/a").await);

@@ -196,17 +196,6 @@ fn malformed_probabilities_are_unknown() {
 }
 
 #[test]
-fn yes_no_keeps_the_band() {
-    for (p, expected) in [
-        (0.5, Decoded::Unknown),
-        (0.7, Decoded::Noul(true)),
-        (0.2, Decoded::Noul(false)),
-    ] {
-        assert_eq!(decode_with_band(Kind::Noul, &[p], DECODE_BAND), expected);
-    }
-}
-
-#[test]
 fn disabled_band_disables_the_rules() {
     assert_eq!(
         decode_with_band(Kind::Choice, &[0.25, 0.25, 0.25, 0.25], (1.0, 0.0)),

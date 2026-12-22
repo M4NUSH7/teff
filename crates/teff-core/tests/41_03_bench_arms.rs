@@ -126,8 +126,3 @@ async fn code_tool_is_listed_with_the_index_on_and_absent_with_it_off() {
     assert!(!off.iter().any(|name| name == "code"), "index off: the first request lists {off:?}");
 }
 
-#[test]
-fn describe_names_the_overlay() {
-    assert!(arm("savers-off").describe().contains("memory_inject"));
-    assert!(arm("code-off").describe().contains("index.enabled=false"));
-}

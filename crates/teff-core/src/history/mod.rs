@@ -75,7 +75,9 @@ pub fn start(start: Start) -> Option<JoinHandle<()>> {
                     }
                     read(&index, &after_scan);
                 }
-                std::thread::sleep(Duration::from_secs(2));
+                if index.wait_stop(Duration::from_secs(2)) {
+                    break;
+                }
             }
         })
         .ok()

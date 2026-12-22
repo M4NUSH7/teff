@@ -144,7 +144,6 @@ pub struct App {
     pub mode: PermissionMode,
     pub role: Role,
     pub subagents_running: u32,
-    pub subagents_max: u32,
     /// The orchestrator's model when the session started, until a call reports one.
     pub session_model: Option<String>,
     pub approvals: VecDeque<Approval>,
@@ -276,7 +275,6 @@ impl App {
             mode: PermissionMode::Manual,
             role: Role::Orchestrator,
             subagents_running: 0,
-            subagents_max: info.subagents_max,
             session_model: None,
             approvals: VecDeque::new(),
             input: Input::new(),
@@ -1904,7 +1902,7 @@ mod notes_in_place {
 
     /// A full screen whose conversation is kept in blocks.
     fn screen() -> App {
-        let info = ShellInfo { subagents_max: 0, style: OutputStyle::Efficient, initial_prompt: None, clear_on_start: false, resize_settle_ms: 0 };
+        let info = ShellInfo { style: OutputStyle::Efficient, initial_prompt: None, clear_on_start: false };
         let mut app = App::new(&info);
         app.full = true;
         app.builder.enable_sink();

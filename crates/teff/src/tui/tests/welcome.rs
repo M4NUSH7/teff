@@ -3,17 +3,15 @@
 use std::path::Path;
 use std::process::Command;
 
-use crossterm::event::Event as CtEvent;
-use ratatui::backend::TestBackend;
-use teff_core::protocol::{PermissionMode, channel};
-use tokio::sync::mpsc;
+use teff_core::protocol::PermissionMode;
 use unicode_width::UnicodeWidthStr;
 
+use super::h43::H43;
 use super::*;
 use crate::transcript::Style;
 use crate::tui::git::{self, GitState};
 use crate::tui::welcome::{self, LOGO, Welcome};
-use crate::tui::{Screen, ShellInfo, drive_with};
+use crate::tui::ShellInfo;
 
 fn info() -> Welcome {
     Welcome {
@@ -287,51 +285,32 @@ fn git_is_read_from_a_real_repository_and_is_absent_outside_one() {
     assert_eq!(git::read(&repo).unwrap().changed, 2);
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn the_box_is_printed_once_at_session_start() {
-    let (front, engine) = channel(64);
-    let (_keys_tx, keys) = mpsc::unbounded_channel::<CtEvent>();
-    let mut screen = Screen::new(TestBackend::new(80, 24)).unwrap();
-    for ev in [
-        started_with(Some("anthropic/sonnet-5-5:thinking"), Some("medium")),
-        started("shop-api", Some("feat/x"), PermissionMode::Manual),
-    ] {
-        engine.events.send(ev).await.unwrap();
-    }
-    drop(engine.events);
+#[test]
+fn the_box_is_printed_once_at_session_start() {
     let shell = ShellInfo {
-        subagents_max: 3,
         style: teff_core::protocol::OutputStyle::Efficient,
         initial_prompt: None,
         clear_on_start: false,
-        resize_settle_ms: 0,
     };
-    let template = Welcome {
+    let mut h = H43::with_info(80, 24, &shell);
+    h.app.full = true;
+    h.app.set_welcome(Some(Welcome {
         model: None,
         effort: None,
         ..info()
-    };
-    drive_with(&mut screen, front, shell, keys, Some(template))
-        .await
-        .unwrap();
-    let rows = screen_rows(&screen.backend());
-    assert_eq!(
-        rows.iter().filter(|r| r.contains("Teff v0.3.1")).count(),
-        1,
-        "{rows:?}"
-    );
-    let last = rows.len();
-    assert!(rows[last - 4].starts_with('╭'), "the input box is on the last rows: {rows:?}");
-    let top = rows.iter().position(|r| r.starts_with('╭')).unwrap();
-    assert_eq!(top, 0, "the welcome box is the first block of the stream, on row 1: {rows:?}");
-    assert!(
-        // at 80 columns the box is stacked: 12 rows and the blank line, rows 0 to 12
-        rows[12..last - 4].iter().all(String::is_empty),
-        "the gap sits between the box and the input: {rows:?}"
-    );
-    assert!(
-        rows.iter()
-            .any(|r| r.contains("sonnet-5-5 · thinking · effort medium")),
-        "{rows:?}"
-    );
+    }));
+    h.event(&started_with(Some("anthropic/sonnet-5-5:thinking"), Some("medium")));
+    h.draw();
+    let rows = h.rows();
+    let count = |rows: &[String], text: &str| rows.iter().filter(|r| r.contains(text)).count();
+    assert_eq!(count(&rows, "sonnet-5-5"), 1, "{rows:#?}");
+    assert!(rows.iter().any(|r| r.contains("sonnet-5-5") && r.contains("  medium")), "{rows:#?}");
+    // a second start draws no second first screen
+    h.event(&started("shop-api", Some("feat/x"), PermissionMode::Manual));
+    h.draw();
+    let rows = h.rows();
+    assert_eq!(count(&rows, r"E:\Builds\shop-api:feat/x"), 1, "{rows:#?}");
+    assert_eq!(count(&rows, "Ask anything"), 1, "{rows:#?}");
+    let top = rows.iter().position(|r| !r.is_empty()).unwrap();
+    assert!(rows[top].trim() == "\u{2503}" && rows[top + 1].contains("Ask anything"), "the prompt is the first block: {rows:#?}");
 }

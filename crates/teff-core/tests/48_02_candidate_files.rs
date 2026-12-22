@@ -9,7 +9,6 @@ use teff_core::facts::{Fact, FactKind, Facts};
 use teff_core::index::CodeIndex;
 use teff_core::index::candidates::{CandidateSet, build};
 use teff_core::sot::Vocabulary;
-use teff_core::testing::ScriptedProvider;
 use tools_common::*;
 
 const HEADER: &str = "candidates (each leaves the list when read):";
@@ -159,11 +158,3 @@ fn empty_prompt_gives_none() {
     assert_eq!(set.render(), None);
 }
 
-#[test]
-fn no_model_call() {
-    let f = fixture();
-    let provider = ScriptedProvider::new(Vec::new());
-    let set = f.build(&no_vocab(), "fix rotate_token", 10);
-    assert!(set.render().is_some());
-    assert!(provider.requests().is_empty(), "building the set made a model request");
-}

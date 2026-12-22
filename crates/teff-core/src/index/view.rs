@@ -1,9 +1,9 @@
 //! A view: the files of one checkout, as paths and blob ids.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
-use std::sync::PoisonError;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use rusqlite::{OptionalExtension, Transaction, params};
 use teff_store::now_ms;
@@ -13,9 +13,28 @@ use super::full::{self, FileSnap};
 use super::gitblob;
 use super::incr;
 use super::parse_cache::{EXTRACTOR_VERSION, Extraction, extract_cached, key};
-use super::sql;
-use super::walk::{abs, path_included, read_walked, stat_one};
-use super::{CodeIndex, Lang, Result};
+use super::sql::{self, StoredFile, WriteFile};
+use super::walk::{StatFile, abs, read_if_accepted, walk_stat};
+use super::{CodeIndex, Edge, Lang, Result};
+
+/// Up to this many changed files a filled view is updated in place; past it the view is written anew.
+const FEW_FILES: usize = 200;
+
+/// Parsed facts are written in groups of this many files, so a stopped build continues from them.
+const GROUP_FILES: usize = 256;
+
+/// What one refresh writes.
+enum Rows {
+    All(
+        Vec<WriteFile>,
+        Vec<Edge>,
+        Vec<(String, BTreeSet<String>)>,
+        Vec<(String, Vec<(u32, String)>)>,
+        usize,
+        Vec<incr::Rejected>,
+    ),
+    Few(Vec<String>, Vec<incr::Parsed>, Vec<incr::Rejected>),
+}
 
 /// What one reconcile did: blobs parsed, blobs served from `facts`, per-view rows replaced.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -62,7 +81,18 @@ pub(crate) fn attach(index: &CodeIndex) -> Result<()> {
     Ok(())
 }
 
+/// The `index_meta` key of what the rows of `view` were written under.
+fn stamp_key(view: i64) -> String {
+    format!("view_rows:{view}")
+}
+
+/// What decides the rows of an unchanged file: the extractor and the `[index]` options.
+fn stamp(index: &CodeIndex) -> String {
+    format!("{} {EXTRACTOR_VERSION} {:?} {:?}", sql::SCHEMA, index.opts.exclude, index.opts.languages)
+}
+
 fn drop_view(tx: &Transaction, view: i64) -> teff_store::Result<()> {
+    tx.execute("DELETE FROM index_meta WHERE key = ?1", [stamp_key(view)])?;
     tx.execute("DELETE FROM tags WHERE view = ?1", [view])?;
     tx.execute("DELETE FROM index_mentions WHERE view = ?1", [view])?;
     tx.execute("DELETE FROM edges WHERE view = ?1", [view])?;
@@ -71,6 +101,70 @@ fn drop_view(tx: &Transaction, view: i64) -> teff_store::Result<()> {
     tx.execute("DELETE FROM view_files WHERE view = ?1", [view])?;
     tx.execute("DELETE FROM views WHERE id = ?1", [view])?;
     Ok(())
+}
+
+/// A file whose blob has no stored facts.
+struct Unparsed {
+    blob: String,
+    lang: Lang,
+    path: String,
+}
+
+/// What a worker thread made of one [`Unparsed`] file.
+struct Fresh {
+    blob: String,
+    lang: Lang,
+    extraction: Extraction,
+    /// The parse cache held the content, so nothing was parsed.
+    cached: bool,
+}
+
+/// The threads that parse `files` files.
+fn parse_threads(files: usize) -> usize {
+    std::thread::available_parallelism().map_or(1, std::num::NonZero::get).min(8).min(files)
+}
+
+/// Reads and extracts one group on several threads; the results keep the order of `group`.
+fn parse_group(index: &CodeIndex, group: &[Unparsed]) -> Vec<Fresh> {
+    let slots: Vec<Mutex<Option<Fresh>>> = group.iter().map(|_| Mutex::new(None)).collect();
+    let next = AtomicUsize::new(0);
+    let work = || {
+        while !index.stop_requested() {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(file) = group.get(i) else {
+                break;
+            };
+            let fresh = parse_file(index, file);
+            if let Ok(mut slot) = slots[i].lock() {
+                *slot = fresh;
+            }
+        }
+    };
+    let threads = parse_threads(group.len());
+    if threads <= 1 {
+        work();
+    } else {
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(work);
+            }
+        });
+    }
+    slots.into_iter().filter_map(|slot| slot.into_inner().unwrap_or_default()).collect()
+}
+
+/// `None` for a file that cannot be read.
+fn parse_file(index: &CodeIndex, file: &Unparsed) -> Option<Fresh> {
+    let bytes = std::fs::read(abs(index.root(), &file.path)).ok()?;
+    let cache = index.parse_cache.get().map(|c| &**c);
+    let text = String::from_utf8_lossy(&bytes);
+    let hash = crate::sha::sha256_hex(&bytes);
+    let cached = cache.and_then(|c| c.get(&key(EXTRACTOR_VERSION, file.lang, &hash))).is_some();
+    let extracted = extract_cached(cache, &hash, file.lang, &text, &index.parses);
+    if let Some(c) = cache {
+        c.link(&file.blob, &hash);
+    }
+    Some(Fresh { blob: file.blob.clone(), lang: file.lang, extraction: Extraction(extracted), cached })
 }
 
 fn refresh(index: &CodeIndex) -> Result<ViewCounts> {
@@ -117,16 +211,47 @@ fn refresh(index: &CodeIndex) -> Result<ViewCounts> {
         .cloned()
         .collect();
     let changed = added.len() + removed.len();
+    let rows_stamp = stamp(index);
+    let stamped = index.read(move |c| sql::meta_get(c, &stamp_key(current)))?;
     let mut parsed = 0usize;
     let mut reused = 0usize;
+    let mut threads = 0usize;
     let mut to_store: Vec<(String, Lang, Extraction)> = Vec::new();
     let rebuild = if changed > 0 {
-        let mut admitted: Vec<String> = new_files
-            .keys()
-            .filter(|p| index.opts.lang_of(p).is_some() && path_included(index.root(), p, &index.opts))
-            .cloned()
+        // One walk applies the ignore rules to every file; asking per file would walk the tree once for each.
+        let walked: Vec<StatFile> = walk_stat(index.root(), &index.opts, &index.stop, &AtomicU64::new(0))?
+            .into_iter()
+            .filter(|f| new_files.contains_key(&f.rel))
             .collect();
-        admitted.sort();
+        if index.stop_requested() {
+            return Ok(ViewCounts::default());
+        }
+        // Rows written under another extractor or other options are replaced as a whole.
+        let same_rules = !old_files.is_empty() && stamped.as_deref() == Some(rows_stamp.as_str());
+        let rows: HashMap<String, StoredFile> = if same_rules {
+            let rows = index.read(move |c| sql::stored_files(c, current, false))?;
+            rows.into_iter().map(|row| (row.path.clone(), row)).collect()
+        } else {
+            HashMap::new()
+        };
+        // The rows decide, not git's list: a touch writes rows too, and an ignore rule may be outside git.
+        let on_disk: HashSet<&str> = walked.iter().map(|f| f.rel.as_str()).collect();
+        let mut gone: Vec<String> = rows.keys().filter(|path| !on_disk.contains(path.as_str())).cloned().collect();
+        let blobs_changed: HashSet<&str> = added.iter().map(|(path, _)| path.as_str()).collect();
+        let stale: HashSet<String> = walked
+            .iter()
+            .filter(|f| {
+                blobs_changed.contains(f.rel.as_str())
+                    || rows
+                        .get(&f.rel)
+                        .is_none_or(|row| row.dirty || row.mtime != Some(f.mtime) || row.size != Some(f.size))
+            })
+            .map(|f| f.rel.clone())
+            .collect();
+        let few = same_rules && stale.len() + gone.len() <= FEW_FILES;
+        let walked: Vec<StatFile> =
+            if few { walked.into_iter().filter(|f| stale.contains(&f.rel)).collect() } else { walked };
+        let admitted: Vec<String> = walked.iter().map(|f| f.rel.clone()).collect();
         let mut first_path: HashMap<String, String> = HashMap::new();
         for path in &admitted {
             if let Some(blob) = new_files.get(path) {
@@ -134,6 +259,7 @@ fn refresh(index: &CodeIndex) -> Result<ViewCounts> {
             }
         }
         let mut extractions: HashMap<String, Extraction> = HashMap::new();
+        let mut unparsed: Vec<Unparsed> = Vec::new();
         for (blob, path) in &first_path {
             if let Some(stored) = facts::stored(index, blob)? {
                 extractions.insert(blob.clone(), stored);
@@ -152,69 +278,99 @@ fn refresh(index: &CodeIndex) -> Result<ViewCounts> {
                 reused += 1;
                 continue;
             }
-            let full_path = abs(index.root(), path);
-            let Ok(bytes) = std::fs::read(&full_path) else {
-                continue;
-            };
-            let text = String::from_utf8_lossy(&bytes);
-            let hash = crate::sha::sha256_hex(&bytes);
-            let had = cache.and_then(|c| c.get(&key(EXTRACTOR_VERSION, lang, &hash))).is_some();
-            let extracted = extract_cached(cache, &hash, lang, &text, &index.parses);
-            if let Some(c) = cache {
-                c.link(blob, &hash);
+            unparsed.push(Unparsed { blob: blob.clone(), lang, path: path.clone() });
+        }
+        threads = parse_threads(unparsed.len());
+        for group in unparsed.chunks(GROUP_FILES) {
+            if index.stop_requested() {
+                break;
             }
-            if had {
-                reused += 1;
-            } else {
-                parsed += 1;
+            let fresh = parse_group(index, group);
+            let saved = index.write(move |tx| {
+                let at = now_ms();
+                for f in &fresh {
+                    facts::put(tx, &f.blob, f.lang, &f.extraction, at)?;
+                }
+                Ok(fresh)
+            })?;
+            for f in saved {
+                if f.cached {
+                    reused += 1;
+                } else {
+                    parsed += 1;
+                }
+                extractions.insert(f.blob, f.extraction);
             }
-            let extraction = Extraction(extracted);
-            extractions.insert(blob.clone(), extraction.clone());
-            to_store.push((blob.clone(), lang, extraction));
+        }
+        // The view keeps its old rows; the facts written so far serve the next refresh.
+        if index.stop_requested() {
+            return Ok(ViewCounts::default());
         }
         let mut snap: Vec<FileSnap> = Vec::new();
-        for path in &admitted {
+        let mut rejected: Vec<incr::Rejected> = Vec::new();
+        for file in &walked {
+            let path = &file.rel;
             let Some(blob) = new_files.get(path) else {
                 continue;
             };
             let Some(ext) = extractions.get(blob) else {
                 continue;
             };
-            let Some(lang) = index.opts.lang_of(path) else {
-                continue;
-            };
-            // Stamped as the incremental path does; a file it would reject gets no row.
-            let Some(file) = stat_one(index.root(), path, &index.opts, &AtomicU64::new(0)) else {
-                continue;
-            };
-            let Some(walked) = read_walked(index.root(), &file) else {
-                continue;
-            };
-            snap.push(FileSnap {
-                path: path.clone(),
-                lang,
-                hash: Some(walked.hash),
-                lines: i64::from(walked.lines),
-                error: ext.0.error.clone(),
-                facts: ext.0.facts.clone(),
-                mtime: Some(file.mtime),
-                size: Some(file.size),
-                dirty: 0,
-            });
+            // Stamped as the incremental path does; a file rejected for its content gets a row.
+            match read_if_accepted(&abs(index.root(), path), file.rel.clone(), file.lang) {
+                Ok(Some(read)) => snap.push(FileSnap {
+                    path: path.clone(),
+                    lang: file.lang,
+                    hash: Some(read.hash),
+                    lines: i64::from(read.lines),
+                    error: ext.0.error.clone(),
+                    facts: ext.0.facts.clone(),
+                    mtime: Some(file.mtime),
+                    size: Some(file.size),
+                    dirty: 0,
+                }),
+                Ok(None) => rejected.push(incr::Rejected {
+                    rel: file.rel.clone(),
+                    mtime: file.mtime,
+                    size: file.size,
+                }),
+                Err(_) => {}
+            }
         }
-        let mentioned: Vec<(String, BTreeSet<String>)> = snap
-            .iter()
-            .map(|f| (f.path.clone(), incr::mentions(&f.facts)))
-            .collect();
-        let tag_rows: Vec<(String, Vec<(u32, String)>)> =
-            snap.iter().map(|f| (f.path.clone(), f.facts.tags.clone())).collect();
-        let (files, edges, _) = full::materialize(snap, false);
-        Some((files, edges, mentioned, tag_rows))
+        if few {
+            let parsed: Vec<incr::Parsed> = snap
+                .into_iter()
+                .map(|f| incr::Parsed {
+                    blob: new_files.get(&f.path).cloned(),
+                    rel: f.path,
+                    lang: f.lang,
+                    hash: f.hash.unwrap_or_default(),
+                    lines: f.lines,
+                    mtime: f.mtime.unwrap_or_default(),
+                    size: f.size.unwrap_or_default(),
+                    error: f.error,
+                    facts: f.facts,
+                })
+                .collect();
+            let kept: HashSet<&str> = parsed.iter().map(|p| p.rel.as_str()).collect();
+            gone.extend(stale.iter().filter(|p| rows.contains_key(*p) && !kept.contains(p.as_str())).cloned());
+            Some(Rows::Few(gone, parsed, rejected))
+        } else {
+            let mentioned: Vec<(String, BTreeSet<String>)> = snap
+                .iter()
+                .map(|f| (f.path.clone(), incr::mentions(&f.facts)))
+                .collect();
+            let tag_rows: Vec<(String, Vec<(u32, String)>)> =
+                snap.iter().map(|f| (f.path.clone(), f.facts.tags.clone())).collect();
+            let (files, edges, rehashed) = full::materialize(snap, false);
+            Some(Rows::All(files, edges, mentioned, tag_rows, rehashed, rejected))
+        }
     } else {
         None
     };
     let at = now_ms();
     index.write(move |tx| {
+        tx.execute_batch("PRAGMA cache_size = -65536")?;
         tx.execute(
             "UPDATE views SET branch = ?2, head = ?3, at = ?4 WHERE id = ?1",
             params![current, branch, head, at],
@@ -232,14 +388,56 @@ fn refresh(index: &CodeIndex) -> Result<ViewCounts> {
         for (blob, lang, ext) in &to_store {
             facts::put(tx, blob, *lang, ext, at)?;
         }
-        if let Some((files, edges, mentioned, tag_rows)) = rebuild {
-            sql::replace_view(tx, current, &files, &edges)?;
-            for (path, names) in &mentioned {
-                incr::save_mentions(tx, current, path, names)?;
+        if parsed > 0 {
+            sql::meta_set(tx, "parse_threads", &threads.to_string())?;
+        }
+        match rebuild {
+            Some(Rows::All(files, edges, mentioned, tag_rows, rehashed, rejected)) => {
+                sql::replace_view(tx, current, &files, &edges)?;
+                for r in &rejected {
+                    sql::upsert_file(
+                        tx,
+                        current,
+                        &WriteFile {
+                            path: r.rel.clone(),
+                            lang: None,
+                            hash: None,
+                            lines: None,
+                            refs: None,
+                            error: None,
+                            mtime: Some(r.mtime),
+                            size: Some(r.size),
+                            dirty: 0,
+                            symbols: Vec::new(),
+                        },
+                        at,
+                    )?;
+                }
+                sql::meta_set(tx, &stamp_key(current), &rows_stamp)?;
+                // A collision found here sends the next small change through the full recompute.
+                if rehashed > 0 {
+                    sql::meta_set(tx, "collisions", &rehashed.to_string())?;
+                }
+                for (path, names) in &mentioned {
+                    incr::save_mentions(tx, current, path, names)?;
+                }
+                for (path, tags) in &tag_rows {
+                    super::tags::replace(tx, current, path, tags)?;
+                }
             }
-            for (path, tags) in &tag_rows {
-                super::tags::replace(tx, current, path, tags)?;
+            Some(Rows::Few(gone, parsed, rejected)) => {
+                // A fill that is under way keeps its state and its progress.
+                let was = |key: &str| sql::meta_get(tx, key);
+                let (state, reason, done, total) = (was("state")?, was("reason")?, was("done")?, was("total")?);
+                incr::apply_batch(tx, current, &gone, &parsed, &rejected, (parsed.len(), parsed.len()))?;
+                sql::set_state(tx, state.as_deref().unwrap_or("ready"), reason.as_deref().unwrap_or(""))?;
+                for (key, value) in [("done", done), ("total", total)] {
+                    if let Some(value) = value {
+                        sql::meta_set(tx, key, &value)?;
+                    }
+                }
             }
+            None => {}
         }
         let cutoff = at - 30 * 86_400_000;
         tx.execute(

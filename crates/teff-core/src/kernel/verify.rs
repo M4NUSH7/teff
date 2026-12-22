@@ -25,27 +25,12 @@ pub struct Reply {
     pub repeats: usize,
 }
 
-/// What proves a finding wrong: a command result or a quoted line.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Rejection {
-    Command { command: String, exit_code: i32, sha256: String },
-    Quote { file: String, line: u32, text: String },
-}
-
-/// One recorded rejection: the finding key and its proof.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Rejected {
-    pub key: String,
-    pub why: Rejection,
-}
-
-/// The file `<root>/.teff/plans/<session>.verify.json`: keys already shown, hunks already reviewed, open findings and rejections.
+/// The file `<root>/.teff/plans/<session>.verify.json`: keys already shown, hunks already reviewed and open findings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sidecar {
     pub seen: Vec<String>,
     pub hunks: Vec<String>,
     pub open: Vec<Finding>,
-    pub rejected: Vec<Rejected>,
 }
 
 fn sidecar_path(root: &Path, session: &str) -> Result<PathBuf, String> {
@@ -102,40 +87,11 @@ fn finding_from(value: &Value) -> Option<Finding> {
     })
 }
 
-fn rejection_value(why: &Rejection) -> Value {
-    match why {
-        Rejection::Command { command, exit_code, sha256 } => {
-            json!({"kind": "command", "command": command, "exit_code": exit_code, "sha256": sha256})
-        }
-        Rejection::Quote { file, line, text } => {
-            json!({"kind": "quote", "file": file, "line": line, "text": text})
-        }
-    }
-}
-
-fn rejection_from(value: &Value) -> Option<Rejection> {
-    let object = value.as_object()?;
-    match object.get("kind")?.as_str()? {
-        "command" => Some(Rejection::Command {
-            command: object.get("command")?.as_str()?.to_string(),
-            exit_code: i32::try_from(object.get("exit_code")?.as_i64()?).ok()?,
-            sha256: object.get("sha256")?.as_str()?.to_string(),
-        }),
-        "quote" => Some(Rejection::Quote {
-            file: object.get("file")?.as_str()?.to_string(),
-            line: u32::try_from(object.get("line")?.as_u64()?).ok()?,
-            text: object.get("text")?.as_str()?.to_string(),
-        }),
-        _ => None,
-    }
-}
-
 fn sidecar_value(side: &Sidecar) -> Value {
     json!({
         "seen": side.seen,
         "hunks": side.hunks,
         "open": side.open.iter().map(finding_value).collect::<Vec<Value>>(),
-        "rejected": side.rejected.iter().map(|r| json!({"key": r.key, "why": rejection_value(&r.why)})).collect::<Vec<Value>>(),
     })
 }
 
@@ -165,19 +121,6 @@ impl Sidecar {
                 .get("open")
                 .and_then(Value::as_array)
                 .map(|list| list.iter().filter_map(finding_from).collect())
-                .unwrap_or_default(),
-            rejected: object
-                .get("rejected")
-                .and_then(Value::as_array)
-                .map(|list| {
-                    list.iter()
-                        .filter_map(|item| {
-                            let object = item.as_object()?;
-                            let key = object.get("key")?.as_str()?.to_string();
-                            Some(Rejected { key, why: rejection_from(object.get("why")?)? })
-                        })
-                        .collect()
-                })
                 .unwrap_or_default(),
         })
     }
@@ -512,21 +455,4 @@ pub async fn run(t: &mut Turn<'_>, st: &mut KernelState, milestone: &Milestone, 
     } else {
         VerifyOutcome::Findings(blocking)
     }
-}
-
-/// Records a rejection and removes `finding` from `open`; a rejection without evidence is an `Err`.
-pub fn reject(root: &Path, session: &str, open: &mut Vec<Finding>, finding: &Finding, why: Rejection) -> Result<(), String> {
-    let has_evidence = match &why {
-        Rejection::Command { command, .. } => !command.trim().is_empty(),
-        Rejection::Quote { text, .. } => !text.trim().is_empty(),
-    };
-    if !has_evidence {
-        return Err("rejection needs evidence".to_string());
-    }
-    let mut side = Sidecar::load(root, session)?;
-    let key = finding_key(&finding.file, &finding.claim);
-    side.rejected.push(Rejected { key: key.clone(), why });
-    side.save(root, session)?;
-    open.retain(|item| finding_key(&item.file, &item.claim) != key);
-    Ok(())
 }

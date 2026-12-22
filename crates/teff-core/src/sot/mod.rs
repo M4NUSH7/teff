@@ -124,7 +124,7 @@ impl SotState {
     }
 
     pub(crate) fn oracle(&self) -> Option<Arc<dyn KeywordOracle>> {
-        self.oracle.read().unwrap_or_else(|p| p.into_inner()).clone()
+        self.oracle.read().unwrap_or_else(|p| p.into_inner()).clone().filter(|o| o.ready())
     }
 
     /// The tags in the file at `abs`, read again only when its size or time changed.

@@ -98,8 +98,6 @@ pub struct McpHub {
     root: PathBuf,
     db: Arc<Db>,
     slots: Mutex<BTreeMap<String, Slot>>,
-    /// Servers enabled when the session opened, in name order.
-    open_enabled: Vec<String>,
     /// `workflow.mcp`: role to the servers it may see.
     roles: BTreeMap<String, Vec<String>>,
     names: NamesCache,
@@ -113,7 +111,6 @@ pub struct McpHub {
 impl McpHub {
     pub fn new(settings: &Settings, home: &TeffHome, root: &Path, db: Arc<Db>) -> Arc<Self> {
         let (defs, warnings) = load_defs(settings, home, root);
-        let open_enabled = defs.iter().filter(|d| d.enabled).map(|d| d.name.clone()).collect();
         let slots = defs
             .into_iter()
             .map(|def| {
@@ -135,7 +132,6 @@ impl McpHub {
             root: root.to_path_buf(),
             db,
             slots: Mutex::new(slots),
-            open_enabled,
             roles: settings.workflow.mcp.clone(),
             names: NamesCache::at(&home.cache()),
             warnings,
@@ -165,11 +161,6 @@ impl McpHub {
     /// Load warnings: a broken `mcp.json`, a server without `command` or `url`.
     pub fn warnings(&self) -> &[String] {
         &self.warnings
-    }
-
-    /// Servers enabled at session open.
-    pub fn enabled_at_open(&self) -> &[String] {
-        &self.open_enabled
     }
 
     /// `workflow.mcp`.

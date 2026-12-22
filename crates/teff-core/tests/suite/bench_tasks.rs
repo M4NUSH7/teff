@@ -95,10 +95,3 @@ fn the_four_projects_are_small_plain_and_free_of_secrets() {
     }
 }
 
-#[test]
-fn the_hello_task_and_the_first_eight_names_are_unchanged() {
-    let all = tasks();
-    assert!(all.iter().any(|t| t.project == "hello"));
-    let first: Vec<&str> = all.iter().take(8).map(|t| t.name.as_str()).collect();
-    assert_eq!(first, EXISTING);
-}

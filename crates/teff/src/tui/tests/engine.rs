@@ -4,15 +4,15 @@
 use std::time::Duration;
 
 use crossterm::event::Event as CtEvent;
-use ratatui::backend::TestBackend;
 use serde_json::json;
 use teff_core::protocol::OutputStyle;
 use teff_core::testing::{ScriptedProvider, engine_pair, text_reply, tool_reply};
 use tokio::sync::mpsc;
 
-use super::*;
+use super::h43::vt_screen;
 use crate::headless::run_with;
-use crate::tui::{Screen, ShellInfo, drive};
+use crate::tui::full::drive_full;
+use crate::tui::ShellInfo;
 
 fn project() -> (tempfile::TempDir, std::path::PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
@@ -56,13 +56,11 @@ async fn the_tui_drives_a_real_turn_until_the_session_ends() {
     let (_tmp, root) = project();
     let (front, handle) = engine_pair(&root, script());
     let (keys_tx, keys) = mpsc::unbounded_channel::<CtEvent>();
-    let mut screen = Screen::new(TestBackend::new(80, 24)).unwrap();
+    let (vt, mut screen) = vt_screen(80, 24);
     let info = ShellInfo {
-        subagents_max: 3,
         style: OutputStyle::Efficient,
         initial_prompt: Some("go".into()),
         clear_on_start: false,
-        resize_settle_ms: 0,
     };
     // Ctrl+C twice once the turn is over ends the session
     let quit = tokio::spawn(async move {
@@ -78,21 +76,21 @@ async fn the_tui_drives_a_real_turn_until_the_session_ends() {
     });
     tokio::time::timeout(
         Duration::from_secs(30),
-        drive(&mut screen, front, info, keys),
+        drive_full(&mut screen, front, info, keys, None, Vec::new()),
     )
     .await
     .expect("the shell finished")
     .unwrap();
     handle.wait().await.expect("the session ended cleanly");
     drop(quit.await);
-    let rows = screen_rows(&screen.backend());
-    let prompt = rows.iter().position(|r| r == "› go").expect("the prompt echo");
-    assert!(rows[rows.len() - 4].starts_with('╭'), "the input box is on the last rows: {rows:?}");
+    let rows = vt.rows();
+    let prompt = rows.iter().position(|r| r.contains("\u{2503}  go")).expect("the prompt echo");
+    assert!(rows[rows.len() - 4].trim_start().starts_with('\u{2503}'), "the prompt box is on the last rows: {rows:?}");
     assert!(rows[prompt..].iter().any(|r| r.contains("src/lib.rs")), "{rows:?}");
     // the agent's reply carries the orb in its gutter
     assert!(
         rows.iter()
-            .any(|r| r.ends_with(" All done.") && r.chars().count() == "All done.".len() + 3),
+            .any(|r| r.ends_with(" All done.") && r.chars().count() == "All done.".len() + 4),
         "{rows:?}"
     );
 }

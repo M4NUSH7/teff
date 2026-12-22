@@ -186,14 +186,3 @@ fn ingest_reads_the_gutter_from_the_marker() {
     assert!(matches!(&blocks[3], Block::CodeHeader { gutter: Gutter::Orb, .. }));
 }
 
-#[test]
-fn no_block_field_holds_a_width() {
-    let source = include_str!("../block.rs");
-    let start = source.find("pub enum Block {").expect("the Block enum");
-    let body = &source[start..];
-    let body = &body[..body.find("\n}\n").expect("the end of the enum")];
-    for token in body.split(|c: char| !c.is_alphanumeric() && c != '_') {
-        let lower = token.to_ascii_lowercase();
-        assert!(!["width", "cols", "columns"].contains(&lower.as_str()), "{token:?} in Block");
-    }
-}

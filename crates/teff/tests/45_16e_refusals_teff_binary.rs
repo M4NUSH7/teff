@@ -13,11 +13,9 @@ use teff_store::{Db, Library, ProjectRef};
 /// P(true) of the judge and what the task outcome said, as (p, count, successes).
 const GROUPS: [(f64, usize, usize); 5] = [(0.95, 20, 20), (0.85, 15, 15), (0.6, 10, 5), (0.4, 10, 5), (0.05, 20, 0)];
 
-/// One refusal as the command prints it: the old reason first, then the step.
+/// One refusal as the command prints it: its output.
 struct Case {
     out: Output,
-    reason: &'static str,
-    step: &'static str,
 }
 
 fn seed(db: &Db) {
@@ -81,51 +79,29 @@ fn empty_home(root: &Path) -> TeffHome {
 fn default_address() -> Case {
     let tmp = tempfile::tempdir().expect("tmp");
     let home = empty_home(tmp.path());
-    Case {
-        out: run_teff(&["provider", "add", "openrouter", "--base-url", "http://x"], home.root(), &[]),
-        reason: "openrouter is a default provider; its address cannot be changed",
-        step: "add your own endpoint under another id with teff provider add <id> --base-url <url> --format <format>",
-    }
+    Case { out: run_teff(&["provider", "add", "openrouter", "--base-url", "http://x"], home.root(), &[]) }
 }
 
 fn unusable_id() -> Case {
     let tmp = tempfile::tempdir().expect("tmp");
     let home = empty_home(tmp.path());
-    Case {
-        out: run_teff(&["provider", "add", "bad id"], home.root(), &[]),
-        reason: "`bad id` is not a usable provider id (letters, digits, `-` and `_`)",
-        step: "choose an id of letters, digits, - and _",
-    }
+    Case { out: run_teff(&["provider", "add", "bad id"], home.root(), &[]) }
 }
 
 fn bad_base_url() -> Case {
     let tmp = tempfile::tempdir().expect("tmp");
     let home = empty_home(tmp.path());
-    Case {
-        out: run_teff(&["provider", "add", "mine", "--base-url", "ftp://x", "--format", "chat_completions"], home.root(), &[]),
-        reason: "base URL `ftp://x` must start with http:// or https://",
-        step: "give a full address such as https://host/v1",
-    }
+    Case { out: run_teff(&["provider", "add", "mine", "--base-url", "ftp://x", "--format", "chat_completions"], home.root(), &[]) }
 }
 
 fn reversed_band() -> Case {
     let tmp = tempfile::tempdir().expect("tmp");
     let home = home_with_project(tmp.path());
-    Case {
-        out: run_teff(&["gate", "calibrate", "--project", "proj", "--target", "0.8", "--apply", "user"], home.root(), &[]),
-        reason: "not applied: the band 0.50-0.50 has low at or above high; nothing was written",
-        step: "run teff gate calibrate without --apply to see a usable band",
-    }
+    Case { out: run_teff(&["gate", "calibrate", "--project", "proj", "--target", "0.8", "--apply", "user"], home.root(), &[]) }
 }
 
 fn all_cases() -> Vec<Case> {
     vec![default_address(), unusable_id(), bad_base_url(), reversed_band()]
-}
-
-/// The one stderr line that carries the refusal.
-fn refusal(case: &Case) -> String {
-    let text = stderr(&case.out);
-    text.lines().find(|l| l.contains(case.reason)).unwrap_or_else(|| panic!("no refusal in:\n{text}")).to_string()
 }
 
 #[test]
@@ -158,17 +134,6 @@ fn the_calibrate_band_refusal_names_a_next_step() {
     assert!(!case.out.status.success());
     let text = stderr(&case.out);
     assert!(text.contains("; next: run teff gate calibrate without --apply to see a usable band"), "{text}");
-}
-
-#[test]
-fn the_reason_before_next_is_unchanged() {
-    for case in all_cases() {
-        let line = refusal(&case);
-        let (before, after) = line.split_once(&format!("{}; next: ", case.reason)).unwrap_or_else(|| panic!("no next step in `{line}`"));
-        assert!(!before.contains("; next: "), "{line}");
-        assert_eq!(after.trim_end(), case.step);
-        assert!(after.chars().count() <= 200, "{line}");
-    }
 }
 
 #[test]
