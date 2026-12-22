@@ -1321,7 +1321,7 @@ impl App {
             // a message sent while teff works waits under the answer for its turn
             self.queued.push(text.clone());
         } else if self.full {
-            // the full screen keeps the message as a block; the inline screen keeps its echo
+            // the full screen keeps the message as a block
             let agent = self.focus.as_ref().filter(|_| !text.starts_with('/')).map(|f| f.agent.0.clone());
             let sink = self.builder.enable_sink();
             if gap {

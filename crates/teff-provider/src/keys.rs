@@ -23,9 +23,10 @@ pub fn service_for(home: &Path) -> String {
     format!("{KEYCHAIN_SERVICE}-{short}")
 }
 
-/// `path` made absolute with no trailing separator, so one folder keeps one service name.
+/// `path` made absolute with no trailing separator, and in lower case on Windows, so one folder keeps one service name.
 fn one_spelling(path: &Path) -> PathBuf {
-    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).components().collect()
+    let whole: PathBuf = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).components().collect();
+    if cfg!(windows) { PathBuf::from(whole.to_string_lossy().to_lowercase()) } else { whole }
 }
 
 /// `.teff` in the user home.

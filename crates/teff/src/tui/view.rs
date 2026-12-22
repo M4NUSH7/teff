@@ -1,5 +1,4 @@
-//! Rows the full screen draws: the working indicator, wrapped transcript lines, the session strip,
-//! the diff band and the active agents one per line.
+//! Rows the full screen draws: the working indicator, wrapped lines, the strip, the diff band and the agents.
 
 use std::time::{Duration, Instant};
 
@@ -358,9 +357,7 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// The chrome of the full screen for a body of `rows` rows: the diff band, the status row, the strip
-    /// and the agent rows; `reserved` rows are held for the prompt or panel, the foot row and the blank
-    /// row, and a scrolled-up window keeps its status row. No menu, stats or question here.
+    /// The rows around a body of `rows` rows, less the `reserved` ones; a scrolled-up window keeps its status row.
     pub fn new_full(app: &App, width: u16, rows: u16, reserved: u16, scrolled: bool, now: Instant) -> Self {
         let w = usize::from(width);
         // a question takes the status row's place

@@ -245,7 +245,10 @@ fn open_tui_resuming(
     resume: Option<cmd::resume::Which>,
 ) -> ExitCode {
     warm_tokenizer();
-    cmd::skills::prompt_untrusted(dir);
+    // without a terminal nothing is asked: `interactive` refuses
+    if launch::on_terminal() {
+        cmd::skills::prompt_untrusted(dir);
+    }
     match block_on(launch::interactive(dir, prompt, yolo, resume)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

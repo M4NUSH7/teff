@@ -19,3 +19,12 @@ fn two_homes_give_two_service_names() {
     assert_ne!(two, "teff");
     assert_eq!(one, service_for(&base.join("one")), "the name of a home is stable");
 }
+
+#[cfg(windows)]
+#[test]
+fn letter_case_does_not_change_the_service_name() {
+    let home = std::env::home_dir().expect("a user home").join(".teff");
+    assert_eq!(service_for(&PathBuf::from(home.to_string_lossy().to_uppercase())), "teff");
+    let work = std::env::temp_dir().join("teff-56-29b").join("Work");
+    assert_eq!(service_for(&work), service_for(&PathBuf::from(work.to_string_lossy().to_lowercase())));
+}

@@ -355,7 +355,7 @@ fn strip_lead(mut spans: Vec<Span>, lead: &str) -> Vec<Span> {
     spans
 }
 
-/// The first span of a code row is the edge of the inline screen: one indent takes its place.
+/// The first span of a code row is its edge mark: one indent takes its place.
 fn without_edge(mut spans: Vec<Span>) -> Vec<Span> {
     if let Some(first) = spans.first_mut()
         && first.text == CODE_EDGE

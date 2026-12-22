@@ -346,7 +346,7 @@ fn act(v: &StatsView, key: &str, in_overlay: bool) -> Op {
     act_with(v, key, None, in_overlay)
 }
 
-/// A key on the screen; only the overlay has a bar, so a view without one is the inline screen.
+/// A key on the screen; only the overlay has a bar.
 pub fn on_key(v: &mut StatsView, key: KeyEvent) -> Option<Op> {
     let in_overlay = !v.bar.is_empty();
     on_key_in(v, key, in_overlay)
