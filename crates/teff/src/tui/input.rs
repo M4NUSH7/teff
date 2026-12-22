@@ -15,8 +15,10 @@ use super::parts;
 
 /// A burst of this many keys or more is one paste that arrived as keys.
 const BURST_KEYS: usize = 16;
-/// The longest wait for the next key of a burst.
+/// The longest wait for the next key while a burst is too short to be a paste.
 const BURST_WINDOW: Duration = Duration::from_millis(10);
+/// The longest wait once it is a paste: the console hands a long one over with timer ticks of 16 ms between its parts.
+const PASTE_WINDOW: Duration = Duration::from_millis(100);
 
 /// A key release, which some terminals report after each press.
 pub(super) fn is_release(event: &CtEvent) -> bool {
@@ -48,6 +50,8 @@ pub struct Ahead {
     queue: VecDeque<CtEvent>,
     /// The text of the keys collected so far, one character per key at the front of `queue`.
     text: String,
+    /// The keys in `text`.
+    count: usize,
     /// When the burst ends if no further key arrives; `None` while nothing is collected.
     until: Option<Instant>,
 }
@@ -61,7 +65,9 @@ impl Ahead {
             return false;
         };
         self.text.push_str(&piece);
-        self.until = Some(Instant::now() + BURST_WINDOW);
+        self.count += 1;
+        let window = if self.count >= BURST_KEYS { PASTE_WINDOW } else { BURST_WINDOW };
+        self.until = Some(Instant::now() + window);
         true
     }
 
@@ -69,7 +75,7 @@ impl Ahead {
     fn finish(&mut self) {
         self.until = None;
         let text = std::mem::take(&mut self.text);
-        let count = text.chars().count();
+        let count = std::mem::take(&mut self.count);
         if count >= BURST_KEYS {
             self.queue.drain(..count);
             self.queue.push_front(CtEvent::Paste(text));
