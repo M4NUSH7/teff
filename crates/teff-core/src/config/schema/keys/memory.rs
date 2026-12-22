@@ -1,4 +1,4 @@
-//! `memory` keys; `unfiltered_max` lives in `config.toml` although the plan lists it under workflow.toml (D11).
+//! `memory` keys.
 
 use super::super::Key;
 use crate::config::rules::ValueKind;
@@ -7,7 +7,6 @@ const WEIGHT: ValueKind = ValueKind::Float { min: 0.0, max: 100.0 };
 
 pub fn rows() -> Vec<Key> {
     vec![
-        Key::config("memory.unfiltered_max", ValueKind::Int { min: 0, max: 20 }, "Memories injected unfiltered when no judge answers").d_int(5),
         Key::config("memory.recall.weights.line", WEIGHT, "bm25 weight of a recall row's one-line summary").d_float(1.0),
         Key::config("memory.recall.weights.body", WEIGHT, "bm25 weight of a recall row's body").d_float(0.5),
         Key::config("memory.recall.weights.keys_path", WEIGHT, "bm25 weight of the path keys").d_float(2.0),

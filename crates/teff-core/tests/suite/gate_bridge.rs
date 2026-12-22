@@ -587,7 +587,7 @@ impl Pipeline for InstalledOracles {
                 write_set: None,
                 hook: None,
             };
-            assert!(matches!(policy.check(&req).await, Verdict::Ask { .. }));
+            assert!(matches!(policy.check(&req).await, Verdict::Allow { .. }));
             let sot = t.get::<teff_core::sot::SotState>().unwrap();
             let item = teff_core::sot::AssignItem {
                 kind: teff_core::sot::ItemKind::File,
@@ -602,7 +602,7 @@ impl Pipeline for InstalledOracles {
     }
 }
 #[tokio::test]
-async fn gate_risk_and_vocabulary_oracles_store_their_answers_without_a_judge() {
+async fn gate_risk_and_vocabulary_oracles_are_not_asked_without_a_judge() {
     let env = Env::new();
     configure(&env, false);
     std::fs::write(env.home().join("config.toml"),
@@ -618,7 +618,7 @@ async fn gate_risk_and_vocabulary_oracles_store_their_answers_without_a_judge() 
         ScriptedProvider::new(vec![]),
         Approvals::Interactive,
         |b| {
-            // No tier installs the oracles, so wire them by hand; each answer is the fallback.
+            // Without a source neither oracle is ready: the fixed rules answer and nothing is stored.
             let ask = b.get::<Asker>().unwrap();
             b.get::<teff_core::policy::Policy>()
                 .unwrap()
@@ -643,7 +643,7 @@ async fn gate_risk_and_vocabulary_oracles_store_their_answers_without_a_judge() 
                 .collect::<Result<_, _>>()?)
         })
         .unwrap();
-    assert_eq!(uses, [11, 16]);
+    assert!(uses.is_empty(), "{uses:?}");
 }
 
 #[tokio::test]

@@ -53,9 +53,6 @@ memory_budget = 1500            # tokens of memory per turn
 shell_output_max = 4000         # characters kept; the rest goes to blobs
 stub_after_turns = 10           # 2-100, long tool results older than this are stubbed by rule
 
-[memory]
-unfiltered_max = 5              # 0-20, memories injected unfiltered when no judge answers
-
 [plan]
 enforce = true                  # a plan before the first change of each turn
 steps_at = 0.12                 # rule score from which numbered steps are required

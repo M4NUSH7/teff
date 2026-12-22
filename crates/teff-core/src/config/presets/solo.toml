@@ -1,8 +1,5 @@
 # solo: one developer, commit per task, never push. Waves, CI and repo rows are added by the units that create those keys.
 
-[policy]
-default_enforce = "warn"
-
 [review]
 when = "per_task"
 independent_model = true

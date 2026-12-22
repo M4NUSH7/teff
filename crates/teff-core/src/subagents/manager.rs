@@ -146,22 +146,6 @@ impl Drop for LeaseGuard {
     }
 }
 
-/// Parks results in the inbox when dropped with any left, so a cancelled caller loses none.
-struct ParkOnDrop<'a> {
-    manager: &'a Manager,
-    done: Vec<SubagentResult>,
-    rest: Vec<Pending>,
-}
-
-impl Drop for ParkOnDrop<'_> {
-    fn drop(&mut self) {
-        self.manager.park(std::mem::take(&mut self.done));
-        for p in self.rest.drain(..) {
-            p.abandon(self.manager);
-        }
-    }
-}
-
 /// What a follow-up run of a finished agent needs.
 struct Follow {
     id: AgentId,
@@ -358,19 +342,6 @@ impl Manager {
     /// Runs one agent to its result. Dropping the future does not stop the agent.
     pub async fn run(&self, t: &Turn<'_>, req: SpawnRequest) -> SubagentResult {
         self.submit(self.cx_of(t), req).result().await
-    }
-
-    /// The requests concurrently under the cap; results in request order.
-    pub async fn run_many(&self, t: &Turn<'_>, reqs: Vec<SpawnRequest>) -> Vec<SubagentResult> {
-        let cx = self.cx_of(t);
-        let rest: Vec<Pending> = reqs.into_iter().map(|r| self.submit(cx.clone(), r)).collect();
-        let mut held = ParkOnDrop { manager: self, done: Vec::with_capacity(rest.len()), rest };
-        while !held.rest.is_empty() {
-            let result = held.rest[0].wait().await;
-            held.rest.remove(0);
-            held.done.push(result);
-        }
-        std::mem::take(&mut held.done)
     }
 
     /// Puts results nobody will await into the inbox.
@@ -1368,11 +1339,6 @@ impl Manager {
         self.lock().records.iter().find(|r| r.id == *agent).map(|r| r.resolved.clone())
     }
 
-    /// The goal an agent was given, for `/agents`.
-    pub fn goal_of(&self, agent: &AgentId) -> Option<String> {
-        self.lock().records.iter().find(|r| r.id == *agent).map(|r| r.goal.clone())
-    }
-
     /// The orchestrator session that started the agent.
     pub fn parent_of(&self, agent: &AgentId) -> Option<SessionId> {
         self.lock().records.iter().find(|r| r.id == *agent).map(|r| r.parent.clone())
@@ -1748,15 +1714,6 @@ mod tests {
             verified,
             session: SessionId(String::new()),
         }
-    }
-
-    #[test]
-    fn results_held_by_a_dropped_run_many_go_to_the_inbox() {
-        let manager = Manager::new(1);
-        drop(ParkOnDrop { manager: &manager, done: vec![result(1, true, Some(true)), result(2, true, None)], rest: Vec::new() });
-        let parked: Vec<String> = manager.take_unclaimed().iter().map(|r| r.agent.0.clone()).collect();
-        assert_eq!(parked, ["worker-1", "worker-2"]);
-        assert!(manager.take_unclaimed().is_empty());
     }
 
     #[test]

@@ -143,18 +143,6 @@ pub fn row_text(row: &SourceRow) -> String {
     )
 }
 
-pub fn source_change_text(from: Option<Source>, to: Source, reason: Option<&str>) -> String {
-    match (from, reason) {
-        (Some(from), Some(reason)) if from != to => {
-            format!("decisions: {} ({} unavailable: {reason})", to.as_str(), from.as_str())
-        }
-        (Some(from), None) if from == to => {
-            format!("decisions: {} (available again)", to.as_str())
-        }
-        _ => format!("decisions: {}", to.as_str()),
-    }
-}
-
 // [SOT:judge:verdict-shown] The line the user reads when the model decided a change needs a plan: source, answer, score.
 pub fn verdict_text(source: Source, use_: Use, answer: &Answer) -> Option<String> {
     let Decoded::Choice(i) = answer.decoded else { return None };

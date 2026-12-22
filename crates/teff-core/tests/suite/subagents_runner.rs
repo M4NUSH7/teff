@@ -1,5 +1,5 @@
 //! The task runner the planned turn uses: a worker or implementor per task, the gate, then an
-//! independent reviewer; `Manager::run` and `run_many` from a runner.
+//! independent reviewer; `Manager::run` from a runner.
 
 use crate::loop_common;
 use crate::subagents_kit as kit;
@@ -9,18 +9,13 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-use futures_util::future::BoxFuture;
 use kit::*;
 use loop_common::*;
 use serde_json::{Value, json};
-use teff_core::engine::Turn;
 use teff_core::protocol::{Event, Role};
 use teff_core::session::Approvals;
-use teff_core::subagents::{Manager, SpawnRequest, SubRole, SubagentResult};
 use teff_core::testing::{ScriptedProvider, text_reply, tool_reply};
-use teff_core::workflow::{RoutedTask, TaskReport, TaskRunner, WorkflowState};
 use teff_gate::ask::Use;
-use teff_gate::plan::Plan;
 
 fn plan_ask() -> Ask {
     Arc::new(|use_, _, _| match use_ {
@@ -240,72 +235,6 @@ async fn a_bad_reviewer_return_after_a_low_yes_says_so() {
         .join("\n");
     assert!(text.contains("the gate has doubts about task T1"), "the low yes warned: {text}");
     assert!(text.contains("the reviewer returned nothing valid: return dropped"), "{text}");
-}
-
-struct Many {
-    manager: Arc<Manager>,
-    seen: Arc<Mutex<Vec<SubagentResult>>>,
-}
-
-impl TaskRunner for Many {
-    fn run<'a>(&'a self, t: &'a mut Turn<'_>, _plan: &'a Plan, task: &'a RoutedTask) -> BoxFuture<'a, TaskReport> {
-        Box::pin(async move {
-            let request = |i: usize| SpawnRequest {
-                role: SubRole::Explore,
-                task: None,
-                goal: format!("look {i}"),
-                context: Vec::new(),
-                write_set: Vec::new(),
-                checks: Vec::new(),
-                commands: Vec::new(),
-                agent: None,
-            };
-            let results = if task.task.id == "T1" {
-                self.manager.run_many(t, (1..=3).map(request).collect()).await
-            } else {
-                vec![self.manager.run(t, request(4)).await]
-            };
-            self.seen.lock().unwrap().extend(results);
-            TaskReport { ok: true, summary: "ok".into(), changed: Vec::new(), review: None, gate: None, deferred: Vec::new() }
-        })
-    }
-}
-
-#[tokio::test]
-async fn run_many_returns_in_request_order_under_the_cap_and_run_returns_one() {
-    let env = Env::new();
-    configure(&env.home(), "manual", "[subagents]\nmax = 2\n", None);
-    let script = ScriptedProvider::new(vec![
-        wk::plan_call("p", "two tasks", vec![wk::task("T1", &["a.txt"]), wk::task("T2", &["b.txt"])]),
-        text_reply("planned"),
-        text_reply(&explore_ret("r1")),
-        text_reply(&explore_ret("r2")),
-        text_reply(&explore_ret("r3")),
-        text_reply(&explore_ret("r4")),
-    ]);
-    let seen: Arc<Mutex<Vec<SubagentResult>>> = Arc::default();
-    let sink = seen.clone();
-    let events = planned(&env, script.clone(), move |b| {
-        let manager = b.get::<Manager>().expect("installed");
-        b.get::<WorkflowState>().expect("installed").set_runner(Arc::new(Many { manager, seen: sink }));
-    })
-    .await;
-    assert!(errors(&events).is_empty(), "{events:?}");
-    let seen = seen.lock().unwrap();
-    let agents: Vec<_> = seen.iter().map(|r| r.agent.0.as_str()).collect();
-    assert_eq!(agents, ["explore-1", "explore-2", "explore-3", "explore-4"]);
-    assert!(seen.iter().all(|r| r.ok && r.ret.is_some()));
-    let order = lifecycle(&events);
-    let mut running = 0i32;
-    for line in &order {
-        if line.starts_with("started ") {
-            running += 1;
-        } else if line.starts_with("stopped ") {
-            running -= 1;
-        }
-        assert!((0..=2).contains(&running), "at most 2 run at once: {order:?}");
-    }
-    assert_eq!(order.iter().filter(|l| l.starts_with("started ")).count(), 4);
 }
 
 const MADE: &str = "echo made > made.txt";

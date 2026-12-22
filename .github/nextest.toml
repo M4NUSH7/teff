@@ -1,0 +1,15 @@
+# Test runner settings of the gate-next workflow.
+# Each test runs in its own process, so tests that set variables or count calls cannot disturb each other.
+[profile.default]
+fail-fast = false
+
+[profile.gate]
+fail-fast = false
+# A failed test runs once more, alone; a pass on the second run is reported as flaky, not hidden.
+retries = 1
+slow-timeout = { period = "30s", terminate-after = 4 }
+status-level = "fail"
+final-status-level = "flaky"
+
+[profile.gate.junit]
+path = "junit.xml"

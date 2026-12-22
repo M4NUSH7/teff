@@ -16,13 +16,6 @@ why = "Choose one that fits how you work, then override single keys on top of it
 example = 'preset = "solo"'
 
 [[key]]
-path = "workflow.policy.default_enforce"
-tier = "advanced"
-help = "How strict a rule is when it does not say so itself"
-why = "Raise it to block when a broken rule should stop the work instead of only warning."
-example = 'policy.default_enforce = "block"'
-
-[[key]]
 path = "workflow.policy.lock"
 tier = "advanced"
 help = "Settings that projects and sessions can only make stricter"
@@ -735,13 +728,6 @@ tier = "file"
 help = "Shortest prompt start that is worth caching"
 why = "Raise it so small prompts do not pay for a cache write."
 example = 'cache.min_prefix_tokens = 2048'
-
-[[key]]
-path = "memory.unfiltered_max"
-tier = "file"
-help = "How many notes are recalled when no judge can rank them"
-why = "Lower it if unrelated notes show up; set 0 to add none."
-example = 'memory.unfiltered_max = 3'
 
 [[key]]
 path = "memory.recall.weights.line"
@@ -1687,20 +1673,6 @@ tier = "advanced"
 help = "Environment variable holding your repository access token"
 why = "Set it when your token is under another name; never put the token itself here."
 example = 'repo.token_env = "REPO_TOKEN"'
-
-[[key]]
-path = "workflow.repo.pr_title"
-tier = "advanced"
-help = "Title used for pull or merge requests"
-why = "Change it to follow your team's title convention."
-example = 'repo.pr_title = "feat: ${plan.id} ${wave.id}"'
-
-[[key]]
-path = "workflow.repo.pr_body"
-tier = "advanced"
-help = "Description used for pull or merge requests"
-why = "Set it when reviewers expect a fixed template."
-example = 'repo.pr_body = "Changes from ${plan.id}, wave ${wave.id}."'
 
 [[key]]
 path = "workflow.repo.pr_draft"

@@ -28,9 +28,9 @@ async fn a_paste_with_key_releases_is_typed_once() {
         }
     }
     drop(tx);
-    let mut held = None;
+    let mut ahead = input::Ahead::default();
     let mut got = String::new();
-    while let Some(event) = input::next(&mut keys, &mut held).await {
+    while let Some(event) = input::next(&mut keys, &mut ahead).await {
         match event {
             CtEvent::Paste(piece) => got.push_str(&piece),
             CtEvent::Key(k) => {

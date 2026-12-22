@@ -137,10 +137,6 @@ pub(crate) fn builtin_registry() -> &'static Registry {
 }
 
 // [SOT:cfg:layers] Layer order, merge directives and provenance (S1).
-pub fn load_layers(home: &TeffHome, root: &Path, session: &[(String, String)]) -> Result<Layered> {
-    load_layers_with(home, root, session, builtin_registry())
-}
-
 /// Loads every layer against `registry`; a project with anything to approve is trust-filtered.
 pub fn load_layers_with(
     home: &TeffHome,

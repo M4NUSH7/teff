@@ -22,7 +22,6 @@ similar.workspace = true
 base64.workspace = true
 regex.workspace = true
 tree-sitter.workspace = true
-tree-sitter-highlight.workspace = true
 tree-sitter-rust.workspace = true
 tree-sitter-typescript.workspace = true
 tree-sitter-javascript.workspace = true

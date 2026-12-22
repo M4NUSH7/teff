@@ -1,8 +1,5 @@
 # docs: a documentation repository. Review per plan, no tests, docs and chore commits on the base branch.
 
-[policy]
-default_enforce = "warn"
-
 [review]
 when = "per_plan"
 independent_model = true

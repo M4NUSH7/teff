@@ -12,6 +12,9 @@ use crate::config::ReasonsConfig;
 use crate::links::{self, Link, Origin, Rec, Relation, header};
 use crate::memory::ids::mem_display;
 
+// A commit the decision model stays unsure about is asked at most this many times.
+const UNSURE_LIMIT: u32 = 3;
+
 /// A recorded memory that may explain one commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
@@ -349,7 +352,7 @@ pub fn ask(
     commit: &str,
     candidates: &[Candidate],
 ) -> teff_store::Result<Asked> {
-    ask_between(memory, code, asker, commit, candidates, 0.5).map(|(asked, _)| asked)
+    ask_between(memory, code, asker, commit, candidates, 0.5).map(|(asked, _, _)| asked)
 }
 
 fn ask_between(
@@ -359,7 +362,7 @@ fn ask_between(
     commit: &str,
     candidates: &[Candidate],
     yes_above: f64,
-) -> teff_store::Result<(Asked, bool)> {
+) -> teff_store::Result<(Asked, bool, bool)> {
     let facts = commit_facts(code, commit)?;
     let counter = asker.counter();
     let mut vars = Vars::new(counter.clone()).set("subject", facts.subject.clone());
@@ -378,6 +381,7 @@ fn ask_between(
     let mut model = String::new();
     // False once a candidate has no answer: a failed or offline call.
     let mut answered = true;
+    let mut unsure = false;
     for (i, cand) in candidates.iter().enumerate() {
         let Some(answer) = answers.get(i) else {
             answered = false;
@@ -397,7 +401,10 @@ fn ask_between(
                 }
             }
             Decoded::Noul(false) => {}
-            Decoded::Unknown => answered = false,
+            Decoded::Unknown => {
+                answered = false;
+                unsure |= !answer.probabilities.is_empty();
+            }
             _ => dropped += 1,
         }
     }
@@ -435,7 +442,7 @@ fn ask_between(
             Ok(())
         })?;
     }
-    Ok((Asked { links: cited.len(), dropped, tokens: tokens as u64 }, answered))
+    Ok((Asked { links: cited.len(), dropped, tokens: tokens as u64 }, answered, unsure))
 }
 
 fn load_reasons(memory: &Db) -> teff_store::Result<HashMap<String, String>> {
@@ -538,12 +545,24 @@ pub fn pass(
                 done.recorded += 1;
                 continue;
             };
-            let (asked, answered) = ask_between(memory, code, asker, &commit.sha, &cands, yes_above)?;
+            let (asked, answered, unsure) = ask_between(memory, code, asker, &commit.sha, &cands, yes_above)?;
             done.asked += 1;
             done.dropped += asked.dropped;
             done.tokens += asked.tokens;
-            if answered && asked.links == 0 && asked.dropped == 0 {
-                store_recorded(memory, &commit.sha, &commit.subject)?;
+            let key = format!("unsure:{}", commit.sha);
+            if answered {
+                if state_value(memory, &key)?.is_some() {
+                    set_state(memory, &key, "0".to_string())?;
+                }
+                if asked.links == 0 && asked.dropped == 0 {
+                    store_recorded(memory, &commit.sha, &commit.subject)?;
+                }
+            } else if unsure {
+                let tries = state_value(memory, &key)?.and_then(|text| text.parse::<u32>().ok()).unwrap_or(0) + 1;
+                set_state(memory, &key, tries.to_string())?;
+                if tries >= UNSURE_LIMIT {
+                    store_recorded(memory, &commit.sha, &commit.subject)?;
+                }
             }
             continue;
         }
@@ -557,14 +576,26 @@ pub fn pass(
             done.recorded += 1;
             continue;
         }
-        let (asked, answered) = ask_between(memory, code, asker, &commit.sha, &cands, yes_above)?;
+        let (asked, answered, unsure) = ask_between(memory, code, asker, &commit.sha, &cands, yes_above)?;
         done.asked += 1;
         done.dropped += asked.dropped;
         done.tokens += asked.tokens;
         backfill_spent = backfill_spent.saturating_add(asked.tokens);
         set_state(memory, "backfill_tokens", backfill_spent.to_string())?;
-        if answered && asked.links == 0 && asked.dropped == 0 {
-            store_recorded(memory, &commit.sha, &commit.subject)?;
+        let key = format!("unsure:{}", commit.sha);
+        if answered {
+            if state_value(memory, &key)?.is_some() {
+                set_state(memory, &key, "0".to_string())?;
+            }
+            if asked.links == 0 && asked.dropped == 0 {
+                store_recorded(memory, &commit.sha, &commit.subject)?;
+            }
+        } else if unsure {
+            let tries = state_value(memory, &key)?.and_then(|text| text.parse::<u32>().ok()).unwrap_or(0) + 1;
+            set_state(memory, &key, tries.to_string())?;
+            if tries >= UNSURE_LIMIT {
+                store_recorded(memory, &commit.sha, &commit.subject)?;
+            }
         }
     }
     Ok(done)

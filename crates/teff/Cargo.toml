@@ -44,7 +44,6 @@ tree-sitter-sequel.workspace = true
 tree-sitter-md.workspace = true
 similar.workspace = true
 unicode-width.workspace = true
-self_update.workspace = true
 reqwest.workspace = true
 sha2.workspace = true
 flate2.workspace = true

@@ -1,16 +1,22 @@
 //! The prompt box: a `ratatui-textarea` with this session's prompt history.
 
+use std::collections::VecDeque;
+use std::time::Duration;
+
 use crossterm::event::{Event as CtEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::style::{Modifier, Style};
 use ratatui_textarea::{CursorMove, TextArea, WrapMode};
 use teff_core::protocol::ImageInput;
 use tokio::sync::mpsc;
+use tokio::time::{Instant, timeout_at};
 
 use super::attach::Attachment;
 use super::parts;
 
-/// Queued keys from this many on are one paste that arrived as keys.
+/// A burst of this many keys or more is one paste that arrived as keys.
 const BURST_KEYS: usize = 16;
+/// The longest wait for the next key of a burst.
+const BURST_WINDOW: Duration = Duration::from_millis(10);
 
 /// A key release, which some terminals report after each press.
 pub(super) fn is_release(event: &CtEvent) -> bool {
@@ -32,34 +38,60 @@ fn pasted_char(event: &CtEvent) -> Option<String> {
     }
 }
 
+/// What `next` has read but not returned; it outlives a `next` that is dropped while it waits.
+#[derive(Default)]
+pub struct Ahead {
+    /// Events read ahead of their turn, in order.
+    queue: VecDeque<CtEvent>,
+    /// The text of the keys collected so far, one character per key at the front of `queue`.
+    text: String,
+    /// When the burst ends if no further key arrives; `None` while nothing is collected.
+    until: Option<Instant>,
+}
+
+impl Ahead {
+    /// Adds an event; true when it is a key of a burst, which may go on.
+    fn collect(&mut self, event: CtEvent) -> bool {
+        let piece = pasted_char(&event);
+        self.queue.push_back(event);
+        let Some(piece) = piece else {
+            return false;
+        };
+        self.text.push_str(&piece);
+        self.until = Some(Instant::now() + BURST_WINDOW);
+        true
+    }
+
+    /// Ends the burst: enough keys become one paste, fewer stay in the queue as keys.
+    fn finish(&mut self) {
+        self.until = None;
+        let text = std::mem::take(&mut self.text);
+        let count = text.chars().count();
+        if count >= BURST_KEYS {
+            self.queue.drain(..count);
+            self.queue.push_front(CtEvent::Paste(text));
+        }
+    }
+}
+
 // [SOT:tui:paste-burst] the next terminal event of a screen; a paste that arrives as keys is made whole here
-pub async fn next(keys: &mut mpsc::UnboundedReceiver<CtEvent>, held: &mut Option<CtEvent>) -> Option<CtEvent> {
-    let mut first = match held.take() {
-        Some(event) => event,
-        None => keys.recv().await?,
-    };
-    while is_release(&first) {
-        first = keys.recv().await?;
-    }
-    let Some(mut text) = pasted_char(&first) else {
-        return Some(first);
-    };
-    if keys.len() + 1 < BURST_KEYS {
-        return Some(first);
-    }
-    while let Ok(event) = keys.try_recv() {
-        if is_release(&event) {
-            continue;
-        }
-        match pasted_char(&event) {
-            Some(piece) => text.push_str(&piece),
-            None => {
-                *held = Some(event);
-                break;
-            }
+pub async fn next(keys: &mut mpsc::UnboundedReceiver<CtEvent>, ahead: &mut Ahead) -> Option<CtEvent> {
+    loop {
+        let read = match ahead.until {
+            Some(until) => timeout_at(until, keys.recv()).await.ok().flatten(),
+            None => match ahead.queue.pop_front() {
+                Some(event) => return Some(event),
+                None => Some(keys.recv().await?),
+            },
+        };
+        let goes_on = match read {
+            Some(event) => is_release(&event) || ahead.collect(event),
+            None => false,
+        };
+        if !goes_on {
+            ahead.finish();
         }
     }
-    Some(CtEvent::Paste(text))
 }
 
 /// A long paste behind its one-line token.

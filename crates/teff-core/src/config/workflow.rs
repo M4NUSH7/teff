@@ -176,8 +176,6 @@ pub struct RepoCfg {
     pub slug: String,
     pub api_url: String,
     pub token_env: String,
-    pub pr_title: String,
-    pub pr_body: String,
     pub pr_draft: bool,
     pub command: RepoCommandCfg,
 }
@@ -189,8 +187,6 @@ impl Default for RepoCfg {
             slug: String::new(),
             api_url: String::new(),
             token_env: String::new(),
-            pr_title: "chore(wave): ${plan.id} ${wave.id}".into(),
-            pr_body: String::new(),
             pr_draft: false,
             command: RepoCommandCfg::default(),
         }

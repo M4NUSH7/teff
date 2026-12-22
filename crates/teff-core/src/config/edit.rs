@@ -109,24 +109,6 @@ pub fn set(
     Ok(path)
 }
 
-impl Target {
-    /// [`set`] for several `config.toml` keys: one read and one write, and a refused value writes nothing.
-    pub fn set_all(self, home: &TeffHome, project: &ProjectRef, pairs: &[(&str, &str)]) -> Result<PathBuf> {
-        let dir = match self {
-            Target::Global => home.root().to_path_buf(),
-            Target::Project => project.root.join(".teff"),
-        };
-        let path = merge::normalise_path(&dir.join("config.toml"));
-        let mut text = read_optional(&path)?.unwrap_or_default();
-        for (key, value) in pairs {
-            text = set_toml(home, &project.root, &path, &text, key, value)?;
-        }
-        std::fs::create_dir_all(&dir).map_err(io("create", &dir))?;
-        std::fs::write(&path, text).map_err(io("write", &path))?;
-        Ok(path)
-    }
-}
-
 /// Whether `key` takes `value`, by the rule `set` applies; the error is the sentence the user reads.
 // [SOT:config:set-check] `--set` pairs are checked by the same rule as `teff config`.
 pub fn check_value(key: &str, value: &str) -> std::result::Result<(), String> {

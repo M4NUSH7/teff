@@ -54,6 +54,7 @@ mod f54_13_popup_and_paste;
 mod f54_22_resume_scene;
 mod f54_28_worker_rows;
 mod f54_42_review_fixes;
+mod f56_03_paste_timing;
 mod f55_01_list_rows;
 mod f55_03_pause_block;
 mod f55_12_w1_fixes;

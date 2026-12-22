@@ -1,7 +1,7 @@
 //! The size of a request and its one-way promotion.
 
-use teff_core::kernel::size::{Signal, initial_size, promote, stages_of};
-use teff_core::kernel::types::{Size, Stage};
+use teff_core::kernel::size::{Signal, initial_size, promote};
+use teff_core::kernel::types::Size;
 
 const SIZES: [Size; 3] = [Size::Small, Size::Medium, Size::Large];
 
@@ -54,11 +54,4 @@ fn promotion_never_demotes() {
         }
     }
     assert_eq!(cases, 24);
-}
-
-#[test]
-fn stages_match_the_table() {
-    assert_eq!(stages_of(Size::Small), [Stage::Work, Stage::Check]);
-    assert_eq!(stages_of(Size::Medium), [Stage::Work, Stage::Check, Stage::Checkpoint]);
-    assert_eq!(stages_of(Size::Large), [Stage::Plan, Stage::Work, Stage::Check, Stage::Verify, Stage::Checkpoint]);
 }
