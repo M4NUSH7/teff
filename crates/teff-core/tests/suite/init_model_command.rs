@@ -13,6 +13,7 @@ use teff_core::testing::{ScriptedProvider, engine_with, text_reply};
 const SUMMARY: &str = r#"[{"content":"A small Rust library","kind":"fact"}]"#;
 const VOCABULARY: &str = r#"[{"name":"CORE","description":"Library code","paths":["src/**"]}]"#;
 
+/// Every file and folder under `root` but `.teff/state/`.
 fn tree(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
     let mut pending = vec![root.to_path_buf()];
     let mut found = BTreeMap::new();
@@ -21,6 +22,10 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
         for entry in std::fs::read_dir(dir).unwrap().take(1000) {
             let entry = entry.unwrap();
             let path = entry.path();
+            // a running session holds the store open, and Windows refuses to read its locked files
+            if path.strip_prefix(root).unwrap() == Path::new(".teff/state") {
+                continue;
+            }
             let content = if entry.file_type().unwrap().is_dir() {
                 pending.push(path.clone());
                 None
@@ -35,9 +40,7 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
 /// The project's files without what the store adds: `.teff/state/` and its ignore line.
 fn project_files(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
     let mut found = tree(root);
-    found.retain(|path, _| {
-        !path.starts_with(".teff/state") && path != Path::new(".teff/.gitignore") && path != Path::new(".teff")
-    });
+    found.retain(|path, _| path != Path::new(".teff/.gitignore") && path != Path::new(".teff"));
     found
 }
 

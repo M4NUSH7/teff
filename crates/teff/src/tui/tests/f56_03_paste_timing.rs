@@ -79,3 +79,23 @@ async fn dropping_next_halfway_loses_no_key() {
     }
     assert_eq!(got, text);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_paste_that_stalls_for_a_moment_is_still_one_paste() {
+    let (tx, mut keys) = mpsc::unbounded_channel();
+    let text = sample(200);
+    let sent = text.clone();
+    thread::spawn(move || {
+        for (i, c) in sent.chars().enumerate() {
+            // the console hands a long paste over in parts, with a timer tick or two between them
+            if i >= 100 && i % 10 == 0 {
+                thread::sleep(Duration::from_millis(20));
+            }
+            if tx.send(key(c)).is_err() {
+                return;
+            }
+        }
+    });
+    let mut state = Default::default();
+    assert_eq!(input::next(&mut keys, &mut state).await, Some(CtEvent::Paste(text)));
+}
