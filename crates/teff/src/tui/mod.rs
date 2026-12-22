@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use crossterm::event::{self, Event as CtEvent};
+use crossterm::event;
 use ratatui::backend::{Backend, ClearType, WindowSize};
 use ratatui::buffer::{Cell, CellDiffOption};
 use ratatui::layout::{Position, Size};
@@ -212,7 +212,7 @@ impl Drop for StopReader {
 }
 
 /// Reads terminal events on a thread and forwards them.
-fn spawn_reader() -> (mpsc::UnboundedReceiver<CtEvent>, StopReader) {
+fn spawn_reader() -> (mpsc::UnboundedReceiver<input::Arrived>, StopReader) {
     let (tx, rx) = mpsc::unbounded_channel();
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
@@ -223,7 +223,7 @@ fn spawn_reader() -> (mpsc::UnboundedReceiver<CtEvent>, StopReader) {
                     // releases would count toward a paste burst in `input::next`
                     Ok(ev) if input::is_release(&ev) => {}
                     Ok(ev) => {
-                        if tx.send(ev).is_err() {
+                        if tx.send(input::Arrived::new(ev, tokio::time::Instant::now())).is_err() {
                             break;
                         }
                     }
