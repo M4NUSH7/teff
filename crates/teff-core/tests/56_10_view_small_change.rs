@@ -116,3 +116,74 @@ fn a_small_change_after_new_index_options_replaces_the_rows_of_every_file() {
         same_as_full(&index, step);
     }
 }
+
+/// A committed checkout of `a.rs`, `b.rs` and `c.rs` with its first index.
+fn three_files(tmp: &Path) -> (std::path::PathBuf, Arc<Db>, CodeIndex) {
+    let root = tmp.join("repo");
+    std::fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    for name in ["a", "b", "c"] {
+        std::fs::write(root.join(format!("{name}.rs")), format!("pub fn {name}() {{}}\n")).unwrap();
+    }
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "first"]);
+    let code = Arc::new(Db::open_as(&StorePaths::at(tmp.join("store")).code_db(), StoreKind::Code).unwrap());
+    let index = CodeIndex::open(code.clone(), root.clone()).unwrap();
+    index.ensure().unwrap();
+    (root, code, index)
+}
+
+#[test]
+fn a_small_change_repairs_rows_that_a_touch_left_behind() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (root, _code, index) = three_files(tmp.path());
+    std::fs::write(root.join("b.rs"), "pub fn edited() {}\n").unwrap();
+    std::fs::write(root.join("new.rs"), "pub fn short_lived() {}\n").unwrap();
+    index.touch("b.rs").unwrap();
+    index.touch("new.rs").unwrap();
+    std::fs::write(root.join("b.rs"), "pub fn b() {}\n").unwrap();
+    std::fs::remove_file(root.join("new.rs")).unwrap();
+
+    std::fs::write(root.join("a.rs"), "pub fn a() {}\n\npub fn more() {}\n").unwrap();
+    view::reconcile(&index).unwrap();
+    same_as_full(&index, "an edit undone and a file removed after a touch");
+}
+
+#[test]
+fn a_small_change_drops_files_ignored_by_a_rule_git_does_not_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (root, _code, index) = three_files(tmp.path());
+    std::fs::write(root.join(".git/info/exclude"), ".teffignore\n").unwrap();
+    std::fs::write(root.join(".teffignore"), "b.rs\n").unwrap();
+    std::fs::write(root.join("a.rs"), "pub fn a() {}\n\npub fn more() {}\n").unwrap();
+    view::reconcile(&index).unwrap();
+    assert!(!index.is_indexed("b.rs").unwrap());
+    same_as_full(&index, "a file ignored by an unlisted rule");
+}
+
+#[test]
+fn a_small_change_fills_missing_rows_and_keeps_the_progress_of_a_fill() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (root, code, index) = three_files(tmp.path());
+    code.write(|tx| {
+        tx.execute("DELETE FROM symbols WHERE file = 'b.rs'", [])?;
+        tx.execute("DELETE FROM index_files WHERE path = 'b.rs'", [])?;
+        for (key, value) in [("state", "building"), ("done", "3"), ("total", "9")] {
+            tx.execute("INSERT OR REPLACE INTO index_meta (key, value) VALUES (?1, ?2)", [key, value])?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    std::fs::write(root.join("a.rs"), "pub fn a() {}\n\npub fn more() {}\n").unwrap();
+    view::reconcile(&index).unwrap();
+    let meta = |key: &'static str| {
+        code.read(move |c| Ok(c.query_row("SELECT value FROM index_meta WHERE key = ?1", [key], |r| r.get::<_, String>(0))?)).unwrap()
+    };
+    assert_eq!((meta("state"), meta("done"), meta("total")), ("building".into(), "3".into(), "9".into()));
+    code.write(|tx| {
+        tx.execute("UPDATE index_meta SET value = 'ready' WHERE key = 'state'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    same_as_full(&index, "a file without a row");
+}
