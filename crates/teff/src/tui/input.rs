@@ -17,8 +17,28 @@ use super::parts;
 const BURST_KEYS: usize = 16;
 /// The longest wait for the next key while a burst is too short to be a paste.
 const BURST_WINDOW: Duration = Duration::from_millis(10);
-/// The longest wait once it is a paste: the console hands a long one over with timer ticks of 16 ms between its parts.
-const PASTE_WINDOW: Duration = Duration::from_millis(100);
+/// The longest wait once it is a paste: over two timer ticks of 16 ms, which the console leaves between the parts of a long one, and under the 60 ms of a program that presses Enter after its text.
+const PASTE_WINDOW: Duration = Duration::from_millis(45);
+
+/// A terminal event and when it arrived.
+pub struct Arrived {
+    event: CtEvent,
+    /// `None` when the source kept no time: the event then counts from when it is read.
+    at: Option<Instant>,
+}
+
+impl Arrived {
+    /// An event that arrived at `at`.
+    pub fn new(event: CtEvent, at: Instant) -> Arrived {
+        Arrived { event, at: Some(at) }
+    }
+}
+
+impl From<CtEvent> for Arrived {
+    fn from(event: CtEvent) -> Arrived {
+        Arrived { event, at: None }
+    }
+}
 
 /// A key release, which some terminals report after each press.
 pub(super) fn is_release(event: &CtEvent) -> bool {
@@ -54,11 +74,14 @@ pub struct Ahead {
     count: usize,
     /// When the burst ends if no further key arrives; `None` while nothing is collected.
     until: Option<Instant>,
+    /// The event that arrived too late for the burst before it; it comes after `queue`.
+    held: Option<Arrived>,
 }
 
 impl Ahead {
     /// Adds an event; true when it is a key of a burst, which may go on.
-    fn collect(&mut self, event: CtEvent) -> bool {
+    fn collect(&mut self, arrived: Arrived) -> bool {
+        let Arrived { event, at } = arrived;
         let piece = pasted_char(&event);
         self.queue.push_back(event);
         let Some(piece) = piece else {
@@ -67,7 +90,7 @@ impl Ahead {
         self.text.push_str(&piece);
         self.count += 1;
         let window = if self.count >= BURST_KEYS { PASTE_WINDOW } else { BURST_WINDOW };
-        self.until = Some(Instant::now() + window);
+        self.until = Some(at.unwrap_or_else(Instant::now) + window);
         true
     }
 
@@ -84,17 +107,26 @@ impl Ahead {
 }
 
 // [SOT:tui:paste-burst] the next terminal event of a screen; a paste that arrives as keys is made whole here
-pub async fn next(keys: &mut mpsc::UnboundedReceiver<CtEvent>, ahead: &mut Ahead) -> Option<CtEvent> {
+pub async fn next<E: Into<Arrived>>(keys: &mut mpsc::UnboundedReceiver<E>, ahead: &mut Ahead) -> Option<CtEvent> {
     loop {
         let read = match ahead.until {
-            Some(until) => timeout_at(until, keys.recv()).await.ok().flatten(),
+            Some(until) => timeout_at(until, keys.recv()).await.ok().flatten().map(Into::into),
             None => match ahead.queue.pop_front() {
                 Some(event) => return Some(event),
-                None => Some(keys.recv().await?),
+                None => match ahead.held.take() {
+                    Some(held) => Some(held),
+                    None => Some(keys.recv().await?.into()),
+                },
             },
         };
         let goes_on = match read {
-            Some(event) => is_release(&event) || ahead.collect(event),
+            Some(arrived) if is_release(&arrived.event) => true,
+            // keys that waited in the channel together may still have arrived far apart
+            Some(arrived) if ahead.until.zip(arrived.at).is_some_and(|(until, at)| at > until) => {
+                ahead.held = Some(arrived);
+                false
+            }
+            Some(arrived) => ahead.collect(arrived),
             None => false,
         };
         if !goes_on {

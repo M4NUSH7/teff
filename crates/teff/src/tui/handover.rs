@@ -14,7 +14,7 @@ use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
 
-use super::input::Ahead;
+use super::input::{self, Ahead, Arrived};
 use super::{StopReader, alt, term};
 
 /// Bracketed paste on.
@@ -24,34 +24,53 @@ const WAITING: &str = "teff is waiting. Type exit to come back.";
 /// The longest a pause waits for the reader thread; it ends within one 50 ms poll.
 const PAUSE_LIMIT: Duration = Duration::from_secs(2);
 
+/// Where the events come from.
+enum Source {
+    /// The reader thread, which notes when each event arrived.
+    Terminal(mpsc::UnboundedReceiver<Arrived>),
+    /// A channel of bare events.
+    Channel(mpsc::UnboundedReceiver<CtEvent>),
+}
+
 /// The terminal events a screen reads: a reader thread, or a channel a test fills.
 pub struct Keys {
-    rx: mpsc::UnboundedReceiver<CtEvent>,
+    source: Source,
     /// The events read ahead of their turn.
     ahead: Ahead,
     /// Stops the reader thread when dropped; `None` for a channel and while paused.
     stop: Option<StopReader>,
     /// True while the reader thread runs.
     alive: Arc<AtomicBool>,
-    /// The keys come from the terminal, so `resume` starts a reader.
-    terminal: bool,
 }
 
 impl Keys {
     /// Starts the reader thread on the terminal.
     pub fn spawn() -> Keys {
         let (rx, stop) = super::spawn_reader();
-        Keys { rx, ahead: Ahead::default(), stop: Some(stop), alive: Arc::new(AtomicBool::new(true)), terminal: true }
+        Keys {
+            source: Source::Terminal(rx),
+            ahead: Ahead::default(),
+            stop: Some(stop),
+            alive: Arc::new(AtomicBool::new(true)),
+        }
     }
 
     /// Keys from a channel, for tests; `pause` does nothing.
     pub fn from_channel(rx: mpsc::UnboundedReceiver<CtEvent>) -> Keys {
-        Keys { rx, ahead: Ahead::default(), stop: None, alive: Arc::new(AtomicBool::new(false)), terminal: false }
+        Keys {
+            source: Source::Channel(rx),
+            ahead: Ahead::default(),
+            stop: None,
+            alive: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     /// The next terminal event, or `None` when the source has ended.
     pub async fn recv(&mut self) -> Option<CtEvent> {
-        super::input::next(&mut self.rx, &mut self.ahead).await
+        match &mut self.source {
+            Source::Terminal(rx) => input::next(rx, &mut self.ahead).await,
+            Source::Channel(rx) => input::next(rx, &mut self.ahead).await,
+        }
     }
 
     /// True while the reader thread runs; false for keys made by `from_channel` and after `pause`.
@@ -61,13 +80,16 @@ impl Keys {
 
     /// Stops reading the terminal and waits until the reader has ended.
     pub fn pause(&mut self) {
-        if !self.terminal || self.stop.take().is_none() {
+        let Source::Terminal(rx) = &mut self.source else {
+            return;
+        };
+        if self.stop.take().is_none() {
             return;
         }
         // the thread holds the only sender: the channel is disconnected once the thread has ended
         let limit = Instant::now() + PAUSE_LIMIT;
         loop {
-            match self.rx.try_recv() {
+            match rx.try_recv() {
                 Err(TryRecvError::Disconnected) => break,
                 Err(TryRecvError::Empty) => {
                     if Instant::now() >= limit {
@@ -83,9 +105,9 @@ impl Keys {
 
     /// Starts reading the terminal again.
     pub fn resume(&mut self) {
-        if self.terminal && self.stop.is_none() {
+        if matches!(self.source, Source::Terminal(_)) && self.stop.is_none() {
             let (rx, stop) = super::spawn_reader();
-            self.rx = rx;
+            self.source = Source::Terminal(rx);
             self.stop = Some(stop);
             self.alive.store(true, Ordering::SeqCst);
         }
