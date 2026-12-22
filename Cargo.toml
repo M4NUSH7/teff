@@ -95,6 +95,20 @@ vt100 = "0.18"
 [workspace.lints.rust]
 unsafe_code = "deny"
 
+# Hashing and token counting take most of the time of the slow tests; only these libraries are optimised in a test build.
+[profile.dev.package."sha2@0.11"]
+opt-level = 3
+[profile.dev.package.tiktoken-rs]
+opt-level = 3
+[profile.dev.package."fancy-regex@0.19"]
+opt-level = 3
+[profile.dev.package.regex-automata]
+opt-level = 3
+[profile.dev.package.aho-corasick]
+opt-level = 3
+[profile.dev.package.rustc-hash]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

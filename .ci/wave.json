@@ -13,5 +13,5 @@
   ],
   "filter": "",
   "shards": 4,
-  "windows": false
+  "windows": true
 }
