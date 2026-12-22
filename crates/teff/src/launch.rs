@@ -35,6 +35,11 @@ fn replay_or_note<E: std::fmt::Display>(loaded: Result<Vec<Block>, E>) -> Vec<Bl
 /// What a launch without a usable terminal says.
 const NEEDS_TERMINAL: &str = "teff needs a terminal for its screen: use `teff run`";
 
+/// Whether the input and the output are a terminal that takes escape sequences.
+pub fn on_terminal() -> bool {
+    std::io::stdin().is_terminal() && std::io::stdout().is_terminal() && tui::term::ansi()
+}
+
 /// Opens the TUI for the project at `dir`, sending `prompt` first when there is one and
 /// resuming an earlier session when `resume` names one.
 pub async fn interactive(
@@ -48,7 +53,7 @@ pub async fn interactive(
         Some(which) => Some(resume::pick(&prepared, which)?),
         None => None,
     };
-    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() || !tui::term::ansi() {
+    if !on_terminal() {
         return Err(NEEDS_TERMINAL.into());
     }
     if let TrustState::NeedsApproval { summary } = prepared.settings.trust.clone() {
