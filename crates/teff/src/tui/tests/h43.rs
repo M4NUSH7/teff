@@ -7,14 +7,17 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use crossterm::event::KeyEvent;
-use ratatui::backend::{Backend, ClearType, WindowSize};
-use ratatui::buffer::Cell as RCell;
+use ratatui::Terminal;
+use ratatui::backend::{Backend, ClearType, TestBackend, WindowSize};
+use ratatui::buffer::{Buffer, Cell as RCell};
 use ratatui::layout::{Position, Size};
 use teff_core::protocol::{Event, Op};
 
 use super::vt::{Vt, info};
+use crate::tui::activity::ActivityState;
 use crate::tui::app::App;
-use crate::tui::block::Block;
+use crate::tui::block::{Block, FooterState};
+use crate::tui::frame::{self, FrameParts};
 use crate::tui::full::{FullScreen, FullState};
 use crate::tui::term::{Output, SizeSource};
 use crate::tui::ShellInfo;
@@ -174,4 +177,38 @@ impl H43 {
         let size = self.size.get();
         (size.width, size.height)
     }
+}
+
+/// One full frame drawn on a test backend with an empty tail, following, closed activity and key footer.
+pub(super) fn frame_buffer(app: &App, width: u16, rows: u16) -> Buffer {
+    let parts = FrameParts {
+        tail: Vec::new(),
+        following: true,
+        scrolled: false,
+        below: 0,
+        home: false,
+        activity: ActivityState::default(),
+        footer: FooterState::Keys,
+    };
+    let mut terminal = Terminal::new(TestBackend::new(width, rows)).unwrap();
+    terminal
+        .draw(|f| frame::draw(f, app, &parts, Instant::now()))
+        .unwrap();
+    terminal.backend().buffer().clone()
+}
+
+/// The rows of one full frame, trailing spaces trimmed.
+pub(super) fn frame_rows(app: &App, width: u16, rows: u16) -> Vec<String> {
+    super::buffer_rows(&frame_buffer(app, width, rows))
+}
+
+/// A full screen and its emulator, for `full::drive_full`.
+pub(super) fn vt_screen(width: u16, rows: u16) -> (Vt, FullScreen<FullBackend>) {
+    let vt = Vt::new(width, rows);
+    let size = Rc::new(Cell::new(Size::new(width, rows)));
+    let read = Rc::clone(&size);
+    let source = SizeSource::scripted(move || Ok(read.get()));
+    let backend = FullBackend::new(vt.clone(), Rc::clone(&size));
+    let screen = FullScreen::new_with(backend, source).unwrap();
+    (vt, screen)
 }

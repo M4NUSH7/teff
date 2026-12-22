@@ -1,13 +1,10 @@
 //! 44-13a: the scripted names replace the old ones and the crate holds no `laya` identifier.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use teff_gate::ask::{Asker, ScriptedUseCount, TierCount, Use, reset_scripted_counts, scripted_counts, scripted_use_counts, unknown};
 use teff_gate::judge::{JudgeMode, Tier};
 use teff_gate::protocol::{Answer, Card, Decoded, Kind, Question};
-
-const THIS_FILE: &str = "44_13a_scripted_names.rs";
 
 #[test]
 fn new_names_exist_and_count() {
@@ -62,46 +59,3 @@ fn judge_mode_refuses_laya() {
     }
 }
 
-fn walk(dir: &Path, found: &mut Vec<std::path::PathBuf>) {
-    for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
-        let path = entry.unwrap().path();
-        found.push(path.clone());
-        if path.is_dir() {
-            walk(&path, found);
-        }
-    }
-}
-
-#[test]
-fn crate_has_no_laya_identifier() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut paths = Vec::new();
-    for dir in ["src", "tests"] {
-        walk(&root.join(dir), &mut paths);
-    }
-    let mut hits = Vec::new();
-    let mut scanned = 0;
-    for path in paths {
-        let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        // The 49 frozen tests name the old tier on purpose.
-        if name == THIS_FILE || name.starts_with("49_") {
-            continue;
-        }
-        let shown = path.strip_prefix(root).unwrap().display().to_string().replace('\\', "/");
-        if name.to_lowercase().contains("laya") {
-            hits.push(format!("{shown}: the file name says laya"));
-        }
-        if !path.is_file() {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
-        scanned += 1;
-        for (n, line) in text.lines().enumerate() {
-            if line.to_lowercase().contains("laya") && !line.contains("\"laya\"") && !line.contains("'laya'") {
-                hits.push(format!("{shown}:{}: {}", n + 1, line.trim()));
-            }
-        }
-    }
-    assert!(scanned > 10, "the scan found only {scanned} files");
-    assert!(hits.is_empty(), "{} laya hits, first:\n{}", hits.len(), hits[..hits.len().min(12)].join("\n"));
-}

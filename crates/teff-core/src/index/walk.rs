@@ -338,7 +338,7 @@ fn content_admitted(path: &Path) -> bool {
     std::str::from_utf8(&bytes).is_ok() && !is_minified(&bytes)
 }
 
-fn read_if_accepted(path: &Path, rel: String, lang: Lang) -> Result<Option<WalkedFile>> {
+pub(crate) fn read_if_accepted(path: &Path, rel: String, lang: Lang) -> Result<Option<WalkedFile>> {
     let meta = std::fs::metadata(path).map_err(io("stat", path))?;
     if meta.len() > MAX_FILE_BYTES {
         return Ok(None);

@@ -2,19 +2,25 @@
 //! `Op::MenuAction`. No colour (plan 17): the selected row is `Reverse`, headers are `Dim`.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+#[cfg(test)]
 use ratatui::text::{Line as RLine, Span as RSpan};
 use teff_core::protocol::{Event, MenuEmpty, MenuKey, MenuRow, MenuTab, Op};
 
 use super::menu_editor::{self, Editor, Outcome};
+#[cfg(test)]
 use super::palette;
 use super::{menu_empty, menu_search};
+#[cfg(test)]
 use crate::transcript::Style;
 
 /// Rows the menu may take on a comfortable terminal: title, headers, the visible rows, footer, key legend.
+#[cfg(test)]
 pub const MAX_MENU: u16 = 14;
 /// Lines the menu takes besides its rows: title, column header, footer, key legend.
+#[cfg(test)]
 const CHROME: usize = 4;
 /// Data rows a menu keeps however short the terminal is.
+#[cfg(test)]
 const MIN_ROWS: usize = 3;
 
 #[derive(Clone, Debug)]
@@ -233,6 +239,7 @@ impl MenuState {
     }
 
     /// The key legend: `[e] edit  [esc] close`.
+    #[cfg(test)]
     pub fn legend(&self) -> String {
         self.keys
             .iter()
@@ -245,6 +252,7 @@ impl MenuState {
     /// The table in the `rows` lines the view has (at most `MAX_MENU`): the title, the column
     /// header, the footer and the key legend always, as many data rows as fit (at least 3) scrolled
     /// to keep the selected row visible, and `N more` after the footer when rows are cut.
+    #[cfg(test)]
     pub fn lines(&self, width: usize, rows: usize) -> Vec<RLine<'static>> {
         if let Some(editor) = &self.editor {
             let rows = menu_editor::lines(editor, width);
@@ -315,8 +323,10 @@ impl MenuState {
 }
 
 /// The narrowest a column shrinks to before the first column gives way instead.
+#[cfg(test)]
 const MIN_COLUMN: usize = 4;
 
+#[cfg(test)]
 fn cell_width(text: &str) -> usize {
     RSpan::raw(text).width()
 }
@@ -324,6 +334,7 @@ fn cell_width(text: &str) -> usize {
 /// Column widths for `width` terminal columns, measured over the rows on screen. The first
 /// column keeps its natural width; when the table is too wide the widest of the others give
 /// way first, so the last column stays visible however long a middle cell is.
+#[cfg(test)]
 fn column_widths(headers: &[String], shown: &[MenuRow], width: usize) -> Vec<usize> {
     let columns = headers
         .len()
@@ -358,6 +369,7 @@ fn column_widths(headers: &[String], shown: &[MenuRow], width: usize) -> Vec<usi
 }
 
 /// `text` padded to `width` columns, or cut to fit with a closing `…`.
+#[cfg(test)]
 fn fit(text: &str, width: usize) -> String {
     if cell_width(text) <= width {
         let mut out = text.to_owned();

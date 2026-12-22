@@ -1,0 +1,150 @@
+# Checks of one pushed branch ci/<name>. One job compiles every test once and packs it; the shards only unpack and run.
+# .ci/wave.json: { "lint": [commands], "filter": "<nextest filter, empty for all>", "next_shards": 6, "windows": false }
+name: Gate next
+on:
+  push:
+    branches: ['ci/**']
+permissions:
+  contents: read
+concurrency:
+  group: gate-next-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  build:
+    # Public repository only: a private mirror of this tree starts no job.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+      windows: ${{ steps.plan.outputs.windows }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Plan
+        id: plan
+        shell: bash
+        run: |
+          n=$(jq '.next_shards // 6' .ci/wave.json)
+          echo "count=$n" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(jq -cn --argjson n "$n" '[range(1; $n + 1)]')" >> "$GITHUB_OUTPUT"
+          echo "windows=$(jq -r '.windows // false' .ci/wave.json)" >> "$GITHUB_OUTPUT"
+      - name: Toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      # Helper programs that tests start from target/debug/examples.
+      - name: Build and pack
+        shell: bash
+        run: |
+          cargo build --workspace --examples
+          cargo nextest archive --workspace --archive-file tests.tar.zst
+          tar --zstd -cf examples.tar.zst --exclude='*.d' --exclude='*.rlib' target/debug/examples
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tests-linux
+          path: |
+            tests.tar.zst
+            examples.tar.zst
+          compression-level: 0
+          retention-days: 1
+  lint:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-lint
+      # clippy type-checks everything that a separate check would.
+      - name: Lint and doc tests
+        shell: bash
+        run: |
+          bad=0
+          while IFS= read -r cmd; do
+            [ -n "$cmd" ] || continue
+            echo "::group::$cmd"; bash -c "$cmd" < /dev/null || bad=1; echo "::endgroup::"
+          done < <(jq -r '.lint[] | select(test("cargo check") | not)' .ci/wave.json)
+          cargo test --workspace --doc || bad=1
+          exit $bad
+  test:
+    needs: build
+    name: test (${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.build.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - uses: actions/download-artifact@v4
+        with:
+          name: tests-linux
+      - name: Run
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ needs.build.outputs.count }}
+        run: |
+          tar --zstd -xf examples.tar.zst
+          filter=$(jq -r '.filter // ""' .ci/wave.json)
+          args=(--archive-file tests.tar.zst --extract-to . --extract-overwrite --workspace-remap . --config-file .github/nextest.toml --profile gate --partition "slice:$SHARD/$SHARDS")
+          [ -z "$filter" ] || args+=(-E "$filter")
+          cargo nextest run "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: next-test-${{ matrix.shard }}
+          path: target/nextest/gate/junit.xml
+          if-no-files-found: warn
+  windows:
+    needs: build
+    if: ${{ needs.build.outputs.windows == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The Windows runner's TEMP is an 8.3 short path; tests compare canonical long paths.
+      - name: Long temp path
+        shell: bash
+        run: |
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Toolchain
+        shell: bash
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Build and run
+        shell: bash
+        run: |
+          cargo build --workspace --examples
+          cargo nextest run --workspace --config-file .github/nextest.toml --profile gate

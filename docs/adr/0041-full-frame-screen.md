@@ -2,6 +2,8 @@
 
 Status: accepted. Supersedes 0035 (full-height inline screen) and the no-sticky-header part of 0039; amends 0036.
 
+The inline screen part is replaced by [0050](0050-one-screen.md): there is one screen.
+
 ## Decision
 teff runs on the terminal's alternate screen by default (`general.screen = "full"`). The frame is a header (project, branch, context share, cost), a scrolling transcript, a sidebar from 120 columns, the pinned prompt with mode and model in its title, and a footer of keys. A command palette opens on ctrl+p and dialogs stack.
 

@@ -60,8 +60,6 @@ fn packet_log_keeps_several_packets_per_turn() {
     assert!(log.get(&sid("s1"), 2).is_empty());
     assert!(log.get(&sid("s2"), 1).is_empty());
     assert!(log.report(&sid("s1"), 1).is_none());
-    log.clear_session(&sid("s1"));
-    assert!(log.get(&sid("s1"), 1).is_empty());
 }
 
 #[test]

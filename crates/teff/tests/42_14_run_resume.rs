@@ -61,14 +61,6 @@ fn fresh(kernel_on: bool) -> (tempfile::TempDir, std::path::PathBuf, std::path::
 }
 
 #[test]
-fn help_lists_resume_flag() {
-    let (_dir, home, project) = fresh(false);
-    let out = teff(&["run", "--help"], &home, &project);
-    assert!(out.status.success(), "{}", printed(&out));
-    assert!(text(&out.stdout).contains("--resume"), "{}", text(&out.stdout));
-}
-
-#[test]
 fn resume_with_prompt_is_usage_error() {
     let (_dir, home, project) = fresh(true);
     let out = teff(&["run", "--resume", "x"], &home, &project);

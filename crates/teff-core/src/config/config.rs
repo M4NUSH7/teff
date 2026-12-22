@@ -212,15 +212,6 @@ pub enum OutputStyle {
     Descriptive,
 }
 
-/// Which screen the interactive session runs on: the full-frame screen or the inline one.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ScreenKind {
-    #[default]
-    Full,
-    Inline,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
@@ -230,10 +221,6 @@ pub struct General {
     pub clear_on_start: bool,
     /// Also erase the scrollback once at launch; false keeps the earlier history.
     pub clear_scrollback: bool,
-    /// Milliseconds the terminal size must be still before one full redraw; 0 redraws at once.
-    pub resize_settle_ms: u64,
-    /// `full` runs the full-frame screen, `inline` the one on the main screen.
-    pub screen: ScreenKind,
 }
 
 impl Default for General {
@@ -243,8 +230,6 @@ impl Default for General {
             update_check: true,
             clear_on_start: true,
             clear_scrollback: true,
-            resize_settle_ms: 400,
-            screen: ScreenKind::Full,
         }
     }
 }
@@ -359,21 +344,6 @@ impl Default for JudgeConfig {
     }
 }
 
-impl JudgeConfig {
-    /// `(unsure_low, unsure_high)` of one source, else the starting band.
-    pub fn band_for(&self, source: crate::judge_transport::Source) -> (f64, f64) {
-        use crate::judge_transport::Source;
-        let own = match source {
-            Source::Google => self.google,
-            Source::Jev => self.jev,
-        };
-        match own {
-            Some(SourceBand { unsure_low: Some(low), unsure_high: Some(high) }) => (low, high),
-            _ => (self.unsure_low, self.unsure_high),
-        }
-    }
-}
-
 /// The unsure band of one source; an unset bound falls back to the shared one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -415,8 +385,6 @@ impl Default for Context {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MemoryConfig {
-    /// BM25 hits injected unfiltered when no model tier answers.
-    pub unfiltered_max: u32,
     /// `[memory.recall]`: the recall index (24/02).
     pub recall: RecallConfig,
     /// `[memory.sources]`: markdown roots indexed as recall sources (24/06).
@@ -476,7 +444,6 @@ impl MemoryMode {
 impl Default for MemoryConfig {
     fn default() -> Self {
         Self {
-            unfiltered_max: 5,
             recall: RecallConfig::default(),
             sources: SourcesConfig::default(),
             compile: CompileConfig::default(),
@@ -843,6 +810,18 @@ pub(crate) fn parse(path: &Path, text: &str) -> Result<Parsed> {
             message: e.to_string(),
         })?
     };
+    let mut deprecated = Vec::new();
+    if let Some(Value::Object(general)) = value.get_mut("general") {
+        general.remove("resize_settle_ms");
+        if let Some(screen) = general.remove("screen")
+            && screen.as_str() != Some("full")
+        {
+            deprecated.push((
+                "general.screen".into(),
+                "was removed: teff has only the full screen; delete the line".into(),
+            ));
+        }
+    }
     let unknown = strip_unknown(&mut value, &to_json(&typed));
     let single_rate_models = single_rate_models(&value);
     Ok(Parsed {
@@ -851,7 +830,7 @@ pub(crate) fn parse(path: &Path, text: &str) -> Result<Parsed> {
         yolo,
         single_rate_models,
         refused,
-        deprecated: Vec::new(),
+        deprecated,
     })
 }
 

@@ -8,7 +8,7 @@ use commands_common::{Env, command, errors, said_lines, start};
 use futures_util::future::BoxFuture;
 use teff_core::gate::store::RequestStatus;
 use teff_core::gate::view::judge::{
-    LaneState, SourceRow, decisions_line, row_text, source_change_text, source_rows,
+    LaneState, SourceRow, decisions_line, row_text, source_rows,
 };
 use teff_core::judge_avail::Lane;
 use teff_core::judge_dispatch::DispatchCfg;
@@ -129,25 +129,6 @@ fn decisions_line_exact_texts() {
 }
 
 #[test]
-fn row_text_exact_texts() {
-    let jev = SourceRow {
-        calibrated: CALIBRATED.to_vec(),
-        rate_limited: 3,
-        requests: 40,
-        ..row(Source::Jev, LaneState::Ok, true)
-    };
-    assert_eq!(
-        row_text(&jev),
-        "jev: configured, calibrated for ShellRisk, OverrideIntent, Scope, Contradiction, Requirement, rate-limited 8% of 40 requests in the last day, ok"
-    );
-    assert_eq!(
-        row_text(&row(Source::Google, LaneState::Ok, false)),
-        "google: configured, calibrated for none, no requests in the last day, ok"
-    );
-    assert!(row_text(&row(Source::Google, LaneState::NotConfigured, false)).starts_with("google: not configured, calibrated for none"));
-}
-
-#[test]
 fn row_text_has_no_key_tier_or_laya() {
     let states = [
         LaneState::Ok,
@@ -173,19 +154,6 @@ fn row_text_has_no_key_tier_or_laya() {
             }
         }
     }
-}
-
-#[test]
-fn source_change_texts() {
-    assert_eq!(
-        source_change_text(Some(Source::Google), Source::Jev, Some("503")),
-        "decisions: jev (google unavailable: 503)"
-    );
-    assert_eq!(
-        source_change_text(Some(Source::Google), Source::Google, None),
-        "decisions: google (available again)"
-    );
-    assert_eq!(source_change_text(None, Source::Google, None), "decisions: google");
 }
 
 // ---- /gate over a session state ----

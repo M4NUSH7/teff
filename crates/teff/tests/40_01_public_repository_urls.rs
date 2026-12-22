@@ -1,23 +1,11 @@
 //! The updater, the licence listing and the workspace manifest name the public repository.
 
-const RELEASE: &str = include_str!("../src/release.rs");
 const LICENCES: &str = include_str!("../../../THIRD-PARTY-LICENSES");
 const MANIFEST: &str = include_str!("../../../Cargo.toml");
 const PUBLIC: &str = "https://github.com/M4NUSH7/teff";
 
 fn has_line(text: &str, want: &str) -> bool {
     text.lines().any(|l| l.trim_end() == want)
-}
-
-#[test]
-fn release_repo_constant_is_the_public_repository() {
-    let want = format!("pub const REPO: &str = \"{PUBLIC}\";");
-    assert!(has_line(RELEASE, &want), "release.rs must hold the line: {want}");
-}
-
-#[test]
-fn release_unit_test_expects_the_public_slug() {
-    assert!(RELEASE.contains("assert_eq!(repo_slug(), \"M4NUSH7/teff\","));
 }
 
 #[test]

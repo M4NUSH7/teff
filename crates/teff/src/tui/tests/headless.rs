@@ -1,6 +1,4 @@
-//! `teff run`'s printer, and the trust prompt, against scripted events.
-
-use std::io::Cursor;
+//! `teff run`'s printer against scripted events.
 
 use teff_core::protocol::{
     Engine, Event, GateVerdict, Op, OutputStyle, PermissionMode, Role, TextKind, ToolStatus,
@@ -9,7 +7,6 @@ use teff_core::protocol::{
 
 use super::*;
 use crate::headless::{color_wanted, run_with};
-use crate::tui::prompt::trust_prompt_with;
 
 /// Plays `events` after the prompt arrives; answers `Shutdown` with `SessionEnded`. Returns
 /// the ops it saw.
@@ -229,35 +226,6 @@ fn colour_needs_a_terminal_and_no_no_color() {
     assert!(color_wanted(true, Some(OsString::new())));
     assert!(!color_wanted(true, Some(OsString::from("1"))));
     assert!(!color_wanted(false, None));
-}
-
-fn trust(input: &str) -> (bool, String) {
-    let summary = vec![
-        "hook: post_tool -> fmt.sh".to_owned(),
-        "mcp server: docs".to_owned(),
-    ];
-    let mut out = Vec::new();
-    let answer = trust_prompt_with(&mut out, &mut Cursor::new(input.as_bytes()), &summary).unwrap();
-    (answer, String::from_utf8(out).unwrap())
-}
-
-#[test]
-fn the_trust_prompt_lists_the_additions_and_defaults_to_no() {
-    let (answer, shown) = trust("\n");
-    assert!(!answer);
-    assert_eq!(
-        shown,
-        "this project's .teff/ adds:\n  hook: post_tool -> fmt.sh\n  mcp server: docs\ntrust it? [y/N] "
-    );
-}
-
-#[test]
-fn only_y_trusts_the_project() {
-    assert!(trust("y\n").0);
-    assert!(trust("Y\n").0);
-    for no in ["n\n", "N\n", "yes\n", "\n", "", "maybe\n", " no\n"] {
-        assert!(!trust(no).0, "{no:?}");
-    }
 }
 
 // ---- --yolo run ----

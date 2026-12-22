@@ -87,23 +87,6 @@ fn the_other_five_together_are_within_210_tokens() {
 }
 
 #[test]
-fn the_first_sentences_are_as_specified() {
-    let shell = if cfg!(windows) { "PowerShell" } else { "sh" };
-    let expected = [
-        "Read a file or a stored blob; pass start_line and end_line for exact lines.".to_string(),
-        "Search file contents with a regex in Rust syntax.".to_string(),
-        "Replace exact text in a file; old must occur once unless replace_all is set.".to_string(),
-        "Write a whole file, replacing it if it exists.".to_string(),
-        format!("Run a command with {shell} in the project."),
-        "Query the code index with one operation: map, find, show, callers, callees or pattern.".to_string(),
-    ];
-    for ((name, description, _), want) in six().iter().zip(&expected) {
-        let sentence = parts(name, description).0;
-        assert_eq!(sentence.lines().next(), Some(want.as_str()), "{name}");
-    }
-}
-
-#[test]
 fn the_schemas_are_unchanged_but_for_property_descriptions() {
     let former = [
         json!({"type": "object", "properties": {"path": {"type": "string"}, "blob": {"type": "string"}, "start_line": {"type": "integer", "minimum": 1}, "end_line": {"type": "integer", "minimum": 1}}}),

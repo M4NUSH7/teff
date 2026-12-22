@@ -37,11 +37,9 @@ fn event(message: &MessageInfo) -> Event {
 
 fn app() -> App {
     App::new(&ShellInfo {
-        subagents_max: 8,
         style: OutputStyle::Efficient,
         initial_prompt: None,
         clear_on_start: false,
-        resize_settle_ms: 0,
     })
 }
 

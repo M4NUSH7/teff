@@ -28,9 +28,9 @@ async fn a_paste_with_key_releases_is_typed_once() {
         }
     }
     drop(tx);
-    let mut held = None;
+    let mut ahead = input::Ahead::default();
     let mut got = String::new();
-    while let Some(event) = input::next(&mut keys, &mut held).await {
+    while let Some(event) = input::next(&mut keys, &mut ahead).await {
         match event {
             CtEvent::Paste(piece) => got.push_str(&piece),
             CtEvent::Key(k) => {
@@ -43,6 +43,48 @@ async fn a_paste_with_key_releases_is_typed_once() {
         }
     }
     assert_eq!(got, "abcdefgh");
+}
+
+/// Every event `next` gives for `sent`, all of it already waiting.
+async fn read_all(sent: &[CtEvent]) -> Vec<CtEvent> {
+    let (tx, mut keys) = mpsc::unbounded_channel::<CtEvent>();
+    for event in sent {
+        tx.send(event.clone()).unwrap();
+    }
+    drop(tx);
+    let mut ahead = input::Ahead::default();
+    let mut got = Vec::new();
+    while let Some(event) = input::next(&mut keys, &mut ahead).await {
+        got.push(event);
+    }
+    got
+}
+
+fn alt_gr(c: char) -> CtEvent {
+    CtEvent::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL | KeyModifiers::ALT))
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_paste_with_tabs_and_alt_gr_characters_is_one_paste() {
+    let pasted = "fn a() {\n\tlet x = [1];\n}\n";
+    let sent: Vec<CtEvent> = pasted
+        .chars()
+        .map(|c| match c {
+            '\n' => CtEvent::Key(key(KeyCode::Enter)),
+            '\t' => CtEvent::Key(key(KeyCode::Tab)),
+            '{' | '}' | '[' | ']' => alt_gr(c),
+            c => CtEvent::Key(key(KeyCode::Char(c))),
+        })
+        .collect();
+    assert_eq!(read_all(&sent).await, [CtEvent::Paste(pasted.to_owned())]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_single_tab_alt_gr_or_control_key_stays_the_same_key() {
+    let control = CtEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    for event in [CtEvent::Key(key(KeyCode::Tab)), alt_gr('@'), control] {
+        assert_eq!(read_all(std::slice::from_ref(&event)).await, [event]);
+    }
 }
 
 #[test]

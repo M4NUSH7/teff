@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Size;
 use serde_json::json;
-use teff_core::config::ScreenKind;
 use teff_core::facts::codec::to_blocks;
 use teff_core::protocol::{
     ActivityPhase, Event, JobId, JobInfo, JobOrigin, JobState, Op, OutputStyle, PermissionMode, Role, SessionId, TextKind, ToolStatus,
@@ -25,7 +24,7 @@ use crate::tui::block::{Block, NoteTone, UserState};
 use crate::tui::full::History;
 use crate::tui::prompt_box::Question;
 use crate::tui::theme::Token;
-use crate::tui::{home, mode, prompt, replay};
+use crate::tui::{home, replay};
 
 type Said = (NoteTone, String, String, String, u32);
 
@@ -857,36 +856,6 @@ fn trust_on_the_first_screen() {
         assert!(h.app.question().is_none(), "{name}: the question is answered");
         assert_eq!(h.app.trust_answer(), Some(want), "{name}");
         assert!(!h.app.ended, "{name}");
-    }
-
-    // headless and inline runs keep the text question
-    let mut out = Vec::new();
-    let mut input = std::io::Cursor::new(b"y\n".to_vec());
-    let yes = prompt::trust_prompt_with(&mut out, &mut input, &["2 hooks".to_owned()]).unwrap();
-    assert!(yes, "y trusts");
-    assert!(String::from_utf8(out).unwrap().contains("trust it? [y/N]"), "the text question stays");
-    let mut out = Vec::new();
-    let mut input = std::io::Cursor::new(b"\n".to_vec());
-    assert!(!prompt::trust_prompt_with(&mut out, &mut input, &["2 hooks".to_owned()]).unwrap(), "an empty answer is no");
-}
-
-#[test]
-fn inline_hint_once() {
-    let home = tempfile::tempdir().unwrap();
-    let entries = |dir: &std::path::Path| std::fs::read_dir(dir).unwrap().count();
-    let line = mode::inline_hint(home.path(), ScreenKind::Inline, false).expect("the first start says it");
-    for words in ["There is a new full screen", "You use the older inline screen, set in config.toml.", "/settings screen switches"] {
-        assert!(line.contains(words), "{words:?} is in {line:?}");
-    }
-    assert!(!line.contains('\n'), "one line");
-    assert!(entries(home.path()) >= 1, "the mark is a file in the teff home");
-    assert!(mode::inline_hint(home.path(), ScreenKind::Inline, false).is_none(), "the second start says nothing");
-
-    // the full screen never says it, and a headless run never does
-    for (kind, headless) in [(ScreenKind::Full, false), (ScreenKind::Inline, true)] {
-        let fresh = tempfile::tempdir().unwrap();
-        assert!(mode::inline_hint(fresh.path(), kind, headless).is_none(), "{kind:?} headless {headless}");
-        assert_eq!(entries(fresh.path()), 0, "and it leaves no mark");
     }
 }
 

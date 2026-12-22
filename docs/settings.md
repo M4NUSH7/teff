@@ -20,7 +20,7 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | Work | Process, planning, waves, reviews, security scan and the test, lint and type check commands |
 | Git | Whether teff uses git, commit, push, base branch, branches, unsaved changes, merging finished work |
 | Context | Memory, notes per turn, compacting, the prompt cache, shell output shortening and trimming |
-| Screen | Output style, which screen runs, clearing on start, update check |
+| Screen | Output style, clearing on start, update check |
 | Changed | Every setting that differs from its default |
 
 Every other setting is found by typing. The search row at the top of the screen takes whatever you type and lists the settings that match, from every tab. `Esc` clears the text.
@@ -100,7 +100,6 @@ Project data lives in the project's `.teff/state/` folder; the teff home keeps t
 |---|---|---|---|---|---|---|---|
 | workflow.version | int | 1 | 1-2 | workflow.toml | no | no | File format: 1 is read only from workflow.json, above 2 is refused |
 | workflow.preset | enum | "classic" | classic\|standard\|solo\|strict\|docs | workflow.toml | no | no | Built-in preset under the files; the highest layer that sets it wins |
-| workflow.policy.default_enforce | enum | "warn" | off\|warn\|block | workflow.toml | yes (off<warn<block) | no | Enforcement for rules that do not set one |
 | workflow.policy.lock | string[] | [] |  | workflow.toml | no | no | Keys a project or session may only tighten; read from the global file only |
 | workflow.merge.append | string[] | [] |  | workflow.toml | no | no | Dotted array keys whose values in this file are appended to the lower result |
 | workflow.merge.remove | table |  |  | workflow.toml | no | no | Table of dotted array key to the values removed from the lower result |
@@ -202,8 +201,6 @@ Project data lives in the project's `.teff/state/` folder; the teff home keeps t
 | workflow.repo.slug | string | "" |  | workflow.toml | no | no | Repository path; empty derives it from origin |
 | workflow.repo.api_url | string | "" |  | workflow.toml | no | no | REST API base URL; empty uses the host default |
 | workflow.repo.token_env | string | "" |  | workflow.toml | no | no | Environment variable containing the repository token |
-| workflow.repo.pr_title | string | "chore(wave): ${plan.id} ${wave.id}" |  | workflow.toml | no | yes | Pull or merge request title template |
-| workflow.repo.pr_body | string | "" |  | workflow.toml | no | yes | Request body template; empty lists the wave units |
 | workflow.repo.pr_draft | bool | false | true\|false | workflow.toml | no | no | Open requests as drafts |
 | workflow.repo.command.open_pr | string | "" |  | workflow.toml | no | yes | Command whose first stdout line is a request URL or id |
 | workflow.repo.command.pr_status | string | "" |  | workflow.toml | no | yes | Command whose first stdout line is open, merged or closed |
@@ -255,8 +252,6 @@ Project data lives in the project's `.teff/state/` folder; the teff home keeps t
 | general.update_check | bool | true | true\|false | config.toml | no | no | Check for a newer release at start |
 | general.clear_on_start | bool | true | true\|false | config.toml | no | no | Clear the screen before the welcome box |
 | general.clear_scrollback | bool | true | true\|false | config.toml | no | no | Also erase the scrollback at launch; false keeps the earlier history |
-| general.resize_settle_ms | int | 400 | 0-2000 | config.toml | no | no | Milliseconds the size must be still before one redraw; 0 redraws at once |
-| general.screen | enum | "full" | full\|inline | config.toml | no | no | Which screen the session runs on: full frame or inline |
 | index.enabled | bool | true | true\|false | config.toml | no | no | Build the code index (symbols and call graph) for the project |
 | index.max_files | int | 20000 | 0-1000000 | config.toml | no | no | A folder without git above this many files is not indexed; 0 = no limit |
 | index.nav_tools | bool | false | true\|false | config.toml | no | no | Several operations in one code call, and reading a symbol by name |
@@ -347,7 +342,6 @@ Project data lives in the project's `.teff/state/` folder; the teff home keeps t
 | cache.ttl | duration |  | 60000-86400000 ms | config.toml | no | no | How long a cached prefix lives |
 | cache.breakpoints | enum |  | auto\|tools\|tools+system\|off | config.toml | no | no | Where cache breakpoints are placed |
 | cache.min_prefix_tokens | int |  | 0-1000000 | config.toml | no | no | Smallest prefix worth caching, in tokens |
-| memory.unfiltered_max | int | 5 | 0-20 | config.toml | no | no | Memories injected unfiltered when no judge answers |
 | memory.recall.weights.line | float | 1.0 | 0-100 | config.toml | no | no | bm25 weight of a recall row's one-line summary |
 | memory.recall.weights.body | float | 0.5 | 0-100 | config.toml | no | no | bm25 weight of a recall row's body |
 | memory.recall.weights.keys_path | float | 2.0 | 0-100 | config.toml | no | no | bm25 weight of the path keys |

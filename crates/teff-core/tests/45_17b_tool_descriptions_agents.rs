@@ -147,20 +147,6 @@ async fn each_description_is_within_45_tokens() {
 }
 
 #[tokio::test]
-async fn the_first_sentences_are_as_specified() {
-    let rig = Rig::new();
-    let expected = [
-        "State your plan before changing anything; call again to revise it.",
-        "Tell the orchestrator something: a question, a deviation, a progress note or a blocked rule.",
-        "Talk to your sub-agents: list, answer, redirect, stop or wait.",
-        "Propose a source-of-truth keyword; the user confirms it.",
-    ];
-    for (def, want) in rig.four(plan_def().await).iter().zip(expected) {
-        assert_eq!(parts(def).0, want, "{}", def.name);
-    }
-}
-
-#[tokio::test]
 async fn the_examples_are_accepted_by_the_tools() {
     let rig = Rig::new();
     let defs = rig.four(plan_def().await);

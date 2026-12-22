@@ -282,19 +282,3 @@ fn clear_on_start_defaults_on_and_takes_only_a_bool() {
     assert!(!env.load().0.config.general.clear_on_start);
 }
 
-#[test]
-fn resize_settle_ms_defaults_to_400_and_takes_a_number_in_range() {
-    let env = Env::new();
-    assert_eq!(env.load().0.config.general.resize_settle_ms, 400);
-    assert!(matches!(
-        rules::rule("general.resize_settle_ms").map(|r| &r.kind),
-        Some(rules::ValueKind::Int { min: 0, max: 2000 })
-    ));
-    assert!(set(&env, "general.resize_settle_ms", "soon").is_err());
-    assert!(set(&env, "general.resize_settle_ms", "2001").is_err());
-    assert!(set(&env, "general.resize_settle_ms", "-1").is_err());
-    set(&env, "general.resize_settle_ms", "0").unwrap();
-    assert_eq!(env.load().0.config.general.resize_settle_ms, 0);
-    set(&env, "general.resize_settle_ms", "2000").unwrap();
-    assert_eq!(env.load().0.config.general.resize_settle_ms, 2000);
-}

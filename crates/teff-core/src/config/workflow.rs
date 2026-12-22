@@ -176,8 +176,6 @@ pub struct RepoCfg {
     pub slug: String,
     pub api_url: String,
     pub token_env: String,
-    pub pr_title: String,
-    pub pr_body: String,
     pub pr_draft: bool,
     pub command: RepoCommandCfg,
 }
@@ -189,8 +187,6 @@ impl Default for RepoCfg {
             slug: String::new(),
             api_url: String::new(),
             token_env: String::new(),
-            pr_title: "chore(wave): ${plan.id} ${wave.id}".into(),
-            pr_body: String::new(),
             pr_draft: false,
             command: RepoCommandCfg::default(),
         }
@@ -941,6 +937,9 @@ pub(crate) fn parse_toml(path: &Path, text: &str, registry: &Registry) -> Result
     for (key, _) in &parsed.refused {
         drop_key(&mut value, key.strip_prefix("workflow.").unwrap_or(key));
     }
+    for key in super::merge::REMOVED_KEYS {
+        drop_key(&mut value, key);
+    }
     // A table that defines an agent is no key of this file: agents are files.
     let mut agent_tables: Vec<String> = Vec::new();
     if let Some(Value::Object(agents)) = value.get("agents") {
@@ -962,6 +961,10 @@ pub(crate) fn parse_toml(path: &Path, text: &str, registry: &Registry) -> Result
             continue;
         }
         drop_key(&mut value, &key);
+        if super::merge::REMOVED_KEYS.contains(&key.as_str()) {
+            unknown.push(key);
+            continue;
+        }
         let at = spans.get(&key).copied().unwrap_or_default();
         let mut line = format!("unknown key {key} in {}:{}:{}", path.display(), at.line, at.col);
         if let Some(name) = key.strip_prefix("agents.")

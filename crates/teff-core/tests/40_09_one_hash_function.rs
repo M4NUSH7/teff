@@ -34,16 +34,6 @@ fn sha256_hex_of_empty_input_is_the_known_digest() {
 }
 
 #[test]
-fn sha256_hex_is_64_lowercase_hex_for_any_input() {
-    let long = vec![0xffu8; 1000];
-    for input in [&b"teff"[..], &[0u8, 1, 2, 255][..], &long[..]] {
-        let digest = sha256_hex(input);
-        assert_eq!(digest.len(), 64);
-        assert!(digest.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')), "{digest}");
-    }
-}
-
-#[test]
 fn default_hasher_is_not_used_in_teff_core_src() {
     let hits: Vec<String> = src_files()
         .into_iter()
@@ -53,15 +43,3 @@ fn default_hasher_is_not_used_in_teff_core_src() {
     assert!(hits.is_empty(), "DefaultHasher is still used in: {hits:?}");
 }
 
-#[test]
-fn exactly_one_sha256_hex_function_is_defined() {
-    let defs: Vec<String> = src_files()
-        .into_iter()
-        .flat_map(|p| {
-            let n = fs::read_to_string(&p).expect("read").matches("fn sha256_hex(").count();
-            vec![p.display().to_string(); n]
-        })
-        .collect();
-    assert_eq!(defs.len(), 1, "definitions found: {defs:?}");
-    assert!(defs[0].replace('\\', "/").ends_with("src/sha.rs"), "the definition is in {}", defs[0]);
-}

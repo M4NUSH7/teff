@@ -13,11 +13,9 @@ use crate::tui::app::{App, Out};
 
 fn info() -> ShellInfo {
     ShellInfo {
-        subagents_max: 3,
         style: OutputStyle::Efficient,
         initial_prompt: None,
         clear_on_start: false,
-        resize_settle_ms: 0,
     }
 }
 
@@ -452,7 +450,9 @@ fn long_edit() -> Event {
 }
 
 fn live(app: &App) -> Vec<String> {
-    crate::tui::view::live_rows(app, 60, 24, Instant::now())
+    let plan = crate::tui::view::Plan::new_full(app, 60, 24, 0, false, Instant::now());
+    plan.popup
+        .unwrap_or(plan.live)
         .iter()
         .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>())
         .collect()
@@ -486,6 +486,7 @@ fn a_diff_that_fits_goes_straight_to_the_scrollback() {
 #[test]
 fn a_clipped_diff_stays_live_scrolls_and_commits_on_esc() {
     let mut app = app();
+    app.full = true;
     app.set_width(60);
     let now = Instant::now();
     let lines = app.on_event(&long_edit());
@@ -516,6 +517,7 @@ fn a_clipped_diff_stays_live_scrolls_and_commits_on_esc() {
 #[test]
 fn the_next_transcript_line_commits_the_live_diff_first() {
     let mut app = app();
+    app.full = true;
     app.set_width(60);
     app.on_event(&long_edit());
     app.on_key(key(KeyCode::Right), Instant::now());
@@ -527,8 +529,14 @@ fn the_next_transcript_line_commits_the_live_diff_first() {
     assert!(app.diff.is_none());
     let t = texts(&lines);
     assert_eq!(t[..shown.len()], shown[..]);
-    assert_eq!(t.last().unwrap(), "error  boom");
-    // a prompt submitted with the diff up commits it too
+    assert!(lines.last().is_some_and(|l| l.slot.is_some()), "the error note: {lines:?}");
+    // the note opened the sink the full screen draws its blocks from: the next diff is a block at once and never waits
+    let next = app.on_event(&long_edit());
+    assert!(app.diff.is_none() && next.iter().any(|l| l.slot.is_some()), "{next:?}");
+    // a prompt submitted with a diff up commits it too
+    let mut app = self::app();
+    app.full = true;
+    app.set_width(60);
     app.on_event(&long_edit());
     let mut out = app.on_key(key(KeyCode::Char('x')), Instant::now());
     out.lines.clear();
@@ -537,7 +545,14 @@ fn the_next_transcript_line_commits_the_live_diff_first() {
     let submitted = app.submit("hello".into());
     assert!(app.diff.is_none());
     assert!(diff_kinds(&submitted.lines) > 0);
-    assert!(texts(&submitted.lines).iter().any(|t| t == "› hello"));
+    let sink = app.builder.enable_sink();
+    let blocks = crate::tui::blocks::resolve(&sink, submitted.lines.clone());
+    let rows: Vec<String> = blocks
+        .iter()
+        .flat_map(|b| crate::tui::blocks::layout(b, 60))
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>())
+        .collect();
+    assert!(rows.iter().any(|t| t.trim_end() == "\u{2503}  hello"), "{rows:?}");
 }
 
 #[test]

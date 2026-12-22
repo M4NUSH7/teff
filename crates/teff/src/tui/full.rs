@@ -768,7 +768,7 @@ pub async fn ask_trust(summary: &[String], dir: &Path, clear_on_start: bool) -> 
     enable_raw_mode()?;
     let mut screen = FullScreen::new_with(CrosstermBackend::new(Output::new(io::stdout())), SizeSource::Backend)?;
     let mut keys = Keys::spawn();
-    let info = ShellInfo { subagents_max: 0, style: teff_core::protocol::OutputStyle::Efficient, initial_prompt: None, clear_on_start, resize_settle_ms: 0 };
+    let info = ShellInfo { style: teff_core::protocol::OutputStyle::Efficient, initial_prompt: None, clear_on_start };
     let mut state = FullState { root: dir.to_path_buf(), ..FullState::new() };
     let mut app = trust_app(&info, summary, dir);
     let mut tick = tokio::time::interval(Duration::from_millis(100));

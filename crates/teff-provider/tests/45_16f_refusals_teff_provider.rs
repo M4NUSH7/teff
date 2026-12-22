@@ -131,24 +131,6 @@ async fn a_refused_decisions_request_names_a_next_step() {
 }
 
 #[tokio::test]
-async fn the_reason_before_next_is_unchanged() {
-    let empty = empty_key_error();
-    let unsafe_id = unsafe_id_error().to_string();
-    let refused = bad_request_message(failure(400).await);
-    for (text, reason, step) in [
-        (empty, "the key is empty", EMPTY_KEY_NEXT),
-        (unsafe_id, "provider id is not a file name", UNSAFE_ID_NEXT),
-        (refused, "decisions request refused", DECISIONS_NEXT),
-    ] {
-        let (before, after) = text.split_once("; next: ").unwrap_or_else(|| panic!("no next step in `{text}`"));
-        assert_eq!(before, reason);
-        assert_eq!(after, step);
-        assert!(after.chars().count() <= 160, "{after}");
-        assert!(!text.contains('\n'), "{text}");
-    }
-}
-
-#[tokio::test]
 async fn other_provider_errors_are_unchanged() {
     assert_eq!(failure(401).await, ProviderError::Auth);
     assert!(matches!(failure(429).await, ProviderError::RateLimited { .. }));

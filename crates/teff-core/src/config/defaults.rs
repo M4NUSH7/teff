@@ -12,11 +12,9 @@ pub const DEFAULT_CONFIG_TOML: &str = r#"# teff machine settings. A project .tef
 
 [general]
 output_style = "efficient"      # or "descriptive"
-screen = "full"                 # or "inline"
 update_check = true
 clear_on_start = true           # clear the screen before the welcome box
 clear_scrollback = true         # also erase the scrollback at launch; false keeps the history
-resize_settle_ms = 400          # redraw once the size is still this long; 0 = at once
 
 [index]
 enabled = true                  # code index (symbols, call graph) for the project
@@ -52,9 +50,6 @@ compact_hard = 0.9              # share for a hard compaction, not below compact
 memory_budget = 1500            # tokens of memory per turn
 shell_output_max = 4000         # characters kept; the rest goes to blobs
 stub_after_turns = 10           # 2-100, long tool results older than this are stubbed by rule
-
-[memory]
-unfiltered_max = 5              # 0-20, memories injected unfiltered when no judge answers
 
 [plan]
 enforce = true                  # a plan before the first change of each turn

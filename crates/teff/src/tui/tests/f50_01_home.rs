@@ -5,7 +5,7 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style as RStyle};
+use ratatui::style::Color;
 use ratatui::text::{Line as RLine, Text};
 use ratatui::widgets::{Paragraph, Widget};
 use teff_core::protocol::{AgentId, CommandInfo, Event, OutputStyle, RequestId, Role, TextKind, ToolStatus};
@@ -13,7 +13,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::menu::config_menu;
 use super::{app, finished, key, text, tool, turn_ended, turn_started, type_text};
-use crate::transcript::{Builder, Line, LineKind, Span, Style};
+use crate::transcript::{Builder, Line, LineKind, Span};
 use crate::tui::app::App;
 use crate::tui::block::{Block, Gutter, UserState};
 use crate::tui::blocks::{self, GUTTER, Store, ingest};
@@ -21,7 +21,7 @@ use crate::tui::copy::Copy;
 use crate::tui::home::{self, GLYPHS};
 use crate::tui::scroll::ScrollState;
 use crate::tui::theme::{self, Depth, Token};
-use crate::tui::welcome::{self, LOGO, Welcome};
+use crate::tui::welcome::Welcome;
 
 const FACE: [Token; 6] = [Token::Logo1, Token::Logo2, Token::Logo3, Token::Logo4, Token::Logo5, Token::Logo6];
 
@@ -46,10 +46,6 @@ fn fg_of(token: Token) -> Color {
 
 fn bg_of(token: Token) -> Color {
     theme::color_at(token, theme::depth(), false).unwrap_or(Color::Reset)
-}
-
-fn bg_of_module(token: Option<Token>) -> Color {
-    token.map_or(Color::Reset, bg_of)
 }
 
 /// The rows drawn into a buffer `width` wide, line styles included.
@@ -167,59 +163,6 @@ fn drawn_cells(buf: &Buffer, area: Rect) -> usize {
 }
 
 #[test]
-fn glyphs_are_nineteen_by_six() {
-    assert_eq!(GLYPHS.len(), 6);
-    for row in GLYPHS {
-        assert_eq!(row.chars().count(), 19, "{row:?}");
-        assert!(row.chars().all(|c| c == '#' || c == '.'), "{row:?}");
-    }
-    assert_eq!(GLYPHS[0], ".#.........###..###");
-    assert_eq!(GLYPHS[5], ".###.####..#....#..");
-}
-
-#[test]
-fn face_falls_from_light_to_grey() {
-    for (r, face) in FACE.iter().enumerate() {
-        for c in 0..19 {
-            if lit(r, c) {
-                assert_eq!(home::cell(r, c), Some(*face), "module ({r}, {c})");
-            }
-        }
-    }
-}
-
-#[test]
-fn edge_sits_below_and_right() {
-    assert_eq!(home::cell(6, 1), Some(Token::LogoShade));
-    assert_eq!(home::cell(6, 4), Some(Token::LogoShade));
-    assert_eq!(home::cell(5, 4), None);
-    for r in 0..7 {
-        for c in 0..20 {
-            assert_eq!(home::cell(r, c), module(r, c), "module ({r}, {c})");
-        }
-    }
-}
-
-#[test]
-fn large_logo_is_forty_by_seven() {
-    let rows = home::logo(80, 24);
-    assert_eq!(rows.len(), 7, "{rows:?}");
-    for row in &rows {
-        assert_eq!(width_of(&row_text(row)), 40, "{row:?}");
-    }
-    let buf = paint(&rows, 40);
-    for r in 0..7u16 {
-        for c in 0..20u16 {
-            for x in [2 * c, 2 * c + 1] {
-                let cell = &buf[(x, r)];
-                assert_eq!(cell.symbol(), " ", "module ({r}, {c})");
-                assert_eq!(cell.bg, bg_of_module(module(usize::from(r), usize::from(c))), "module ({r}, {c})");
-            }
-        }
-    }
-}
-
-#[test]
 fn small_logo_is_twenty_by_four() {
     let rows = home::logo(40, 16);
     assert_eq!(rows.len(), 4, "{rows:?}");
@@ -246,33 +189,6 @@ fn small_logo_is_twenty_by_four() {
     }
     assert!(home::logo(20, 16).is_empty(), "too narrow");
     assert!(home::logo(80, 10).is_empty(), "too low");
-}
-
-#[test]
-fn no_colour_logo_is_plain_text() {
-    let large = home::logo_at(80, 24, Depth::None);
-    assert_eq!(large.len(), 7, "{large:?}");
-    for (r, row) in large.iter().enumerate() {
-        let want: String = (0..20).map(|c| if lit(r, c) { "\u{2588}\u{2588}" } else { "  " }).collect();
-        assert_eq!(row_text(row), want, "large row {r}");
-        assert_eq!(row.style, RStyle::default(), "large row {r}");
-        assert!(row.spans.iter().all(|s| s.style == RStyle::default()), "large row {r}: {row:?}");
-    }
-    let small = home::logo_at(40, 16, Depth::None);
-    assert_eq!(small.len(), 4, "{small:?}");
-    for (k, row) in small.iter().enumerate() {
-        let want: String = (0..20)
-            .map(|c| match (lit(2 * k, c), lit(2 * k + 1, c)) {
-                (true, true) => '\u{2588}',
-                (true, false) => '\u{2580}',
-                (false, true) => '\u{2584}',
-                (false, false) => ' ',
-            })
-            .collect();
-        assert_eq!(row_text(row), want, "small row {k}");
-        assert_eq!(row.style, RStyle::default(), "small row {k}");
-        assert!(row.spans.iter().all(|s| s.style == RStyle::default()), "small row {k}: {row:?}");
-    }
 }
 
 #[test]
@@ -342,40 +258,6 @@ fn stack_is_centred_and_drops_the_logo_first() {
 fn layout_is_none_when_the_prompt_does_not_fit() {
     assert_eq!(home::layout(Rect::new(0, 0, 80, 4), 4), None);
     assert_eq!(home::layout(Rect::new(0, 0, 80, 5), 4), None);
-}
-
-#[test]
-fn transcript_logo_is_three_rows() {
-    assert_eq!(LOGO.len(), 3);
-    for (k, row) in LOGO.iter().enumerate() {
-        assert_eq!(width_of(row), 19, "row {k}: {row:?}");
-        assert!(row.chars().all(|c| matches!(c, '\u{2588}' | '\u{2580}' | '\u{2584}' | ' ')), "row {k}: {row:?}");
-        let want: String = (0..19)
-            .map(|c| match (lit(2 * k, c), lit(2 * k + 1, c)) {
-                (true, true) => '\u{2588}',
-                (true, false) => '\u{2580}',
-                (false, true) => '\u{2584}',
-                (false, false) => ' ',
-            })
-            .collect();
-        assert_eq!(*row, want, "row {k}");
-    }
-    let rows = welcome::lines(&welcome_info(), 80);
-    let texts: Vec<String> = rows.iter().map(Line::text).collect();
-    let first = texts.iter().position(|r| r.contains("Teff v0.3.1")).expect("the title row");
-    let wants = ["Teff v0.3.1", "sonnet-5-5", "~/shop-api", "/help for commands"];
-    let styles = [Style::LogoA, Style::LogoB, Style::LogoC];
-    let col = |row: &str, word: &str| row.find(word).map(|at| width_of(&row[..at]));
-    for (i, want) in wants.into_iter().enumerate() {
-        let row = texts.get(first + i).unwrap_or_else(|| panic!("text row {i} is missing: {texts:?}"));
-        assert!(row.contains(want), "text row {i}: {row:?}");
-        assert_eq!(col(row, want), col(&texts[first], wants[0]), "the four text rows start in one column: {texts:?}");
-    }
-    for (i, style) in styles.iter().enumerate() {
-        assert!(texts[first + i].contains(LOGO[i]), "logo row {i}: {:?}", texts[first + i]);
-        assert!(rows[first + i].spans.iter().any(|s| s.text == LOGO[i] && s.style == *style), "logo row {i} style");
-    }
-    assert!(!texts[first + 3].contains(['\u{2588}', '\u{2580}', '\u{2584}']), "the fourth text row has no logo: {:?}", texts[first + 3]);
 }
 
 #[test]

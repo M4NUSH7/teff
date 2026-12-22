@@ -203,6 +203,37 @@ fn yes_gives_an_inferred_link() {
     assert!(evidence.contains(&id), "{evidence}");
 }
 
+/// Two unsure passes, then one with a yes beside an unsure answer: the cited reason stays.
+fn a_yes_on_the_last_unsure_pass_is_kept(cfg: &ReasonsConfig, since: i64) {
+    let w = world();
+    explained(&w);
+    w.memory_row(2, "another note on the function", AT - 20, r#"["upload_retry"]"#, "[]");
+    sql(&w.memory, format!("UPDATE reason_state SET value = '{since}' WHERE key = 'since'"));
+    let unsure = Answer { probabilities: vec![0.5], decoded: Decoded::Unknown, checkpoint: String::new(), cached: false };
+    let (all_unsure, _) = scripted(unsure.clone());
+    for _ in 0..2 {
+        assert_eq!(w.pass(&all_unsure, cfg).asked, 1);
+    }
+    let mixed = Asker::scripted(Arc::new(move |_, _, questions| {
+        (0..questions.len()).map(|i| if i == 0 { yes() } else { unsure.clone() }).collect()
+    }));
+    assert_eq!(w.pass(&mixed, cfg).asked, 1);
+    let (_, cites, origin) = three(&w.memory, "SELECT reason, cites, origin FROM reasons");
+    assert!(origin.starts_with("inferred:"), "{origin}");
+    assert!(cites.contains("mem:"), "{cites}");
+}
+
+#[test]
+fn a_cited_reason_is_kept_when_the_tries_run_out() {
+    a_yes_on_the_last_unsure_pass_is_kept(&ReasonsConfig::default(), 0);
+}
+
+#[test]
+fn a_cited_reason_of_an_old_commit_is_kept_when_the_tries_run_out() {
+    let cfg = ReasonsConfig { backfill: true, backfill_tokens: 1_000_000, ..ReasonsConfig::default() };
+    a_yes_on_the_last_unsure_pass_is_kept(&cfg, AT + 1);
+}
+
 #[test]
 fn an_answer_outside_the_candidates_is_dropped() {
     let w = world();

@@ -216,6 +216,37 @@ fn unknown_keys_warn_once_each_with_dotted_path_and_file() {
 }
 
 #[test]
+fn removed_keys_in_a_file_load_without_a_warning() {
+    let env = Env::new();
+    env.write_home("config.toml", "[memory]\nunfiltered_max = 5\n\n[context]\nmemory_budget = 1400\n");
+    env.write_home(
+        "workflow.toml",
+        "version = 2\n\n[policy]\ndefault_enforce = \"warn\"\n\n[repo]\npr_title = \"t\"\npr_body = \"b\"\npr_draft = true\n",
+    );
+    let (s, sources) = env.load();
+    assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+    assert_eq!(s.config.context.memory_budget, 1400);
+    assert!(s.workflow.repo.pr_draft, "the other keys of the file still apply");
+    let gone = ["memory.unfiltered_max", "workflow.policy.default_enforce", "workflow.repo.pr_title", "workflow.repo.pr_body"];
+    assert!(leaves(&s, &sources).iter().all(|l| !gone.contains(&l.key.as_str())));
+
+    // The older workflow file format is read the same way.
+    let old = Env::new();
+    old.write_home("workflow.json", r#"{"version":1,"repo":{"pr_title":"t","pr_body":"b"}}"#);
+    let (s, _) = old.load();
+    assert!(!s.warnings.iter().any(|w| w.contains("unknown key")), "{:?}", s.warnings);
+}
+
+#[test]
+fn a_removed_key_cannot_be_set() {
+    let env = Env::new();
+    for key in ["memory.unfiltered_max", "workflow.repo.pr_title"] {
+        let refused = env.try_load_session(&[(key, "3")]).map(|_| ()).unwrap_err();
+        assert!(refused.to_string().contains("unknown key"), "{refused}");
+    }
+}
+
+#[test]
 fn a_project_file_names_itself_in_its_warnings() {
     let env = Env::new();
     let cfg = env.write_project(".teff/config.toml", "[general]\ncolour = 1\n");

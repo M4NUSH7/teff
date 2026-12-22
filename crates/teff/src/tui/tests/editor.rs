@@ -6,7 +6,8 @@ use ratatui::style::Modifier;
 use ratatui::text::Line as RLine;
 use teff_core::protocol::MenuPrompt;
 
-use super::menu::{config_menu, draw};
+use super::h43::frame_rows;
+use super::menu::config_menu;
 use super::*;
 use crate::tui::menu::MenuState;
 use crate::tui::menu_editor::{self, Editor, Outcome};
@@ -48,12 +49,13 @@ fn reversed(line: &RLine<'_>) -> String {
 #[test]
 fn a_key_with_a_prompt_opens_an_editor_with_the_rows_value_and_sends_the_text() {
     let mut app = app();
+    app.full = true;
     app.on_event(&config_menu(None, "0.6"));
     assert!(press(&mut app, KeyCode::Char('e')).is_empty());
-    let (_s, rows) = draw(&app, 80, 24);
-    let at = rows.iter().position(|r| r == "value").expect("the label line");
-    assert_eq!(rows[at + 1], "0.6", "{rows:?}");
-    assert_eq!(rows[at + 2], "Enter saves, Esc cancels");
+    let rows = frame_rows(&app, 80, 24);
+    let at = rows.iter().position(|r| r.trim() == "value").expect("the label line");
+    assert_eq!(rows[at + 1].trim(), "0.6", "{rows:?}");
+    assert!(rows.iter().any(|r| r.ends_with("  save enter   cancel esc")), "{rows:?}");
 
     // the old value is selected: typing replaces it
     type_text(&mut app, "0.5");
@@ -107,6 +109,7 @@ fn esc_in_the_editor_cancels_only_the_editor() {
 #[test]
 fn a_secret_prompt_is_masked_and_the_text_is_still_sent() {
     let mut app = app();
+    app.full = true;
     app.on_event(&Event::Menu {
         menu: "provider-add".into(),
         title: "Add provider openrouter".into(),
@@ -131,9 +134,9 @@ fn a_secret_prompt_is_masked_and_the_text_is_still_sent() {
     });
     press(&mut app, KeyCode::Enter);
     type_text(&mut app, "sk-secret");
-    let (_s, rows) = draw(&app, 80, 24);
-    let at = rows.iter().position(|r| r == "API key (hidden)").expect("the label line");
-    assert_eq!(rows[at + 1], "\u{2022}".repeat(9), "{rows:?}");
+    let rows = frame_rows(&app, 80, 24);
+    let at = rows.iter().position(|r| r.trim() == "API key (hidden)").expect("the label line");
+    assert_eq!(rows[at + 1].trim(), "\u{2022}".repeat(9), "{rows:?}");
     assert!(!rows.iter().any(|r| r.contains("sk-secret")), "{rows:?}");
     let ops = press(&mut app, KeyCode::Enter);
     assert!(matches!(&ops[0], Op::MenuAction { input: Some(t), key, .. } if t == "sk-secret" && key == "enter"));
@@ -142,15 +145,16 @@ fn a_secret_prompt_is_masked_and_the_text_is_still_sent() {
 #[test]
 fn menu_closed_restores_the_input() {
     let mut app = app();
+    app.full = true;
     type_text(&mut app, "half a prompt");
     app.on_event(&config_menu(None, "0.6"));
-    let (_s, rows) = draw(&app, 80, 24);
+    let rows = frame_rows(&app, 80, 24);
     assert!(!rows.iter().any(|r| r.contains("half a prompt")), "the menu hides the input");
     app.on_event(&Event::MenuClosed { menu: "other".into() });
     assert!(app.menu.is_some(), "another menu's close is ignored");
     app.on_event(&Event::MenuClosed { menu: "config".into() });
     assert!(app.menu.is_none());
-    let (_s, rows) = draw(&app, 80, 24);
+    let rows = frame_rows(&app, 80, 24);
     assert!(rows.iter().any(|r| r.contains("half a prompt")), "{rows:?}");
 }
 
@@ -267,6 +271,7 @@ fn choices_cycle_with_wrap_and_enter_sends_the_shown_choice() {
 #[test]
 fn a_choice_editor_draws_the_value_between_arrows_and_sends_it_through_the_menu() {
     let mut app = app();
+    app.full = true;
     let mut menu = config_menu(None, "0.6");
     if let Event::Menu { keys, .. } = &mut menu {
         let prompt = keys[0].prompt.as_mut().unwrap();
@@ -275,10 +280,10 @@ fn a_choice_editor_draws_the_value_between_arrows_and_sends_it_through_the_menu(
     }
     app.on_event(&menu);
     press(&mut app, KeyCode::Char('e'));
-    let (_s, rows) = draw(&app, 80, 24);
-    let at = rows.iter().position(|r| r == "value").expect("the label line");
-    assert_eq!(rows[at + 1], "< efficient >");
-    assert_eq!(rows[at + 2], "Left and Right change the value, Enter saves, Esc cancels");
+    let rows = frame_rows(&app, 80, 24);
+    let at = rows.iter().position(|r| r.trim() == "value").expect("the label line");
+    assert_eq!(rows[at + 1].trim(), "< efficient >");
+    assert!(rows.iter().any(|r| r.ends_with("  change ←/→   save enter   cancel esc")), "{rows:?}");
     press(&mut app, KeyCode::Right);
     let ops = press(&mut app, KeyCode::Enter);
     assert!(matches!(&ops[0], Op::MenuAction { input: Some(t), key, .. } if t == "verbose" && key == "e"), "{ops:?}");
@@ -314,12 +319,12 @@ fn a_row_prompt_opens_on_enter_and_sends_the_key_enter() {
 }
 
 #[test]
-fn the_editor_draws_three_lines_in_place_of_the_table_and_nothing_on_the_input_row() {
+fn the_editor_draws_three_lines_in_place_of_the_table() {
     let mut app = app();
+    app.full = true;
     app.on_event(&config_menu(None, "0.6"));
     press(&mut app, KeyCode::Char('e'));
     let menu = app.menu.as_ref().unwrap();
-    assert!(menu_editor::input_row(menu).is_none());
     let lines = menu.lines(60, 24);
     assert_eq!(lines.len(), 3, "{lines:?}");
     assert_eq!(plain(&lines[0]), "value");
@@ -328,10 +333,14 @@ fn the_editor_draws_three_lines_in_place_of_the_table_and_nothing_on_the_input_r
     assert_eq!(reversed(&lines[1]), "0.6", "the selection is reversed");
     assert_eq!(plain(&lines[2]), "Enter saves, Esc cancels");
 
-    let (_s, rows) = draw(&app, 80, 24);
-    assert!(!rows.iter().any(|r| r.contains("[e] edit") || r.contains("context.compact_at")), "no table, no legend: {rows:?}");
+    let rows = frame_rows(&app, 80, 24);
+    let at = rows.iter().position(|r| r.trim() == "value").expect("the label line");
+    assert_eq!(rows[at + 1].trim(), "0.6", "{rows:?}");
+    let keys = rows.iter().find(|r| r.contains("save enter")).expect("the keys of the editor");
+    assert!(keys.ends_with("  save enter   cancel esc"), "{rows:?}");
+    assert!(!rows.iter().any(|r| r.contains("toggle") || r.contains("close")), "no keys of the table: {rows:?}");
     assert!(!rows.iter().any(|r| r.contains("value:")), "nothing on the input row: {rows:?}");
-    assert_eq!(rows.iter().filter(|r| r.contains("0.6")).count(), 1, "{rows:?}");
+    assert_eq!(rows.iter().filter(|r| r.trim() == "0.6").count(), 1, "{rows:?}");
 }
 
 #[test]
@@ -363,6 +372,7 @@ fn the_cursor_is_a_reversed_block_and_a_long_value_scrolls_to_keep_it_visible() 
 #[test]
 fn the_draft_and_its_cursor_survive_open_edit_save_and_close() {
     let mut app = app();
+    app.full = true;
     type_text(&mut app, "half a prompt");
     press(&mut app, KeyCode::Left);
     press(&mut app, KeyCode::Left);
@@ -377,7 +387,7 @@ fn the_draft_and_its_cursor_survive_open_edit_save_and_close() {
     app.on_paste("pasted");
     ctrl(&mut app, 'u');
     assert_eq!((app.input.text(), app.input.widget().cursor()), (draft.clone(), cursor), "while the editor is open");
-    let (_s, rows) = draw(&app, 80, 24);
+    let rows = frame_rows(&app, 80, 24);
     assert!(!rows.iter().any(|r| r.contains("half a prompt")), "the draft is hidden: {rows:?}");
 
     type_text(&mut app, "0.5");
@@ -386,6 +396,6 @@ fn the_draft_and_its_cursor_survive_open_edit_save_and_close() {
     app.on_event(&Event::MenuClosed { menu: "config".into() });
     assert!(app.menu.is_none());
     assert_eq!((app.input.text(), app.input.widget().cursor()), (draft, cursor), "after the save and the close");
-    let (_s, rows) = draw(&app, 80, 24);
+    let rows = frame_rows(&app, 80, 24);
     assert!(rows.iter().any(|r| r.contains("half a prompt")), "{rows:?}");
 }

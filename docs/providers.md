@@ -49,10 +49,12 @@ A role without a list of its own falls back to it; the [settings profile](workfl
 Keys are never written to `config.toml` or `workflow.toml`. teff looks for a key in this order:
 
 1. the provider's environment variable;
-2. the OS keychain, under the service name `teff`;
+2. the OS keychain, under the service name `teff`, or `teff-<12 hex characters>` when `TEFF_HOME` names another folder;
 3. `credentials.json` in the teff home folder (created with mode 0600 on Linux and macOS).
 
 A new key goes to the keychain. If the keychain refuses it, teff writes it to the credentials file and says so.
+
+Each teff home has its own keychain entries. A home set with `TEFF_HOME` does not see keys stored for the default home, or keys an earlier version stored from that home: add them again there with `teff provider add <id>`.
 
 ## Named keys and failover
 

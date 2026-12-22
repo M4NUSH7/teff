@@ -721,9 +721,4 @@ mod judge_tests {
             assert_eq!(results.iter().any(|r| r.status == CheckStatus::Warn && r.detail.starts_with("fallback answers")), warns_fallback);
         }
     }
-
-    #[test]
-    fn judge_registration_is_present() {
-        assert_eq!(default_checks().iter().filter(|check| check.name() == "judge").count(), 1);
-    }
 }

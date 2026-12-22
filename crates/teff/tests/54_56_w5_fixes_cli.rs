@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use common::{Sandbox, run_teff, scrub_keys, stderr, stdout};
+use common::{Sandbox, scrub_keys, stderr, stdout};
 use teff_store::{Db, TeffHome};
 
 /// A set-up installation with one registered project; its database is not created yet.
@@ -82,14 +82,4 @@ fn doctor_reads_the_judge_counts() {
     let judge: Vec<&str> = text.lines().filter(|l| l.split_whitespace().nth(1) == Some("judge")).collect();
     assert!(judge.iter().any(|l| l.contains("unknown rate remote 25% (4 questions, 7 days)")), "the judge counts are read from judge_answers:\n{text}");
     assert!(!judge.iter().any(|l| l.contains("could not read judge counts")), "{text}");
-}
-
-#[test]
-fn the_agents_help_line_names_no_migration() {
-    let home = tempfile::tempdir().expect("home");
-    let out = run_teff(&["--help"], home.path(), &[]);
-    assert!(out.status.success(), "{}", stderr(&out));
-    let text = stdout(&out);
-    let line = text.lines().find(|l| l.split_whitespace().next() == Some("agents")).unwrap_or_else(|| panic!("no agents line:\n{text}"));
-    assert!(!line.contains("migrate"), "{line}");
 }

@@ -1,8 +1,5 @@
 # classic: self-sizing; the default.
 
-[policy]
-default_enforce = "warn"
-
 [review]
 when = "per_task"
 independent_model = true

@@ -144,7 +144,6 @@ async fn the_current_value_is_searched_last() {
     // `400` is no word of any title, keyword or description: only a value holds it
     let found = open_setting(&mut front, "400").await;
     let menu = screen(&found);
-    assert!(has(menu, "general.resize_settle_ms"), "the value is 400");
     assert!(has(menu, "context.shell_output_max"), "the value is 4000");
     assert!(!has(menu, "context.compact_at"));
     finish(front, handle).await;

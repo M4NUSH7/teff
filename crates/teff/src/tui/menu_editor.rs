@@ -290,8 +290,3 @@ pub fn lines(e: &Editor, width: usize) -> Vec<RLine<'static>> {
     let hint = RLine::from(RSpan::styled(clip(hint, width), palette::style(Style::Dim)));
     vec![label, value, hint]
 }
-
-/// The input row while the editor is open: none, so nothing is drawn on it.
-pub fn input_row(_menu: &MenuState) -> Option<RLine<'static>> {
-    None
-}

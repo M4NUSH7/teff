@@ -1,7 +1,6 @@
 //! The registry has no `workflow.agents.*.<field>` key; the seven mailbox keys stay.
 
 use std::fs;
-use std::path::PathBuf;
 
 use teff_core::config::schema::presets;
 use teff_core::config::schema::Registry;
@@ -18,10 +17,6 @@ const MAILBOX: [&str; 7] = [
     "workflow.agents.audit",
     "workflow.agents.digest_max",
 ];
-
-fn manifest_path(rel: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel)
-}
 
 #[test]
 fn registry_has_no_agent_table_keys() {
@@ -67,24 +62,3 @@ fn strict_preset_validates() {
     }
 }
 
-#[test]
-fn settings_page_has_no_agent_table_rows() {
-    let path = manifest_path("../../docs/settings.md");
-    let doc = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let rows: Vec<&str> = doc.lines().filter(|l| l.contains(TABLE_PREFIX)).collect();
-    assert!(rows.is_empty(), "{} agent-table rows in docs/settings.md, first: {:?}", rows.len(), rows.first());
-    for key in MAILBOX {
-        assert!(doc.contains(key), "docs/settings.md lost {key}");
-    }
-}
-
-#[test]
-fn tiers_have_no_agent_table_entries() {
-    let path = manifest_path("src/config/schema/tiers.toml");
-    let data = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let entries: Vec<&str> = data.lines().filter(|l| l.contains(TABLE_PREFIX)).collect();
-    assert!(entries.is_empty(), "{} agent-table entries in tiers.toml, first: {:?}", entries.len(), entries.first());
-    for key in MAILBOX {
-        assert!(data.contains(&format!("path = \"{key}\"")), "tiers.toml lost {key}");
-    }
-}

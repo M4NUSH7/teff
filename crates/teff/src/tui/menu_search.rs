@@ -3,11 +3,14 @@
 //! names. A menu without a `search` is not touched.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+#[cfg(test)]
 use ratatui::text::{Line as RLine, Span as RSpan};
 use teff_core::protocol::{MenuTab, Op};
 
 use super::menu::{MenuState, Reaction};
+#[cfg(test)]
 use super::palette;
+#[cfg(test)]
 use crate::transcript::Style;
 
 /// Shown after the cursor while the query is empty (the menu event's hint is the same text).
@@ -99,6 +102,7 @@ pub fn on_key(menu: &mut MenuState, key: KeyEvent) -> Option<Reaction> {
 
 /// The search line drawn under the title: `search: <query>` and the block cursor, with the
 /// hint after the cursor while the query is empty.
+#[cfg(test)]
 pub fn line(menu: &MenuState) -> Option<RLine<'static>> {
     let query = menu.search.as_ref()?;
     let mut spans = vec![

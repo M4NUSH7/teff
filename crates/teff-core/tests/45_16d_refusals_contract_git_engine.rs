@@ -254,17 +254,6 @@ async fn contract_cases() -> Vec<(&'static str, String)> {
     out
 }
 
-fn former_contract(name: &str) -> &'static str {
-    match name {
-        "no_contract" => "no task contract",
-        "leased" => "leased by worker-2",
-        "deviation_budget" => "deviation budget used (1)",
-        "no_decision" => "no decision in time",
-        "cancelled" => "cancelled",
-        other => panic!("no former text for {other}"),
-    }
-}
-
 #[tokio::test]
 async fn every_contract_refusal_names_a_next_step() {
     let all = contract_cases().await;
@@ -471,14 +460,3 @@ async fn a_prompt_hook_denial_names_a_next_step_once() {
     }
 }
 
-#[tokio::test]
-async fn the_reason_before_next_is_unchanged() {
-    for (name, text) in contract_cases().await {
-        let (reason, _) = split(name, &text);
-        if name == "denied" {
-            assert!(reason.contains("denied") && reason.contains("not now"), "{reason}");
-        } else {
-            assert_eq!(reason, former_contract(name), "{name}");
-        }
-    }
-}

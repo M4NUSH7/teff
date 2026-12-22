@@ -138,11 +138,9 @@ fn keys_that_had_no_row_have_one() {
         "workflow.checks.security.disable",
         "workflow.version",
         "workflow.preset",
-        "workflow.policy.default_enforce",
         "workflow.policy.lock",
         "workflow.merge.append",
         "workflow.vars.anything",
-        "memory.unfiltered_max",
         "context.stub_after_turns",
         "plan.judge_wait_ms",
     ] {
@@ -173,18 +171,11 @@ fn the_version_preset_and_policy_rows_are_the_spec_ones() {
     assert!(presets::names().iter().all(|n| options.contains(n)), "{options:?}");
     assert_eq!(p.default, Some(toml::Value::String("classic".into())), "classic is the effective default");
     assert_eq!(presets::DEFAULT_PRESET, "classic");
-    let d = registry().get("workflow.policy.default_enforce").unwrap();
-    assert_eq!(d.kind.0, rules::ValueKind::Choice(&["off", "warn", "block"]));
-    assert_eq!(d.default, Some(toml::Value::String("warn".into())));
-    assert!(d.enforce && d.lockable && d.strict == Strict::Enforce);
-    assert_eq!(registry().get_in(ConfigFile::Workflow, "policy.default_enforce").map(|k| k.path), Some(d.path));
-    assert!(registry().get_in(ConfigFile::Config, "policy.default_enforce").is_none());
 }
 
 #[test]
-fn judge_mode_refuses_the_old_scripted_name_and_unfiltered_max_lives_in_config_toml() {
+fn judge_mode_refuses_the_old_scripted_name() {
     assert!(rules::check("judge.mode", &serde_json::json!("laya")).is_err());
-    assert_eq!(registry().get("memory.unfiltered_max").unwrap().file, ConfigFile::Config);
 }
 
 #[test]
@@ -304,8 +295,6 @@ fn the_presets_differ_as_section_4_4_says() {
     assert_eq!(get("solo", "workflow.git.push"), s("never"));
     assert_eq!(get("strict", "judge.mode"), s("off"));
     assert_eq!(get("standard", "judge.mode"), s("auto"));
-    assert_eq!(get("strict", "workflow.policy.default_enforce"), s("block"));
-    assert_eq!(get("standard", "workflow.policy.default_enforce"), s("warn"));
 }
 
 #[test]

@@ -26,12 +26,19 @@ pub struct IntentRequest<'a> {
 pub trait IntentOracle: Send + Sync {
     /// `None` is unsure. An implementation that blocks must run off the async runtime thread.
     fn authorises<'a>(&'a self, req: IntentRequest<'a>) -> BoxFuture<'a, Option<bool>>;
+    /// False while nothing can answer; the reader then acts as if no oracle is set.
+    fn ready(&self) -> bool {
+        true
+    }
 }
 
 // [SOT:perm:override-intent] One Noul question over a card of harness text and stored user text.
 pub struct AskerIntent(pub Arc<Asker>);
 
 impl IntentOracle for AskerIntent {
+    fn ready(&self) -> bool {
+        self.0.has_model_tier()
+    }
     fn authorises<'a>(&'a self, req: IntentRequest<'a>) -> BoxFuture<'a, Option<bool>> {
         let ask = self.0.clone();
         let (user_text, action, rule) = (req.user_text.to_string(), req.action.to_string(), req.rule.to_string());

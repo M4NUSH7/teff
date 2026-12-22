@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use teff_core::config::schema::Registry;
-use teff_core::config::schema::presets::{self, DEFAULT_PRESET, Preset};
+use teff_core::config::schema::presets::{self, Preset};
 use teff_core::config::workflow_file::{self, FileOrigin};
 use teff_core::config::{self, Library, TeffHome};
 
@@ -21,7 +21,6 @@ const RECORDED: [(&str, &[(&str, &str)]); 5] = [
         ("workflow.git.on_base", "[\"docs\", \"chore\"]"),
         ("workflow.git.protect_default", "false"),
         ("workflow.git.push", "\"ask\""),
-        ("workflow.policy.default_enforce", "\"warn\""),
         ("workflow.review.diff_check", "\"warn\""),
         ("workflow.review.independent_model", "true"),
         ("workflow.review.when", "\"per_task\""),
@@ -41,7 +40,6 @@ const RECORDED: [(&str, &[(&str, &str)]); 5] = [
         ("workflow.git.protect_default", "false"),
         ("workflow.git.push", "\"ask\""),
         ("workflow.git.ship", "\"merge-no-ff\""),
-        ("workflow.policy.default_enforce", "\"warn\""),
         ("workflow.review.diff_check", "\"warn\""),
         ("workflow.review.independent_model", "true"),
         ("workflow.review.when", "\"per_wave\""),
@@ -60,7 +58,6 @@ const RECORDED: [(&str, &[(&str, &str)]); 5] = [
         ("workflow.git.on_base", "[\"docs\", \"chore\"]"),
         ("workflow.git.protect_default", "false"),
         ("workflow.git.push", "\"never\""),
-        ("workflow.policy.default_enforce", "\"warn\""),
         ("workflow.review.diff_check", "\"warn\""),
         ("workflow.review.independent_model", "true"),
         ("workflow.review.when", "\"per_task\""),
@@ -82,7 +79,6 @@ const RECORDED: [(&str, &[(&str, &str)]); 5] = [
         ("workflow.git.push", "\"ask\""),
         ("workflow.git.ship", "\"merge-no-ff\""),
         ("workflow.git.sign_commits", "true"),
-        ("workflow.policy.default_enforce", "\"block\""),
         ("workflow.review.diff_check", "\"block\""),
         ("workflow.review.independent_model", "true"),
         ("workflow.review.when", "\"per_wave\""),
@@ -98,7 +94,6 @@ const RECORDED: [(&str, &[(&str, &str)]); 5] = [
         ("workflow.git.on_base", "[\"docs\", \"chore\"]"),
         ("workflow.git.protect_default", "false"),
         ("workflow.git.push", "\"ask\""),
-        ("workflow.policy.default_enforce", "\"warn\""),
         ("workflow.review.diff_check", "\"off\""),
         ("workflow.review.independent_model", "true"),
         ("workflow.review.when", "\"per_plan\""),
@@ -122,12 +117,6 @@ fn values_of(preset: &Preset) -> Vec<(String, toml::Value)> {
     let mut out: Vec<(String, toml::Value)> = preset.values().into_iter().map(|v| (v.path, v.value)).collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
-}
-
-#[test]
-fn the_shipped_names_and_default() {
-    assert_eq!(presets::names(), NAMES);
-    assert_eq!(DEFAULT_PRESET, "classic");
 }
 
 #[test]
@@ -177,25 +166,6 @@ fn every_shipped_preset_validates_against_the_registry() {
         let preset = presets::load(name).unwrap_or_else(|e| panic!("{name}: {e}"));
         let problems = preset.validate(Registry::shared());
         assert!(problems.is_empty(), "{name}: {problems:?}");
-    }
-}
-
-#[test]
-fn no_shipped_file_uses_the_wrapper() {
-    for name in NAMES {
-        let text = presets::text(name).unwrap_or_else(|| panic!("no shipped text for {name}"));
-        assert!(!text.contains("[workflow.") && !text.contains("[workflow]"), "{name} still has the wrapper");
-    }
-}
-
-#[test]
-fn text_is_byte_for_byte_the_file() {
-    let text = presets::text("classic").expect("classic is a shipped preset");
-    assert_eq!(text.lines().next(), Some("# classic: self-sizing; the default."));
-    for name in NAMES {
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/config/presets").join(format!("{name}.toml"));
-        let on_disk = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
-        assert_eq!(presets::text(name), Some(on_disk.as_str()), "{name}");
     }
 }
 

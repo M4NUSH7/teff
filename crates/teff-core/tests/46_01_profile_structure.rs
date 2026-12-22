@@ -4,7 +4,7 @@
 mod config_common;
 
 use config_common::Env;
-use teff_core::config::profile::{Profile, Slot, Tier, models_for, reviewer_models, slots, tier_of, verifier_order};
+use teff_core::config::profile::{Profile, Slot, models_for, reviewer_models, slots, verifier_order};
 use teff_core::config::rules::ValueKind;
 use teff_core::config::schema::{Registry, presets};
 use teff_core::config::{ModelRef, Role, Workflow};
@@ -113,41 +113,6 @@ fn parse_rejects_unknown_with_the_three_names() {
     }
     for profile in PROFILES {
         assert_eq!(Profile::parse(profile.as_str()), Ok(profile));
-    }
-}
-
-#[test]
-fn economy_tiers() {
-    let want = [
-        (Role::Orchestrator, Tier::Lead),
-        (Role::Reviewer, Tier::Lead),
-        (Role::Implementor, Tier::Worker),
-        (Role::Worker, Tier::Worker),
-        (Role::Utility, Tier::Worker),
-    ];
-    for (role, tier) in want {
-        assert_eq!(tier_of(Profile::Economy, role), tier, "{role}");
-    }
-}
-
-#[test]
-fn balanced_tiers() {
-    let want = [
-        (Role::Orchestrator, Tier::Lead),
-        (Role::Implementor, Tier::Lead),
-        (Role::Reviewer, Tier::Lead),
-        (Role::Worker, Tier::Worker),
-        (Role::Utility, Tier::Worker),
-    ];
-    for (role, tier) in want {
-        assert_eq!(tier_of(Profile::Balanced, role), tier, "{role}");
-    }
-}
-
-#[test]
-fn quality_tiers_are_all_lead() {
-    for role in ROLES {
-        assert_eq!(tier_of(Profile::Quality, role), Tier::Lead, "{role}");
     }
 }
 

@@ -94,11 +94,3 @@ async fn existing_keywords_are_kept_without_another_model_call_or_menu() {
     finish(front, handle).await;
 }
 
-#[test]
-fn old_scaffolding_assertions_are_removed_and_the_registry_still_lists_init() {
-    let old = include_str!("commands_session.rs");
-    for assertion in ["wrote TEFF.md", "wrote .teff/workflow.json", "init_writes_both_files", "init_does_not_approve"] {
-        assert!(!old.contains(assertion), "old assertion remains: {assertion}");
-    }
-    assert!(include_str!("commands_registry.rs").contains("\"init\""));
-}

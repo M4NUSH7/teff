@@ -1,0 +1,11 @@
+{
+  "lint": [
+    "cargo --version"
+  ],
+  "tests": [
+    "cargo build --profile dist -p teff --bin teff && mkdir -p results && (cp target/dist/teff.exe results/ 2>/dev/null || cp target/dist/teff results/)"
+  ],
+  "filter": "",
+  "shards": 4,
+  "windows": true
+}

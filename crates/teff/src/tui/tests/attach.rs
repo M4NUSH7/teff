@@ -5,14 +5,14 @@ use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
-use ratatui::backend::TestBackend;
 use teff_core::protocol::{Event, ImageInput, Op, OutputStyle, PermissionMode, channel};
 
+use super::h43::{frame_buffer, frame_rows};
 use super::*;
 use crate::headless::{prepare, run_images};
 use crate::tui::app::App;
 use crate::tui::attach::{self, AttachError, MAX_EDGE};
-use crate::tui::{Screen, ShellInfo};
+use crate::tui::ShellInfo;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -205,11 +205,9 @@ fn text_that_is_not_one_existing_image_path_is_none() {
 
 fn info() -> ShellInfo {
     ShellInfo {
-        subagents_max: 3,
         style: OutputStyle::Efficient,
         initial_prompt: None,
         clear_on_start: false,
-        resize_settle_ms: 0,
     }
 }
 
@@ -283,24 +281,23 @@ fn alt_v_inserts_a_token_at_the_cursor() {
 #[test]
 fn the_attachment_line_shows_size_kb_and_name_inside_the_frame() {
     let mut app = app();
+    app.full = true;
     alt_v(&mut app);
-    let mut screen = Screen::new(TestBackend::new(60, 15)).unwrap();
-    screen.draw(&app, Instant::now()).unwrap();
-    let backend = screen.backend();
-    let rows = screen_rows(&backend);
-    let top = rows.iter().position(|r| r.starts_with('\u{256d}')).unwrap();
+    let rows = frame_rows(&app, 60, 15);
+    let buf = frame_buffer(&app, 60, 15);
+    let line = rows
+        .iter()
+        .position(|r| r.contains("image 1 \u{b7} 640x480 \u{b7} 2 KB \u{b7} clipboard"))
+        .expect("the attachment line");
+    let text = rows.iter().position(|r| r.contains("[image 1]")).expect("the prompt text");
+    assert!(line < text, "the attachment stands above the text: {rows:#?}");
     assert!(
-        rows[top + 1].starts_with("\u{2502}   image 1 \u{b7} 640x480 \u{b7} 2 KB \u{b7} clipboard"),
-        "{rows:?}"
+        rows[line].trim_start().starts_with('\u{2503}') && rows[text].trim_start().starts_with('\u{2503}'),
+        "both rows are inside the prompt box: {rows:#?}"
     );
-    assert!(
-        rows[top + 2].starts_with("\u{2502} \u{203a} [image 1]"),
-        "{rows:?}"
-    );
-    assert!(rows[top + 3].starts_with('\u{2570}'), "{rows:?}");
     let (r, g, b) = crate::tui::theme::rgb(crate::tui::theme::Token::Dim);
     assert_eq!(
-        backend.buffer()[(4, top as u16 + 1)].fg,
+        buf[(4, line as u16)].fg,
         ratatui::style::Color::Rgb(r, g, b),
         "the line is dim"
     );
@@ -309,14 +306,13 @@ fn the_attachment_line_shows_size_kb_and_name_inside_the_frame() {
 #[test]
 fn backspace_through_a_token_removes_it_whole_and_drops_the_attachment() {
     let mut app = app();
+    app.full = true;
     typed(&mut app, "see ");
     alt_v(&mut app);
     press(&mut app, KeyCode::Backspace, KeyModifiers::NONE);
     assert_eq!(app.input.text(), "see ");
     assert!(app.input.attachments().is_empty());
-    let mut screen = Screen::new(TestBackend::new(60, 10)).unwrap();
-    screen.draw(&app, Instant::now()).unwrap();
-    let rows = screen_rows(&screen.backend());
+    let rows = frame_rows(&app, 60, 10);
     assert!(rows.iter().all(|r| !r.contains("image 1")), "{rows:?}");
     let (_, images) = prompt_of(&enter(&mut app));
     assert!(images.is_empty());
@@ -373,15 +369,18 @@ fn esc_clears_every_attachment() {
 #[test]
 fn alt_v_without_a_clipboard_image_shows_the_notice() {
     let mut app = app();
+    app.full = true;
     app.clipboard = empty;
     let now = Instant::now();
     app.on_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::ALT), now);
     assert!(app.input.is_empty());
     assert_eq!(app.attach_notice(now), Some("clipboard has no image"));
-    let mut screen = Screen::new(TestBackend::new(60, 15)).unwrap();
-    screen.draw(&app, now).unwrap();
-    let rows = screen_rows(&screen.backend());
-    assert!(rows.iter().any(|r| r == "clipboard has no image"), "{rows:?}");
+    let rows = frame_rows(&app, 60, 15);
+    assert!(
+        rows.last().is_some_and(|r| r.trim() == "clipboard has no image"),
+        "the notice is in the foot row's place: {rows:#?}"
+    );
+    assert!(!rows.iter().any(|r| r.contains("commands")), "{rows:#?}");
     app.on_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE), now);
     assert_eq!(app.attach_notice(now), None, "the next key clears it");
 }

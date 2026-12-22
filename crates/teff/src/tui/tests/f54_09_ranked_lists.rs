@@ -226,7 +226,7 @@ async fn skills_enter_uses() {
     assert!(!hidden(&seen, SKILL), "enter on a skill hid it: {seen:?}");
     assert_eq!(l.h.app.input.text(), format!("/{SKILL} "), "the prompt holds the skill");
     assert!(l.h.app.menu.is_none(), "the list closes");
-    for want in [("enter", "use"), ("x", "hide")] {
+    for want in [("enter", "use"), ("x", "show/hide")] {
         assert!(keys.iter().any(|(k, label)| (k.as_str(), label.as_str()) == want), "{want:?} in {keys:?}");
     }
     assert!(key_row.iter().any(|r| r.contains("use enter")), "the key row says `use enter`: {key_row:#?}");

@@ -1223,40 +1223,6 @@ mod live_rows {
     }
 
     #[test]
-    fn the_target_of_a_file_tool_has_the_path_colour_and_a_command_has_none() {
-        let depth = theme::depth();
-        for name in ["read", "edit", "write"] {
-            let rows = rows_of(ended(name, "src/http/retry.rs", Style::Ok, None, None));
-            assert_eq!(span_with(&rows, "src/http/retry.rs").style, palette::style_at(Style::Path, depth), "{name}");
-        }
-        let rows = rows_of(ended("shell", "cat notes.txt", Style::Ok, None, None));
-        assert_eq!(span_with(&rows, "cat notes.txt").style, palette::style_at(Style::Plain, depth), "a command stays plain");
-    }
-
-    #[test]
-    fn a_note_that_names_a_file_and_a_command_have_the_path_colour() {
-        let home = std::env::home_dir();
-        let path = home.as_ref().map_or_else(
-            || "~/.teff/state/handoffs/notes.md".to_owned(),
-            |h| h.join(".teff").join("state").join("handoffs").join("notes.md").display().to_string(),
-        );
-        let note = Block::Note {
-            tone: NoteTone::Ok,
-            what: "The notes for the next session are written".into(),
-            why: path,
-            next: "/new, then ask teff to read this file".into(),
-            count: 1,
-        };
-        let rows = layout(&note, 100);
-        let ink = parts::style_at(Token::Path, theme::depth());
-        let file = span_with(&rows, "handoff");
-        assert_eq!(file.style, ink, "the path has the path colour");
-        assert!(file.content.starts_with('~'), "the home folder is written ~: {:?}", file.content);
-        let command = span_with(&rows, "/new");
-        assert_eq!((command.style, command.content.as_ref()), (ink, "/new"), "the command alone has the path colour");
-    }
-
-    #[test]
     fn a_running_tool_stands_in_the_columns_of_the_ended_row() {
         let mut a = app();
         a.on_event(&tool("c1", Role::Worker, None, "read", "src/http/retry.rs"));

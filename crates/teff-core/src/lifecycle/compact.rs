@@ -551,13 +551,3 @@ fn holds_stub(text: &str) -> bool {
     })
 }
 
-#[cfg(test)]
-mod compacting_words {
-    use super::*;
-
-    /// Fails before the unit: the compaction started with no detail, so the screen had nothing to say it works on.
-    #[test]
-    fn compaction_says_what_it_works_on() {
-        assert_eq!(compacting(), (ActivityPhase::Compacting, Some("the older messages".to_owned())));
-    }
-}

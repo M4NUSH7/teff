@@ -14,12 +14,14 @@ use super::parts;
 use super::space::{self, Size};
 use super::theme::Token;
 use super::view::width_of;
+#[cfg(test)]
 use crate::transcript::Style;
 
 /// Typed characters before skills, agents and settings join the list, and the rows each group may take.
 const GATE: usize = 3;
 const GROUP_MAX: usize = 10;
 /// The width `lines` cuts a summary to when the caller gives none.
+#[cfg(test)]
 const FIT: usize = 100;
 /// The tiers a text of any length may reach.
 const ALL_TIERS: usize = usize::MAX;
@@ -548,6 +550,7 @@ fn top(selected: usize, len: usize, visible: usize) -> usize {
 }
 
 /// One row of the drawn list.
+#[cfg(test)]
 enum Row<'a> {
     Hit(&'a Hit, bool),
     Dim(String),
@@ -555,6 +558,7 @@ enum Row<'a> {
 
 /// The list as live-area rows, `visible` at most (the rows the view has room for, ADR 0008
 /// A.8), scrolled to the selection; the selected one is `Reverse`.
+#[cfg(test)]
 pub fn lines(
     commands: &[CommandInfo],
     input: &str,
@@ -777,6 +781,7 @@ fn more_below(commands: &[CommandInfo], hit: &Hit) -> bool {
 }
 
 /// [`lines`] with every row cut to `width` columns (a summary ends in `…`).
+#[cfg(test)]
 pub fn lines_fit(
     commands: &[CommandInfo],
     input: &str,
@@ -815,6 +820,7 @@ pub fn lines_fit(
 
 /// The rows `from..to` to show of `len`, and how many more lie below; one of the `visible` rows
 /// is the `+N more` row when rows remain.
+#[cfg(test)]
 fn window(at: usize, len: usize, visible: usize) -> (usize, usize, usize) {
     if len <= visible {
         return (0, len, 0);
@@ -834,6 +840,7 @@ fn window(at: usize, len: usize, visible: usize) -> (usize, usize, usize) {
     (from, from + visible - 1, more)
 }
 
+#[cfg(test)]
 fn draw(row: &Row, label_width: usize, width: usize) -> RLine<'static> {
     match row {
         Row::Dim(text) => dim(format!(" {text}"), width),
@@ -852,11 +859,13 @@ fn draw(row: &Row, label_width: usize, width: usize) -> RLine<'static> {
     }
 }
 
+#[cfg(test)]
 fn dim(text: String, width: usize) -> RLine<'static> {
     RLine::from(RSpan::styled(fit(&text, width), palette::style(Style::Dim)))
 }
 
 /// `text` cut to `width` columns, with `…` where it was cut.
+#[cfg(test)]
 fn fit(text: &str, width: usize) -> String {
     if text.chars().count() <= width {
         return text.to_owned();

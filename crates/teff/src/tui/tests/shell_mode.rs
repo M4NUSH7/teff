@@ -3,8 +3,6 @@
 use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::Terminal;
-use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
@@ -12,20 +10,19 @@ use ratatui::text::{Line as RLine, Span as RSpan};
 use ratatui::widgets::{Paragraph, Widget};
 use teff_core::protocol::{Event, Op, OutputStyle, PermissionMode, RequestId, TextKind};
 
+use super::h43::frame_buffer;
 use super::*;
 use crate::transcript::{Builder, Line, LineKind, Style};
 use crate::tui::app::App;
 use crate::tui::shell_mode::{self, ShellSubmit};
 use crate::tui::theme::{DEPTHS, Depth};
-use crate::tui::{ShellInfo, palette, view};
+use crate::tui::{ShellInfo, palette};
 
 fn app() -> App {
     let mut app = App::new(&ShellInfo {
-        subagents_max: 3,
         style: OutputStyle::Efficient,
         initial_prompt: None,
         clear_on_start: false,
-        resize_settle_ms: 0,
     });
     app.on_event(&started("shop-api", Some("main"), PermissionMode::Manual));
     app
@@ -112,10 +109,7 @@ fn an_approval_that_is_up_shows_the_normal_look() {
 }
 
 fn screen(app: &App) -> Buffer {
-    let rows = 30;
-    let mut terminal = Terminal::new(TestBackend::new(100, rows)).unwrap();
-    terminal.draw(|f| view::draw(f, app, &[], rows, Instant::now())).unwrap();
-    terminal.backend().buffer().clone()
+    frame_buffer(app, 100, 30)
 }
 
 fn row_text(buffer: &Buffer, y: u16) -> String {
@@ -124,25 +118,32 @@ fn row_text(buffer: &Buffer, y: u16) -> String {
 
 #[test]
 fn the_frame_title_the_marker_and_the_border_are_drawn_in_the_shell_look() {
-    let shell = screen(&with_input("!!ls"));
-    let rows: Vec<String> = (0..shell.area.height).map(|y| row_text(&shell, y)).collect();
-    let top = rows.iter().position(|r| r.contains("shell \u{b7} hidden from agent")).expect("the frame title");
-    assert!(rows.iter().any(|r| r.contains("! !!ls")), "marker and text: {rows:#?}");
+    let full = |text: &str| {
+        let mut app = app();
+        app.full = true;
+        typed(&mut app, text);
+        screen(&app)
+    };
+    let rows_of = |b: &Buffer| -> Vec<String> { (0..b.area.height).map(|y| row_text(b, y)).collect() };
+    // the colour of the cell where `needle` starts
+    let ink = |b: &Buffer, needle: &str| -> Option<Color> {
+        let rows = rows_of(b);
+        let y = rows.iter().position(|r| r.contains(needle)).unwrap_or_else(|| panic!("no {needle:?}: {rows:#?}"));
+        let x = rows[y][..rows[y].find(needle)?].chars().count();
+        Some(b[(x as u16, y as u16)].fg)
+    };
+    let shell = full("!!ls");
+    let rows = rows_of(&shell);
     let purple = palette::style(Style::Shell).fg;
-    let plain = palette::style(Style::Primary).fg;
-    let corner = rows[top].find('\u{256d}').expect("the rounded corner");
-    let cell = &shell[(rows[top][..corner].chars().count() as u16, top as u16)];
-    assert_eq!(Some(cell.fg), purple, "the border is the shell colour");
-    let marker = rows.iter().position(|r| r.contains("! !!ls")).unwrap();
-    let at = rows[marker].find('!').unwrap();
-    assert_eq!(Some(shell[(rows[marker][..at].chars().count() as u16, marker as u16)].fg), purple);
+    assert_eq!(ink(&shell, "Shell \u{b7} hidden"), purple, "the word is the shell colour");
+    assert_eq!(ink(&shell, "\u{2503}  !!ls"), purple, "the bar beside the text is the shell colour");
+    assert!(!rows.iter().any(|r| r.contains('\u{256d}')), "no rounded border: {rows:#?}");
 
-    let normal = screen(&with_input("ls"));
-    let rows: Vec<String> = (0..normal.area.height).map(|y| row_text(&normal, y)).collect();
-    assert!(!rows.iter().any(|r| r.contains("shell")), "{rows:#?}");
-    let top = rows.iter().position(|r| r.contains('\u{256d}')).expect("the frame");
-    let corner = rows[top].find('\u{256d}').unwrap();
-    assert_eq!(Some(normal[(rows[top][..corner].chars().count() as u16, top as u16)].fg), plain);
+    let normal = full("ls");
+    let rows = rows_of(&normal);
+    assert!(!rows.iter().any(|r| r.to_lowercase().contains("shell")), "{rows:#?}");
+    assert_eq!(ink(&normal, "\u{2503}  ls"), palette::style(Style::Ok).fg, "the bar is the colour of the manual mode");
+    assert_ne!(palette::style(Style::Ok).fg, purple);
 }
 
 fn run_of(submit: Option<ShellSubmit>) -> String {

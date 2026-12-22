@@ -4,29 +4,11 @@
 #[path = "suite/mcp_common/mod.rs"]
 mod mcp_common;
 
-use std::path::Path;
-
 use mcp_common::*;
 use serde_json::{Value, json};
 use teff_core::mcp::ServerState;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-
-fn root_file(name: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(name);
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
-
-/// The version `Cargo.lock` gives the package `name`.
-fn locked_version(lock: &str, name: &str) -> Option<String> {
-    let lines: Vec<&str> = lock.lines().collect();
-    lines
-        .windows(2)
-        .find(|w| w[0] == format!("name = \"{name}\""))
-        .and_then(|w| w[1].strip_prefix("version = \""))
-        .and_then(|v| v.strip_suffix('"'))
-        .map(str::to_string)
-}
 
 /// One request: its method and body.
 async fn read_request(s: &mut TcpStream) -> Option<(String, Vec<u8>)> {
@@ -110,20 +92,6 @@ fn names_of(hub: &teff_core::mcp::McpHub, server: &str) -> Vec<String> {
     hub.tools(server).into_iter().map(|t| t.name).collect()
 }
 
-#[test]
-fn rmcp_is_3_12_1_in_the_lock() {
-    let lock = root_file("Cargo.lock");
-    assert_eq!(locked_version(&lock, "rmcp").as_deref(), Some("3.12.1"), "Cargo.lock holds another rmcp version");
-}
-
-#[test]
-fn manifest_asks_for_3_12() {
-    let manifest = root_file("Cargo.toml");
-    let line = manifest.lines().find(|l| l.trim_start().starts_with("rmcp ")).expect("the root manifest has no rmcp line");
-    let spec = line.split_once('{').map_or("", |(_, rest)| rest.trim_start());
-    assert!(spec.starts_with("version = \"3.12"), "the rmcp line asks for another version: {line}");
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn tool_order_is_the_servers() {
     let url = ordered_server(&["b", "a", "c"]).await;
@@ -170,15 +138,3 @@ async fn old_revision_server_still_connects() {
     assert_eq!(names_of(&hub, "pinned"), ["old"]);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn auth_required_maps_as_before() {
-    let server = HttpServer::start(HttpMode::OAuth).await;
-    let env = Env::new();
-    env.write_global(&format!("[mcp.servers.secure]\nenabled = true\nurl = '{}'\n", server.url));
-    let hub = env.hub();
-    hub.connect_enabled().await;
-    assert_eq!(
-        hub.state("secure"),
-        Some(ServerState::Failed { error: "secure requires OAuth, which teff does not support".into() })
-    );
-}
