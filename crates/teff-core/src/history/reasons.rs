@@ -560,7 +560,7 @@ pub fn pass(
             } else if unsure {
                 let tries = state_value(memory, &key)?.and_then(|text| text.parse::<u32>().ok()).unwrap_or(0) + 1;
                 set_state(memory, &key, tries.to_string())?;
-                if tries >= UNSURE_LIMIT {
+                if tries >= UNSURE_LIMIT && asked.links == 0 {
                     store_recorded(memory, &commit.sha, &commit.subject)?;
                 }
             }
@@ -593,7 +593,7 @@ pub fn pass(
         } else if unsure {
             let tries = state_value(memory, &key)?.and_then(|text| text.parse::<u32>().ok()).unwrap_or(0) + 1;
             set_state(memory, &key, tries.to_string())?;
-            if tries >= UNSURE_LIMIT {
+            if tries >= UNSURE_LIMIT && asked.links == 0 {
                 store_recorded(memory, &commit.sha, &commit.subject)?;
             }
         }

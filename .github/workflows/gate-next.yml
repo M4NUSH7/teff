@@ -50,7 +50,7 @@ jobs:
         run: |
           cargo build --workspace --examples
           cargo nextest archive --workspace --archive-file tests.tar.zst
-          tar --zstd -cf examples.tar.zst target/debug/examples --exclude='*.d' --exclude='*.rlib'
+          tar --zstd -cf examples.tar.zst --exclude='*.d' --exclude='*.rlib' target/debug/examples
       - uses: actions/upload-artifact@v4
         with:
           name: tests-linux

@@ -45,6 +45,8 @@ pub const FAIL_TTL_S: u64 = 10 * 60;
 const FIRST_WAIT: Duration = Duration::from_secs(20);
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);
 pub const NO_SOURCE_WARNING: &str = "no decision source works: run /providers-decisions";
+/// The reason of a source whose list has no model to ask.
+const NO_MODEL: &str = "no model to probe";
 
 /// How one source fared.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -575,7 +577,7 @@ pub async fn probe_sources(i: &Inputs<'_>) -> Resolution {
                 (ids, listed.is_empty())
             }
         };
-        let mut reason = "no model to probe".to_string();
+        let mut reason = NO_MODEL.to_string();
         for model in candidates {
             let Some(client) = &client else {
                 reason = "no http client".into();
@@ -1061,23 +1063,20 @@ impl Starter {
             wanted
         };
         let now = (deps.now)();
-        let mut is_google = Vec::new();
+        let mut asked = Vec::new();
         let mut fetches = Vec::new();
         for (entry, key) in &wanted {
             if model_list::cached(&deps.cache_dir, &entry.id).is_none() {
-                is_google.push(entry.id == "google");
+                asked.push((entry.id == "google", key.as_ref()));
                 fetches.push(model_list::refresh(&deps.cache_dir, entry, key.as_ref(), LIST_TIMEOUT, now));
             }
         }
         // a list that cannot be fetched stays missing, and the resolution says so
         let results = futures_util::future::join_all(fetches).await;
-        is_google
-            .into_iter()
-            .zip(results)
-            .find_map(|(google, result)| match result {
-                Err(error) if google => Some(error.to_string()),
-                _ => None,
-            })
+        asked.into_iter().zip(results).find_map(|((google, key), result)| match result {
+            Err(error) if google => Some(short(&error.to_string(), key)),
+            _ => None,
+        })
     }
 
     /// The other providers of the list; Jev was probed by the resolution.
@@ -1111,12 +1110,14 @@ impl Starter {
                 SourcePref::Google => Some(Source::Google),
                 SourcePref::Jev => Some(Source::Jev),
             };
+            let failed = resolution.tried.iter().find_map(|t| match &t.outcome {
+                Outcome::Failed(reason) => Some(reason.as_str()),
+                _ => None,
+            });
             let reason = match named {
-                Some(Source::Google) => list_error.as_deref(),
-                _ => resolution.tried.iter().find_map(|t| match &t.outcome {
-                    Outcome::Failed(reason) => Some(reason.as_str()),
-                    _ => None,
-                }),
+                // without a model nothing was asked, so nothing is known to be down
+                Some(Source::Google) => list_error.as_deref().or(failed.filter(|reason| *reason != NO_MODEL)),
+                _ => failed,
             };
             match named.zip(reason) {
                 Some((source, reason)) => self.sink.notice(&unreachable_notice(source, reason)),

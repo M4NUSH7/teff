@@ -13,7 +13,7 @@ use super::full::{self, FileSnap};
 use super::gitblob;
 use super::incr;
 use super::parse_cache::{EXTRACTOR_VERSION, Extraction, extract_cached, key};
-use super::sql::{self, WriteFile};
+use super::sql::{self, StoredFile, WriteFile};
 use super::walk::{StatFile, abs, read_walked, walk_stat};
 use super::{CodeIndex, Edge, Lang, Result};
 
@@ -78,7 +78,7 @@ fn stamp_key(view: i64) -> String {
 
 /// What decides the rows of an unchanged file: the extractor and the `[index]` options.
 fn stamp(index: &CodeIndex) -> String {
-    format!("{EXTRACTOR_VERSION} {:?} {:?}", index.opts.exclude, index.opts.languages)
+    format!("{} {EXTRACTOR_VERSION} {:?} {:?}", sql::SCHEMA, index.opts.exclude, index.opts.languages)
 }
 
 fn drop_view(tx: &Transaction, view: i64) -> teff_store::Result<()> {
@@ -151,20 +151,31 @@ fn refresh(index: &CodeIndex) -> Result<ViewCounts> {
         if index.stop_requested() {
             return Ok(ViewCounts::default());
         }
-        let rules_changed = added
-            .iter()
-            .map(|(path, _)| path)
-            .chain(&removed)
-            .any(|p| p.ends_with(".gitignore") || p.ends_with(".teffignore"));
         // Rows written under another extractor or other options are replaced as a whole.
-        let same_rules = !rules_changed && stamped.as_deref() == Some(rows_stamp.as_str());
-        let few = !old_files.is_empty() && changed <= FEW_FILES && same_rules;
-        let walked: Vec<StatFile> = if few {
-            let touched: HashSet<&str> = added.iter().map(|(path, _)| path.as_str()).collect();
-            walked.into_iter().filter(|f| touched.contains(f.rel.as_str())).collect()
+        let same_rules = !old_files.is_empty() && stamped.as_deref() == Some(rows_stamp.as_str());
+        let rows: HashMap<String, StoredFile> = if same_rules {
+            let rows = index.read(move |c| sql::stored_files(c, current, false))?;
+            rows.into_iter().map(|row| (row.path.clone(), row)).collect()
         } else {
-            walked
+            HashMap::new()
         };
+        // The rows decide, not git's list: a touch writes rows too, and an ignore rule may be outside git.
+        let on_disk: HashSet<&str> = walked.iter().map(|f| f.rel.as_str()).collect();
+        let mut gone: Vec<String> = rows.keys().filter(|path| !on_disk.contains(path.as_str())).cloned().collect();
+        let blobs_changed: HashSet<&str> = added.iter().map(|(path, _)| path.as_str()).collect();
+        let stale: HashSet<String> = walked
+            .iter()
+            .filter(|f| {
+                blobs_changed.contains(f.rel.as_str())
+                    || rows
+                        .get(&f.rel)
+                        .is_none_or(|row| row.dirty || row.mtime != Some(f.mtime) || row.size != Some(f.size))
+            })
+            .map(|f| f.rel.clone())
+            .collect();
+        let few = same_rules && stale.len() + gone.len() <= FEW_FILES;
+        let walked: Vec<StatFile> =
+            if few { walked.into_iter().filter(|f| stale.contains(&f.rel)).collect() } else { walked };
         let admitted: Vec<String> = walked.iter().map(|f| f.rel.clone()).collect();
         let mut first_path: HashMap<String, String> = HashMap::new();
         for path in &admitted {
@@ -252,13 +263,7 @@ fn refresh(index: &CodeIndex) -> Result<ViewCounts> {
                 })
                 .collect();
             let kept: HashSet<&str> = parsed.iter().map(|p| p.rel.as_str()).collect();
-            let gone: Vec<String> = added
-                .iter()
-                .map(|(path, _)| path)
-                .chain(&removed)
-                .filter(|p| !kept.contains(p.as_str()))
-                .cloned()
-                .collect();
+            gone.extend(stale.iter().filter(|p| rows.contains_key(*p) && !kept.contains(p.as_str())).cloned());
             Some(Rows::Few(gone, parsed))
         } else {
             let mentioned: Vec<(String, BTreeSet<String>)> = snap
@@ -308,9 +313,16 @@ fn refresh(index: &CodeIndex) -> Result<ViewCounts> {
                 }
             }
             Some(Rows::Few(gone, parsed)) => {
-                let was = sql::meta_get(tx, "state")?;
+                // A fill that is under way keeps its state and its progress.
+                let was = |key: &str| sql::meta_get(tx, key);
+                let (state, reason, done, total) = (was("state")?, was("reason")?, was("done")?, was("total")?);
                 incr::apply_batch(tx, current, &gone, &parsed, &[], (parsed.len(), parsed.len()))?;
-                sql::set_state(tx, was.as_deref().unwrap_or("ready"), "")?;
+                sql::set_state(tx, state.as_deref().unwrap_or("ready"), reason.as_deref().unwrap_or(""))?;
+                for (key, value) in [("done", done), ("total", total)] {
+                    if let Some(value) = value {
+                        sql::meta_set(tx, key, &value)?;
+                    }
+                }
             }
             None => {}
         }

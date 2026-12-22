@@ -23,16 +23,19 @@ pub(super) fn is_release(event: &CtEvent) -> bool {
     matches!(event, CtEvent::Key(key) if key.kind == KeyEventKind::Release)
 }
 
-/// A pasted text one key at a time: a character, or a line break.
+/// A pasted text one key at a time: a character (Ctrl and Alt together are AltGr), a tab or a line break.
 fn pasted_char(event: &CtEvent) -> Option<String> {
     let CtEvent::Key(key) = event else {
         return None;
     };
-    if is_release(event) || key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+    let held = key.modifiers & (KeyModifiers::CONTROL | KeyModifiers::ALT);
+    let alt_gr = held == KeyModifiers::CONTROL | KeyModifiers::ALT;
+    if is_release(event) || !(held.is_empty() || alt_gr) {
         return None;
     }
     match &key.code {
         KeyCode::Char(c) => Some(c.to_string()),
+        KeyCode::Tab => Some("\t".to_owned()),
         KeyCode::Enter => Some("\n".to_owned()),
         _ => None,
     }

@@ -172,10 +172,6 @@ impl SkillsCommand {
 
     fn open(&self, cx: &CommandCx<'_>, rows: &[Row], selected: Option<String>, note: Option<String>) {
         let selected = selected.filter(|s| rows.iter().any(|r| &r.id == s)).or_else(|| rows.first().map(|r| r.id.clone()));
-        let x_hint = match selected.as_ref().and_then(|id| rows.iter().find(|r| &r.id == id)) {
-            Some(r) if !r.enabled && !r.awaiting => "show",
-            _ => "hide",
-        };
         let footer = note.or_else(|| {
             (!rows.is_empty()).then(|| format!("{} skills; a toggle applies at the next session", rows.len()))
         });
@@ -210,7 +206,7 @@ impl SkillsCommand {
                 title: "Skills".into(),
                 columns: ["skill", "where", "how it runs", "on", "uses", "last used"].map(String::from).to_vec(),
                 rows: table,
-                keys: vec![menu_key("enter", "use"), menu_key("x", x_hint), menu_key("esc", "close")],
+                keys: vec![menu_key("enter", "use"), menu_key("x", "show/hide"), menu_key("esc", "close")],
                 footer,
                 selected,
                 empty,
