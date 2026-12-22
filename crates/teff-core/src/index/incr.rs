@@ -467,7 +467,7 @@ struct Changed<'a> {
 }
 
 /// One transaction: the removed files out, the parsed files in, edges fixed up, rejected files noted. Returns the rows written.
-fn apply_batch(
+pub(crate) fn apply_batch(
     tx: &Transaction,
     view: i64,
     removed: &[String],

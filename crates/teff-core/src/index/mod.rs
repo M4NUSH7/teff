@@ -25,9 +25,9 @@ pub mod view;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -100,6 +100,8 @@ pub struct CodeIndex {
     root: PathBuf,
     /// Set by the session at its end; a build stops at the next file boundary.
     stop: AtomicBool,
+    /// Wakes a thread that waits in [`CodeIndex::wait_stop`].
+    stop_wake: (Mutex<()>, Condvar),
     /// Rows written by this handle since it opened (files, symbols, edges, mentions).
     writes: AtomicU64,
     /// The `[index]` exclude globs and languages the walk honours.
@@ -196,6 +198,7 @@ impl CodeIndex {
             db,
             root,
             stop: AtomicBool::new(false),
+            stop_wake: (Mutex::new(()), Condvar::new()),
             writes: AtomicU64::new(0),
             opts,
             reads: AtomicU64::new(0),
@@ -260,7 +263,17 @@ impl CodeIndex {
 
     /// Asks a running or future build to end at the next file boundary, committing what it has.
     pub fn request_stop(&self) {
+        let held = self.stop_wake.0.lock().unwrap_or_else(PoisonError::into_inner);
         self.stop.store(true, Ordering::Relaxed);
+        drop(held);
+        self.stop_wake.1.notify_all();
+    }
+
+    /// Waits up to `limit` for a stop request; true when one was made.
+    pub fn wait_stop(&self, limit: Duration) -> bool {
+        let held = self.stop_wake.0.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(self.stop_wake.1.wait_timeout_while(held, limit, |()| !self.stop_requested()));
+        self.stop_requested()
     }
 
     /// Lets builds run again after [`CodeIndex::request_stop`].

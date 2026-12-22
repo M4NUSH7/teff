@@ -54,6 +54,9 @@ impl DepthOracle for AskerDepth {
 }
 pub struct AskerRisk(pub Arc<Asker>);
 impl RiskOracle for AskerRisk {
+    fn ready(&self) -> bool {
+        self.0.has_model_tier()
+    }
     fn shell_risk<'a>(&'a self, command: &'a str) -> BoxFuture<'a, Option<Risk>> {
         let ask = self.0.clone();
         let command = command.to_string();
@@ -82,6 +85,9 @@ impl RiskOracle for AskerRisk {
 }
 pub struct AskerKeyword(pub Arc<Asker>);
 impl KeywordOracle for AskerKeyword {
+    fn ready(&self) -> bool {
+        self.0.has_model_tier()
+    }
     fn pick<'a>(
         &'a self,
         item: &'a AssignItem,

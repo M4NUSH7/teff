@@ -10,6 +10,10 @@ use super::vocab::Keyword;
 /// Picks one active keyword for an item, or none.
 pub trait KeywordOracle: Send + Sync {
     fn pick<'a>(&'a self, item: &'a AssignItem, active: &'a [Keyword]) -> BoxFuture<'a, Option<String>>;
+    /// False while nothing can answer; the reader then acts as if no oracle is set.
+    fn ready(&self) -> bool {
+        true
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

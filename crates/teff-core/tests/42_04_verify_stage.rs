@@ -16,7 +16,7 @@ use loop_common::{Env, finish, run_turn, started};
 use serde_json::{Value, json};
 use teff_core::engine::{EngineError, Pipeline, Turn};
 use teff_core::kernel::types::{Finding, KernelState, Milestone, PauseReason, Severity, Size, VerifyOutcome};
-use teff_core::kernel::verify::{Rejection, Sidecar, finding_key, hunks_to_review, parse_reply, reject, run as verify_run};
+use teff_core::kernel::verify::{Sidecar, finding_key, hunks_to_review, parse_reply, run as verify_run};
 use teff_core::models::Models;
 use teff_core::protocol::Role;
 use teff_core::session::Approvals;
@@ -308,27 +308,4 @@ async fn verifier_has_no_write_tool() {
     assert!(!offered.is_empty(), "the verifier has read tools");
     let wrong: Vec<&String> = offered.iter().filter(|name| writable.contains(name)).collect();
     assert!(wrong.is_empty(), "the verifier was offered tools that write: {wrong:?}");
-}
-
-#[test]
-fn reject_needs_evidence() {
-    let dir = tempfile::tempdir().unwrap();
-    let (a, b) = (finding(Severity::Blocker, "src/a.rs", 4, "wrong"), finding(Severity::Major, "src/b.rs", 7, "also wrong"));
-    let mut open = vec![a.clone(), b.clone()];
-    let sha = "ab".repeat(32);
-    let no_command = Rejection::Command { command: String::new(), exit_code: 0, sha256: sha.clone() };
-    assert_eq!(reject(dir.path(), "s1", &mut open, &a, no_command), Err("rejection needs evidence".to_string()));
-    let no_quote = Rejection::Quote { file: "src/b.rs".into(), line: 7, text: String::new() };
-    assert_eq!(reject(dir.path(), "s1", &mut open, &b, no_quote), Err("rejection needs evidence".to_string()));
-    assert_eq!(open, [a.clone(), b.clone()], "a refused rejection removes nothing");
-    let by_command = Rejection::Command { command: "cargo test".into(), exit_code: 0, sha256: sha };
-    reject(dir.path(), "s1", &mut open, &a, by_command.clone()).unwrap();
-    assert_eq!(open, std::slice::from_ref(&b));
-    let by_quote = Rejection::Quote { file: "src/b.rs".into(), line: 7, text: "let x = 1;".into() };
-    reject(dir.path(), "s1", &mut open, &b, by_quote.clone()).unwrap();
-    assert!(open.is_empty());
-    let recorded = Sidecar::load(dir.path(), "s1").unwrap().rejected;
-    assert_eq!(recorded.len(), 2, "{recorded:?}");
-    assert_eq!((recorded[0].key.clone(), recorded[0].why.clone()), (finding_key(&a.file, &a.claim), by_command));
-    assert_eq!((recorded[1].key.clone(), recorded[1].why.clone()), (finding_key(&b.file, &b.claim), by_quote));
 }

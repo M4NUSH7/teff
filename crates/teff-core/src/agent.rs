@@ -89,12 +89,13 @@ const DENIED_AGAIN: &str = "you said no to this in this turn. Do not ask again; 
 /// The automatic answer after three user refusals of one action in the session.
 const DENIED_THRICE: &str = "you refused this 3 times. /permissions shows how to allow it.";
 
-/// One action the user refused: tool, target and the command the permission check compares.
+/// One action the user refused: tool, target and the command the permission check compares, or the hash of an edit's input.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct DenialKey {
     tool: String,
     target: String,
     command: String,
+    input: Option<String>,
 }
 
 // [SOT:perm:denied-repeat] A refused action is not asked again in the same turn, and stops asking after three refusals.
@@ -1964,7 +1965,7 @@ impl Agent {
         }
 
         // 5. Ask.
-        let key = denial_key(&name, &target, &actions);
+        let key = denial_key(&name, &target, &input, &actions);
         let approval = match verdict {
             Verdict::Allow { by } => {
                 self.denial_allowed(turn, &key);
@@ -2267,8 +2268,18 @@ fn normalized_command(command: &str) -> String {
     }
 }
 
-/// The key of one refused action: tool, target and the normalised command.
-fn denial_key(tool: &str, target: &str, actions: &[crate::tool::Action]) -> DenialKey {
+/// The hash of a call's input; key order and the free-text `reason` do not make it another action.
+fn input_hash(input: &Value) -> String {
+    let mut input = input.clone();
+    if let Some(map) = input.as_object_mut() {
+        map.remove("reason");
+    }
+    input.sort_all_objects();
+    crate::sha::sha256_hex(input.to_string().as_bytes())
+}
+
+/// The key of one refused action: tool, target and the normalised command; only a call that changes a file adds its input's hash.
+fn denial_key(tool: &str, target: &str, input: &Value, actions: &[crate::tool::Action]) -> DenialKey {
     let mut commands: Vec<String> = Vec::new();
     for action in actions {
         for command in [action.command.as_deref(), action.source_command.as_deref()].into_iter().flatten() {
@@ -2279,11 +2290,14 @@ fn denial_key(tool: &str, target: &str, actions: &[crate::tool::Action]) -> Deni
         }
     }
     let command = commands.join(" && ");
+    let edits = actions.iter().any(|a| matches!(a.kind, crate::tool::ActionKind::Write | crate::tool::ActionKind::Delete));
+    let input = (edits && command.is_empty()).then(|| input_hash(input));
     let target = if command.is_empty() { target.to_string() } else { command.clone() };
     DenialKey {
         tool: tool.to_string(),
         target,
         command,
+        input,
     }
 }
 

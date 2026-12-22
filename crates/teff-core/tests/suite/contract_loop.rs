@@ -238,15 +238,12 @@ async fn a_deny_listed_command_stays_denied_after_an_approved_deviation() {
     let (mut front, handle) = open(&env, script.clone(), setup);
     started(&mut front).await;
     prompt(&mut front, "clean up").await;
-    let before = until(&mut front, |e| matches!(e, Event::ApprovalRequested { .. })).await;
-    let Some(Event::ApprovalRequested { request, reason, .. }) = before.last().cloned() else { panic!("no approval request") };
-    assert!(reason.contains("denied by permissions.deny"), "{reason}");
-    approve(&mut front, &request, ApprovalDecision::Deny).await;
-    until(&mut front, |e| matches!(e, Event::TurnEnded { .. })).await;
+    let seen = until(&mut front, |e| matches!(e, Event::TurnEnded { .. })).await;
+    assert!(!seen.iter().any(|e| matches!(e, Event::ApprovalRequested { .. })), "a deny rule is final: {seen:?}");
     finish(front, handle).await;
     assert_eq!(calls.load(Ordering::SeqCst), 1, "the command was out of contract and judged");
     let text = result(&script, "s");
-    assert!(text.starts_with("denied: "), "{text}");
+    assert!(text.starts_with("denied: ") && text.contains("deny rule shell(rm *)"), "{text}");
     assert_eq!(std::fs::read_to_string(env.root.join("notes.txt")).unwrap(), "keep");
 }
 

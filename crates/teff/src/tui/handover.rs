@@ -14,6 +14,7 @@ use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
 
+use super::input::Ahead;
 use super::{StopReader, alt, term};
 
 /// Bracketed paste on.
@@ -26,8 +27,8 @@ const PAUSE_LIMIT: Duration = Duration::from_secs(2);
 /// The terminal events a screen reads: a reader thread, or a channel a test fills.
 pub struct Keys {
     rx: mpsc::UnboundedReceiver<CtEvent>,
-    /// An event read ahead of its turn.
-    held: Option<CtEvent>,
+    /// The events read ahead of their turn.
+    ahead: Ahead,
     /// Stops the reader thread when dropped; `None` for a channel and while paused.
     stop: Option<StopReader>,
     /// True while the reader thread runs.
@@ -40,17 +41,17 @@ impl Keys {
     /// Starts the reader thread on the terminal.
     pub fn spawn() -> Keys {
         let (rx, stop) = super::spawn_reader();
-        Keys { rx, held: None, stop: Some(stop), alive: Arc::new(AtomicBool::new(true)), terminal: true }
+        Keys { rx, ahead: Ahead::default(), stop: Some(stop), alive: Arc::new(AtomicBool::new(true)), terminal: true }
     }
 
     /// Keys from a channel, for tests; `pause` does nothing.
     pub fn from_channel(rx: mpsc::UnboundedReceiver<CtEvent>) -> Keys {
-        Keys { rx, held: None, stop: None, alive: Arc::new(AtomicBool::new(false)), terminal: false }
+        Keys { rx, ahead: Ahead::default(), stop: None, alive: Arc::new(AtomicBool::new(false)), terminal: false }
     }
 
     /// The next terminal event, or `None` when the source has ended.
     pub async fn recv(&mut self) -> Option<CtEvent> {
-        super::input::next(&mut self.rx, &mut self.held).await
+        super::input::next(&mut self.rx, &mut self.ahead).await
     }
 
     /// True while the reader thread runs; false for keys made by `from_channel` and after `pause`.

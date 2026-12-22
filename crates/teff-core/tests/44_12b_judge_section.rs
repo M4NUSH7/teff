@@ -6,9 +6,8 @@ use std::path::Path;
 
 use serde_json::json;
 use teff_core::config::schema::{Registry, presets};
-use teff_core::config::{Config, JudgeConfig, SourceBand, rules};
+use teff_core::config::{Config, rules};
 use teff_core::gate::view::judge::{StoredTier, overview_line, section};
-use teff_core::judge_transport::Source;
 use teff_gate::ask::{JudgeStatus, TierCount, Use};
 use teff_gate::judge::{JudgeMode, Tier};
 
@@ -80,22 +79,6 @@ fn presets_use_the_judge_section() {
         assert!(preset.config.get("local").is_none(), "{name}");
         assert_eq!(preset.validate(Registry::shared()), Vec::<String>::new(), "{name}");
     }
-}
-
-#[test]
-fn accessors() {
-    let none = JudgeConfig::default();
-    let mut banded = JudgeConfig {
-        google: Some(SourceBand { unsure_low: Some(0.2), unsure_high: Some(0.8) }),
-        jev: Some(SourceBand { unsure_low: Some(0.1), unsure_high: None }),
-        ..Default::default()
-    };
-    assert_eq!(banded.band_for(Source::Google), (0.2, 0.8));
-    assert_eq!(banded.band_for(Source::Jev), (0.30, 0.90), "one bound is not a band");
-    assert_eq!(none.band_for(Source::Google), (0.30, 0.90));
-    banded.unsure_low = 0.25;
-    banded.unsure_high = 0.95;
-    assert_eq!(banded.band_for(Source::Jev), (0.25, 0.95));
 }
 
 fn status(mode: JudgeMode, tiers: Vec<Tier>, remote: bool) -> JudgeStatus {

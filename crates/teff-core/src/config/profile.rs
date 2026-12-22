@@ -63,21 +63,6 @@ pub enum Slot {
     Default,
 }
 
-/// The tier a role runs on under `profile`.
-pub fn tier_of(profile: Profile, role: Role) -> Tier {
-    match profile {
-        Profile::Economy => match role {
-            Role::Orchestrator | Role::Reviewer => Tier::Lead,
-            Role::Implementor | Role::Worker | Role::Utility => Tier::Worker,
-        },
-        Profile::Balanced => match role {
-            Role::Orchestrator | Role::Implementor | Role::Reviewer => Tier::Lead,
-            Role::Worker | Role::Utility => Tier::Worker,
-        },
-        Profile::Quality => Tier::Lead,
-    }
-}
-
 /// The fallback chain of `role` under `profile`, first link first.
 pub fn slots(profile: Profile, role: Role) -> &'static [Slot] {
     match profile {

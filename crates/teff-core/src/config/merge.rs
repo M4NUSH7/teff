@@ -76,6 +76,10 @@ pub(crate) fn normalise_path(path: &Path) -> PathBuf {
     path.components().collect()
 }
 
+/// Keys an earlier version read or wrote itself, of both file kinds: ignored in a file without a warning.
+pub(crate) const REMOVED_KEYS: [&str; 4] =
+    ["memory.unfiltered_max", "policy.default_enforce", "repo.pr_title", "repo.pr_body"];
+
 /// A parsed settings file and what validation found that is not an error.
 pub(crate) struct Parsed {
     pub value: Value,
@@ -98,6 +102,7 @@ impl Parsed {
         let mut out: Vec<String> = self
             .unknown
             .iter()
+            .filter(|k| !REMOVED_KEYS.contains(&k.as_str()))
             .map(|k| format!("unknown key {k} in {p}"))
             .collect();
         if self.yolo {

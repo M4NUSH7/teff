@@ -68,17 +68,6 @@ impl PacketLog {
             .get(&(session.0.clone(), turn))
             .cloned()
     }
-
-    pub fn clear_session(&self, session: &SessionId) {
-        self.packets
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .retain(|(s, _), _| s != &session.0);
-        self.reports
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .retain(|(s, _), _| s != &session.0);
-    }
 }
 
 /// The sentences of an answer worth checking: at most 12, code and short sentences left out.

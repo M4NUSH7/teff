@@ -116,7 +116,7 @@ impl OverrideGate {
     }
 
     fn oracle(&self) -> Option<Arc<dyn IntentOracle>> {
-        self.oracle.read().unwrap_or_else(|p| p.into_inner()).clone()
+        self.oracle.read().unwrap_or_else(|p| p.into_inner()).clone().filter(|o| o.ready())
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {

@@ -8,11 +8,6 @@ use crate::config::Settings;
 use super::{MemoryError, Result};
 use crate::git::runner::{Git, relative};
 
-/// `RecallRow.source_ref` prefixes (S4); 24/10 adds rows with `archive:`.
-pub const SOURCE_REFS: [&str; 9] = [
-    "dec:", "turn:", "commit:", "adr:", "learn:", "run:", "msg:", "md:", "archive:",
-];
-
 /// One rung of the ladder, run in this order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
