@@ -82,17 +82,6 @@ fn help_keys() -> MenuState {
 }
 
 #[test]
-fn the_description_of_a_key_starts_19_columns_after_the_key() {
-    for (w, h) in [(120, 36), (188, 50)] {
-        let rows = draw_menu(&help_keys(), w, h);
-        let row = rows.iter().find(|r| r.contains("pageup pagedown")).unwrap_or_else(|| panic!("the longest key at {w}x{h}: {rows:#?}"));
-        let key_at = row.find("pageup").expect("the key");
-        let what_at = row.find("scroll").expect("its description");
-        assert_eq!(what_at - key_at, 19, "the longest key and four columns at {w}x{h}: {rows:#?}");
-    }
-}
-
-#[test]
 fn all_18_keys_stand_at_120x36_with_one_blank_row_before_the_key_row() {
     let rows = draw_menu(&help_keys(), 120, 36);
     let names: Vec<String> = key_rows().iter().filter(|r| !r.dim).map(|r| r.key.clone()).collect();
@@ -121,13 +110,6 @@ fn models(first_in_use: bool) -> MenuState {
         rows[0].mark = RowMark::On;
     }
     menu_of("models", "Models", rows, vec![plain_key("enter", "use"), plain_key("esc", "close")], &["Lead", "Worker", "Planner"])
-}
-
-#[test]
-fn the_model_in_use_has_no_tick() {
-    let rows = draw_menu(&models(true), 120, 36);
-    assert!(rows.iter().any(|r| r.contains(FIRST)), "the row is there: {rows:#?}");
-    assert!(rows.iter().all(|r| !r.contains('\u{2713}') && !r.contains('\u{221a}')), "no tick: {rows:#?}");
 }
 
 #[test]

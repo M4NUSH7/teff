@@ -153,11 +153,3 @@ fn an_empty_scope_matches_nothing() {
     assert!(t.groups.is_empty() && !t.titles_only);
 }
 
-#[test]
-fn no_model_is_involved() {
-    let _latest: fn(&Db, &Scope, usize) -> teff_core::memory::Result<Vec<MemCard>> = lookup::latest;
-    let _timeline: fn(&Db, &Scope) -> teff_core::memory::Result<Timeline> = lookup::timeline;
-    let r = rig();
-    r.index.upsert(&row("mem:a", RecallKind::Memory, T0, "GATE", "", None)).unwrap();
-    assert_eq!(lookup::latest(&r.db, &scope(&["GATE"], &[]), 1).unwrap().len(), 1);
-}

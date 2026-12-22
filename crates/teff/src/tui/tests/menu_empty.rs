@@ -3,7 +3,7 @@
 use crossterm::event::KeyCode;
 use teff_core::protocol::{Event, MenuEmpty, MenuKey, MenuPrompt, Op};
 
-use super::menu::{config_menu, draw};
+use super::menu::{config_menu, draw, panel_rows};
 use super::*;
 
 fn empty_menu(rows: Vec<MenuKey>, with_rows: bool) -> Event {
@@ -33,30 +33,34 @@ fn keys() -> Vec<MenuKey> {
 #[test]
 fn an_empty_menu_draws_status_action_and_cli_line_and_no_table_footer_or_legend() {
     let mut app = app();
+    app.full = true;
     app.on_event(&empty_menu(keys(), false));
-    let (_s, rows) = draw(&app, 100, 30);
-    let at = rows.iter().position(|r| r == "MCP servers").expect("the title");
-    assert_eq!(rows[at + 1], "No MCP servers yet.");
-    assert_eq!(rows[at + 2], "[a] Add a server");
-    assert_eq!(rows[at + 3], "or run: teff mcp add <name> --command <cmd>");
+    let (buffer, rows) = draw(&app, 100, 30);
+    let panel = panel_rows(&buffer);
+    assert!(panel[0].starts_with("MCP servers "), "the title: {panel:#?}");
+    // the search row stands between the title and the status
+    assert_eq!(panel[2], "No MCP servers yet.");
+    assert_eq!(panel[3], "[a] Add a server");
+    assert_eq!(panel[4], "or run: teff mcp add <name> --command <cmd>");
     let all = rows.join("\n");
-    assert!(!all.contains("a footer"), "{all}");
-    assert!(!all.contains("[space] toggle") && !all.contains("[esc] close"), "{all}");
+    assert!(!all.contains("toggle") && !all.contains("close"), "no key legend: {all}");
     assert!(!all.contains("source"), "no table header: {all}");
 }
 
 #[test]
 fn an_empty_menu_without_an_action_shows_only_the_status() {
     let mut app = app();
+    app.full = true;
     let mut menu = empty_menu(vec![plain_key("esc", "close")], false);
     if let Event::Menu { empty, .. } = &mut menu {
         *empty = Some(MenuEmpty { status: "No skills yet.".into(), ..MenuEmpty::default() });
     }
     app.on_event(&menu);
-    let (_s, rows) = draw(&app, 100, 30);
-    let at = rows.iter().position(|r| r == "MCP servers").expect("the title");
-    assert_eq!(rows[at + 1], "No skills yet.");
-    assert!(!rows[at + 2].contains("[a]") && !rows[at + 2].contains("or run"), "{rows:?}");
+    let (buffer, rows) = draw(&app, 100, 30);
+    let panel = panel_rows(&buffer);
+    assert!(panel[0].starts_with("MCP servers "), "the title: {panel:#?}");
+    assert_eq!(panel[2], "No skills yet.");
+    assert!(!rows.iter().any(|r| r.contains("[a]") || r.contains("or run")), "{rows:#?}");
 }
 
 #[test]
@@ -79,11 +83,12 @@ fn only_the_action_key_and_esc_act_while_the_menu_is_empty() {
 #[test]
 fn a_menu_with_rows_ignores_empty() {
     let mut app = app();
+    app.full = true;
     app.on_event(&empty_menu(keys(), true));
     let (_s, rows) = draw(&app, 100, 30);
     let all = rows.join("\n");
     assert!(all.contains("context.compact_at"), "{all}");
-    assert!(all.contains("[a] add  [space] toggle  [esc] close"), "{all}");
+    assert!(all.contains("add ctrl+a   toggle space"), "{all}");
     assert!(!all.contains("No MCP servers yet."), "{all}");
     let ops = press(&mut app, KeyCode::Char(' '));
     assert!(matches!(&ops[0], Op::MenuAction { key, .. } if key == "space"), "{ops:?}");

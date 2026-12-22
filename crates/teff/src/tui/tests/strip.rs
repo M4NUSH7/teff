@@ -4,16 +4,15 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::Terminal;
-use ratatui::backend::TestBackend;
 use ratatui::style::Modifier;
 use teff_core::context::rfc3339;
 use teff_core::protocol::{AgentId, CommandInfo, Event, Op, OrchestratorInfo, OrchestratorState, OutputStyle, SessionId};
 
+use super::h43::{frame_buffer, frame_rows};
 use super::*;
 use crate::tui::app::App;
 use crate::tui::strip::{CURRENT, badge, line_at};
-use crate::tui::{ShellInfo, palette, view};
+use crate::tui::{ShellInfo, palette};
 use crate::transcript::{Span, Style};
 
 fn now() -> SystemTime {
@@ -49,7 +48,7 @@ fn two() -> Vec<OrchestratorInfo> {
 }
 
 fn shell() -> ShellInfo {
-    ShellInfo { subagents_max: 3, style: OutputStyle::Efficient, initial_prompt: None, clear_on_start: false, resize_settle_ms: 0 }
+    ShellInfo { style: OutputStyle::Efficient, initial_prompt: None, clear_on_start: false }
 }
 
 fn app_with(list: Vec<OrchestratorInfo>, current: u32) -> App {
@@ -139,19 +138,18 @@ fn alt_digits_send_the_switch_for_a_listed_orchestrator() {
 
 #[test]
 fn the_strip_takes_one_row_above_the_input_box() {
-    let alone = app_with(vec![info(1, OrchestratorState::Working, None)], 1);
-    let both = app_with(two(), 2);
-    let now = Instant::now();
-    assert_eq!(view::height(&both, 60, 24, now), view::height(&alone, 60, 24, now) + 1);
-
-    let rows = 15;
-    let mut terminal = Terminal::new(TestBackend::new(60, rows)).unwrap();
-    terminal.draw(|f| view::draw(f, &both, &[], rows, now)).unwrap();
-    let buffer = terminal.backend().buffer().clone();
-    let row = |y: u16| (0..60).map(|x| buffer[(x, y)].symbol().to_owned()).collect::<String>();
-    let at = (0..rows).find(|y| row(*y).contains("stopped")).expect("the strip is drawn");
-    assert!(row(at).contains("2 working"), "{:?}", row(at));
-    assert!(row(at + 1).starts_with('\u{256d}'), "the input box follows: {:?}", row(at + 1));
+    let mut alone = app_with(vec![info(1, OrchestratorState::Working, None)], 1);
+    let mut both = app_with(two(), 2);
+    alone.full = true;
+    both.full = true;
+    let (one, two) = (frame_rows(&alone, 60, 24), frame_rows(&both, 60, 24));
+    let at = two.iter().position(|r| r.contains("stopped")).expect("the strip is drawn");
+    assert!(two[at].contains("2 working"), "{:?}", two[at]);
+    assert_eq!(two[at + 1], "", "one blank row under the strip: {two:#?}");
+    assert!(two[at + 2].starts_with(" \u{2503}"), "the prompt follows: {two:#?}");
+    // the strip is the only row that differs
+    assert_eq!(one[at], "", "{one:#?}");
+    assert_eq!((&one[..at], &one[at + 1..]), (&two[..at], &two[at + 1..]));
 }
 
 #[test]
@@ -213,11 +211,10 @@ fn the_strip_is_painted_per_state_with_the_current_box_bold() {
         info(3, OrchestratorState::Stopped, Some(12)),
         info(4, OrchestratorState::Expired, None),
     ];
-    let app = app_with(list, 2);
+    let mut app = app_with(list, 2);
+    app.full = true;
     let rows = 30;
-    let mut terminal = Terminal::new(TestBackend::new(100, rows)).unwrap();
-    terminal.draw(|f| view::draw(f, &app, &[], rows, Instant::now())).unwrap();
-    let buffer = terminal.backend().buffer().clone();
+    let buffer = frame_buffer(&app, 100, rows);
     let row = (0..rows)
         .map(|y| (0..100).map(|x| buffer[(x, y)].symbol().to_owned()).collect::<String>())
         .position(|r| r.contains("1 working"))

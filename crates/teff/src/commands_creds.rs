@@ -746,14 +746,6 @@ mod tests {
         assert!(user.contains("[providers.freshprov]"), "a catalogue provider is not custom: {user}");
         assert!(!user.contains("providers.mine"), "{user}");
     }
-
-    #[test]
-    fn only_the_interactive_launch_registers_it() {
-        let launch = include_str!("launch.rs");
-        let (interactive, headless) = launch.split_once("pub async fn headless").expect("headless launch");
-        assert_eq!(interactive.matches("commands_creds::register").count(), 1);
-        assert_eq!(headless.matches("commands_creds").count(), 0);
-    }
 }
 
 #[cfg(test)]

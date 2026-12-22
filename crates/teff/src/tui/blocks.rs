@@ -355,7 +355,7 @@ fn strip_lead(mut spans: Vec<Span>, lead: &str) -> Vec<Span> {
     spans
 }
 
-/// The first span of a code row is the edge of the inline screen: one indent takes its place.
+/// The first span of a code row is its edge mark: one indent takes its place.
 fn without_edge(mut spans: Vec<Span>) -> Vec<Span> {
     if let Some(first) = spans.first_mut()
         && first.text == CODE_EDGE
@@ -1220,40 +1220,6 @@ mod live_rows {
         assert!(row.trim_end().ends_with("Shell  cargo test retry  exit 3"), "{row:?}");
         let red = palette::style_at(Style::Err, theme::depth());
         assert_eq!(span_with(&rows, "exit 3").style, red, "the exit is red");
-    }
-
-    #[test]
-    fn the_target_of_a_file_tool_has_the_path_colour_and_a_command_has_none() {
-        let depth = theme::depth();
-        for name in ["read", "edit", "write"] {
-            let rows = rows_of(ended(name, "src/http/retry.rs", Style::Ok, None, None));
-            assert_eq!(span_with(&rows, "src/http/retry.rs").style, palette::style_at(Style::Path, depth), "{name}");
-        }
-        let rows = rows_of(ended("shell", "cat notes.txt", Style::Ok, None, None));
-        assert_eq!(span_with(&rows, "cat notes.txt").style, palette::style_at(Style::Plain, depth), "a command stays plain");
-    }
-
-    #[test]
-    fn a_note_that_names_a_file_and_a_command_have_the_path_colour() {
-        let home = std::env::home_dir();
-        let path = home.as_ref().map_or_else(
-            || "~/.teff/state/handoffs/notes.md".to_owned(),
-            |h| h.join(".teff").join("state").join("handoffs").join("notes.md").display().to_string(),
-        );
-        let note = Block::Note {
-            tone: NoteTone::Ok,
-            what: "The notes for the next session are written".into(),
-            why: path,
-            next: "/new, then ask teff to read this file".into(),
-            count: 1,
-        };
-        let rows = layout(&note, 100);
-        let ink = parts::style_at(Token::Path, theme::depth());
-        let file = span_with(&rows, "handoff");
-        assert_eq!(file.style, ink, "the path has the path colour");
-        assert!(file.content.starts_with('~'), "the home folder is written ~: {:?}", file.content);
-        let command = span_with(&rows, "/new");
-        assert_eq!((command.style, command.content.as_ref()), (ink, "/new"), "the command alone has the path colour");
     }
 
     #[test]

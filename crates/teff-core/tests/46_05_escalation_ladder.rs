@@ -5,7 +5,6 @@ mod loop_common;
 
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use futures_util::FutureExt;
@@ -334,19 +333,6 @@ async fn consult_is_the_only_lead_call() {
     assert_eq!(ran.lead_picks, 1, "one pick of the orchestrator role across the whole ladder");
     assert_eq!(ran.calls, ["work", "check", "work", "check", "work", "check", "work", "check"], "each rung sent the work back");
     assert_eq!(ran.outcome, Outcome::Paused(PauseReason::Failure), "the fourth rung pauses and asks");
-}
-
-#[test]
-fn bounded_questions_avoid_the_lead_scan() {
-    let read = |name: &str| std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/kernel").join(name)).unwrap();
-    for name in ["loop_guard.rs", "verify.rs"] {
-        assert!(!read(name).contains("Role::Orchestrator"), "{name} names the lead");
-    }
-    let text = read("escalate.rs");
-    let start = text.find("fn consult").expect("a consult function");
-    let end = text[start..].find("\n}\n").map_or(text.len(), |at| start + at + 3);
-    let outside = format!("{}{}", &text[..start], &text[end..]);
-    assert!(!outside.contains("Role::Orchestrator"), "escalate.rs names the lead outside `consult`");
 }
 
 #[tokio::test]

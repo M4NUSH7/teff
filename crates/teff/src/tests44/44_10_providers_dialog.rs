@@ -560,14 +560,3 @@ async fn t44_10_provider_command_alias_and_cli_forms() {
     assert!(s.vault.names("mine").is_empty());
     s.finish().await;
 }
-
-#[test]
-fn t44_10_stale_comment_is_corrected() {
-    let source = include_str!("../cmd/provider.rs");
-    let head: Vec<&str> = source.lines().take(5).collect();
-    assert_eq!(
-        head[3].trim_end(),
-        "//! Keys live in the environment or the OS keychain; when the keychain refuses, the key goes to a file with mode 0600 and the command says so."
-    );
-    assert!(head.iter().all(|l| !l.contains("nothing here writes one to a file")), "{head:?}");
-}

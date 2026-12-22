@@ -9,10 +9,11 @@ use teff_core::protocol::{
     Event, MenuKey, MenuRow, Op, OutputStyle, PermissionMode, StatsSpan, StatsTone, StatsView, StatsViewLine,
 };
 
+use super::h43::frame_rows;
 use super::*;
 use crate::transcript::Style;
 use crate::tui::app::App;
-use crate::tui::{ShellInfo, palette, stats_view, view};
+use crate::tui::{ShellInfo, palette, stats_view};
 
 fn span(text: &str, tone: StatsTone) -> StatsSpan {
     StatsSpan { text: text.into(), tone }
@@ -276,18 +277,22 @@ fn a_window_keeps_the_header_and_footer_and_scrolls_to_the_selection() {
 
 fn app() -> App {
     let mut app = App::new(&ShellInfo {
-        subagents_max: 3,
         style: OutputStyle::Efficient,
         initial_prompt: None,
         clear_on_start: false,
-        resize_settle_ms: 0,
     });
+    app.full = true;
     app.on_event(&started("shop-api", Some("main"), PermissionMode::Manual));
     app
 }
 
 fn live(app: &App) -> Vec<String> {
-    rows(&view::live_rows(app, 80, 40, Instant::now()))
+    frame_rows(app, 80, 40)
+}
+
+/// The first row whose text starts with `text`.
+fn row_with(rows: &[String], text: &str) -> Option<usize> {
+    rows.iter().position(|r| r.trim_start().starts_with(text))
 }
 
 #[test]
@@ -295,9 +300,11 @@ fn the_view_takes_the_live_area_and_the_keys_until_the_engine_closes_it() {
     let mut app = app();
     app.on_event(&Event::StatsView { view: sample() });
     let shown = live(&app);
-    assert!(shown[0].starts_with("stats this session"), "{shown:?}");
-    assert!(shown.contains(&"spend".to_string()));
-    assert!(shown.last().unwrap().starts_with("s scope"));
+    let title = row_with(&shown, "this session · since 14:02").expect("the title");
+    let spend = row_with(&shown, "spend").expect("the first section");
+    let footer = row_with(&shown, "s scope · w window").expect("the footer");
+    assert!(title < spend && spend < footer, "{shown:#?}");
+    assert!(shown[footer + 1].contains("scope ctrl+s   window ctrl+w   export ctrl+x"), "the keys close the panel: {shown:#?}");
 
     // keys reach the screen, not the input
     let down = app.on_key(plain_key(KeyCode::Down), Instant::now());
@@ -311,7 +318,9 @@ fn the_view_takes_the_live_area_and_the_keys_until_the_engine_closes_it() {
     let mut next = sample();
     next.title = "project shop-api · last 7 days".into();
     app.on_event(&Event::StatsView { view: next });
-    assert!(live(&app)[0].contains("project shop-api · last 7 days"));
+    let shown = live(&app);
+    assert!(row_with(&shown, "project shop-api · last 7 days").is_some(), "{shown:#?}");
+    assert!(row_with(&shown, "this session").is_none(), "{shown:#?}");
     assert_eq!(app.stats.as_ref().unwrap().selected.as_deref(), Some("spend.budget_today"));
     // a screen that names its line wins
     let mut named = sample();
@@ -325,7 +334,8 @@ fn the_view_takes_the_live_area_and_the_keys_until_the_engine_closes_it() {
     assert!(app.stats.is_some());
     app.on_event(&Event::MenuClosed { menu: "stats".into() });
     assert!(app.stats.is_none());
-    assert!(!live(&app).iter().any(|r| r == "spend"));
+    let shown = live(&app);
+    assert!(row_with(&shown, "spend").is_none() && row_with(&shown, "this session").is_none(), "{shown:#?}");
 }
 
 #[test]
@@ -342,22 +352,32 @@ fn a_menu_over_the_view_takes_the_keys_and_the_view_returns_under_it() {
         selected: None,
         search: None, empty: None, tabs: vec![], tab: 0,
     });
-    assert!(live(&app)[0].contains("calls · failed"));
+    let shown = live(&app);
+    assert!(row_with(&shown, "calls · failed").is_some(), "{shown:#?}");
+    assert!(row_with(&shown, "this session").is_none(), "the menu stands over the numbers: {shown:#?}");
     let esc = app.on_key(plain_key(KeyCode::Esc), Instant::now());
     assert_eq!(esc.ops, vec![action("stats.calls", Some("0"), "esc")]);
     assert!(app.menu.is_none());
-    assert!(live(&app)[0].starts_with("stats this session"), "the numbers are back");
+    let shown = live(&app);
+    assert!(row_with(&shown, "this session · since 14:02").is_some(), "the numbers are back: {shown:#?}");
 }
 
 #[test]
 fn the_view_makes_room_in_the_viewport_and_hides_the_input() {
     let mut app = app();
-    let before = view::height(&app, 80, 50, Instant::now());
+    let filled = |rows: &[String]| rows.iter().filter(|r| !r.is_empty()).count();
+    let before = frame_rows(&app, 80, 50);
     app.on_event(&Event::StatsView { view: sample() });
-    let during = view::height(&app, 80, 50, Instant::now());
-    assert!(during > before + 10, "{before} -> {during}");
-    // a short terminal gets a scrolled window, not an overflow
-    let short = view::height(&app, 80, 14, Instant::now());
-    assert!(short <= 14, "{short}");
-    assert!(view::live_rows(&app, 80, 14, Instant::now()).len() <= 14);
+    let during = frame_rows(&app, 80, 50);
+    assert!(filled(&during) > filled(&before) + 10, "{before:#?}{during:#?}");
+    assert!(row_with(&during, "orchestrator").is_some(), "every line fits: {during:#?}");
+    // under the floor only the notice shows; on the shortest frame a scrolled window, not an overflow
+    assert!(frame_rows(&app, 80, 14)[0].starts_with("Terminal too small"));
+    let short = frame_rows(&app, 80, 15);
+    assert!(row_with(&short, "this session · since 14:02").is_some(), "{short:#?}");
+    assert!(short.iter().any(|r| r.contains("scope ctrl+s")), "{short:#?}");
+    assert!(row_with(&short, "orchestrator").is_none(), "{short:#?}");
+    // closing it gives the prompt back
+    app.on_event(&Event::MenuClosed { menu: "stats".into() });
+    assert_eq!(frame_rows(&app, 80, 50), before);
 }

@@ -221,7 +221,7 @@ fn every_stop_is_accepted_by_the_rules() {
 
 #[test]
 fn stops_hold_the_default_and_are_three_to_five() {
-    for path in ["subagents.max", "context.compact_at", "workflow.budget.session_usd", "general.resize_settle_ms"] {
+    for path in ["subagents.max", "context.compact_at", "workflow.budget.session_usd"] {
         assert!(!key_of(path).stops.is_empty(), "{path} has stops");
     }
     for key in Registry::shared().all() {
@@ -279,10 +279,9 @@ fn zero_default_rule() {
 
 #[test]
 fn hand_stops_are_checked() {
-    let hand: [(&str, &[f64]); 3] = [
+    let hand: [(&str, &[f64]); 2] = [
         ("subagents.max", &[1.0, 2.0, 3.0, 5.0, 8.0]),
         ("workflow.budget.session_usd", &[1.0, 5.0, 10.0, 25.0, 50.0]),
-        ("general.resize_settle_ms", &[0.0, 150.0, 400.0, 1000.0]),
     ];
     for (path, want) in hand {
         let key = key_of(path);
@@ -316,16 +315,16 @@ async fn file_tier_number_is_written_with_comments_kept() {
     let env = Env::new();
     std::fs::create_dir_all(env.home()).unwrap();
     let file = env.home().join("config.toml");
-    std::fs::write(&file, "# before the number\n[general]\nresize_settle_ms = 400\n# after the number\n").unwrap();
+    std::fs::write(&file, "# before the number\n[subagents]\nmax = 3\n# after the number\n").unwrap();
     let (mut front, handle) = start_session(&env).await;
-    let menu = open_settings(&mut front, "general.resize_settle_ms").await;
-    let row = row_of(&menu, "general.resize_settle_ms").unwrap_or_else(|| panic!("a row for the key: {:?}", menu.rows));
+    let menu = open_settings(&mut front, "subagents.max").await;
+    let row = row_of(&menu, "subagents.max").unwrap_or_else(|| panic!("a row for the key: {:?}", menu.rows));
     let control = row.control.clone().expect("a number with stops is a slider");
-    assert!(control.stops.iter().any(|s| s.value == "150"), "{control:?}");
-    let events = menu_action(&mut front, "settings", Some(row.key.as_str()), &control.key, Some("150")).await;
+    assert!(control.stops.iter().any(|s| s.value == "5"), "{control:?}");
+    let events = menu_action(&mut front, "settings", Some(row.key.as_str()), &control.key, Some("5")).await;
     assert!(errors(&events).is_empty(), "{events:?}");
     let text = std::fs::read_to_string(&file).unwrap();
-    assert!(text.contains("resize_settle_ms = 150"), "{text}");
+    assert!(text.contains("max = 5"), "{text}");
     assert!(text.contains("# before the number") && text.contains("# after the number"), "the comments stay: {text}");
     finish(front, handle).await;
 }
@@ -516,7 +515,6 @@ const EXPECTED: [(&str, Rows); 6] = [
         "Screen",
         &[
             ("Output style", "general.output_style"),
-            ("Screen", "general.screen"),
             ("Clear on start", "general.clear_on_start"),
         ],
     ),
@@ -638,9 +636,9 @@ async fn words_replace_raw_values() {
     set(&env, "plan.enforce", "false", Target::Global);
     let menu = open_settings(&mut front, "plan.enforce").await;
     check(&menu, "plan.enforce", "off");
-    set(&env, "general.resize_settle_ms", "1500", Target::Global);
-    let menu = open_settings(&mut front, "general.resize_settle_ms").await;
-    check(&menu, "general.resize_settle_ms", "1.5 s");
+    set(&env, "plan.judge_wait_ms", "1500", Target::Global);
+    let menu = open_settings(&mut front, "plan.judge_wait_ms").await;
+    check(&menu, "plan.judge_wait_ms", "1.5 s");
     finish(front, handle).await;
 }
 

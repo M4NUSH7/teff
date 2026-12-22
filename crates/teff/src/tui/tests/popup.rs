@@ -6,7 +6,7 @@ use ratatui::text::Line as RLine;
 
 use super::menu::draw;
 use super::*;
-use crate::tui::{complete, palette, view};
+use crate::tui::{complete, palette};
 use crate::transcript::Style;
 
 fn info(name: &str, summary: &str, args: &[&str]) -> CommandInfo {
@@ -30,7 +30,19 @@ fn with_commands() -> App {
         info("quit", "End the session", &[]),
     ];
     app.on_event(&Event::CommandList { commands });
+    app.full = true;
     app
+}
+
+/// A row of the frame without its margin and the bar of the chosen row or the prompt.
+fn bare(row: &str) -> &str {
+    row.trim_start_matches([' ', '\u{2503}']).trim_end()
+}
+
+/// The rows of the `/` list: they stand above the row of the prompt that shows `typed`.
+fn listed(rows: &[String], typed: &str) -> Vec<String> {
+    let input = rows.iter().rposition(|r| bare(r) == typed.trim_end()).expect("the row of the prompt");
+    rows[..input].iter().map(|r| bare(r).to_owned()).filter(|r| r.starts_with('/')).collect()
 }
 
 #[test]
@@ -38,32 +50,32 @@ fn typing_a_slash_lists_the_matching_commands_with_their_summaries() {
     let mut app = with_commands();
     type_text(&mut app, "/");
     let (_s, rows) = draw(&app, 100, 30);
-    assert_eq!(rows.iter().filter(|r| r.starts_with(" /")).count(), 6, "{rows:?}");
+    assert_eq!(listed(&rows, "/").len(), 6, "{rows:#?}");
     assert!(rows.iter().any(|r| r.contains("/mode") && r.contains("Show or set the permission mode")));
 
     type_text(&mut app, "mo");
     let (_s, rows) = draw(&app, 100, 30);
-    let listed: Vec<&String> = rows.iter().filter(|r| r.starts_with(" /")).collect();
-    assert_eq!(listed.len(), 2, "{rows:?}");
+    let listed = listed(&rows, "/mo");
+    assert_eq!(listed.len(), 2, "{rows:#?}");
     assert!(listed[0].contains("/mode") && listed[1].contains("/model"));
 }
 
 #[test]
 fn a_slash_lists_every_command_and_the_list_scrolls_with_the_selection() {
     let mut app = app();
+    app.full = true;
     let commands = (0..12).map(|i| info(&format!("cmd{i:02}"), "x", &[])).collect();
     app.on_event(&Event::CommandList { commands });
     type_text(&mut app, "/");
     assert_eq!(complete::matches(&app.commands, "/").len(), 12, "no cap");
-    // a comfortable terminal shows all twelve at once
+    // a comfortable terminal shows ten of the twelve and counts the other two
     let (_s, rows) = draw(&app, 100, 30);
-    let shown: Vec<&String> = rows.iter().filter(|r| r.starts_with(" /cmd")).collect();
-    assert_eq!(shown.len(), 12, "{rows:?}");
-    assert!(view::room(&app, 100, 30, Instant::now()) >= 13, "room for the twelve and the count row");
+    assert_eq!(listed(&rows, "/").len(), 10, "{rows:#?}");
+    assert!(rows.iter().any(|r| bare(r) == "+2 more"), "{rows:#?}");
 
     // a short window scrolls with the selection and the last command is reachable
     let commands = app.commands.clone();
-    let list = |sel: usize| complete::lines(&commands, "/", sel, 7);
+    let list = |sel: usize| complete::lines_full(&commands, "/", sel, 100, 14);
     assert!(text(&list(0)[0]).contains("/cmd00"));
     for _ in 0..11 {
         press(&mut app, KeyCode::Down);
@@ -71,21 +83,27 @@ fn a_slash_lists_every_command_and_the_list_scrolls_with_the_selection() {
     let window = list(app.complete_sel);
     let at = window.iter().position(|l| text(l).contains("/cmd11")).expect("the last command is shown");
     assert!(!window.iter().any(|l| text(l).contains("/cmd00")), "the top scrolled away");
-    assert_eq!(window[at].spans[0].style, palette::style(Style::Reverse));
+    let barred: Vec<usize> = (0..window.len()).filter(|i| text(&window[*i]).starts_with('\u{2503}')).collect();
+    assert_eq!(barred, [at], "the bar stands on the chosen row only");
+    assert_eq!(window[at].spans[0].style.bg, palette::selected().bg, "the chosen row is on the tint");
+    // the frame shows the same end of the list
+    let (_s, rows) = draw(&app, 100, 30);
+    let shown = listed(&rows, "/");
+    assert!(shown.iter().any(|r| r.starts_with("/cmd11")) && !shown.iter().any(|r| r.starts_with("/cmd00")), "{rows:#?}");
     press(&mut app, KeyCode::Tab);
     assert_eq!(app.input.text(), "/cmd11 ");
 
     // plain text, or a second word after the arguments, list nothing
     let mut plain = with_commands();
     type_text(&mut plain, "model");
-    assert!(draw(&plain, 100, 30).1.iter().all(|r| !r.starts_with(" /")));
+    assert!(listed(&draw(&plain, 100, 30).1, "model").is_empty());
     let mut args = with_commands();
     type_text(&mut args, "/mode auto x");
-    assert!(draw(&args, 100, 30).1.iter().all(|r| !r.starts_with(" /")));
+    assert!(listed(&draw(&args, 100, 30).1, "/mode auto x").is_empty());
     // a command without arguments lists nothing after its name
     let mut none = with_commands();
     type_text(&mut none, "/clear ");
-    assert!(draw(&none, 100, 30).1.iter().all(|r| !r.starts_with(" /")));
+    assert!(listed(&draw(&none, 100, 30).1, "/clear ").is_empty());
 }
 
 #[test]
@@ -93,14 +111,16 @@ fn after_the_name_and_a_space_the_commands_arguments_are_listed_and_tab_complete
     let mut app = with_commands();
     type_text(&mut app, "/model ");
     let (_s, rows) = draw(&app, 100, 30);
-    let listed: Vec<&String> = rows.iter().filter(|r| r.starts_with(" /model ")).collect();
-    assert_eq!(listed.len(), 6, "{rows:?}");
-    assert!(listed[0].contains("orchestrator") && listed[5].contains("default"));
+    let shown = listed(&rows, "/model ");
+    assert!(shown.iter().all(|r| r.starts_with("/model ")), "{rows:#?}");
+    assert_eq!(shown.len(), 6, "{rows:#?}");
+    assert!(shown[0].contains("orchestrator") && shown[5].contains("default"));
 
     type_text(&mut app, "w");
     let (_s, rows) = draw(&app, 100, 30);
-    let listed: Vec<&String> = rows.iter().filter(|r| r.starts_with(" /model ")).collect();
-    assert_eq!(listed.len(), 1);
+    let shown = listed(&rows, "/model w");
+    assert_eq!(shown.len(), 1, "{rows:#?}");
+    assert!(shown[0].starts_with("/model worker"), "{rows:#?}");
     press(&mut app, KeyCode::Tab);
     assert_eq!(app.input.text(), "/model worker ");
 
@@ -124,11 +144,15 @@ fn tab_completes_the_selected_command_and_up_down_choose() {
     let mut app = with_commands();
     type_text(&mut app, "/mo");
     press(&mut app, KeyCode::Down);
-    let (_s, rows) = draw(&app, 100, 30);
-    let selected = rows.iter().position(|r| r.contains("/model")).unwrap();
-    let screen = _s.backend();
-    assert!(screen.buffer()[(2, selected as u16)].modifier.contains(ratatui::style::Modifier::REVERSED));
-    drop(screen);
+    let (buffer, rows) = draw(&app, 100, 30);
+    let tint = palette::selected().bg.expect("a tint at truecolor");
+    let row_of = |name: &str| rows.iter().position(|r| bare(r).starts_with(name)).expect("a row of the list");
+    let bar = |row: usize| {
+        let cell = (0..100).map(|x| &buffer[(x, row as u16)]).find(|c| c.symbol() != " ").expect("a cell with text");
+        (cell.symbol().to_owned(), cell.bg)
+    };
+    assert_eq!(bar(row_of("/model ")), ("\u{2503}".to_owned(), tint), "the chosen row: {rows:#?}");
+    assert_ne!(bar(row_of("/mode ")).1, tint, "the row above is not chosen: {rows:#?}");
     press(&mut app, KeyCode::Tab);
     assert_eq!(app.input.text(), "/model ");
 

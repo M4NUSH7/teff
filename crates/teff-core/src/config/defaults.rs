@@ -12,11 +12,9 @@ pub const DEFAULT_CONFIG_TOML: &str = r#"# teff machine settings. A project .tef
 
 [general]
 output_style = "efficient"      # or "descriptive"
-screen = "full"                 # or "inline"
 update_check = true
 clear_on_start = true           # clear the screen before the welcome box
 clear_scrollback = true         # also erase the scrollback at launch; false keeps the history
-resize_settle_ms = 400          # redraw once the size is still this long; 0 = at once
 
 [index]
 enabled = true                  # code index (symbols, call graph) for the project

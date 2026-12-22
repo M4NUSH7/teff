@@ -263,16 +263,6 @@ pub fn strip_box(boxed: Style) -> RStyle {
     }
 }
 
-/// The shade behind an agent message's text at `depth` (`msg.agent.bg`); none without colour.
-pub fn agent_bg_at(depth: Depth) -> Option<Color> {
-    theme::color_at(Token::MsgAgentBg, depth, false)
-}
-
-/// The agent message shade at this terminal's depth.
-pub fn agent_bg() -> Option<Color> {
-    agent_bg_at(theme::depth())
-}
-
 /// The ANSI escape sequence that starts a style at `depth`; empty when it sets nothing.
 pub fn sgr_at(style: Style, depth: Depth) -> String {
     let (fg, bg, m) = resolve(style, depth);

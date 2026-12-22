@@ -41,7 +41,7 @@ fn a_failed_tool_shows_its_first_output_row_under_its_head() {
 
 #[test]
 fn a_stray_enter_never_trusts_and_ctrl_d_is_not_now() {
-    let info = ShellInfo { subagents_max: 0, style: OutputStyle::Efficient, initial_prompt: None, clear_on_start: false, resize_settle_ms: 0 };
+    let info = ShellInfo { style: OutputStyle::Efficient, initial_prompt: None, clear_on_start: false };
     let summary = vec!["a hook".to_owned()];
     let mut app = trust_app(&info, &summary, Path::new("proj"));
     let mut state = FullState::new();

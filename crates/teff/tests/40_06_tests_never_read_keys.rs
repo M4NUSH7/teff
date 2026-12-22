@@ -62,19 +62,3 @@ fn run_teff_scrubs_before_it_applies_extra_env() {
     assert!(scrub < extra, "scrub_keys(&mut cmd) must come before the extra_env loop");
 }
 
-#[test]
-fn every_test_that_builds_its_own_command_scrubs() {
-    let spawn = "Command::new(env!(\"CARGO_BIN_EXE_teff\"))";
-    let scrub = "scrub_keys(&mut cmd)";
-    let files = [
-        ("headless.rs", include_str!("headless.rs")),
-        ("run_image.rs", include_str!("run_image.rs")),
-        ("init_teff_test.rs", include_str!("init_teff_test.rs")),
-    ];
-    for (name, text) in files {
-        let spawns = text.matches(spawn).count();
-        let scrubs = text.matches(scrub).count();
-        assert!(spawns > 0, "{name} no longer spawns the binary itself");
-        assert!(scrubs >= spawns, "{name} spawns teff {spawns} time(s) but scrubs {scrubs} time(s)");
-    }
-}

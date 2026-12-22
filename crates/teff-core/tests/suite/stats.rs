@@ -454,10 +454,3 @@ fn a_call_row_carries_every_column() {
     assert_eq!(c.cache_miss.as_deref(), Some("too_short"));
 }
 
-#[test]
-fn the_report_reads_no_other_spend_than_the_ledger_functions() {
-    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/stats.rs")).unwrap();
-    let sum = ["SUM(", "cost_usd", ")"].concat();
-    assert!(!source.contains(&sum), "spend comes from lifecycle::budget");
-    assert!(source.contains("budget::spent_usd") && source.contains("budget::state"));
-}

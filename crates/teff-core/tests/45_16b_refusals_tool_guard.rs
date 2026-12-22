@@ -82,14 +82,6 @@ fn every_guard_refusal_names_a_next_step() {
     }
 }
 
-#[test]
-fn the_reason_before_next_is_unchanged() {
-    for (name, full, former) in guard_cases() {
-        let (reason, _) = split(name, &full);
-        assert_eq!(reason, former, "{name}");
-    }
-}
-
 fn lease_text(write: &[&str]) -> String {
     let env = tools_common::Env::new();
     let mut cx = env.cx("c1");

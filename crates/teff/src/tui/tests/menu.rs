@@ -4,17 +4,19 @@
 use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::backend::TestBackend;
+use ratatui::buffer::Buffer;
 use ratatui::style::Color;
 use teff_core::protocol::{
     ApprovalDecision, Event, MenuKey, MenuPrompt, MenuRow, Op, OutputStyle,
     PermissionMode, RequestId,
 };
 
+use super::h43::{frame_buffer, vt_screen};
 use super::*;
 use crate::transcript::Builder;
 use crate::tui::app::App;
-use crate::tui::{Screen, ShellInfo, view};
+use crate::tui::theme::Token;
+use crate::tui::{ShellInfo, palette};
 
 pub(super) fn config_menu(selected: Option<&str>, value: &str) -> Event {
     Event::Menu {
@@ -46,50 +48,71 @@ pub(super) fn config_menu(selected: Option<&str>, value: &str) -> Event {
     }
 }
 
-pub(super) fn draw(app: &App, width: u16, height: u16) -> (Screen<TestBackend>, Vec<String>) {
-    let mut screen = Screen::new(TestBackend::new(width, height)).unwrap();
-    screen.draw(app, Instant::now()).unwrap();
-    let rows = screen_rows(&screen.backend());
-    (screen, rows)
+/// One full frame and its rows.
+pub(super) fn draw(app: &App, width: u16, height: u16) -> (Buffer, Vec<String>) {
+    let buffer = frame_buffer(app, width, height);
+    let rows = buffer_rows(&buffer);
+    (buffer, rows)
+}
+
+/// The grounds of a menu: the panel, then the tint of the chosen row.
+fn grounds() -> [Color; 2] {
+    [palette::surface(Token::Panel).expect("a panel ground"), palette::selected().bg.expect("a tint")]
+}
+
+/// The rows of the menu's panel that have text, without the frame around it.
+pub(super) fn panel_rows(buffer: &Buffer) -> Vec<String> {
+    let on = grounds();
+    buffer
+        .content
+        .chunks(usize::from(buffer.area.width))
+        .map(|r| r.iter().filter(|c| on.contains(&c.bg)).map(|c| c.symbol()).collect::<String>().trim().to_owned())
+        .filter(|r| !r.is_empty())
+        .collect()
 }
 
 #[test]
 fn a_menu_replaces_the_live_area_with_a_table() {
     let mut app = app();
+    app.full = true;
     assert!(app.on_event(&config_menu(None, "0.6")).is_empty(), "a menu adds nothing to the scrollback");
-    let (_screen, rows) = draw(&app, 80, 24);
-    let at = rows.iter().position(|r| r == "Config").expect("the title");
-    assert!(rows[at + 1].contains("key") && rows[at + 1].contains("value") && rows[at + 1].contains("source"));
-    assert!(rows[at + 2].contains("context.compact_at") && rows[at + 2].contains("0.6") && rows[at + 2].contains("default"));
-    assert!(rows[at + 3].contains("general.output_style"));
-    assert!(rows[at + 4].contains("subagents.max") && rows[at + 4].contains("global"));
-    assert_eq!(rows[at + 5], "edits go to the global file");
-    assert_eq!(rows[at + 6], "[e] edit  [space] toggle  [esc] close");
+    let (buffer, _rows) = draw(&app, 80, 24);
+    let panel = panel_rows(&buffer);
+    assert_eq!(panel.len(), 7, "{panel:#?}");
+    assert!(panel[0].starts_with("Config ") && panel[0].ends_with(" esc"), "the title and its key: {panel:#?}");
+    assert_eq!(panel[1], "\u{2588}type to search");
+    assert!(panel[2].contains("context.compact_at") && panel[2].contains("0.6") && panel[2].ends_with("default"), "{panel:#?}");
+    assert!(panel[3].starts_with("general.output_style"), "{panel:#?}");
+    assert!(panel[4].starts_with("subagents.max") && panel[4].ends_with("global"), "{panel:#?}");
+    assert_eq!(panel[5], "edits go to the global file");
+    assert_eq!(panel[6], "edit ctrl+e   toggle space");
 }
 
 #[test]
 fn the_selected_row_is_reversed_and_headers_are_dim_and_nothing_has_colour() {
     let mut app = app();
+    app.full = true;
     app.on_event(&config_menu(None, "0.6"));
-    let (screen, rows) = draw(&app, 80, 24);
-    let backend = screen.backend();
-    let buffer = backend.buffer();
-    let at = rows.iter().position(|r| r == "Config").unwrap();
-    let cell = |row: usize, col: usize| &buffer[(col as u16, row as u16)];
-    assert!(cell(at, 0).modifier.contains(ratatui::style::Modifier::BOLD), "title bold");
+    let (buffer, rows) = draw(&app, 80, 24);
+    let [ground, tint] = grounds();
+    // the first cell of `text` in the frame
+    let cell = |text: &str| {
+        let y = rows.iter().position(|r| r.contains(text)).expect("the row");
+        let x = rows[y].find(text).map(|at| rows[y][..at].chars().count()).expect("the text");
+        &buffer[(x as u16, y as u16)]
+    };
+    assert!(cell("Config").modifier.contains(ratatui::style::Modifier::BOLD), "title bold");
     // dim is the `dim` token (ADR 0007)
-    let dim = crate::tui::palette::style(crate::transcript::Style::Dim).fg.unwrap();
-    assert_eq!(cell(at + 1, 1).fg, dim, "headers dim");
-    assert!(cell(at + 2, 1).modifier.contains(ratatui::style::Modifier::REVERSED), "selected row reversed");
-    assert!(!cell(at + 3, 1).modifier.contains(ratatui::style::Modifier::REVERSED));
-    // the menu's own rows set no colour but dim (the input frame and the mode line have theirs)
-    let width = usize::from(buffer.area.width);
-    for (i, c) in buffer.content.iter().enumerate() {
-        if !(at..=at + 6).contains(&(i / width)) {
-            continue;
-        }
-        assert!(c.fg == Color::Reset || c.fg == dim, "{c:?}");
-        assert_eq!(c.bg, Color::Reset, "{c:?}");
+    let dim = palette::style(crate::transcript::Style::Dim).fg.unwrap();
+    assert_eq!(cell("edits go to").fg, dim, "the footer is dim");
+    assert_eq!(cell("context.compact_at").bg, tint, "the selected row is on the tint");
+    assert_eq!(cell("general.output_style").bg, ground);
+    assert_eq!(cell("subagents.max").bg, ground);
+    // the menu's text has no colour but dim; the bar of the selected row and the cursor have the accent
+    let accent = palette::style(crate::transcript::Style::Path).fg.unwrap();
+    for c in buffer.content.iter().filter(|c| c.bg == ground || c.bg == tint) {
+        let marks = matches!(c.symbol(), "\u{2503}" | "\u{2588}") && c.fg == accent;
+        assert!(c.fg == Color::Reset || c.fg == dim || marks, "{c:?}");
     }
 }
 
@@ -141,6 +164,7 @@ fn esc_closes_the_menu_and_tells_the_engine() {
 #[test]
 fn a_newer_menu_with_the_same_id_redraws_in_place() {
     let mut app = app();
+    app.full = true;
     app.on_event(&config_menu(None, "0.6"));
     press(&mut app, KeyCode::Down);
     // the same menu again with a changed value: the cursor stays on its row
@@ -166,6 +190,7 @@ fn a_newer_menu_with_the_same_id_redraws_in_place() {
 #[test]
 fn a_long_menu_scrolls_to_keep_the_selection_in_view() {
     let mut app = app();
+    app.full = true;
     let rows: Vec<MenuRow> = (0..40).map(|i| row(&format!("k{i}"), &[&format!("key{i}"), "v", "default"])).collect();
     app.on_event(&Event::Menu {
         menu: "config".into(),
@@ -284,11 +309,9 @@ fn the_bar_follows_mode_changed_and_nothing_else() {
 
 fn app_in(mode: PermissionMode) -> App {
     let mut app = App::new(&ShellInfo {
-        subagents_max: 3,
         style: OutputStyle::Efficient,
         initial_prompt: None,
         clear_on_start: false,
-        resize_settle_ms: 0,
     });
     app.on_event(&started("p", None, mode));
     app
@@ -315,12 +338,14 @@ fn menus_and_the_command_list_add_nothing_to_the_transcript() {
 #[test]
 fn the_view_height_grows_for_a_menu_and_returns_after() {
     let mut app = app();
-    let before = view::height(&app, 80, 24, Instant::now());
+    app.full = true;
+    let (_, before) = draw(&app, 80, 24);
     app.on_event(&config_menu(None, "0.6"));
-    let during = view::height(&app, 80, 24, Instant::now());
-    assert!(during > before + 5, "{before} -> {during}");
+    let (_, during) = draw(&app, 80, 24);
+    let covered = before.iter().zip(&during).filter(|(a, b)| a != b).count();
+    assert!(covered > 5, "the menu covers the frame: {during:#?}");
     app.on_event(&Event::MenuClosed { menu: "config".into() });
-    assert_eq!(view::height(&app, 80, 24, Instant::now()), before);
+    assert_eq!(draw(&app, 80, 24).1, before);
 }
 
 // ---- against the real engine ----
@@ -337,13 +362,11 @@ async fn the_tui_runs_a_menu_against_the_real_engine() {
     std::fs::create_dir_all(&root).unwrap();
     let (front, handle) = engine_pair(&root, ScriptedProvider::new(vec![]));
     let (keys_tx, keys) = mpsc::unbounded_channel::<CtEvent>();
-    let mut screen = Screen::new(TestBackend::new(80, 30)).unwrap();
+    let (vt, mut screen) = vt_screen(80, 30);
     let info = ShellInfo {
-        subagents_max: 3,
         style: OutputStyle::Efficient,
         initial_prompt: None,
         clear_on_start: false,
-        resize_settle_ms: 0,
     };
     let typist = tokio::spawn(async move {
         let send = |code: KeyCode| {
@@ -367,25 +390,16 @@ async fn the_tui_runs_a_menu_against_the_real_engine() {
     });
     tokio::time::timeout(
         Duration::from_secs(30),
-        crate::tui::drive(&mut screen, front, info, keys),
+        crate::tui::full::drive_full(&mut screen, front, info, keys, None, Vec::new()),
     )
     .await
     .expect("the shell finished")
     .unwrap();
     handle.wait().await.expect("the session ended cleanly");
     drop(typist.await);
-    // the inserted history (scrollback, then the screen): the `/` list grows the viewport to
-    // the room it has, so how much of the history is still on screen depends on the command count
-    let backend = screen.backend();
-    let scrollback = backend.scrollback();
-    let mut rows: Vec<String> = scrollback
-        .content
-        .chunks(usize::from(scrollback.area.width.max(1)))
-        .map(|r| r.iter().map(|c| c.symbol()).collect::<String>().trim_end().to_owned())
-        .collect();
-    rows.extend(screen_rows(&backend));
-    assert!(rows.iter().any(|r| r == "› /output-style"), "{rows:?}");
-    assert!(rows.iter().any(|r| r == "output style  descriptive"), "{rows:?}");
+    // the answer of the menu stands in the place of the foot row; the full screen echoes no command
+    let rows = vt.rows();
+    assert!(rows.iter().any(|r| r.trim() == "output style  descriptive"), "{rows:?}");
 }
 
 // ---- column widths ----

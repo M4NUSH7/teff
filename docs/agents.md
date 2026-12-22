@@ -81,7 +81,7 @@ Every agent with `slash = true` gets a command: `/<name> <task>` starts it on th
 
 ## The activity panel
 
-On the full screen, `ctrl+t` opens a panel in the place of the prompt, and `ctrl+t` again closes it. When something is running, the foot row says so, for example `2 subagents · 1 shell  ctrl+t`. `Tab` and `shift+tab` (or `Right` and `Left`) move between its three tabs. It opens on Subagents, or on Shell when only a shell command is running. The inline screen has no panel.
+On the full screen, `ctrl+t` opens a panel in the place of the prompt, and `ctrl+t` again closes it. When something is running, the foot row says so, for example `2 subagents · 1 shell  ctrl+t`. `Tab` and `shift+tab` (or `Right` and `Left`) move between its three tabs. It opens on Subagents, or on Shell when only a shell command is running.
 
 - **Subagents**: every helper agent, running ones first, with what it is doing and how long it has run.
 - **Shell**: every shell command, yours and the agents', with its state and who started it. The last row opens a terminal.

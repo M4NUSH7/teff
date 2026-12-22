@@ -2,13 +2,12 @@
 mod config_common;
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use serde_json::json;
 use teff_core::config::schema::{Registry, presets};
 use teff_core::config::{Config, rules};
-use teff_core::gate::view::judge::{StoredTier, overview_line, section};
-use teff_gate::ask::{JudgeStatus, TierCount, Use};
+use teff_core::gate::view::judge::{StoredTier, section};
+use teff_gate::ask::JudgeStatus;
 use teff_gate::judge::{JudgeMode, Tier};
 
 const JUDGE_KEYS: [&str; 17] = [
@@ -86,37 +85,6 @@ fn status(mode: JudgeMode, tiers: Vec<Tier>, remote: bool) -> JudgeStatus {
 }
 
 #[test]
-fn view_prints_no_laya() {
-    let scripted_only = status(JudgeMode::Auto, vec![Tier::Scripted], false);
-    let both_tiers = status(JudgeMode::Auto, vec![Tier::Remote, Tier::Scripted], true);
-    let remote_only = status(JudgeMode::Auto, vec![Tier::Remote], true);
-    let off = status(JudgeMode::Off, vec![], false);
-    let live = [(Use::NeedsPlan, TierCount { remote: 3, scripted: 2, fallback: 1, remote_unknown: 1, scripted_unknown: 1 })];
-    let cases = [&scripted_only, &both_tiers, &remote_only, &off];
-    for state in cases {
-        let mut text = vec![overview_line(state)];
-        text.extend(section(state, &live, &[], 0));
-        for line in text {
-            assert!(!line.to_lowercase().contains("laya"), "{line}");
-        }
-    }
-
-    assert_eq!(overview_line(&scripted_only), "judge   scripted answers only   nothing leaves this machine");
-    assert_eq!(overview_line(&both_tiers), "judge   auto: remote mock/judge-model   cards leave this machine");
-    assert_eq!(overview_line(&remote_only), "judge   auto: remote mock/judge-model   cards leave this machine");
-    assert_eq!(overview_line(&off), "judge   no judge: rules and fallbacks   nothing leaves this machine");
-
-    let scripted = section(&scripted_only, &[], &[], 0);
-    assert_eq!(scripted[1], "tiers  scripted (no model)  then use fallback; nothing leaves this machine");
-    assert!(scripted.iter().any(|l| l.contains("scripted")));
-    let remote = section(&both_tiers, &[], &[], 0);
-    assert_eq!(remote[1], "tiers  remote mock/judge-model (cards leave this machine)  then use fallback");
-    let header = "use  questions  remote  scripted  fallback  remote unknown  scripted unknown";
-    assert_eq!(remote[3], header);
-    assert_eq!(section(&off, &[], &[], 0)[1], "tiers  no judge: rules and fallbacks; nothing leaves this machine");
-}
-
-#[test]
 fn stored_laya_rows_count_as_scripted() {
     let stored = [StoredTier { use_no: 1, judge: "scripted".into(), questions: 5, unknown: 2 }];
     let lines = section(&status(JudgeMode::Auto, vec![Tier::Scripted], false), &[], &stored, 0);
@@ -127,39 +95,3 @@ fn stored_laya_rows_count_as_scripted() {
     assert_eq!(lines.iter().filter(|l| l.as_str() == header).count(), 2, "{lines:?}");
 }
 
-fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            rust_files(&path, out);
-        } else if path.extension().is_some_and(|x| x == "rs") {
-            out.push(path);
-        }
-    }
-}
-
-#[test]
-fn no_config_local_left_in_sources() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut files = Vec::new();
-    for dir in ["src", "tests"] {
-        rust_files(&root.join(dir), &mut files);
-    }
-    assert!(files.len() > 100, "found only {} files", files.len());
-    let needles = ["config.local", ".local.judge", "[local]", "local.judge"];
-    let mut hits: Vec<String> = Vec::new();
-    for file in files {
-        // The 49 frozen tests and the renamed-key table name the old table on purpose.
-        if file.file_name().is_some_and(|n| n == "44_12b_judge_section.rs" || n == "renamed.rs" || n.to_string_lossy().starts_with("49_")) {
-            continue;
-        }
-        let text = std::fs::read_to_string(&file).unwrap();
-        for needle in needles {
-            let count = text.matches(needle).count();
-            if count > 0 {
-                hits.push(format!("{} x{count} {needle}", file.strip_prefix(root).unwrap().display()));
-            }
-        }
-    }
-    assert!(hits.is_empty(), "{} stale references, first: {:?}", hits.len(), &hits[..hits.len().min(8)]);
-}

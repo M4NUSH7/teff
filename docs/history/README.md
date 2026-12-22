@@ -42,7 +42,7 @@ Versions 0.1.0 to 0.2.2 were published from an earlier repository. Those builds 
 ### The screen: from inline to full frame
 
 - **Before:** an inline screen in the terminal's own scrollback. 0.2.1 and 0.2.2 pinned the prompt to the bottom and cleaned up resizing.
-- **Now:** a full frame on the alternate screen. The inline screen remains as a setting.
+- **Now:** a full frame on the alternate screen. The inline screen stayed as a setting until 0.3.5, which removed it ([ADR 0050](../adr/0050-one-screen.md)).
 - **Why:** the inline screen wraps lines as they spill into the scrollback, so a resize cannot wrap them again. It still left broken rows after a width change.
 - **Landed:** 0.3.0 ([ADR 0041](../adr/0041-full-frame-screen.md)).
 

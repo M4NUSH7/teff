@@ -3,13 +3,11 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
 
+use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use teff_core::protocol::OutputStyle;
 
-use crate::tui::app::App;
-use crate::tui::{Guard, Screen, ShellInfo};
+use crate::tui::Guard;
 
 /// The panic hook is process-global: tests that install it run one at a time.
 static HOOK: Mutex<()> = Mutex::new(());
@@ -54,17 +52,8 @@ fn a_panicking_render_under_a_test_backend_is_covered_by_the_guard() {
         let _guard = Guard::new(move || {
             counter.fetch_add(1, Ordering::SeqCst);
         });
-        let mut screen = Screen::new(TestBackend::new(40, 10)).unwrap();
-        let app = App::new(&ShellInfo {
-            subagents_max: 3,
-            style: OutputStyle::Efficient,
-            initial_prompt: None,
-            clear_on_start: false,
-            resize_settle_ms: 0,
-        });
-        screen.draw(&app, Instant::now()).unwrap();
-        screen
-            .term
+        let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
+        terminal
             .draw(|_| panic!("a widget panicked while drawing"))
             .unwrap();
     }));

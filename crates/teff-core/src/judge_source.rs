@@ -883,6 +883,20 @@ fn google_unprobed(i: &Inputs<'_>) -> bool {
         .is_some_and(|p| p.fresh(i.now))
 }
 
+/// The reason of a fresh failed Google probe of the picked model.
+fn failed_probe_reason(deps: &Deps, settings: &Settings) -> Option<String> {
+    let i = deps.inputs(settings, None, false);
+    let key = google_key(&i)?;
+    let listed = judge_discover::listed(i.cache_dir, "google");
+    let picked = (i.pick)(Family::GeminiDecision, &listed)?;
+    let book = read_book(i.cache_dir);
+    let probe = book.probe_of("google", &picked.id, &key_tag(&[key.expose()]))?;
+    if !probe.fresh(i.now) || probe.ok {
+        return None;
+    }
+    probe.reason.clone().filter(|r| !r.is_empty())
+}
+
 /// What the session knows about the decision source; the command reads it.
 #[derive(Default)]
 pub struct SourceState {
@@ -1114,9 +1128,16 @@ impl Starter {
                 Outcome::Failed(reason) => Some(reason.as_str()),
                 _ => None,
             });
+            let probe_reason = match named {
+                Some(Source::Google) => failed_probe_reason(deps, settings),
+                _ => None,
+            };
             let reason = match named {
                 // without a model nothing was asked, so nothing is known to be down
-                Some(Source::Google) => list_error.as_deref().or(failed.filter(|reason| *reason != NO_MODEL)),
+                Some(Source::Google) => list_error
+                    .as_deref()
+                    .or(failed.filter(|reason| *reason != NO_MODEL))
+                    .or(probe_reason.as_deref()),
                 _ => failed,
             };
             match named.zip(reason) {

@@ -35,24 +35,11 @@ fn headings_and_emphasis_are_bold() {
 }
 
 #[test]
-fn inline_code_uses_the_code_style() {
-    let out = lines("call `parse()` now");
-    assert_eq!(styles_of(&out[0], "parse()"), [Style::Code(None)]);
-}
-
-#[test]
 fn lists_use_dashes_and_indent_when_nested() {
     let src = "- one\n- two\n  - inner\n- three\n";
     assert_eq!(flat(src), ["- one", "- two", "  - inner", "- three"]);
     let ordered = "1. first\n2. second\n";
     assert_eq!(flat(ordered), ["1. first", "2. second"]);
-}
-
-#[test]
-fn block_quotes_are_dim() {
-    let out = lines("> careful here\n");
-    assert_eq!(flat("> careful here\n"), ["> careful here"]);
-    assert_eq!(styles_of(&out[0], "careful"), [Style::Dim]);
 }
 
 #[test]

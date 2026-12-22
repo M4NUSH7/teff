@@ -12,7 +12,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 use ratatui::text::{Line as RLine, Span as RSpan};
 use ratatui::widgets::{Paragraph, Widget};
-use teff_core::protocol::{Event, OutputStyle, PermissionMode, Role, TextKind, ToolStatus};
+use teff_core::protocol::{Event, OrchestratorState, OutputStyle, PermissionMode, Role, TextKind, ToolStatus};
 
 use super::*;
 use crate::transcript::{Builder, Line, LineKind, Span, Style};
@@ -20,7 +20,7 @@ use crate::tui::app::App;
 use crate::tui::git::GitState;
 use crate::tui::theme::{self, DEPTHS, Depth, Token};
 use crate::tui::welcome::{self, Welcome};
-use crate::tui::{ShellInfo, palette, view};
+use crate::tui::{ShellInfo, palette, strip, view};
 
 const FINDING: &str = "Fixed in src/auth/refresh.ts:42 and `parse()`.\n\n\
 ```rust src/lib.rs\n#[derive(Debug)]\nstruct P { n: u8 }\nfn main() {\n    let s = \"hi\"; // note\n    let n = 42;\n    p.n = n;\n}\n```\n\n\
@@ -94,11 +94,9 @@ fn transcript() -> Vec<Line> {
         100,
     ));
     let mut app = App::new(&ShellInfo {
-        subagents_max: 3,
         style: OutputStyle::Efficient,
         initial_prompt: None,
         clear_on_start: false,
-        resize_settle_ms: 0,
     });
     app.on_event(&tool("c9", Role::Orchestrator, None, "read", "src/lib.rs"));
     for (id, role) in [
@@ -129,13 +127,9 @@ fn transcript() -> Vec<Line> {
         ok: false,
         summary: "interrupted".into(),
     });
-    for mode in [
-        PermissionMode::Manual,
-        PermissionMode::Auto,
-        PermissionMode::Yolo,
-    ] {
-        app.on_event(&Event::ModeChanged { mode });
-        lines.push(Line::new(LineKind::Status, view::mode_line(&app, 100)));
+    // the boxes of the session strip
+    for state in [OrchestratorState::Working, OrchestratorState::HandingOff, OrchestratorState::Stopped] {
+        lines.push(Line::new(LineKind::Status, vec![Span::new("box", strip::badge(state))]));
     }
     let now = Instant::now();
     for row in view::running_rows(&app, 100, now) {

@@ -1,10 +1,11 @@
 //! The glue between the engine and the two front ends: prepare the launch directory, ask
 //! about project trust, open a session, hand its `FrontEnd` to the TUI or the printer.
 
+use std::io::IsTerminal;
 use std::path::Path;
 
 use teff_core::commands::stored_style;
-use teff_core::config::{ScreenKind, TrustState};
+use teff_core::config::TrustState;
 use teff_core::kernel::resume as kernel_resume;
 use teff_core::kernel::types::KernelState;
 use teff_core::protocol::{ImageInput, OutputStyle, PermissionMode, SessionId};
@@ -31,6 +32,14 @@ fn replay_or_note<E: std::fmt::Display>(loaded: Result<Vec<Block>, E>) -> Vec<Bl
     }
 }
 
+/// What a launch without a usable terminal says.
+const NEEDS_TERMINAL: &str = "teff needs a terminal for its screen: use `teff run`";
+
+/// Whether the input and the output are a terminal that takes escape sequences.
+pub fn on_terminal() -> bool {
+    std::io::stdin().is_terminal() && std::io::stdout().is_terminal() && tui::term::ansi()
+}
+
 /// Opens the TUI for the project at `dir`, sending `prompt` first when there is one and
 /// resuming an earlier session when `resume` names one.
 pub async fn interactive(
@@ -44,13 +53,11 @@ pub async fn interactive(
         Some(which) => Some(resume::pick(&prepared, which)?),
         None => None,
     };
-    let kind = tui::mode::effective(prepared.settings.config.general.screen, tui::term::ansi());
+    if !on_terminal() {
+        return Err(NEEDS_TERMINAL.into());
+    }
     if let TrustState::NeedsApproval { summary } = prepared.settings.trust.clone() {
-        // the full screen asks on its first screen, the inline screen and a pipe ask in text
-        let trusted = match kind {
-            ScreenKind::Full => tui::full::ask_trust(&summary, dir, prepared.settings.config.general.clear_on_start).await,
-            ScreenKind::Inline => tui::trust_prompt(&summary),
-        };
+        let trusted = tui::full::ask_trust(&summary, dir, prepared.settings.config.general.clear_on_start).await;
         if trusted.map_err(|e| e.to_string())? {
             prepared.approve_trust().map_err(|e| e.to_string())?;
         }
@@ -58,19 +65,14 @@ pub async fn interactive(
     rtk_update::at_start(&prepared.home, &prepared.settings.config);
     let style = style_for(&prepared);
     let info = ShellInfo {
-        subagents_max: prepared.settings.config.subagents.max,
         style,
         initial_prompt: prompt,
         clear_on_start: prepared.settings.config.general.clear_on_start,
-        resize_settle_ms: prepared.settings.config.general.resize_settle_ms,
     };
     let clear_scrollback = prepared.settings.config.general.clear_scrollback;
-    if let Some(line) = tui::mode::inline_hint(prepared.home.root(), prepared.settings.config.general.screen, false) {
-        println!("{line}");
-    }
     let db = prepared.paths.memory_db();
-    let replay = match (&resume, tui::mode::replay_wanted(kind, resume.is_some())) {
-        (Some(id), true) => {
+    let replay = match &resume {
+        Some(id) => {
             let loaded = tui::replay::load(&db, &id.0, &prepared.folder);
             let drawn = loaded.as_ref().is_ok_and(|blocks| !blocks.is_empty());
             let mut blocks = replay_or_note(loaded);
@@ -80,7 +82,7 @@ pub async fn interactive(
             }
             blocks
         }
-        _ => Vec::new(),
+        None => Vec::new(),
     };
     tui::full::use_history(tui::full::History { db, folder: prepared.folder.clone() });
     let (home, launch) = (prepared.home.clone(), prepared.launch.clone());
@@ -96,7 +98,7 @@ pub async fn interactive(
         })),
     };
     let (front, handle) = session::open(prepared, options).map_err(|e| e.to_string())?;
-    tui::run_with(front, info, dir, clear_scrollback, kind, replay)
+    tui::full::run(front, info, dir, clear_scrollback, replay)
         .await
         .map_err(|e| e.to_string())?;
     handle.wait().await.map_err(|e| e.to_string())

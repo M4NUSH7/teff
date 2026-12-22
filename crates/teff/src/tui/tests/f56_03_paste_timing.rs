@@ -79,3 +79,53 @@ async fn dropping_next_halfway_loses_no_key() {
     }
     assert_eq!(got, text);
 }
+
+/// Every event `next` gives for keys that all wait in the channel, each with its arrival in milliseconds.
+async fn read_waiting(sent: Vec<(CtEvent, u64)>) -> Vec<CtEvent> {
+    let (tx, mut keys) = mpsc::unbounded_channel();
+    let start = tokio::time::Instant::now();
+    for (event, ms) in sent {
+        tx.send(input::Arrived::new(event, start + Duration::from_millis(ms))).unwrap();
+    }
+    drop(tx);
+    let mut state = Default::default();
+    let mut got = Vec::new();
+    while let Some(event) = input::next(&mut keys, &mut state).await {
+        got.push(event);
+    }
+    got
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn typed_keys_that_waited_for_a_busy_screen_stay_keys() {
+    let typed: Vec<CtEvent> = sample(20).chars().map(key).collect();
+    let sent = typed.iter().cloned().zip((0..).map(|i| i * 60)).collect();
+    assert_eq!(read_waiting(sent).await, typed);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_paste_and_the_keys_around_it_that_waited_are_told_apart() {
+    let enter = CtEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let mut sent = vec![(key('x'), 0)];
+    sent.extend(sample(24).chars().map(|c| (key(c), 60)));
+    sent.push((enter.clone(), 120));
+    assert_eq!(read_waiting(sent).await, vec![key('x'), CtEvent::Paste(sample(24)), enter]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_paste_that_stalls_for_a_moment_is_still_one_paste() {
+    // the console hands a long paste over in parts; the longest pause measured between two of them is 98 ms
+    let sent = sample(200).chars().map(key).zip((0u64..).map(|i| i.saturating_sub(90) / 10 * 98)).collect();
+    assert_eq!(read_waiting(sent).await, vec![CtEvent::Paste(sample(200))]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_line_break_after_a_stall_inside_a_paste_does_not_send_half_of_it() {
+    let enter = CtEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let mut sent: Vec<(CtEvent, u64)> = sample(24).chars().map(|c| (key(c), 0)).collect();
+    sent.push((enter.clone(), 98));
+    sent.extend(sample(24).chars().map(|c| (key(c), 99)));
+    sent.push((enter.clone(), 159));
+    let whole = format!("{0}\n{0}", sample(24));
+    assert_eq!(read_waiting(sent).await, vec![CtEvent::Paste(whole), enter]);
+}

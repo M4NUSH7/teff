@@ -9,8 +9,38 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// Keychain service name; the account is `<provider>:<name>`.
+/// Keychain service name of the default home; the account is `<provider>:<name>`.
 pub const KEYCHAIN_SERVICE: &str = "teff";
+
+/// The keychain service of one teff home: `teff` for the default one, else `teff-<12 hex of the path hash>`.
+pub fn service_for(home: &Path) -> String {
+    let home = one_spelling(home);
+    if home == one_spelling(&default_home()) {
+        return KEYCHAIN_SERVICE.to_string();
+    }
+    let hash = Sha256::digest(home.to_string_lossy().as_bytes());
+    let short: String = hash.iter().take(6).map(|b| format!("{b:02x}")).collect();
+    format!("{KEYCHAIN_SERVICE}-{short}")
+}
+
+/// `path` made absolute with no trailing separator, and in lower case on Windows, so one folder keeps one service name.
+fn one_spelling(path: &Path) -> PathBuf {
+    let whole: PathBuf = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).components().collect();
+    if cfg!(windows) { PathBuf::from(whole.to_string_lossy().to_lowercase()) } else { whole }
+}
+
+/// `.teff` in the user home.
+fn default_home() -> PathBuf {
+    std::env::home_dir().map(|h| h.join(".teff")).unwrap_or_else(|| PathBuf::from(".teff"))
+}
+
+/// `$TEFF_HOME` if set and non-empty, else the default home.
+fn home_in_force() -> PathBuf {
+    match std::env::var_os(TEFF_HOME) {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+        _ => default_home(),
+    }
+}
 
 /// An API key. `Debug` and `Display` never print it.
 #[derive(Clone, PartialEq, Eq)]
@@ -101,12 +131,12 @@ pub trait KeyStore {
     }
 }
 
-/// The OS keychain through `keyring` (service `teff`); `get` takes the account as it is.
+/// The OS keychain through `keyring` (the service of the home in force); `get` takes the account as it is.
 pub struct OsKeychain;
 
 impl KeyStore for OsKeychain {
     fn get(&self, provider: &str) -> Option<String> {
-        keyring::Entry::new(KEYCHAIN_SERVICE, provider)
+        keyring::Entry::new(&service_for(&home_in_force()), provider)
             .ok()?
             .get_password()
             .ok()
@@ -187,13 +217,13 @@ impl KeychainBackend for OsKeychain {
     }
 
     fn set(&self, account: &str, key: &str) -> Result<(), String> {
-        keyring::Entry::new(KEYCHAIN_SERVICE, account)
+        keyring::Entry::new(&service_for(&home_in_force()), account)
             .and_then(|entry| entry.set_password(key))
             .map_err(|e| format!("keychain: {e}"))
     }
 
     fn delete(&self, account: &str) -> Result<bool, String> {
-        match keyring::Entry::new(KEYCHAIN_SERVICE, account)
+        match keyring::Entry::new(&service_for(&home_in_force()), account)
             .and_then(|entry| entry.delete_credential())
         {
             Ok(()) => Ok(true),
@@ -241,13 +271,7 @@ impl OsVault {
 
     /// `credentials.json` under `$TEFF_HOME`, else under `<home>/.teff`.
     pub fn default_location() -> Self {
-        let root = match std::env::var_os(TEFF_HOME) {
-            Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-            _ => std::env::home_dir()
-                .map(|h| h.join(".teff"))
-                .unwrap_or_else(|| PathBuf::from(".teff")),
-        };
-        OsVault::new(root.join("credentials.json"))
+        OsVault::new(home_in_force().join("credentials.json"))
     }
 
     /// The credentials file.

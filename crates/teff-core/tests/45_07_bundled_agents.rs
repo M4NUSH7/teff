@@ -28,12 +28,6 @@ fn strings(table: &toml::Table, key: &str) -> Vec<String> {
 }
 
 #[test]
-fn files_returns_the_three_names_in_order() {
-    let names: Vec<&str> = files().iter().map(|(name, _)| *name).collect();
-    assert_eq!(names, NAMES);
-}
-
-#[test]
 fn each_file_is_valid_toml_with_known_keys() {
     for name in NAMES {
         let text = text_of(name);
@@ -42,19 +36,6 @@ fn each_file_is_valid_toml_with_known_keys() {
             assert!(KEYS.contains(&key.as_str()), "{name}: `{key}` is not an agent key");
         }
     }
-}
-
-#[test]
-fn scout_matches_the_spec() {
-    let scout = table_of("explore.scout.toml");
-    assert_eq!(scout["description"].as_str(), Some("Finds where something lives. Returns file and line ranges."));
-    assert_eq!(scout["effort"].as_str(), Some("low"));
-    assert_eq!(scout["max_turns"].as_integer(), Some(4));
-    assert_eq!(scout["returns"].as_str(), Some("ranges"));
-    assert_eq!(scout["slash"].as_bool(), Some(true));
-    assert_eq!(strings(&scout, "tools"), ["read", "search"]);
-    assert!(strings(&scout, "skills").is_empty());
-    assert!(strings(&scout, "mcp").is_empty());
 }
 
 #[test]

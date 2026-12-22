@@ -1,8 +1,7 @@
-use super::{screen_rows, started, text, turn_ended, turn_started};
+use super::h43::H43;
+use super::{started, text, turn_ended, turn_started};
 use crate::transcript::{Builder, Style};
-use crate::tui::{Screen, ShellInfo, app::App, markdown, orb};
-use ratatui::backend::TestBackend;
-use std::time::Instant;
+use crate::tui::{ShellInfo, app::App, markdown, orb};
 use teff_core::protocol::{Event, OutputStyle, PermissionMode, TextKind};
 
 const MESSAGE: &str = "A **finding**.\n\n```rust src/main.rs\n// note\nfn main() {\n    let message = \"hello\";\n}\n```\n\nThe end.\n";
@@ -107,26 +106,30 @@ fn list_fences_follow_the_fix_round_streaming_amendment() {
 
 fn shell() -> ShellInfo {
     ShellInfo {
-        subagents_max: 3,
         style: OutputStyle::Efficient,
         initial_prompt: None,
         clear_on_start: false,
-        resize_settle_ms: 0,
     }
 }
 
 #[test]
 fn streamed_message_has_one_leading_blank_and_one_first_line_orb_in_test_backend() {
     let mut app = App::new(&shell());
-    app.on_event(&started("fixture", None, PermissionMode::Manual));
-    app.on_event(&turn_started());
-    let mut lines = app.on_event(&Event::Status {
+    let mut screen = H43::with_info(80, 20, &shell());
+    screen.app.full = true;
+    for ev in [started("fixture", None, PermissionMode::Manual), turn_started()] {
+        app.on_event(&ev);
+        screen.event(&ev);
+    }
+    let status = Event::Status {
         role: teff_core::protocol::Role::Orchestrator,
         task: None,
         verb: "reading".into(),
         target: "a.rs".into(),
         reason: None,
-    });
+    };
+    screen.event(&status);
+    let mut lines = app.on_event(&status);
     for chunk in [
         "```rust\n",
         "fn main() {\n",
@@ -134,9 +137,13 @@ fn streamed_message_has_one_leading_blank_and_one_first_line_orb_in_test_backend
         "}\n",
         "```\n",
     ] {
-        lines.extend(app.on_event(&text(TextKind::Finding, chunk, false)));
+        let ev = text(TextKind::Finding, chunk, false);
+        screen.event(&ev);
+        lines.extend(app.on_event(&ev));
     }
-    lines.extend(app.on_event(&text(TextKind::Finding, "", true)));
+    let end = text(TextKind::Finding, "", true);
+    screen.event(&end);
+    lines.extend(app.on_event(&end));
     let orb_text: String = orb::still().iter().map(|span| span.text.as_str()).collect();
     assert_eq!(
         lines
@@ -152,17 +159,19 @@ fn streamed_message_has_one_leading_blank_and_one_first_line_orb_in_test_backend
             .count(),
         1
     );
-    let mut screen = Screen::new(TestBackend::new(80, 20)).unwrap();
-    screen.insert(&lines).unwrap();
-    screen.draw(&app, Instant::now()).unwrap();
-    let shown = screen_rows(&screen.backend());
+    screen.draw();
+    let shown = screen.rows();
     assert_eq!(
         shown
             .iter()
-            .filter(|row| row.starts_with(&orb_text))
+            .filter(|row| row.trim_start().starts_with(orb_text.trim()))
             .count(),
-        1
+        1,
+        "{shown:#?}"
     );
+    let orb_at = shown.iter().position(|row| row.trim_start().starts_with(orb_text.trim())).unwrap();
+    assert_eq!(shown[orb_at - 1], "", "one blank row above the message: {shown:#?}");
+    assert!(shown[orb_at - 2].contains("reading a.rs"), "{shown:#?}");
     app.on_event(&turn_ended());
     app.on_event(&turn_started());
     let next = app.on_event(&text(TextKind::Finding, "next message", true));

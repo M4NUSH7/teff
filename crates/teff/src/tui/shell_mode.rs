@@ -4,13 +4,17 @@ use teff_core::protocol::Op;
 use teff_core::user_shell::{HIDDEN, parse_input};
 
 use super::app::App;
+#[cfg(test)]
 use crate::transcript::Style;
 
 /// How the input box is drawn.
 #[derive(Clone, Debug)]
 pub struct Look {
+    #[cfg(test)]
     pub border: Style,
+    #[cfg(test)]
     pub marker: Style,
+    #[cfg(test)]
     pub marker_text: Option<String>,
     pub label: Option<String>,
 }
@@ -25,8 +29,11 @@ pub fn look(app: &App) -> Look {
     let text = app.input.text();
     if !on(app, &text) {
         return Look {
+            #[cfg(test)]
             border: Style::Primary,
+            #[cfg(test)]
             marker: if app.focus.is_some() { Style::Agent } else { Style::Primary },
+            #[cfg(test)]
             marker_text: None,
             label: None,
         };
@@ -35,8 +42,11 @@ pub fn look(app: &App) -> Look {
     // `!!` alone is already a masked line with no command yet
     let masked = parse_input(rest).map_or_else(|_| rest.starts_with('!'), |input| input.masked);
     Look {
+        #[cfg(test)]
         border: Style::Shell,
+        #[cfg(test)]
         marker: Style::Shell,
+        #[cfg(test)]
         marker_text: Some("! ".to_owned()),
         label: Some(if masked { format!("shell \u{b7} {HIDDEN}") } else { "shell".to_owned() }),
     }

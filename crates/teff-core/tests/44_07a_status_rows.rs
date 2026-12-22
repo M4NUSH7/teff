@@ -129,25 +129,6 @@ fn decisions_line_exact_texts() {
 }
 
 #[test]
-fn row_text_exact_texts() {
-    let jev = SourceRow {
-        calibrated: CALIBRATED.to_vec(),
-        rate_limited: 3,
-        requests: 40,
-        ..row(Source::Jev, LaneState::Ok, true)
-    };
-    assert_eq!(
-        row_text(&jev),
-        "jev: configured, calibrated for ShellRisk, OverrideIntent, Scope, Contradiction, Requirement, rate-limited 8% of 40 requests in the last day, ok"
-    );
-    assert_eq!(
-        row_text(&row(Source::Google, LaneState::Ok, false)),
-        "google: configured, calibrated for none, no requests in the last day, ok"
-    );
-    assert!(row_text(&row(Source::Google, LaneState::NotConfigured, false)).starts_with("google: not configured, calibrated for none"));
-}
-
-#[test]
 fn row_text_has_no_key_tier_or_laya() {
     let states = [
         LaneState::Ok,

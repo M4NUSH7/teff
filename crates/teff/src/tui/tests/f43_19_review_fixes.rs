@@ -63,9 +63,3 @@ fn a_terminal_without_escape_sequences_gets_nothing() {
     assert!(out.is_empty(), "{out:?}");
 }
 
-#[test]
-fn the_default_config_lists_the_screen() {
-    let table: toml::Table = teff_core::config::DEFAULT_CONFIG_TOML.parse().unwrap();
-    let general = table["general"].as_table().expect("a [general] table");
-    assert_eq!(general["screen"].as_str(), Some("full"));
-}

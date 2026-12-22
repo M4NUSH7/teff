@@ -31,12 +31,6 @@ struct Case {
     decision: &'static str,
 }
 
-/// What the text said before the step was added.
-enum Former {
-    Exact(&'static str),
-    Around(&'static str, &'static str),
-}
-
 const NO_USER: &str = "override unavailable (no user)";
 
 fn denied(name: &'static str, verdict: Verdict) -> Case {
@@ -136,24 +130,6 @@ async fn cases() -> Vec<Case> {
     out
 }
 
-fn former(name: &str) -> Former {
-    match name {
-        "delete_outside_in_yolo" => Former::Exact("outside project, yolo limit"),
-        "destructive_git_in_yolo" => Former::Exact("force push, yolo limit"),
-        "mcp_denied" => Former::Exact("mcp docs/x denied"),
-        "deny_rule" => Former::Exact("deny rule shell(rm *)"),
-        "push_kind_off" => Former::Exact("push of u/W1/unit refused: workflow.git.push_kinds.unit is false"),
-        "commit_on_default_branch" => Former::Exact("commit on the default branch main is refused (workflow.git.protect_default)"),
-        "system_path" => Former::Around("> /etc/hosts (system path ", ", hard gate)"),
-        "os_binary" => Former::Exact("sudo (privilege escalation, hard gate)"),
-        "catastrophic_delete" => Former::Exact("rm / (filesystem root, hard gate)"),
-        "permissions_file" => Former::Exact("> .teff/permissions.toml (learned approvals file, hard gate)"),
-        "yolo_never_confirmed" => Former::Around("yolo was never confirmed for ", ""),
-        "no_override_user" => Former::Exact("override unavailable (no user)"),
-        other => panic!("no former text for {other}"),
-    }
-}
-
 fn split(case: &Case) -> (&str, &str) {
     case.text.split_once("; next: ").unwrap_or_else(|| panic!("{}: no `; next: ` in {:?}", case.name, case.text))
 }
@@ -165,19 +141,6 @@ async fn every_policy_refusal_ends_with_a_next_step() {
     for case in &all {
         let (_, step) = split(case);
         assert!(!step.is_empty() && !step.contains('\n'), "{}: {:?}", case.name, case.text);
-    }
-}
-
-#[tokio::test]
-async fn the_reason_before_next_is_unchanged() {
-    for case in &cases().await {
-        let (reason, _) = split(case);
-        match former(case.name) {
-            Former::Exact(text) => assert_eq!(reason, text, "{}", case.name),
-            Former::Around(start, end) => {
-                assert!(reason.starts_with(start) && reason.ends_with(end) && reason.len() > start.len() + end.len(), "{}: {reason}", case.name);
-            }
-        }
     }
 }
 

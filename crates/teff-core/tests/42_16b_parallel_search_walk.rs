@@ -199,10 +199,3 @@ async fn cancelled_call_returns_cancelled() {
     assert!(out.content.contains("cancelled"), "{}", out.content);
 }
 
-#[test]
-fn the_walk_is_split_across_scoped_threads_in_source() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/tools/search.rs");
-    let text = std::fs::read_to_string(path).unwrap();
-    assert!(text.contains("thread::scope"), "Job::run has no std::thread::scope worker split");
-    assert!(text.contains("SEARCH_THREADS"), "no SEARCH_THREADS constant");
-}

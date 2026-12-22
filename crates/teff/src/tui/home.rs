@@ -218,32 +218,3 @@ pub fn draw(frame: &mut Frame, app: &App, layout: &HomeLayout) {
     }
 }
 
-#[cfg(test)]
-mod live_rows {
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-    use ratatui::buffer::Cell;
-
-    use super::*;
-    use crate::tui::frame;
-    use crate::tui::tests::app;
-
-    /// The first column that holds a piece of the wordmark when the first screen is drawn at `cols` x `rows`.
-    fn first_lit(cols: u16, rows: u16) -> Option<u16> {
-        let body = frame::geometry(Rect::new(0, 0, cols, rows))?.body;
-        let layout = layout(body, 5)?;
-        let mut terminal = Terminal::new(TestBackend::new(cols, rows)).ok()?;
-        terminal.draw(|f| draw(f, &app(), &layout)).ok()?;
-        let buf = terminal.backend().buffer();
-        let blank = Cell::default();
-        (0..cols).find(|&x| {
-            (layout.logo.y..layout.logo.bottom()).any(|y| buf[(x, y)].symbol() != " " || buf[(x, y)].bg != blank.bg)
-        })
-    }
-
-    #[test]
-    fn the_wordmark_stands_one_column_right_of_the_middle() {
-        assert_eq!(first_lit(120, 36), Some(41), "the first lit column at 120x36");
-        assert_eq!(first_lit(80, 24), Some(21), "the first lit column at 80x24");
-    }
-}

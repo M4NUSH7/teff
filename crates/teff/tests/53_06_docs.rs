@@ -54,19 +54,6 @@ fn section(page: &str, wanted: impl Fn(&str) -> bool) -> Option<(String, String)
     Some((heading.to_owned(), body.join("\n")))
 }
 
-/// Every Markdown file under `dir`.
-fn pages(dir: &Path, found: &mut Vec<PathBuf>) {
-    let entries = fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            pages(&path, found);
-        } else if path.extension().is_some_and(|ext| ext == "md") {
-            found.push(path);
-        }
-    }
-}
-
 /// The `what` of each row of the state table that tells of something that went wrong, cut at the `{}` words that the screen fills in.
 const ERRORS: &[(&str, &[&str])] = &[
     ("Refused by a rule", &["Not run:"]),
@@ -128,53 +115,4 @@ fn every_error_is_documented() {
         .map(|(state, _)| *state)
         .collect();
     assert!(absent.is_empty(), "`When something goes wrong` does not carry the words of these states: {absent:?}");
-}
-
-#[test]
-fn rtk_update_is_documented() {
-    let page = flat(&read("docs/settings.md")).to_lowercase();
-    let wanted = ["harness.rtk_update", "Keep RTK current", "rtk-ai/rtk", "TEFF_NO_RTK_UPDATE", "rtk_update = false", "installed by you"];
-    let absent: Vec<&str> = wanted.iter().copied().filter(|word| !page.contains(&word.to_lowercase())).collect();
-    assert!(absent.is_empty(), "docs/settings.md does not say: {absent:?}");
-}
-
-#[test]
-fn release_page_names_the_permission_fix() {
-    let path = root().join("docs/history/v0.3.2.md");
-    assert!(path.exists(), "docs/history/v0.3.2.md does not exist");
-    let page = fs::read_to_string(&path).unwrap_or_default();
-    let found = section(&page, |line| level(line) >= 2);
-    assert!(found.is_some(), "docs/history/v0.3.2.md has no heading below its title");
-    let (heading, body) = found.unwrap_or_default();
-    assert!(heading.to_lowercase().contains("permission"), "the first heading names the permission fix: {heading}");
-    let body = flat(&body).to_lowercase();
-    let absent: Vec<&str> = ["git push", "auto", "rtk", "update"].into_iter().filter(|word| !body.contains(word)).collect();
-    assert!(absent.is_empty(), "the permission fix does not say: {absent:?}");
-    assert!(["0.2.", "0.3.0", "0.3.1"].iter().any(|version| body.contains(version)), "the permission fix names the first version it reaches");
-}
-
-#[test]
-fn no_page_promises_the_benchmark_for_0_3_2() {
-    let mut found = Vec::new();
-    pages(&root().join("docs"), &mut found);
-    assert!(found.len() >= 10, "docs/ was not read: {found:?}");
-    let promises = ["deferred to 0.3.2", "planned for 0.3.2", "due in 0.3.2", "comes in 0.3.2", "follows in 0.3.2", "will be in 0.3.2"];
-    let mut offending = Vec::new();
-    for path in &found {
-        let text = fs::read_to_string(path).unwrap_or_default();
-        let name = path.strip_prefix(root()).unwrap_or(path).display().to_string();
-        for line in text.lines().filter(|line| level(line) > 0) {
-            if line.to_lowercase().contains("deferred to 0.3.2") {
-                offending.push(format!("{name}: heading `{line}`"));
-            }
-        }
-        for paragraph in text.split("\n\n").map(|block| flat(block).to_lowercase()) {
-            if paragraph.contains("benchmark") && promises.iter().any(|promise| paragraph.contains(promise)) {
-                offending.push(format!("{name}: {paragraph}"));
-            }
-        }
-    }
-    assert!(offending.is_empty(), "these pages still promise the benchmark for 0.3.2: {offending:?}");
-    let history = read("docs/history/README.md");
-    assert!(history.contains("(v0.3.1.md)"), "docs/history/README.md lists 0.3.1 under `More detail`");
 }

@@ -15,8 +15,32 @@ use super::parts;
 
 /// A burst of this many keys or more is one paste that arrived as keys.
 const BURST_KEYS: usize = 16;
-/// The longest wait for the next key of a burst.
+/// The longest wait for the next key while a burst is too short to be a paste.
 const BURST_WINDOW: Duration = Duration::from_millis(10);
+/// The longest wait once it is a paste: the console was measured to pause for up to 98 ms inside a long one.
+const PASTE_WINDOW: Duration = Duration::from_millis(250);
+/// Enter or Tab after a longer pause than this ends the paste, unless more of it follows within the same time.
+const PRESS_WINDOW: Duration = Duration::from_millis(45);
+
+/// A terminal event and when it arrived.
+pub struct Arrived {
+    event: CtEvent,
+    /// `None` when the source kept no time: the event then counts from when it is read.
+    at: Option<Instant>,
+}
+
+impl Arrived {
+    /// An event that arrived at `at`.
+    pub fn new(event: CtEvent, at: Instant) -> Arrived {
+        Arrived { event, at: Some(at) }
+    }
+}
+
+impl From<CtEvent> for Arrived {
+    fn from(event: CtEvent) -> Arrived {
+        Arrived { event, at: None }
+    }
+}
 
 /// A key release, which some terminals report after each press.
 pub(super) fn is_release(event: &CtEvent) -> bool {
@@ -48,28 +72,51 @@ pub struct Ahead {
     queue: VecDeque<CtEvent>,
     /// The text of the keys collected so far, one character per key at the front of `queue`.
     text: String,
+    /// The keys in `text`.
+    count: usize,
     /// When the burst ends if no further key arrives; `None` while nothing is collected.
     until: Option<Instant>,
+    /// When the last collected key arrived.
+    last: Option<Instant>,
+    /// The last key of the paste is an Enter or Tab that came after a pause: a key press if nothing follows it.
+    pressed: bool,
+    /// The event that arrived too late for the burst before it; it comes after `queue`.
+    held: Option<Arrived>,
 }
 
 impl Ahead {
     /// Adds an event; true when it is a key of a burst, which may go on.
-    fn collect(&mut self, event: CtEvent) -> bool {
+    fn collect(&mut self, arrived: Arrived) -> bool {
+        let Arrived { event, at } = arrived;
         let piece = pasted_char(&event);
         self.queue.push_back(event);
         let Some(piece) = piece else {
             return false;
         };
         self.text.push_str(&piece);
-        self.until = Some(Instant::now() + BURST_WINDOW);
+        self.count += 1;
+        let at = at.unwrap_or_else(Instant::now);
+        let paused = self.count > BURST_KEYS && self.last.is_some_and(|last| at > last + PRESS_WINDOW);
+        self.last = Some(at);
+        self.pressed = paused && matches!(piece.as_str(), "\n" | "\t");
+        let window = match self.count {
+            _ if self.pressed => PRESS_WINDOW,
+            BURST_KEYS.. => PASTE_WINDOW,
+            _ => BURST_WINDOW,
+        };
+        self.until = Some(at + window);
         true
     }
 
     /// Ends the burst: enough keys become one paste, fewer stay in the queue as keys.
     fn finish(&mut self) {
         self.until = None;
-        let text = std::mem::take(&mut self.text);
-        let count = text.chars().count();
+        let mut text = std::mem::take(&mut self.text);
+        let mut count = std::mem::take(&mut self.count);
+        if std::mem::take(&mut self.pressed) {
+            text.pop();
+            count -= 1;
+        }
         if count >= BURST_KEYS {
             self.queue.drain(..count);
             self.queue.push_front(CtEvent::Paste(text));
@@ -78,17 +125,26 @@ impl Ahead {
 }
 
 // [SOT:tui:paste-burst] the next terminal event of a screen; a paste that arrives as keys is made whole here
-pub async fn next(keys: &mut mpsc::UnboundedReceiver<CtEvent>, ahead: &mut Ahead) -> Option<CtEvent> {
+pub async fn next<E: Into<Arrived>>(keys: &mut mpsc::UnboundedReceiver<E>, ahead: &mut Ahead) -> Option<CtEvent> {
     loop {
         let read = match ahead.until {
-            Some(until) => timeout_at(until, keys.recv()).await.ok().flatten(),
+            Some(until) => timeout_at(until, keys.recv()).await.ok().flatten().map(Into::into),
             None => match ahead.queue.pop_front() {
                 Some(event) => return Some(event),
-                None => Some(keys.recv().await?),
+                None => match ahead.held.take() {
+                    Some(held) => Some(held),
+                    None => Some(keys.recv().await?.into()),
+                },
             },
         };
         let goes_on = match read {
-            Some(event) => is_release(&event) || ahead.collect(event),
+            Some(arrived) if is_release(&arrived.event) => true,
+            // keys that waited in the channel together may still have arrived far apart
+            Some(arrived) if ahead.until.zip(arrived.at).is_some_and(|(until, at)| at > until) => {
+                ahead.held = Some(arrived);
+                false
+            }
+            Some(arrived) => ahead.collect(arrived),
             None => false,
         };
         if !goes_on {

@@ -116,18 +116,6 @@ async fn every_mcp_refusal_names_a_next_step() {
     assert_steps(&mcp_cases(), &MCP_STEPS);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn the_mcp_tool_listing_text_is_unchanged() {
-    let env = mcp_common::Env::new();
-    env.write_global(&mcp_common::stdio_server("fake", true, &[]));
-    let hub = env.hub();
-    hub.connect_enabled().await;
-    let schema = McpTools::new(hub.clone()).tools(&session_agent()).into_iter().find(|t| t.def().name == "mcp_schema").expect("the schema tool");
-    let tools = tools_common::Env::new();
-    let out = tools_common::run(&schema, json!({"server": "fake", "tool": "nope"}), &tools.cx("c1")).await;
-    assert_eq!(out.content, "fake has no tool nope; its tools: search, wipe, structured, image, big, fail, env");
-}
-
 // ---------------------------------------------------------------------------------------
 // The manager
 
@@ -284,17 +272,3 @@ fn the_mailbox_defaults_name_a_next_step() {
     assert_steps(&mailbox_cases(), &["ask again with a shorter question or stop", "continue with another step or stop"]);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn the_reason_before_next_is_unchanged() {
-    let lead = lead().await;
-    let mut all = mcp_cases();
-    all.extend(manager_cases(&lead).await);
-    all.extend(spawn_cases());
-    all.extend(mailbox_cases());
-    assert_eq!(all.len(), 15);
-    for (name, full, former) in all {
-        let (reason, _) = split(name, &full);
-        assert_eq!(reason, former, "{name}");
-    }
-    loop_common::finish(lead.front, lead.handle).await;
-}

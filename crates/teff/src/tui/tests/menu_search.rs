@@ -6,7 +6,7 @@ use std::time::Instant;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use teff_core::protocol::{Event, MenuSearch, Op};
 
-use super::menu::{config_menu, draw};
+use super::menu::{config_menu, draw, panel_rows};
 use super::*;
 
 fn search_menu(query: &str, count: usize) -> Event {
@@ -198,41 +198,46 @@ fn a_menu_without_a_search_is_unchanged() {
         [Op::MenuAction { menu: "config".into(), row: Some("general.output_style".into()), key: "esc".into(), input: None }]
     );
     assert!(app.menu.is_none());
-    // and no line is drawn
+    // the full screen gives it a search row of its own, still empty after the keys above
     let mut app = super::app();
+    app.full = true;
     app.on_event(&config_menu(None, "0.6"));
-    let (_screen, rows) = draw(&app, 100, 30);
-    assert!(!rows.iter().any(|r| r.starts_with("search:")), "{rows:?}");
+    let panel = panel_rows(&draw(&app, 100, 30).0);
+    assert_eq!(panel[1], "\u{2588}type to search");
+    assert_eq!(panel.len(), 7, "the title, that row, three rows, the footer and the keys: {panel:#?}");
 }
 
 #[test]
 fn the_line_under_the_title_shows_the_hint_while_the_query_is_empty() {
-    let app = open("", 5);
-    let (_screen, rows) = draw(&app, 100, 30);
-    let at = rows.iter().position(|r| r.starts_with("Settings")).expect("the title");
-    assert_eq!(rows[at + 1], "search: \u{2588}type to search");
-    assert!(rows[at + 2].contains("setting") && rows[at + 2].contains("where"), "the header follows: {rows:?}");
+    let mut app = open("", 5);
+    app.full = true;
+    let panel = panel_rows(&draw(&app, 100, 30).0);
+    assert!(panel[0].starts_with("Settings"), "the title: {panel:#?}");
+    assert_eq!(panel[1], "\u{2588}type to search");
+    assert!(panel[2].contains("Setting 0") && panel[2].contains("default"), "the list follows: {panel:#?}");
 }
 
 #[test]
 fn the_line_under_the_title_shows_the_query_and_the_cursor() {
     let mut app = open("", 5);
+    app.full = true;
     type_text(&mut app, "bash");
-    let (_screen, rows) = draw(&app, 100, 30);
-    let at = rows.iter().position(|r| r.starts_with("Settings")).expect("the title");
-    assert_eq!(rows[at + 1], "search: bash\u{2588}");
+    let panel = panel_rows(&draw(&app, 100, 30).0);
+    assert!(panel[0].starts_with("Settings"), "the title: {panel:#?}");
+    assert_eq!(panel[1], "bash\u{2588}");
     // the server's answer to the query keeps the query
     app.on_event(&search_menu("bash", 2));
-    let (_screen, rows) = draw(&app, 100, 30);
-    assert!(rows.iter().any(|r| r == "search: bash\u{2588}"), "{rows:?}");
+    let panel = panel_rows(&draw(&app, 100, 30).0);
+    assert_eq!(panel[1], "bash\u{2588}", "{panel:#?}");
 }
 
 #[test]
 fn a_new_menu_of_the_same_id_with_a_query_puts_the_query_in_the_box() {
     let mut app = open("", 5);
+    app.full = true;
     app.on_event(&search_menu("judge", 3));
-    let (_screen, rows) = draw(&app, 100, 30);
-    assert!(rows.iter().any(|r| r == "search: judge\u{2588}"), "{rows:?}");
+    let panel = panel_rows(&draw(&app, 100, 30).0);
+    assert_eq!(panel[1], "judge\u{2588}", "{panel:#?}");
     assert_eq!(press(&mut app, KeyCode::Char('s')), [action("k00", "search", Some("judges"))]);
 }
 

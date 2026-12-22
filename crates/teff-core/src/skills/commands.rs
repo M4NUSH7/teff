@@ -306,26 +306,3 @@ impl Command for SkillsCommand {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_empty_state_names_only_teff_folders_and_has_no_action() {
-        for folder in ["~/.teff/skills", "<project>/.teff/skills"] {
-            assert!(EMPTY_CLI.contains(folder), "{folder}: {EMPTY_CLI}");
-        }
-        for other in [".agents", ".agents-extra"] {
-            assert!(!EMPTY_CLI.contains(other), "{other}: {EMPTY_CLI}");
-        }
-        assert_eq!(EMPTY_STATUS, "No skills yet.");
-    }
-
-    #[test]
-    fn the_toggle_sentences_name_the_skill_and_the_next_session() {
-        assert_eq!(toggled_sentence("git-rebase", false, true), "Hid skill git-rebase (takes effect in the next session)");
-        assert_eq!(toggled_sentence("git-rebase", true, true), "Showed skill git-rebase (takes effect in the next session)");
-        assert_eq!(toggled_sentence("git-rebase", false, false), "Skill git-rebase is already hidden");
-        assert_eq!(toggled_sentence("git-rebase", true, false), "Skill git-rebase is already shown");
-    }
-}

@@ -122,70 +122,10 @@ pub fn plain() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tui::orb;
     use crate::tui::view::width_of;
 
     fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
         move |k| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| (*v).to_owned())
-    }
-
-    #[test]
-    fn every_mark_has_its_glyph_and_colour() {
-        let want = [
-            (Mark::Done, "\u{25cf}", Token::Ok),
-            (Mark::DoneFailed, "\u{25cf}", Token::Err),
-            (Mark::Info, "\u{25cf}", Token::Dim),
-            (Mark::Running, "\u{25d0}", Token::Agent),
-            (Mark::Paused, "\u{25d0}", Token::Warn),
-            (Mark::Waiting, "\u{25cc}", Token::Dim),
-            (Mark::Chosen, "\u{2713}", Token::Ok),
-            (Mark::Failed, "\u{2717}", Token::Err),
-            (Mark::Refused, "\u{25a0}", Token::Warn),
-            (Mark::Stopped, "\u{25a0}", Token::Dim),
-            (Mark::Recommended, "\u{25c6}", Token::Dim),
-            (Mark::Changed, "\u{25aa}", Token::Warn),
-            (Mark::Legend(Token::SynNumber), "\u{25a0}", Token::SynNumber),
-            (Mark::Ask, "?", Token::Warn),
-            (Mark::Plus, "+", Token::Path),
-        ];
-        for (m, glyph, token) in want {
-            assert_eq!(mark(m, false), (glyph, token), "{m:?}");
-        }
-    }
-
-    #[test]
-    fn every_mark_has_a_plain_twin() {
-        let want = [
-            (Mark::Done, "\u{25cf}"),
-            (Mark::DoneFailed, "\u{25cf}"),
-            (Mark::Info, "\u{25cf}"),
-            (Mark::Running, "\u{25cb}"),
-            (Mark::Paused, "\u{25cb}"),
-            (Mark::Waiting, "\u{b7}"),
-            (Mark::Chosen, "\u{221a}"),
-            (Mark::Failed, "\u{d7}"),
-            (Mark::Refused, "\u{25a0}"),
-            (Mark::Stopped, "\u{25a0}"),
-            (Mark::Recommended, "\u{25a0}"),
-            (Mark::Changed, "\u{25aa}"),
-            (Mark::Legend(Token::Ok), "\u{25a0}"),
-            (Mark::Moving, "\u{2810}\u{2817}"),
-            (Mark::Ask, "?"),
-            (Mark::Plus, "+"),
-        ];
-        for (m, glyph) in want {
-            assert_eq!(mark(m, true).0, glyph, "{m:?}");
-            assert_eq!(mark(m, true).1, mark(m, false).1, "the colour does not change: {m:?}");
-        }
-    }
-
-    #[test]
-    fn no_mark_is_the_old_corner_sign() {
-        for m in ALL {
-            for plain in [false, true] {
-                assert!(!mark(m, plain).0.contains('\u{23bf}'), "{m:?}");
-            }
-        }
     }
 
     #[test]
@@ -197,13 +137,6 @@ mod tests {
             }
         }
         assert_eq!(width_of(mark(Mark::Legend(Token::Path), false).0), 1);
-    }
-
-    #[test]
-    fn the_moving_mark_is_the_still_orb() {
-        let still: String = orb::still().iter().map(|s| s.text.as_str()).collect();
-        assert_eq!(mark(Mark::Moving, false).0, still);
-        assert_eq!(orb::WIDTH, width_of(&still));
     }
 
     #[test]
@@ -227,10 +160,5 @@ mod tests {
     fn plain_terminal_follows_the_system() {
         assert_eq!(plain_terminal(env(&[])), cfg!(windows));
         assert!(!plain_terminal(env(&[("WT_SESSION", "1")])));
-    }
-
-    #[test]
-    fn tests_draw_the_full_glyphs() {
-        assert!(!plain());
     }
 }

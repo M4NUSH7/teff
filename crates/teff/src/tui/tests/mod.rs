@@ -10,7 +10,6 @@ mod cli;
 mod colour;
 mod editor;
 mod engine;
-mod f41_07_screen_harness;
 mod f43_01_blocks_store;
 mod f43_02_frame_layout;
 mod f43_03_alt_screen;
@@ -25,8 +24,6 @@ mod f43_10_shell_blocks;
 mod f43_11_welcome_context_blocks;
 mod f43_12_resume_transcript;
 mod f43_13_screen_setting;
-mod f43_14_rebase_frame_tests;
-mod f43_15_rebase_content_tests;
 mod f43_16_review_fixes;
 mod f43_17_review_fixes;
 mod f43_18_review_fixes;
@@ -68,7 +65,6 @@ pub(super) static ALT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 mod full_content;
 mod full_frame;
 mod focus;
-mod frames;
 mod guard;
 mod h43;
 mod headless;
@@ -82,9 +78,7 @@ mod menu_search;
 mod messages;
 mod layout;
 mod p45_03b_slash_agent_list_rows;
-mod pinned;
 mod popup;
-mod resize;
 mod rules;
 mod screen;
 mod shell_mode;
@@ -236,11 +230,6 @@ pub fn screen_rows(backend: &TestBackend) -> Vec<String> {
     buffer_rows(backend.buffer())
 }
 
-/// The scrollback of a test backend (what scrolled off the top), oldest row first.
-pub fn scrollback_rows(backend: &TestBackend) -> Vec<String> {
-    buffer_rows(backend.scrollback())
-}
-
 fn buffer_rows(buffer: &ratatui::buffer::Buffer) -> Vec<String> {
     let width = usize::from(buffer.area.width);
     buffer
@@ -324,11 +313,9 @@ pub const SAMPLE: [&str; 9] = [
 
 pub fn app() -> App {
     let mut app = App::new(&ShellInfo {
-        subagents_max: 3,
         style: OutputStyle::Efficient,
         initial_prompt: None,
         clear_on_start: false,
-        resize_settle_ms: 0,
     });
     app.on_event(&started("shop-api", Some("main"), PermissionMode::Manual));
     app

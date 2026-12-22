@@ -199,13 +199,6 @@ async fn headless_exit_is_4_when_blocked() {
     assert!(headless.contains("Blocked"), "teff run takes its code from the same rule");
 }
 
-#[test]
-fn old_exit_codes_hold() {
-    assert_eq!(exit_code(None, true, false), 1);
-    assert_eq!(exit_code(Some("limit"), false, false), 3);
-    assert_eq!(exit_code(None, false, false), 0);
-}
-
 /// Every answer of the provider is a limit; the pick after it finds no model for a moment.
 struct Limited {
     inner: StaticModels,

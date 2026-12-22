@@ -20,7 +20,7 @@ Each file can live globally in `~/.teff/` and per project in `.teff/`. Layers, l
 | Work | Process, planning, waves, reviews, security scan and the test, lint and type check commands |
 | Git | Whether teff uses git, commit, push, base branch, branches, unsaved changes, merging finished work |
 | Context | Memory, notes per turn, compacting, the prompt cache, shell output shortening and trimming |
-| Screen | Output style, which screen runs, clearing on start, update check |
+| Screen | Output style, clearing on start, update check |
 | Changed | Every setting that differs from its default |
 
 Every other setting is found by typing. The search row at the top of the screen takes whatever you type and lists the settings that match, from every tab. `Esc` clears the text.
@@ -252,8 +252,6 @@ Project data lives in the project's `.teff/state/` folder; the teff home keeps t
 | general.update_check | bool | true | true\|false | config.toml | no | no | Check for a newer release at start |
 | general.clear_on_start | bool | true | true\|false | config.toml | no | no | Clear the screen before the welcome box |
 | general.clear_scrollback | bool | true | true\|false | config.toml | no | no | Also erase the scrollback at launch; false keeps the earlier history |
-| general.resize_settle_ms | int | 400 | 0-2000 | config.toml | no | no | Milliseconds the size must be still before one redraw; 0 redraws at once |
-| general.screen | enum | "full" | full\|inline | config.toml | no | no | Which screen the session runs on: full frame or inline |
 | index.enabled | bool | true | true\|false | config.toml | no | no | Build the code index (symbols and call graph) for the project |
 | index.max_files | int | 20000 | 0-1000000 | config.toml | no | no | A folder without git above this many files is not indexed; 0 = no limit |
 | index.nav_tools | bool | false | true\|false | config.toml | no | no | Several operations in one code call, and reading a symbol by name |

@@ -212,15 +212,6 @@ pub enum OutputStyle {
     Descriptive,
 }
 
-/// Which screen the interactive session runs on: the full-frame screen or the inline one.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ScreenKind {
-    #[default]
-    Full,
-    Inline,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
@@ -230,10 +221,6 @@ pub struct General {
     pub clear_on_start: bool,
     /// Also erase the scrollback once at launch; false keeps the earlier history.
     pub clear_scrollback: bool,
-    /// Milliseconds the terminal size must be still before one full redraw; 0 redraws at once.
-    pub resize_settle_ms: u64,
-    /// `full` runs the full-frame screen, `inline` the one on the main screen.
-    pub screen: ScreenKind,
 }
 
 impl Default for General {
@@ -243,8 +230,6 @@ impl Default for General {
             update_check: true,
             clear_on_start: true,
             clear_scrollback: true,
-            resize_settle_ms: 400,
-            screen: ScreenKind::Full,
         }
     }
 }
@@ -825,6 +810,18 @@ pub(crate) fn parse(path: &Path, text: &str) -> Result<Parsed> {
             message: e.to_string(),
         })?
     };
+    let mut deprecated = Vec::new();
+    if let Some(Value::Object(general)) = value.get_mut("general") {
+        general.remove("resize_settle_ms");
+        if let Some(screen) = general.remove("screen")
+            && screen.as_str() != Some("full")
+        {
+            deprecated.push((
+                "general.screen".into(),
+                "was removed: teff has only the full screen; delete the line".into(),
+            ));
+        }
+    }
     let unknown = strip_unknown(&mut value, &to_json(&typed));
     let single_rate_models = single_rate_models(&value);
     Ok(Parsed {
@@ -833,7 +830,7 @@ pub(crate) fn parse(path: &Path, text: &str) -> Result<Parsed> {
         yolo,
         single_rate_models,
         refused,
-        deprecated: Vec::new(),
+        deprecated,
     })
 }
 
