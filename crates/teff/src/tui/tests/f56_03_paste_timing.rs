@@ -114,7 +114,18 @@ async fn a_paste_and_the_keys_around_it_that_waited_are_told_apart() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_paste_that_stalls_for_a_moment_is_still_one_paste() {
-    // the console hands a long paste over in parts, with a timer tick or two of 16 ms between them
-    let sent = sample(200).chars().map(key).zip((0u64..).map(|i| i.saturating_sub(90) / 10 * 32)).collect();
+    // the console hands a long paste over in parts; the longest pause measured between two of them is 98 ms
+    let sent = sample(200).chars().map(key).zip((0u64..).map(|i| i.saturating_sub(90) / 10 * 98)).collect();
     assert_eq!(read_waiting(sent).await, vec![CtEvent::Paste(sample(200))]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_line_break_after_a_stall_inside_a_paste_does_not_send_half_of_it() {
+    let enter = CtEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let mut sent: Vec<(CtEvent, u64)> = sample(24).chars().map(|c| (key(c), 0)).collect();
+    sent.push((enter.clone(), 98));
+    sent.extend(sample(24).chars().map(|c| (key(c), 99)));
+    sent.push((enter.clone(), 159));
+    let whole = format!("{0}\n{0}", sample(24));
+    assert_eq!(read_waiting(sent).await, vec![CtEvent::Paste(whole), enter]);
 }
