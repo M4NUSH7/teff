@@ -75,7 +75,7 @@ fn evidence() -> PlanEvidence {
 }
 
 #[tokio::test]
-async fn shell_risk_off_asks_the_user() {
+async fn shell_risk_off_follows_the_fixed_rules() {
     bounded(async {
         let harness = policy_common::Harness::new();
         harness.policy.set_risk_oracle(Arc::new(AskerRisk(off())));
@@ -88,7 +88,19 @@ async fn shell_risk_off_asks_the_user() {
             &policy_common::input(),
         )
         .await;
-        assert!(policy_common::is_ask(&verdict), "{verdict:?}");
+        // With decisions off the oracle is ignored, so the answer is the one of a policy without an oracle.
+        let plain = policy_common::Harness::new();
+        let fixed = policy_common::check(
+            &plain.policy,
+            PermissionMode::Yolo,
+            &[policy_common::shell("mystery")],
+            "shell",
+            &plain.root,
+            &policy_common::input(),
+        )
+        .await;
+        assert!(!policy_common::is_ask(&verdict), "{verdict:?}");
+        assert_eq!(format!("{verdict:?}"), format!("{fixed:?}"));
     })
     .await;
 }

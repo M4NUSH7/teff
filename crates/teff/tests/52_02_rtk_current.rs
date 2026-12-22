@@ -186,8 +186,9 @@ impl Oss {
     /// A pins file naming `version` and the archive under an open-edition name (or `asset`).
     fn pins(&self, version: &str, asset: &str) -> PathBuf {
         let mut text = format!("version = \"{version}\"\nsource = \"http://127.0.0.1:1\"\n");
+        let sha = sha256_hex(&self.zip);
         for t in ["x86_64-pc-windows-msvc", "x86_64-apple-darwin", "aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "aarch64-unknown-linux-gnu"] {
-            text.push_str(&format!("\n[targets.{t}]\nasset = \"{asset}\"\nsha256 = \"{}\"\n", sha256_hex(&self.zip)));
+            text.push_str(&format!("\n[targets.{t}]\nasset = \"{asset}\"\nsha256 = \"{sha}\"\n"));
         }
         let path = self.home.path().join(format!("pins-{version}-{asset}.toml"));
         fs::write(&path, text).unwrap();
