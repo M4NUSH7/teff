@@ -43,6 +43,10 @@ use rules::Rule;
 
 pub trait RiskOracle: Send + Sync {
     fn shell_risk<'a>(&'a self, command: &'a str) -> BoxFuture<'a, Option<Risk>>;
+    /// False while nothing can answer; the reader then acts as if no oracle is set.
+    fn ready(&self) -> bool {
+        true
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -399,7 +403,7 @@ impl Policy {
                 && !self.learned_allows(a, req.tool, mode, shell, &cx)
             {
                     let risk = self.risk.lock().unwrap_or_else(|p| p.into_inner()).clone();
-                    if let Some(oracle) = risk {
+                    if let Some(oracle) = risk.filter(|o| o.ready()) {
                         match oracle.shell_risk(cmd).await {
                             Some(Risk::Destructive) => {
                                 if let Ok(segs) = seen::judged_segments(cmd, shell) {

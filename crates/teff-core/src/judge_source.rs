@@ -1019,25 +1019,30 @@ impl Starter {
         if let Some(hit) = &hit
             && !unprobed
         {
-            self.finish(&settings, &deps, hit.clone());
+            self.finish(&settings, &deps, hit.clone(), None);
             self.handle.spawn(async move { this.discover(&settings, &deps).await });
             return;
         }
         let guard = FinishGuard(self.state.clone());
         self.handle.spawn(async move {
             let _guard = guard;
-            this.fetch_lists(&settings, &deps, pin.clone()).await;
+            let list_error = this.fetch_lists(&settings, &deps, pin.clone()).await;
             let resolution = match hit {
                 Some(hit) => hit,
                 None => resolve(&deps.inputs(&settings, pin, false)).await,
             };
-            this.finish(&settings, &deps, resolution);
+            this.finish(&settings, &deps, resolution, list_error);
             this.discover(&settings, &deps).await;
         });
     }
 
     /// Fetches the missing model list of each keyed source: the resolution picks its model from it.
-    async fn fetch_lists(&self, settings: &Settings, deps: &Deps, pin: Option<String>) {
+    async fn fetch_lists(
+        &self,
+        settings: &Settings,
+        deps: &Deps,
+        pin: Option<String>,
+    ) -> Option<String> {
         let wanted: Vec<(ProviderEntry, Option<Secret>)> = {
             let inputs = deps.inputs(settings, pin, false);
             let mut wanted: Vec<_> = scope(&inputs)
@@ -1056,14 +1061,23 @@ impl Starter {
             wanted
         };
         let now = (deps.now)();
+        let mut is_google = Vec::new();
         let mut fetches = Vec::new();
         for (entry, key) in &wanted {
             if model_list::cached(&deps.cache_dir, &entry.id).is_none() {
+                is_google.push(entry.id == "google");
                 fetches.push(model_list::refresh(&deps.cache_dir, entry, key.as_ref(), LIST_TIMEOUT, now));
             }
         }
         // a list that cannot be fetched stays missing, and the resolution says so
-        futures_util::future::join_all(fetches).await;
+        let results = futures_util::future::join_all(fetches).await;
+        is_google
+            .into_iter()
+            .zip(results)
+            .find_map(|(google, result)| match result {
+                Err(error) if google => Some(error.to_string()),
+                _ => None,
+            })
     }
 
     /// The other providers of the list; Jev was probed by the resolution.
@@ -1087,7 +1101,7 @@ impl Starter {
         self.state.record_discovery(discovery);
     }
 
-    fn finish(&self, settings: &Settings, deps: &Deps, resolution: Resolution) {
+    fn finish(&self, settings: &Settings, deps: &Deps, resolution: Resolution, list_error: Option<String>) {
         self.state.record(&resolution);
         let chosen = resolution.chosen.as_ref();
         if !activate(&self.ask, settings, chosen, deps, &self.sink, Some(&self.state)) {
@@ -1097,10 +1111,13 @@ impl Starter {
                 SourcePref::Google => Some(Source::Google),
                 SourcePref::Jev => Some(Source::Jev),
             };
-            let reason = resolution.tried.iter().find_map(|t| match &t.outcome {
-                Outcome::Failed(reason) => Some(reason),
-                _ => None,
-            });
+            let reason = match named {
+                Some(Source::Google) => list_error.as_deref(),
+                _ => resolution.tried.iter().find_map(|t| match &t.outcome {
+                    Outcome::Failed(reason) => Some(reason.as_str()),
+                    _ => None,
+                }),
+            };
             match named.zip(reason) {
                 Some((source, reason)) => self.sink.notice(&unreachable_notice(source, reason)),
                 None => self.sink.warning(NO_SOURCE_WARNING),

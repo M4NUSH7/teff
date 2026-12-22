@@ -55,9 +55,6 @@ fn install_oracles(b: &mut EngineBuilder, ask: Arc<Asker>) {
     if let Some(plan) = b.get::<crate::plan_gate::PlanGate>() {
         plan.set_depth_oracle(Arc::new(oracles::AskerDepth::new(ask.clone())));
     }
-    if !(ask.has_remote() || ask.available()) {
-        return;
-    }
     b.get::<crate::overrides::OverrideGate>().inspect(|g| g.set_intent(Arc::new(crate::overrides::AskerIntent(ask.clone()))));
     if let Some(policy) = b.get::<crate::policy::Policy>() {
         policy.set_risk_oracle(Arc::new(oracles::AskerRisk(ask.clone())));

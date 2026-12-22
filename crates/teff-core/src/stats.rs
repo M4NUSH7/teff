@@ -707,23 +707,10 @@ fn budget_today(src: &[Source], q: &Query, settings: &Settings) -> Result<Vec<(S
     let midnight = local_midnight_ms(q.now);
     let (mut limited, mut unlimited, mut any) = (Vec::new(), false, false);
     for s in src {
-        s.db.flush()?;
-        // The top-level session of each session that spent today.
-        let roots: Vec<String> = s.db.read(|c| {
-            let mut stmt = c.prepare(
-                "WITH RECURSIVE up(root, parent, handoff) AS (
-                   SELECT s.id, s.parent_id, s.handoff_from FROM sessions s
-                     WHERE s.id IN (SELECT DISTINCT session_id FROM usage_log WHERE created_at >= ?1)
-                   UNION SELECT p.id, p.parent_id, p.handoff_from FROM up JOIN sessions p
-                     ON p.id=up.parent OR p.id=up.handoff)
-                 SELECT DISTINCT root FROM up WHERE parent IS NULL AND handoff IS NULL",
-            )?;
-            Ok(stmt.query_map([midnight], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
-        })?;
+        let roots = budget::roots_since(&s.db, midnight, settings_of(s, settings))?;
         let (mut spent, mut limit, mut has_limit) = (0.0, 0.0, false);
-        for root in roots {
+        for (_root, state) in roots {
             any = true;
-            let state = budget::state(&s.db, &SessionId(root), settings_of(s, settings))?;
             match state.limit_usd {
                 Some(l) => {
                     spent += state.spent_usd;
